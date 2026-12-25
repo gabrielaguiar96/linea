@@ -11,6 +11,7 @@
 //! (`super::normalizer::public_title_candidates_for_test`, etc.).
 
 use crate::{track_normalization::clean_youtube_title, types::LyricsTrackRequest};
+use super::client::Search;
 use super::conversion::response_to_document;
 use super::types::LrcLibLyricsResponse;
 
@@ -211,8 +212,8 @@ fn creates_clean_candidate_from_compact_artist_title_and_event_suffix() {
         "Example Artist"
     );
     assert_eq!(
-        super::normalizer::public_search_query_candidates_for_test(&track)[0],
-        "Example Artist Example Song"
+        super::normalizer::searches_for_test(&track)[0],
+        Search::Words("Example Artist Example Song".into())
     );
 }
 
@@ -237,12 +238,8 @@ fn creates_clean_candidate_from_featured_official_video_metadata() {
         "ROSALÍA"
     );
     assert_eq!(
-        super::normalizer::public_search_query_candidates_for_test(&track)[0],
-        "ROSALÍA La Perla"
-    );
-    assert!(
-        super::normalizer::public_search_query_candidates_for_test(&track)
-            .contains(&"ROSALÍA Yahritza Y Su Esencia La Perla".to_string())
+        super::normalizer::searches_for_test(&track)[0],
+        Search::Words("ROSALÍA La Perla".into())
     );
 }
 
@@ -267,9 +264,8 @@ fn creates_broad_search_query_from_clean_artist_and_title() {
         source_url: None,
     };
 
-    let candidates = super::normalizer::public_search_query_candidates_for_test(&track);
-
-    assert_eq!(candidates[0], "Addison Rae Headphones On");
+    let songs = [Search::Words("Addison Rae Headphones On".into()), Search::Title("Headphones On".into())];
+    assert_eq!(super::normalizer::searches_for_test(&track), songs);
 }
 
 #[test]
@@ -284,9 +280,7 @@ fn caps_broad_search_queries_to_avoid_request_storms() {
         source_url: None,
     };
 
-    let candidates = super::normalizer::public_search_query_candidates_for_test(&track);
-
-    assert!(candidates.len() <= 4);
+    assert!(super::normalizer::searches_for_test(&track).len() <= 3);
 }
 
 #[test]
@@ -397,8 +391,6 @@ fn duration_never_hard_rejects() {
         plain_lyrics: None,
         synced_lyrics: Some("[00:28.87]Line\n[14:00.00]Still valid by title".to_string()),
     };
-    assert!(!super::scoring::duration_hard_reject(&track, &long));
-    assert_eq!(super::scoring::duration_score(&track, &long), 0);
     // Title match still ranks; duration does not kill the candidate.
     assert!(super::scoring::score_lrclib_response(&track, &long) > i32::MIN);
 }
@@ -532,8 +524,7 @@ fn keeps_feat_variant_with_shared_title_tokens_over_wrong_title() {
 }
 
 /// Duration is deliberately blind (commit 34f63d70, owner 2026-07-18):
-/// `duration_score`/`duration_hard_reject` were zeroed because YouTube
-/// durations are unreliable, so LRCLIB candidates must never be ranked or
+/// YouTube durations are unreliable, so LRCLIB candidates must never be ranked or
 /// rejected by duration. This replaces the old
 /// `scores_matching_duration_variant_above_short_album_version` test, which
 /// asserted the pre-34f63d70 policy — that the candidate whose duration
@@ -578,15 +569,6 @@ fn duration_never_ranks_between_near_duplicate_variants() {
                 .to_string(),
         ),
     };
-
-    assert_eq!(
-        super::scoring::duration_score(&track, &short_album_version),
-        0
-    );
-    assert_eq!(
-        super::scoring::duration_score(&track, &matching_duration_variant),
-        0
-    );
 
     let chosen_before_swap = super::scoring::best_search_response_for_test(
         &track,
@@ -968,4 +950,84 @@ fn prioritizes_inferred_artist_over_channel_name_metadata() {
         "expected inferred artist 'Olivia Rodrigo' first in candidates, got {:?}",
         candidates
     );
+}
+
+/// A local LRCLIB that finds nothing (404 to every lookup, no search result) and keeps the path and
+/// query of each request it got, in order, decoded.
+async fn recording_lrclib() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let target = head.split_whitespace().nth(1).unwrap_or("/");
+            let decoded = urlencoding::decode(target).map(|t| t.into_owned()).unwrap_or_else(|_| target.to_string());
+            let reply = if decoded.starts_with("/api/search") {
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"
+            } else {
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            };
+            log.lock().unwrap().push(decoded);
+            let _ = socket.write_all(reply.as_bytes()).await;
+        }
+    });
+    (url, seen)
+}
+
+/// What the YouTube player reports (the video's title and its channel, with the video id) asks
+/// LRCLIB for the song itself on the first try: the id never takes the song's place.
+#[tokio::test]
+async fn youtube_video_metadata_reaches_lrclib_as_the_song() {
+    let (url, seen) = recording_lrclib().await;
+    let playing = crate::playback::NowPlaying {
+        source: "youtube".to_string(),
+        title: "Olivia Rodrigo - the cure (Official Video)".to_string(),
+        artist: "OliviaRodrigoVEVO".to_string(),
+        album: None,
+        duration_ms: Some(214_000),
+        position_ms: 0,
+        position_at_ms: 0,
+        playing: true,
+        video_id: Some("OA2YUsJyQI0".to_string()),
+        rate_permille: None,
+    };
+
+    let found = super::fetch_lyrics(&url, &playing.to_request()).await.unwrap();
+
+    assert_eq!(found, None);
+    let seen = seen.lock().unwrap().clone();
+    let first = seen.first().expect("LRCLIB was asked");
+    assert!(first.starts_with("/api/get?"), "{first}");
+    let param = |name: &str| {
+        first
+            .split(['?', '&'])
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .map(String::from)
+    };
+    assert_eq!(param("track_name").as_deref(), Some("the cure"), "{first}");
+    assert_eq!(param("artist_name").as_deref(), Some("Olivia Rodrigo"), "{first}");
+}
+
+/// A chorus with both its times on one line leaves no hole: it is judged as the same lyrics written out.
+#[test]
+fn lyrics_with_several_times_on_a_line_score_as_the_same_written_out() {
+    let track = LyricsTrackRequest {
+        title: "Track".into(),
+        artist: "Artist".into(),
+        featured_artists: vec![],
+        album: None,
+        duration_ms: Some(120_000),
+        video_id: None,
+        source_url: None,
+    };
+    let score = |lrc: &str| {
+        super::scoring::score_lrclib_response(&track, &LrcLibLyricsResponse { synced_lyrics: Some(lrc.into()), ..base_response() })
+    };
+    let written_out = "[00:10.00]a\n[00:25.00]b\n[00:40.00]c\n[00:55.00]a\n[01:10.00]b";
+    assert_eq!(score("[00:10.00][00:55.00]a\n[00:25.00][01:10.00]b\n[00:40.00]c"), score(written_out));
 }

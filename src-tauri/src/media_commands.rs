@@ -1,4 +1,5 @@
-//! Commands the UI calls: the transport of the player that owns the clock, and the cover bytes.
+//! Commands the UI calls: the transport of the player that owns the clock, "Try again" for lyrics
+//! that did not load, and the cover bytes.
 use linea_core::playback::{NowPlayingSource, PlaybackAction};
 
 use crate::app_state::{now_ms, AppContext};
@@ -21,13 +22,30 @@ pub fn control_media(context: tauri::State<'_, AppContext>, action: String, posi
     parse_action(&action, position_ms).is_some_and(|action| context.router.act(action, now_ms()))
 }
 
-/// The album cover at `url` as a `data:` URL (`None` when it cannot be had). Only iTunes covers.
+/// "Try again" on lyrics that did not load: the core resolves them once, now (`PlaybackHub::retry_lyrics`).
+/// `true` when they are found. Always `Ok`: an async command that takes `State` must answer a `Result`
+/// in Tauri 2 (like `player_search`).
+#[tauri::command]
+pub async fn retry_lyrics(context: tauri::State<'_, AppContext>) -> Result<bool, String> {
+    Ok(context.hub.retry_lyrics().await)
+}
+
+/// The album cover or the YouTube thumbnail at `url` as a `data:` URL (`None` when it cannot be had).
+/// Only iTunes covers and YouTube's image hosts (and, in a control build, the e2e's local iTunes and
+/// local YouTube Music: `crate::app_state::local_itunes`, `crate::app_state::local_innertube`).
 #[tauri::command]
 pub async fn artwork_data_url(url: String) -> Option<String> {
-    linea_core::artwork::artwork_data_url(&url, &linea_core::artwork::default_artwork_dir())
-        .await
-        .map_err(|error| tracing::warn!(%error, "cover not fetched"))
-        .ok()
+    let dir = linea_core::artwork::default_artwork_dir();
+    #[cfg(feature = "control")]
+    let fetched = linea_core::artwork::artwork_data_url_also(
+        &url,
+        &dir,
+        linea_core::artwork::LocalImages { covers: crate::app_state::local_itunes(), thumbnails: crate::app_state::local_innertube() },
+    )
+    .await;
+    #[cfg(not(feature = "control"))]
+    let fetched = linea_core::artwork::artwork_data_url(&url, &dir).await;
+    fetched.map_err(|error| tracing::warn!(%error, "cover not fetched")).ok()
 }
 
 #[cfg(test)]

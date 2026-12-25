@@ -5,3 +5,10 @@ src-tauri/gen/
 .superpowers/
 .DS_Store
 *.log
+
+
+# The gallery's output.
+shots/
+
+# The helpers staged for the macOS bundle (scripts/macos/stage-bundle.sh).
+src-tauri/binaries/

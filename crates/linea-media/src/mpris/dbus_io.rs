@@ -10,6 +10,8 @@ use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 
 use super::{bus_name_for_source, now_playing_from_props, MprisPlayerProps, BUS_PREFIX};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
+use crate::own::OwnIdentity;
+use crate::presence::Presence;
 
 const DBUS_TIMEOUT: Duration = Duration::from_millis(200);
 const POLL: Duration = Duration::from_millis(250);
@@ -19,7 +21,7 @@ const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 type Props = HashMap<String, Variant<Box<dyn RefArg>>>;
 
 /// Connect to the session bus at `address`, or the user's session bus when `None`.
-fn connect(address: Option<&str>) -> Result<Connection, dbus::Error> {
+pub(crate) fn connect(address: Option<&str>) -> Result<Connection, dbus::Error> {
     match address {
         None => Connection::new_session(),
         Some(address) => {
@@ -90,28 +92,54 @@ fn parse_metadata(meta: Option<&Variant<Box<dyn RefArg>>>, props: &mut MprisPlay
     }
 }
 
+/// The two calls the reader makes on the bus (a stand-in in the tests).
+trait Bus {
+    fn list(&self) -> Result<Vec<String>, dbus::Error>;
+    fn get_all(&self, bus_name: &str) -> Result<MprisPlayerProps, dbus::Error>;
+}
+
+impl Bus for Connection {
+    fn list(&self) -> Result<Vec<String>, dbus::Error> {
+        list_players(self)
+    }
+
+    fn get_all(&self, bus_name: &str) -> Result<MprisPlayerProps, dbus::Error> {
+        get_all(&player(self, bus_name))
+    }
+}
+
 /// Every player on the bus, each stamped at the middle of its own call (`Position` is live).
-fn read_players(conn: &Connection) -> Result<Vec<NowPlaying>, dbus::Error> {
+/// A player's presence is the bus's listing (`ListNames`), and an unanswered `GetAll` is its last
+/// answer, under the limit: the rule of [`Presence`].
+fn read_players<B: Bus>(bus: &B, presence: &mut Presence) -> Result<Vec<NowPlaying>, dbus::Error> {
     let mut players = Vec::new();
-    for bus_name in list_players(conn)? {
+    let names = bus.list()?;
+    presence.listed(&names);
+    for bus_name in names {
         let before = now_ms();
-        let Ok(props) = get_all(&player(conn, &bus_name)) else { continue }; // the player just quit
+        let outcome = bus.get_all(&bus_name);
         let read_at = before + now_ms().saturating_sub(before) / 2;
-        players.extend(now_playing_from_props(&bus_name, &props, read_at));
+        let outcome = outcome.map(|props| now_playing_from_props(&bus_name, &props, read_at));
+        players.extend(presence.answered(&bus_name, outcome, read_at));
     }
     Ok(players)
 }
 
-/// One read for the poller: no bus is no player; a bus that breaks mid-run is an error, and the
-/// next read reconnects.
-fn read_once(conn: &mut Option<Connection>, address: Option<&str>) -> Result<Vec<NowPlaying>, String> {
+/// One read for the poller. A listing that gets no answer (the same 200 ms timeout, under load)
+/// reads every player of the last listing as unanswered, and the connection is dropped, so the next
+/// read reconnects. No bus is no player, except right after a listing that named players: a
+/// reconnect that fails then is the same listing with no answer (the same rule, the same limit,
+/// after which its players are gone).
+fn read_once<B: Bus>(conn: &mut Option<B>, connect: impl FnOnce() -> Option<B>, presence: &mut Presence) -> Vec<NowPlaying> {
     if conn.is_none() {
-        *conn = connect(address).ok();
+        *conn = connect();
     }
-    let Some(connection) = conn.as_ref() else { return Ok(Vec::new()) };
-    read_players(connection).map_err(|error| {
+    let Some(bus) = conn.as_ref() else {
+        return if presence.has_players() { presence.unlisted("no session bus", now_ms()) } else { Vec::new() };
+    };
+    read_players(bus, presence).unwrap_or_else(|error| {
         *conn = None;
-        error.to_string()
+        presence.unlisted(error, now_ms())
     })
 }
 
@@ -149,10 +177,11 @@ pub struct MprisSource {
 }
 
 impl MprisSource {
-    pub fn start() -> Arc<Self> {
-        let latest = Latest::default();
+    pub fn start(own: OwnIdentity) -> Arc<Self> {
+        let latest = Latest::with_own(own);
         let mut conn = None;
-        let poller = spawn_poller("mpris", POLL, latest.clone(), move || read_once(&mut conn, None));
+        let mut presence = Presence::new("mpris player");
+        let poller = spawn_poller("mpris", POLL, latest.clone(), move || Ok(read_once(&mut conn, || connect(None).ok(), &mut presence)));
         Arc::new(Self { latest, _poller: poller })
     }
 }
@@ -164,6 +193,14 @@ impl NowPlayingSource for MprisSource {
 
     fn current(&self) -> Option<NowPlaying> {
         self.latest.current()
+    }
+
+    fn answered(&self) -> bool {
+        self.latest.answered()
+    }
+
+    fn release(&self) -> bool {
+        self.latest.release()
     }
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
@@ -254,7 +291,57 @@ mod tests {
     #[test]
     fn no_session_bus_means_no_source() {
         let mut conn = None;
-        assert_eq!(read_once(&mut conn, Some("unix:path=/nonexistent/linea-bus")), Ok(Vec::new()));
+        let reach = || connect(Some("unix:path=/nonexistent/linea-bus")).ok();
+        assert_eq!(read_once(&mut conn, reach, &mut Presence::new("mpris player")), Vec::new());
         assert!(conn.is_none());
+    }
+
+    /// A stand-in bus: its listing, and each player's answer; `None` is no answer.
+    struct FakeBus {
+        names: Option<Vec<String>>,
+        props: HashMap<String, MprisPlayerProps>,
+    }
+
+    impl Bus for FakeBus {
+        fn list(&self) -> Result<Vec<String>, dbus::Error> {
+            self.names.clone().ok_or_else(|| dbus::Error::new_failed("Did not receive a reply"))
+        }
+
+        fn get_all(&self, bus_name: &str) -> Result<MprisPlayerProps, dbus::Error> {
+            self.props.get(bus_name).cloned().ok_or_else(|| dbus::Error::new_failed("Did not receive a reply"))
+        }
+    }
+
+    /// The wiring of the reader: a `ListNames` with no answer drops the connection and reads the last
+    /// listing's players as their last answers; a reconnect that fails right after is the same; a
+    /// `GetAll` with no answer is the player's last answer.
+    #[test]
+    fn the_reader_holds_the_last_listing_through_a_listing_or_a_reconnect_with_no_answer() {
+        const CHROME: &str = "org.mpris.MediaPlayer2.chromium.instance1";
+        let props = MprisPlayerProps {
+            playback_status: "Playing".into(),
+            position_us: Some(10_000_000),
+            title: Some("Song".into()),
+            artists: vec!["Artist".into()],
+            length_us: Some(200_000_000),
+            can_control: true,
+            ..Default::default()
+        };
+        let mut presence = Presence::new("mpris player");
+        let answering = || Some(FakeBus { names: Some(vec![CHROME.into()]), props: HashMap::from([(CHROME.to_string(), props.clone())]) });
+        let mut conn = None;
+        let first = read_once(&mut conn, answering, &mut presence);
+        assert_eq!(first.iter().map(|np| np.title.as_str()).collect::<Vec<_>>(), ["Song"]);
+        // `GetAll` gets no answer: the last answer.
+        let mut conn = Some(FakeBus { names: Some(vec![CHROME.into()]), props: HashMap::new() });
+        assert_eq!(read_once(&mut conn, || None, &mut presence).len(), 1, "the GetAll with no answer");
+        // `ListNames` gets no answer: the last listing, and the connection is dropped.
+        let mut conn = Some(FakeBus { names: None, props: HashMap::new() });
+        assert_eq!(read_once(&mut conn, || None, &mut presence).len(), 1, "the ListNames with no answer");
+        assert!(conn.is_none(), "dropped, so the next read reconnects");
+        // The reconnect fails: the same listing with no answer.
+        assert_eq!(read_once(&mut conn, || None::<FakeBus>, &mut presence).len(), 1, "the reconnect that fails");
+        // Before any listing, no bus is no player.
+        assert!(read_once(&mut None, || None::<FakeBus>, &mut Presence::new("mpris player")).is_empty());
     }
 }

@@ -1,0 +1,282 @@
+# The packages a person downloads, built and looked at from the inside. Called by package.yml (a pull request: a key of the
+# run's own signs them) and by release.yml (`release`: the repository's key). Nothing here publishes one.
+name: packages
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_KEY_P8:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  package-macos:
+    runs-on: macos-15
+    env:
+      # A pull request's release build is not the one a person downloads, and goes without the slow whole-program optimization.
+      # On main and in a release, the profile is Cargo.toml's. (Of these jobs alone: a cache is told apart by what of cargo's
+      # is in the environment.)
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: package-macos
+          cache-on-failure: true
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: How it is signed
+        if: inputs.release
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: sh scripts/release/mac-signing.sh "${{ vars.LINEA_MAC_SIGNING }}"
+      # The same key as asr.yml's: one build of the pinned commit serves both.
+      - id: crispasr
+        uses: actions/cache@v5
+        with:
+          path: crispasr-build/crispasr
+          key: crispasr-macos-328e046a018610c4ac0354b1cc0d6fe2a9694f8e-${{ hashFiles('scripts/macos/build-crispasr.sh') }}
+      - name: Build CrispASR (Metal, ~6 min)
+        if: steps.crispasr.outputs.cache-hit != 'true'
+        run: sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
+      - name: The helpers, and the config that puts them in the bundle
+        run: |
+          config="$(sh scripts/macos/stage-bundle.sh "$RUNNER_TEMP/stage" --crispasr "$GITHUB_WORKSPACE/crispasr-build/crispasr")"
+          echo "BUNDLE_CONFIG=$config" >> "$GITHUB_ENV"
+      - name: The app and the .dmg
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$BUNDLE_CONFIG"
+      - name: What the package must be
+        run: |
+          bundle=target/aarch64-apple-darwin/release/bundle
+          sh scripts/release/verify-macos.sh "$bundle/macos/Linea.app" "$(ls "$bundle"/dmg/Linea_*.dmg)"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linea-macos
+          path: |
+            target/aarch64-apple-darwin/release/bundle/dmg/Linea_*.dmg
+            target/aarch64-apple-darwin/release/bundle/macos/Linea.app.tar.gz*
+          compression-level: 0
+          retention-days: 7
+      # Signed again by the bundler, with the hardened runtime: it still loads the model on the GPU and transcribes.
+      - uses: actions/cache@v5
+        with:
+          path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
+          key: cohere-transcribe-2-nano-q8_0-190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037
+      - name: The CrispASR inside the .app transcribes
+        run: |
+          say -o speech.aiff "The quick brown fox jumps over the lazy dog while the band keeps playing."
+          afconvert -f WAVE -d LEI16@16000 -c 1 speech.aiff speech.wav
+          LINEA_CACHE_DIR="$PWD/linea-cache" LINEA_CRISPASR_BIN="$PWD/target/aarch64-apple-darwin/release/bundle/macos/Linea.app/Contents/MacOS/crispasr" \
+            cargo run -p linea-sync --example transcribe -- speech.wav en | tee words.txt
+          test "$(sed -n 's/^words: //p' words.txt)" -ge 5
+      # The only place where the release's own tests run on a Mac (ui.yml has the control build's).
+      - run: cargo test -p linea
+      # A release has no seam to send its Home to a fake page: this machine reaches neither YouTube Music nor Google's sign-in.
+      - name: The release opens, finds its helpers inside the .app, and is one alone
+        run: |
+          echo "127.0.0.1 music.youtube.com accounts.google.com" | sudo tee -a /etc/hosts >/dev/null
+          sh scripts/release/opens-macos.sh target/aarch64-apple-darwin/release/bundle/macos/Linea.app "$PWD"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: first-start-macos
+          path: release.png
+          if-no-files-found: ignore
+          retention-days: 7
+      # What the system calls the page of an app that comes in an .app, which target/debug/linea never was. The rest of
+      # the suite is player.yml's, with the same code.
+      - name: Linea still knows its own page from inside an .app
+        env:
+          LINEA_ALLOW_WINDOWS: "1"
+          LINEA_E2E: "1"
+          LINEA_E2E_YTMUSIC: "1"
+          LINEA_E2E_SYSTEM: "1"
+          LINEA_YTMUSIC_STORED: "1"
+          LINEA_YTMUSIC_URL: http://127.0.0.1:17915
+          LINEA_LRCLIB_URL: http://127.0.0.1:17913
+          LINEA_NETEASE_URL: http://127.0.0.1:17913
+          LINEA_INNERTUBE_URL: http://127.0.0.1:17914
+        run: |
+          bunx tauri build --debug --features control --target aarch64-apple-darwin --bundles app --config "$BUNDLE_CONFIG" --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          cargo build -p linea-media --example probe
+          LINEA_MEDIAREMOTE_DIR="$RUNNER_TEMP/stage/adapter" \
+            LINEA_APP_BIN="$PWD/target/aarch64-apple-darwin/debug/bundle/macos/Linea.app/Contents/MacOS/linea" \
+            bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts -t the_system_shows_the_page_and_linea_never_takes_it_for_another_player
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: package-macos-app-logs
+          path: |
+            target/e2e-logs
+            release.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  package-windows:
+    runs-on: windows-2025
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: The installer
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          config="$(pwsh scripts/release/stage-windows.ps1 "$RUNNER_TEMP/stage")"
+          bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --bundles nsis --config "$config"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linea-windows
+          path: target/release/bundle/nsis/*-setup.exe*
+          compression-level: 0
+          retention-days: 7
+      - name: It installs, opens one Linea, and leaves what it should
+        shell: pwsh
+        run: |
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 music.youtube.com accounts.google.com"
+          ./scripts/release/verify-windows.ps1 (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
+
+  package-linux:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-linux
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      # The AppImage takes every GStreamer plugin this machine has: these, and no other.
+      - run: >-
+          bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+          patchelf file desktop-file-utils xdg-utils
+          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile
+      - name: The .deb and the AppImage
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          config="$(sh scripts/release/stage-linux.sh "$RUNNER_TEMP/stage")"
+          bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --bundles deb,appimage --config "$config"
+      - name: What the packages must be
+        run: sh scripts/release/verify-linux.sh target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage
+      # Where the source of each library inside the AppImage is (THIRD_PARTY.md).
+      - name: The Ubuntu packages the AppImage is made of
+        run: sh scripts/release/appimage-packages.sh target/release/bundle/appimage/*.AppImage
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linea-linux
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage*
+          compression-level: 0
+          retention-days: 7
+
+  # The same packages with the control CLI, for the clean system below: nobody downloads these.
+  package-linux-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      - run: >-
+          bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+          patchelf file desktop-file-utils xdg-utils
+          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile
+      - run: bunx tauri build --debug --features control --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      # (tar keeps what may run as such, which the artifact's zip does not.)
+      - run: tar -czf control.tgz target/debug/bundle/appimage/*.AppImage target/debug/linea
+      - uses: actions/upload-artifact@v6
+        with:
+          name: control-linux
+          path: control.tgz
+          compression-level: 0
+          retention-days: 7
+
+  package-linux-clean:
+    needs: [package-linux, package-linux-control]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v6
+        with:
+          name: linea-linux
+          path: linea-linux
+      - uses: actions/download-artifact@v6
+        with:
+          name: control-linux
+      - run: tar -xzf control.tgz
+      - name: On a clean system, they open and play
+        run: >-
+          sh scripts/release/verify-linux-clean.sh linea-linux/deb/*.deb linea-linux/appimage/*.AppImage
+          target/debug/bundle/appimage/*.AppImage target/debug/linea

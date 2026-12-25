@@ -1,4 +1,4 @@
-// A page that plays a 4-minute tone with Media Session metadata: what the OS media APIs pick up
+// A page that plays a tone (4 minutes unless told otherwise) with Media Session metadata: what the OS media APIs pick up
 // from the browser. YouTube shows a bot check on CI machines, so the real-player tests use this.
 // Origin: lyric-overlay-plus spikes/sync-gate/clock/local_media_server.mjs, plus title/artist from the
 // query string and byte ranges (the browser needs them to seek).
@@ -6,8 +6,8 @@
 const RATE = 8000;
 const SECONDS = 240;
 
-function toneWav(): Uint8Array<ArrayBuffer> {
-  const samples = RATE * SECONDS;
+export function toneWav(seconds: number): Uint8Array<ArrayBuffer> {
+  const samples = Math.round(RATE * seconds);
   const wav = new DataView(new ArrayBuffer(44 + samples * 2));
   const ascii = (offset: number, text: string) => [...text].forEach((c, i) => wav.setUint8(offset + i, c.charCodeAt(0)));
   ascii(0, "RIFF");
@@ -26,30 +26,38 @@ function toneWav(): Uint8Array<ArrayBuffer> {
   return new Uint8Array(wav.buffer);
 }
 
-const page = (title: string, artist: string) => `<!doctype html><html><head><meta charset="utf-8"><title>Linea tone</title></head><body>
+/** `wav` as media: whole, or the bytes the browser asks for. */
+export function waveAnswer(req: Request, wav: Uint8Array<ArrayBuffer>): Response {
+  const range = /bytes=(\d+)-(\d*)/.exec(req.headers.get("range") ?? "");
+  if (!range) return new Response(wav, { headers: { "Content-Type": "audio/wav", "Accept-Ranges": "bytes" } });
+  const start = Number(range[1]);
+  const end = range[2] ? Math.min(Number(range[2]), wav.length - 1) : wav.length - 1;
+  return new Response(wav.slice(start, end + 1), {
+    status: 206,
+    headers: { "Content-Type": "audio/wav", "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${wav.length}` },
+  });
+}
+
+const page = (title: string, artist: string, album: string) => `<!doctype html><html><head><meta charset="utf-8"><title>Linea tone</title></head><body>
 <audio id="a" src="/tone.wav" autoplay controls></audio>
 <script>
-navigator.mediaSession.metadata = new MediaMetadata(${JSON.stringify({ title, artist, album: "Linea" })});
+navigator.mediaSession.metadata = new MediaMetadata(${JSON.stringify({ title, artist, album })});
 document.getElementById("a").play().catch(() => {});
 </script></body></html>`;
 
-export function startToneServer(): { url: (title: string, artist: string) => string; stop: () => void } {
-  const wav = toneWav();
+/** `seconds` is the tone's length, which is the track's duration the OS reports (240 s by default);
+ *  `album` is what Media Session names (a browser playing YouTube names none: pass ""). */
+export function startToneServer(options: { seconds?: number; album?: string } = {}): { url: (title: string, artist: string) => string; stop: () => void } {
+  const wav = toneWav(options.seconds ?? SECONDS);
+  const album = options.album ?? "Linea";
   const server = Bun.serve({
     port: 0,
     fetch(req) {
       const url = new URL(req.url);
       if (url.pathname !== "/tone.wav") {
-        return new Response(page(url.searchParams.get("title") ?? "", url.searchParams.get("artist") ?? ""), { headers: { "Content-Type": "text/html" } });
+        return new Response(page(url.searchParams.get("title") ?? "", url.searchParams.get("artist") ?? "", album), { headers: { "Content-Type": "text/html" } });
       }
-      const range = /bytes=(\d+)-(\d*)/.exec(req.headers.get("range") ?? "");
-      if (!range) return new Response(wav, { headers: { "Content-Type": "audio/wav", "Accept-Ranges": "bytes" } });
-      const start = Number(range[1]);
-      const end = range[2] ? Math.min(Number(range[2]), wav.length - 1) : wav.length - 1;
-      return new Response(wav.slice(start, end + 1), {
-        status: 206,
-        headers: { "Content-Type": "audio/wav", "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${wav.length}` },
-      });
+      return waveAnswer(req, wav);
     },
   });
   return {

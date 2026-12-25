@@ -1,0 +1,130 @@
+name: extension-gate
+# Plan 7, Task 1 (docs/plans/2026-12-14-fase1-extensao.md): what the browser extension's road depends on, measured on each
+# system with a probe extension on a local YouTube, in a Chrome for Testing and in the browsers people have: the worker's
+# fetch to the local port, where the video is on the screen, and a window of Linea's kind over it. The measures (JSON
+# lines) are each job's artifact.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - tests/extension/**
+      - tests/media/cdp.ts
+      - tests/media/tone-server.ts
+      - scripts/ci/**
+      - scripts/extension/**
+      - scripts/headless/**
+      - src-tauri/examples/**
+      - src-tauri/Cargo.toml
+      - .github/workflows/extension-gate.yml
+  workflow_dispatch:
+
+concurrency:
+  # A push and the mark of ready come together, in any order: the draft's run never cancels the whole one.
+  group: extension-gate-${{ github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'whole' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  LINEA_EXTENSION_GATE: "1"
+  LINEA_GATE_OUT: gate.jsonl
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    if: ${{ !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, system: linux }
+          - { os: macos-15, system: macos }
+          - { os: windows-2025, system: windows }
+    name: gate (${{ matrix.system }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-${{ matrix.system }}
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg openbox x11-utils xdotool
+        timeout-minutes: 15
+      # The library's own generate_context! needs dist/, which is not in git.
+      - run: bun install --frozen-lockfile && bun run build
+      # Always with custom-protocol (see the example). The workspace's clippy skips examples with required features.
+      - run: cargo clippy -p linea --example attach_gate --features attach-gate,tauri/custom-protocol -- -D warnings
+      - run: cargo build -p linea --example attach_gate --features attach-gate,tauri/custom-protocol
+      - run: echo "CHROME=$(sh scripts/extension/chrome-for-testing.sh "$RUNNER_TEMP/chrome" | tail -1)" >> "$GITHUB_ENV"
+      # Ubuntu's AppArmor keeps the sandbox of a Chrome that no package installed from starting; the one of the gate is such.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Gate (Xvfb with a window manager, private D-Bus, no audio)
+        if: runner.os == 'Linux'
+        env:
+          LINEA_HEADLESS_WM: "1"
+          LINEA_XVFB_SCREEN: 3840x2160
+        run: sh scripts/headless/run-media-linux.sh "bun test tests/extension"
+      # Its 1024 x 768 has no room for a video at 1.5.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Gate
+        if: runner.os != 'Linux'
+        run: bun test tests/extension
+      # The browsers people have, which the machines come with.
+      - name: Gate in the Chrome of the brand (Linux)
+        if: runner.os == 'Linux' && !cancelled()
+        env:
+          CHROME: google-chrome
+          LINEA_CHROME_BRANDED: "1"
+          LINEA_HEADLESS_WM: "1"
+          LINEA_XVFB_SCREEN: 3840x2160
+        run: sh scripts/headless/run-media-linux.sh "bun test tests/extension"
+      - name: Gate in the Chrome of the brand (macOS)
+        if: runner.os == 'macOS' && !cancelled()
+        env:
+          CHROME: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          LINEA_CHROME_BRANDED: "1"
+        run: bun test tests/extension
+      - name: Gate in Edge (Windows)
+        if: runner.os == 'Windows' && !cancelled()
+        env:
+          CHROME: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+        run: bun test tests/extension
+      # For the Mac of whoever runs scripts/extension/owner-mac.ts: what only a Retina screen and a home's network measure.
+      - name: The gate's binaries (macOS)
+        if: runner.os == 'macOS' && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build -p linea-media --example probe
+          MRA="$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")"
+          mkdir -p gate-bin/mra
+          cp target/debug/examples/attach_gate target/debug/examples/probe gate-bin/
+          ditto "$MRA/MediaRemoteAdapter.framework" gate-bin/mra/MediaRemoteAdapter.framework
+          cp "$MRA/mediaremote-adapter.pl" gate-bin/mra/
+          tar -czf gate-bin-macos.tgz -C gate-bin .
+      - name: The script for a person's Mac, whole and interrupted (macOS)
+        if: runner.os == 'macOS' && !cancelled()
+        run: LINEA_OWNER_MAC_GATE=gate-bin-macos.tgz bun test tests/extension/owner-mac.e2e.test.ts
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'macOS' && !cancelled()
+        with:
+          name: gate-bin-macos
+          path: gate-bin-macos.tgz
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: extension-gate-${{ runner.os }}
+          path: gate.jsonl

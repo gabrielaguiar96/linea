@@ -2,14 +2,17 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_INSTRUMENTAL_THRESHOLD_MS,
+  dotsBetween,
   estimatedSungHoldMs,
   INSTRUMENTAL_DOT_GAP,
   INSTRUMENTAL_DOT_SIZE,
+  INSTRUMENTAL_LYRIC_DOTS,
   INSTRUMENTAL_ROW_WIDTH,
   INSTRUMENTAL_SMOOTHING_MS,
   instrumentalDisplayLines,
   instrumentalEndsAtMs,
   instrumentalFillProgress,
+  instrumentalRowWidth,
   type LyricLine,
   measuredPaceMs,
   type WordTimestamp,
@@ -35,11 +38,23 @@ function derive(
   return instrumentalDisplayLines(lines, { synced, approximateTiming, durationMs });
 }
 
+describe("as bolinhas na letra", () => {
+  test("seguem o desenho: 13 px de diâmetro e 27 de centro a centro", () => {
+    // lote 2, quadro "instrumental", medido na escala do quadro (2,123 px de tela por px do desenho).
+    expect(INSTRUMENTAL_LYRIC_DOTS.size).toBe(13);
+    expect(INSTRUMENTAL_LYRIC_DOTS.size + INSTRUMENTAL_LYRIC_DOTS.gap).toBe(27);
+    expect(instrumentalRowWidth(INSTRUMENTAL_LYRIC_DOTS.size, INSTRUMENTAL_LYRIC_DOTS.gap)).toBe(67);
+    // A bolinha ainda não cheia é um disco de branco 35%, como no desenho.
+    expect(INSTRUMENTAL_LYRIC_DOTS.track).toBe(0.35);
+  });
+});
+
 describe("tokens portados do Swift", () => {
   test("os números batem com DesignSystem.swift e InstrumentalWindows.swift", () => {
     expect(INSTRUMENTAL_DOT_SIZE).toBe(10);
     expect(INSTRUMENTAL_DOT_GAP).toBe(5);
     expect(INSTRUMENTAL_ROW_WIDTH).toBe(40);
+    expect(instrumentalRowWidth(INSTRUMENTAL_DOT_SIZE, INSTRUMENTAL_DOT_GAP)).toBe(INSTRUMENTAL_ROW_WIDTH);
     expect(INSTRUMENTAL_SMOOTHING_MS).toBe(500);
     expect(DEFAULT_INSTRUMENTAL_THRESHOLD_MS).toBe(9000);
   });
@@ -320,4 +335,11 @@ describe("fixture do rig (SnapshotRigTests.testInstrumentalIndicator)", () => {
     expect(instrumentalEndsAtMs(fixture, 3)).toBeNull();
     expect(instrumentalFillProgress(20000, 14000, null)).toBe(0);
   });
+});
+
+test("the_dots_go_from_the_lyrics_size_to_the_bars_and_never_past_either", () => {
+  expect(dotsBetween(0, 20)).toEqual({ size: INSTRUMENTAL_LYRIC_DOTS.size, gap: INSTRUMENTAL_LYRIC_DOTS.gap, down: 0 });
+  expect(dotsBetween(1, 20)).toEqual({ size: INSTRUMENTAL_DOT_SIZE, gap: INSTRUMENTAL_DOT_GAP, down: 5 });
+  expect(dotsBetween(0.5, 20)).toEqual({ size: 11.5, gap: 9.5, down: 2.5 });
+  expect(dotsBetween(1.02, 20)).toEqual(dotsBetween(1, 20));
 });

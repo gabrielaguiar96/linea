@@ -96,36 +96,6 @@ export function lyricsState(input: LyricsStateInput): LyricsState {
 }
 
 /**
- * A cópia de cada causa, VERBATIM de `LineaStrings.Lyrics`
- * (`unavailable`, `didNotLoad`, `checkConnection`).
- *
- * `icon` é o NOME DO SÍMBOLO SF do gêmeo (`FloatingNoLyricsView.swift:37`),
- * escrito aqui como provenance, não como chave de `icons.ts`: aquele arquivo é
- * GERADO por `scripts/generate-icons.mjs` e hoje não tem nenhum dos dois. O
- * Swift registra por que o glifo da faixa NÃO é uma nota musical cortada:
- * aquilo se lê como "sem áudio / mudo", a ideia errada enquanto a música está
- * tocando (revisão do dono, 2026-07-04) — o que também descarta reaproveitar o
- * `lyrics` que já existe em `icons.ts`.
- *
- * `retry` só existe no estol: re-rodar a resolução para uma faixa que o
- * backend já disse não ter letra não conserta nada.
- */
-export const NO_LYRICS_COPY = {
-  track: {
-    icon: "text.badge.xmark",
-    title: "Sem letra disponível",
-    detail: null,
-    retry: false,
-  },
-  stalled: {
-    icon: "wifi.slash",
-    title: "A letra não carregou",
-    detail: "Verifique sua conexão",
-    retry: true,
-  },
-} as const;
-
-/**
  * `.font(.system(size: 30, weight: .light))` do glifo
  * (`FloatingNoLyricsView.swift:38`). Guardado aqui porque o glifo ainda não é
  * desenhado (falta em `icons.ts`) e o número não pode se perder no caminho.
@@ -134,39 +104,3 @@ export const NO_LYRICS_GLYPH_SIZE = 30;
 
 /** `LineaStrings.Search.retry` — a MESMA cápsula de toda falha recuperável. */
 export const RETRY_LABEL = "Tentar de novo";
-
-/**
- * As três barras redigidas do `.resolving`
- * (`FloatingNowPlayingLoadingView.placeholderBar`): fatores de largura sobre
- * 500pt e altura 34pt na primeira (`isLead`), 22pt nas outras.
- */
-export const LOADING_BARS = [
-  { widthFactor: 0.92, height: 34 },
-  { widthFactor: 0.78, height: 22 },
-  { widthFactor: 0.65, height: 22 },
-] as const;
-
-/** `.frame(maxWidth: 500 * width)` — o fator multiplica ISTO, não a janela. */
-export const LOADING_BAR_MAX_WIDTH = 500;
-
-/** `VStack(spacing: 24)` entre as barras. */
-export const LOADING_BAR_GAP = 24;
-
-/** `LineaDesign.Layout.lyricsColumnMaxWidth` (`DesignSystem.swift:245`). */
-export const LOADING_COLUMN_MAX_WIDTH = 972.8;
-
-/** `.padding(.horizontal, 20)` do bloco de carregando. */
-export const LOADING_PADDING_X = 20;
-
-/**
- * `LineaMotion.Duration.loadingShimmer` = 1.2s, o período de UM ciclo
- * completo do brilho (ida e volta), não de meia varredura.
- */
-export const LOADING_SHIMMER_MS = 1200;
-
-/**
- * `offset(x: phase * 160 - 80)`: o degradê tem a LARGURA DA BARRA e oscila
- * ±80pt em torno do centro. Não é uma faixa estreita correndo a barra inteira
- * — nas pontas do ciclo sobra mesmo uma tira sem brilho, como no nativo.
- */
-export const LOADING_SHIMMER_TRAVEL = 80;

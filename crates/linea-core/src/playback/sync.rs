@@ -20,10 +20,16 @@ pub struct SyncRequestCore {
     pub duration_ms: u64,
     /// The found lyrics' lines; each `Times` has one entry per line, in this order.
     pub lines: Vec<LyricLine>,
+    /// The YouTube video playing ([`NowPlaying::video_id`](super::NowPlaying)): the session takes
+    /// that video's audio and does not search for an equivalent upload.
+    pub video_id: Option<String>,
+    /// When the hub detected the track: the session logs each step in ms since then, on the same
+    /// clock as the hub's own lines.
+    pub detected_at: std::time::Instant,
 }
 
 /// `linea_sync::session::SyncStatus`, with the same JSON:
-/// `{"status": "finding-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
+/// `{"status": "finding-audio" | "downloading-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
 /// `Corrected` comes with the first `Times` and no other status follows it: from then on the shown
 /// lyrics are synced. `Unavailable` ends a session that never sent `Times` (the lyrics keep the
 /// provider's timing); for lyrics without timing that is also the end when fewer than half of
@@ -32,6 +38,8 @@ pub struct SyncRequestCore {
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum SyncStatus {
     FindingAudio,
+    /// The audio of the upload found is downloading (and then decoding).
+    DownloadingAudio,
     /// The speech model is downloading (first use).
     Preparing { percent: u8 },
     Transcribing,
@@ -59,14 +67,43 @@ pub trait SyncProvider: Send + Sync {
     fn start(&self, request: SyncRequestCore, playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>) -> mpsc::Receiver<SyncEvent>;
 }
 
+/// Times for the found lyrics from the captions a person wrote for the very video that plays: there before the audio's,
+/// which put them right.
+#[async_trait::async_trait]
+pub trait CaptionTimes: Send + Sync {
+    /// One entry per line of `lines`, whose own times are the ones they are shown at. `None`: the video has no captions in
+    /// their language, or none that say what they say.
+    async fn times(&self, video_id: &str, lines: Vec<LyricLine>) -> Option<Vec<Option<u64>>>;
+}
+
+/// The times `heard`, and the `written` ones for the lines that were not: each between the heard ones around it, so that
+/// the lines stay in order.
+pub(crate) fn filled(mut heard: Vec<Option<u64>>, written: &[Option<u64>]) -> Vec<Option<u64>> {
+    let mut before = 0;
+    for i in 0..heard.len() {
+        if heard[i].is_none() {
+            let after = heard[i..].iter().flatten().next().copied().unwrap_or(u64::MAX);
+            heard[i] = written.get(i).copied().flatten().map(|at| at.clamp(before, after.max(before)));
+        }
+        before = heard[i].unwrap_or(before);
+    }
+    heard
+}
+
 /// The found lyrics `original` with the line times of one `Times`, always recomputed from the
-/// original: each line takes its time (a line without one has no time), the times are the audio's
-/// (`calibration_offset_ms = 0`, `Calibrated`), and the lyrics are synced, lyrics without timing
+/// original: each line takes its time (a line without one has no time), the times are the video's own, by its audio or
+/// its captions (`calibration_offset_ms = 0`, `Calibrated`), and the lyrics are synced, lyrics without timing
 /// included: the session only sends times that can be shown (`SyncEvent::Times`), so there is no
 /// threshold here. A line's word times move with it by the same amount;
 /// a line that had no time or gets none has no word times to move, so it loses them. `None` when
 /// `times` does not have one entry per line.
 pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Option<LyricDocument> {
+    let shown = timed(original, times)?;
+    Some(LyricDocument { synced: true, timing_quality: LyricTimingQuality::Calibrated, ..shown })
+}
+
+/// `original` with its lines, and their words, at `times`, and no offset.
+pub(crate) fn timed(original: &LyricDocument, times: &[Option<u64>]) -> Option<LyricDocument> {
     if times.len() != original.lines.len() {
         tracing::warn!(lines = original.lines.len(), times = times.len(), "sync times do not match the lyrics; ignored");
         return None;
@@ -85,9 +122,7 @@ pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Opt
         }
         line.timestamp_ms = *time;
     }
-    shown.synced = true;
     shown.calibration_offset_ms = 0;
-    shown.timing_quality = LyricTimingQuality::Calibrated;
     Some(shown)
 }
 

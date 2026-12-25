@@ -1,116 +1,131 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/lrclib/fetch.rs
-use super::super::{LyricDocument, LyricsTrackRequest};
-use super::client::{fetch_exact_lyrics_for_title_and_artist, fetch_search_lyrics_for_query};
-use super::normalizer::{artist_candidates, search_query_candidates, title_candidates};
-use super::types::LrcLibError;
+use std::future::{poll_fn, Future};
+use std::pin::Pin;
+use std::task::Poll;
 
-/// Top-level LRCLIB lookup. Tries exact-match requests with up to 3
-/// title candidates (most specific → most generic). Falls back to the
-/// search endpoint only if all exact matches return nothing. When no attempt
-/// finds a document and at least one failed (network, HTTP 5xx, bad JSON), the
-/// lookup is an `Err`: the lyrics may exist, so the caller can try again.
-///
-/// The first candidate includes parenthetical qualifiers (e.g.
-/// "obsessed (live from rehearsal)") and is tried with the full
-/// duration flag. Subsequent candidates use the simplest variant
-/// (no duration, no album) to keep latency reasonable.
-const MAX_EXACT_CANDIDATES: usize = 3;
+use super::super::guards::{artist_verdict, Verdict};
+use super::super::provider::ProviderHit;
+use super::super::LyricsTrackRequest;
+use super::client::{search, song};
+use super::conversion::response_to_document;
+use super::normalizer::{artist_candidates, artists_together, cleaned_featured_artists, searches, title_candidates};
+use super::scoring::best_search_response;
+use super::types::{LrcLibError, LrcLibLyricsResponse};
+use crate::text::has_name;
+use crate::track_normalization::same_title;
+
+/// How many of the names the song may go by are asked for, the most specific first.
+const MAX_TITLES: usize = 3;
 
 /// Production LRCLIB.
 pub const LRCLIB_BASE_URL: &str = "https://lrclib.net";
 
-/// How LRCLIB matched a returned document. An EXACT match comes from `/api/get`
-/// (LRCLIB confirmed title+artist[+duration]), so the song identity is
-/// authoritative; a SEARCH match comes from the fuzzy `/api/search` fallback and
-/// is NOT authoritative. Downstream uses this to decide whether the content-recall
-/// gate (which guards against wrong-song matches) may be safely bypassed — an
-/// exact match must never be discarded just because its title isn't sung in the
-/// lyrics (e.g. "honeybee").
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LrclibMatchKind {
-    Exact,
-    Search,
-}
-
-pub async fn fetch_lyrics(
-    base_url: &str,
-    track: &LyricsTrackRequest,
-) -> Result<Option<LyricDocument>, LrcLibError> {
-    Ok(fetch_lyrics_with_match(base_url, track).await?.map(|(doc, _)| doc))
-}
-
-/// Like `fetch_lyrics`, but also reports whether the document was an EXACT
-/// (`/api/get`) match or a SEARCH (fuzzy) one. See `LrclibMatchKind`.
-pub async fn fetch_lyrics_with_match(
-    base_url: &str,
-    track: &LyricsTrackRequest,
-) -> Result<Option<(LyricDocument, LrclibMatchKind)>, LrcLibError> {
-    let titles = title_candidates(&track.title);
-    let primary_artist = artist_candidates(track)
-        .first()
-        .cloned()
-        .unwrap_or_default();
-
-    if primary_artist.is_empty() {
-        // No artist — skip exact, go straight to search.
-        return Ok(search_fallback(base_url, track)
-            .await?
-            .map(|doc| (doc, LrclibMatchKind::Search)));
-    }
-
+/// The track's lyrics in LRCLIB. Each name the song may go by is asked for with its artist (`/api/get`), and only when none
+/// is there is it searched for. Found nothing with a question unanswered (network, HTTP 429 or 5xx, bad JSON) is an `Err`:
+/// the lyrics may exist, so the caller can try again.
+pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, LrcLibError> {
+    let primary = artist_candidates(track).first().cloned().unwrap_or_default();
     let mut failure = None;
-    for (i, title) in titles.iter().take(MAX_EXACT_CANDIDATES).enumerate() {
-        if title.is_empty() {
-            continue;
-        }
-        // First candidate gets the full treatment (with duration flag);
-        // subsequent candidates use the simplest variant to save latency.
-        let include_duration = i == 0 && track.duration_ms.is_some();
-        let result = fetch_exact_lyrics_for_title_and_artist(
-            base_url,
-            track,
-            title,
-            &primary_artist,
-            include_duration,
-            false,
-        )
-        .await;
-
-        match result {
-            Ok(Some(document)) => return Ok(Some((document, LrclibMatchKind::Exact))),
-            Ok(None) => {}                       // try next candidate
-            Err(error) => failure = Some(error), // try next candidate
+    if !primary.is_empty() {
+        for (i, title) in title_candidates(&track.title).iter().take(MAX_TITLES).enumerate() {
+            // The length is LRCLIB's own test of the recording (2 s either way), and the player's is a video's, which may
+            // be longer than the song: it is asked with it and without it, and the one that agrees is preferred.
+            let duration_ms = track.duration_ms.filter(|_| i == 0);
+            let asked = questions(track, title, &primary, duration_ms).into_iter().map(|(artist, duration_ms)| {
+                let answer = async move { song(base_url, track, title, &artist, duration_ms).await };
+                Box::pin(answer) as Pin<Box<dyn Future<Output = _> + Send>>
+            });
+            match first_found(asked.collect(), &mut failure).await {
+                Some(found) => return Ok(hit(found, true, failure.is_some())),
+                None => continue,
+            }
         }
     }
 
-    match search_fallback(base_url, track).await {
-        Ok(Some(doc)) => Ok(Some((doc, LrclibMatchKind::Search))),
-        Ok(None) => failure.map_or(Ok(None), Err),
-        Err(error) => Err(error),
-    }
-}
-
-async fn search_fallback(base_url: &str, track: &LyricsTrackRequest) -> Result<Option<LyricDocument>, LrcLibError> {
-    let mut failure = None;
-    for query in search_query_candidates(track).iter().take(2) {
-        match fetch_search_lyrics_for_query(base_url, track, query).await {
-            Ok(Some(document)) => return Ok(Some(document)),
-            Ok(None) => {}
+    let asked = searches(track);
+    let mut answers = asked.iter().map(|asked| Box::pin(search(base_url, track, asked))).collect::<Vec<_>>();
+    let mut found: Vec<LrcLibLyricsResponse> = Vec::new();
+    for answer in join_all(&mut answers).await {
+        match answer {
+            Ok(songs) => found.extend(songs.into_iter().filter(|song| !found.iter().any(|other| other.id == song.id)).collect::<Vec<_>>()),
             Err(error) => failure = Some(error),
         }
     }
-    failure.map_or(Ok(None), Err)
+    let best = best_search_response(track, found).and_then(|song| {
+        // The title and the artist asked for, as in `/api/get`, whatever else the names say.
+        let exact = same_title(&track.title, &song.track_name) && artist_verdict(&track.artist, &song.artist_name) != Verdict::Different;
+        hit(song, exact, failure.is_some())
+    });
+    match (best, failure) {
+        (None, Some(error)) => Err(error),
+        (best, _) => Ok(best),
+    }
 }
 
-/// BACKGROUND-ONLY: search LRCLIB for a SYNCED version of the track, returning it
-/// only when the best search result actually carries timestamps. The fast path's
-/// `/api/get` can return an UNSYNCED entry (a live upload whose only exact match is
-/// plain text) while the studio cut — reachable via `/api/search`, whose scoring
-/// already prefers synced — is timed. This is the regression-safe way to recover
-/// that synced cut WITHOUT the extra round-trips ever touching the <3s fast path.
-pub async fn fetch_synced_via_search(base_url: &str, track: &LyricsTrackRequest) -> Option<LyricDocument> {
-    match search_fallback(base_url, track).await {
-        Ok(Some(document)) if document.synced => Some(document),
-        _ => None,
+fn hit(song: LrcLibLyricsResponse, exact: bool, unanswered: bool) -> Option<ProviderHit> {
+    let duration_ms = song.duration_ms();
+    Some(ProviderHit { document: response_to_document(song, "lrclib")?, exact, duration_ms, unanswered })
+}
+
+/// The artist and the length `title` is asked for with, the preferred first. A song of several is kept under its artist as it
+/// came, or under all of them. A title that does not say the guests may be the song's version for one voice: then who is
+/// under all of them comes first, whatever the length.
+fn questions(track: &LyricsTrackRequest, title: &str, artist: &str, duration_ms: Option<u64>) -> Vec<(String, Option<u64>)> {
+    let guests = cleaned_featured_artists(track);
+    let lengths: Vec<Option<u64>> = duration_ms.map(Some).into_iter().chain([None]).collect();
+    let mut artists = vec![artist.to_string()];
+    artists.extend(artists_together(track, artist));
+    if !guests.is_empty() && !guests.iter().any(|guest| has_name(title, guest)) {
+        artists.reverse();
+        return artists.iter().flat_map(|artist| lengths.iter().map(|length| (artist.clone(), *length))).collect();
     }
+    lengths.iter().flat_map(|length| artists.iter().map(|artist| (artist.clone(), *length))).collect()
+}
+
+/// One question, on its way.
+type Asked<'a> = Pin<Box<dyn Future<Output = Result<Option<LrcLibLyricsResponse>, LrcLibError>> + Send + 'a>>;
+
+/// Asks everything at once, and gives the first answer in the order of the questions that has lyrics, as soon as those before
+/// it have none. The error of one before it, or of any when none has lyrics, is kept in `failure`: a better answer may exist.
+async fn first_found(mut asked: Vec<Asked<'_>>, failure: &mut Option<LrcLibError>) -> Option<LrcLibLyricsResponse> {
+    let mut answers: Vec<Option<Result<Option<LrcLibLyricsResponse>, LrcLibError>>> = asked.iter().map(|_| None).collect();
+    poll_fn(|cx| {
+        for (question, answer) in asked.iter_mut().zip(&mut answers).filter(|(_, answer)| answer.is_none()) {
+            if let Poll::Ready(answered) = question.as_mut().poll(cx) {
+                *answer = Some(answered.map(|song| song.filter(has_lyrics)));
+            }
+        }
+        match answers.iter().find(|answer| !matches!(answer, Some(Ok(None) | Err(_)))) {
+            Some(None) => Poll::Pending,
+            _ => Poll::Ready(()),
+        }
+    })
+    .await;
+    for answer in answers.into_iter().flatten() {
+        match answer {
+            Ok(Some(song)) => return Some(song),
+            Ok(None) => {}
+            Err(error) => *failure = Some(error),
+        }
+    }
+    None
+}
+
+fn has_lyrics(song: &LrcLibLyricsResponse) -> bool {
+    response_to_document(song.clone(), "lrclib").is_some()
+}
+
+/// Every answer, all asked at once.
+async fn join_all<T, F: Future<Output = T>>(asked: &mut [Pin<Box<F>>]) -> Vec<T> {
+    let mut answers: Vec<Option<T>> = asked.iter().map(|_| None).collect();
+    poll_fn(|cx| {
+        for (question, answer) in asked.iter_mut().zip(&mut answers).filter(|(_, answer)| answer.is_none()) {
+            if let Poll::Ready(answered) = question.as_mut().poll(cx) {
+                *answer = Some(answered);
+            }
+        }
+        if answers.iter().all(Option::is_some) { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await;
+    answers.into_iter().flatten().collect()
 }

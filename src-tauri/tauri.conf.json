@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Linea",
-  "version": "0.1.0",
   "identifier": "app.linea.desktop",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -13,6 +12,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Linea",
         "width": 600,
         "height": 600,
@@ -23,6 +23,7 @@
         "alwaysOnTop": true,
         "visibleOnAllWorkspaces": true,
         "resizable": true,
+        "visible": false,
         "shadow": false
       }
     ],
@@ -42,8 +43,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "category": "Music",
+    "publisher": "Linea",
+    "shortDescription": "Synced lyrics floating over whatever is playing.",
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY.md": "THIRD_PARTY.md"
+    },
     "macOS": {
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "minimumSystemVersion": "15.0"
     }
   }
 }

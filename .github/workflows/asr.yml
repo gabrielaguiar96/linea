@@ -6,6 +6,7 @@ name: asr
 # Mac and Windows minutes are expensive on a private repo, so this runs only when the ASR code changes.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - crates/linea-sync/**
       - crates/linea-proc/**
@@ -20,24 +21,37 @@ on:
       - .github/workflows/asr.yml
   workflow_dispatch:
 
+# A push cancels the previous push's run. On main each run is a group of its own: none is cancelled, not even one that waits.
+concurrency:
+  # A push and the mark of ready come together, in any order: the draft's run never cancels the whole one.
+  group: asr-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'whole' }}
+  cancel-in-progress: true
+
 env:
   SENTENCE: "The quick brown fox jumps over the lazy dog while the band keeps playing."
   # The model (504 MB) is cached across runs, keyed on its sha256.
   MODEL_CACHE_KEY: cohere-transcribe-2-nano-q8_0-190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037
 
+permissions:
+  contents: read
+
 jobs:
   asr-windows:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: windows-2025
     env:
       LINEA_CACHE_DIR: ${{ github.workspace }}/linea-cache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
+        with:
+          shared-key: dev-windows
+          save-if: false
+      - uses: actions/cache@v5
         with:
           path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
           key: ${{ env.MODEL_CACHE_KEY }}
@@ -66,6 +80,7 @@ jobs:
           test "$(sed -n 's/^words: //p' words.txt)" -ge 5
 
   asr-macos:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-15
     defaults:
       run:
@@ -74,18 +89,21 @@ jobs:
       LINEA_CACHE_DIR: ${{ github.workspace }}/linea-cache
       LINEA_CRISPASR_BIN: ${{ github.workspace }}/crispasr-build/crispasr
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
+        with:
+          shared-key: dev-macos
+          save-if: false
+      - uses: actions/cache@v5
         with:
           path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
           key: ${{ env.MODEL_CACHE_KEY }}
       - id: crispasr
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: crispasr-build/crispasr
           key: crispasr-macos-328e046a018610c4ac0354b1cc0d6fe2a9694f8e-${{ hashFiles('scripts/macos/build-crispasr.sh') }}

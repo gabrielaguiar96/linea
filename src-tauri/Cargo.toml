@@ -15,23 +15,72 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+# `unstable`: the YouTube Music page is a second webview in the `main` window (ytmusic).
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "unstable"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 linea-core = { path = "../crates/linea-core" }
 linea-media = { path = "../crates/linea-media" }
 linea-sync = { path = "../crates/linea-sync" }
 async-trait = "0.1"
+# The page's audio comes as text (ytmusic::audio).
+base64 = "0.23"
 sha2 = "0.10"
 tracing = "0.1"
+# The app's log, on stderr (log.rs).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 directories = "6"
 sys-locale = "0.3"
-tokio = { version = "1", features = ["fs", "macros", "rt", "sync", "time"] }
-tiny_http = { version = "0.12", optional = true }
+tokio = { version = "1", features = ["fs", "macros", "rt", "signal", "sync", "time"] }
+# Links of the YouTube Music page (an ad's, the sign-in's help) open in the system browser.
+# One Linea at a time (instance.rs).
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-opener = "2"
+# New versions (update). The version its behaviour was read in: what it installs, how, and what it checks.
+tauri-plugin-updater = "2.14.1"
+# The package that waits for the app to end.
+tempfile = "3"
+# The browser's extension reaches the app through it (bridge), and in control builds the control CLI (control::server).
+tiny_http = "0.12"
+
+# How the YouTube Music page is drawn over Linea's (ytmusic::native), and in control builds the test's `window.open`
+# from that page, which comes from no gesture and must reach `on_new_window` (WebKitGTK blocks it by default,
+# and wry leaves that setting alone). A new window from a gesture (a press on the webview) always opens (player::window).
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3.1"
+gtk = "0.19"
+
+# A new window from a gesture always opens (player::window): the presses the app gets (macOS), and
+# WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses. The drag
+# of the window's border (pointer): NSWindow and NSEvent (macOS), the window's own messages (Windows).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder", "NSWindow", "block2"] }
+# Signing out of YouTube Music (ytmusic::forget): what the sites keep, one by one.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSSet", "NSString"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
+block2 = "0.6"
+objc2 = "0.6"
+# Control builds only: Cmd-Q's way out, for a test (app_exit::terminate).
+dispatch2 = { version = "0.3", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# Whether the app can be replaced where it is (update::rules).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = ["dep:tiny_http"]
+control = ["dep:dispatch2", "objc2-app-kit/NSApplication", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]
+# The attach gate (plan 7, Task 1): only the `attach_gate` example, never the app.
+attach-gate = []
 
-[dev-dependencies]
-tempfile = "3"
+[[example]]
+name = "attach_gate"
+required-features = ["attach-gate"]

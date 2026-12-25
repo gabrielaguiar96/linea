@@ -1,0 +1,9 @@
+<!-- Origem: lyric-overlay-plus 5597044e:docs/assets/brand/linea-menu-bar-template.svg -->
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-labelledby="title desc">
+  <title id="title">Linea macOS menu bar template glyph</title>
+  <desc id="desc">Monochrome transparent Linea symbol optimized for 18 pt macOS menu bar rendering.</desc>
+  <path d="M4 8H32" fill="none" stroke="#000000" stroke-width="4.8" stroke-linecap="round"/>
+  <path d="M4 18H25.5" fill="none" stroke="#000000" stroke-width="4.8" stroke-linecap="round"/>
+  <circle cx="31" cy="18" r="4.35" fill="#000000"/>
+  <path d="M4 28H32" fill="none" stroke="#000000" stroke-width="4.8" stroke-linecap="round"/>
+</svg>

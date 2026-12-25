@@ -3,7 +3,7 @@ name = "linea-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Linea core: lyrics, calibration and playback clock, without Tauri."
+description = "Linea core: lyrics and playback clock, without Tauri."
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -17,7 +17,8 @@ urlencoding = "2"
 directories = "6"
 sha2 = "0.10"
 base64 = "0.22"
+unicode-normalization = "0.1"
+tempfile = "3"
 
 [dev-dependencies]
-tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util", "time", "net", "io-util"] }

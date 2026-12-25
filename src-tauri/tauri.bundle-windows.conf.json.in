@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": {
+      "@REDIST@": "vc_redist.x64.exe"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "@HOOKS@"
+      }
+    }
+  }
+}

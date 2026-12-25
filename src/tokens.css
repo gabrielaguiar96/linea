@@ -41,7 +41,6 @@
   --surface-hover-fill: rgba(255, 255, 255, 0.08);
   --surface-row-highlight: rgba(255, 255, 255, 0.06);
   --surface-divider: rgba(255, 255, 255, 0.06);
-  --surface-border: rgba(255, 255, 255, 0.08);
   /* Substrate for the shared floating shell; album-art bodies paint above it (5fa935bc). */
   --surface-base: #14141a;
 
@@ -79,9 +78,15 @@
   --radius-panel: 18px;
   --radius-artwork: 12px;
   --radius-track: 2px;
-  /* Limiar de duas colunas. 700, não 640 — eu errei este número uma vez
-     ao portar para Rust e os testes não pegaram. */
-  --width-two-column-min: 700px;
+}
+
+/* O alfa de uma linha da letra (`LyricLines`): registrado como número para a transição da troca
+   de linha mover a cor da linha e das palavras do karaokê, como a opacidade movia; a sombra da coluna fica
+   inteira. Herdado, para as palavras e as linhas auxiliares multiplicarem por ele. */
+@property --dim {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
 }
 
 * {
@@ -108,6 +113,23 @@ html {
 #app {
   overflow: hidden;
   border-radius: var(--panel-radius);
+}
+
+/* The root of every window surface (`FloatingPanel`, `Playing`): the window is
+   transparent, so this rounded edge is its shape. In macOS's WKWebView, a surface painted into the
+   page's own layer kept, after the window shrank while the surface stayed the same (600 × 600 to the
+   column's 380 × 600, or to the mini-player's 320 × 528), the old opaque pixels outside its new corners:
+   WebKit repainted the surface inside its rounded edge, never the transparent corners the old, larger
+   frame had painted. The CI captures showed them square on the right and bottom, the edges that moved.
+   Its own compositing layer (`translateZ(0)`) takes the surface's pixels off the page's layer, and a
+   backing that changes size is drawn again whole. The `clip-path` is the same rounded edge, applied when
+   the layers are composited (a mask on that layer), so nothing inside it, a composited descendant
+   included, ever shows past a corner. One rule for all of them (`panelShape.test.ts`). */
+.window-shape {
+  border-radius: var(--panel-radius);
+  overflow: hidden;
+  transform: translateZ(0);
+  clip-path: inset(0 round var(--panel-radius));
 }
 
 body {

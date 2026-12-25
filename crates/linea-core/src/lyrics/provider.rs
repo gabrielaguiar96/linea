@@ -1,14 +1,19 @@
 //! One interface over the lyric sources, so the resolver can be tested with fakes.
 use async_trait::async_trait;
 
+use crate::http::ReadError;
 use crate::types::{LyricDocument, LyricsTrackRequest};
 
-/// A document a provider found, and whether it came from an exact title+artist lookup
-/// (only LRCLIB has one; the resolver lets an exact LRCLIB match skip the title-recall cut).
-#[derive(Debug, Clone, PartialEq)]
+/// A document a provider found, and how sure it is of it.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProviderHit {
     pub document: LyricDocument,
+    /// The catalog has it under the title and the artist asked for: it does not have to sing its title.
     pub exact: bool,
+    /// The song's length in the catalog.
+    pub duration_ms: Option<u64>,
+    /// Something asked got no answer, and this is what the rest gave: a better one may exist.
+    pub unanswered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -19,16 +24,31 @@ pub enum ProviderError {
     Timeout,
     #[error("parse: {0}")]
     Parse(String),
+    /// It answered in a shape Linea does not know: the source changed.
+    #[error("changed: {0}")]
+    Changed(String),
 }
 
+/// Without the address: its query is what the person listens to, and these errors reach the log.
 impl From<reqwest::Error> for ProviderError {
     fn from(error: reqwest::Error) -> Self {
+        let error = error.without_url();
         if error.is_timeout() {
             ProviderError::Timeout
         } else if error.is_decode() {
             ProviderError::Parse(error.to_string())
         } else {
             ProviderError::Http(error.to_string())
+        }
+    }
+}
+
+impl From<ReadError> for ProviderError {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::Http(error) => error.into(),
+            ReadError::Json(error) => ProviderError::Parse(error.to_string()),
+            big @ ReadError::TooBig(_) => ProviderError::Parse(big.to_string()),
         }
     }
 }
@@ -95,12 +115,7 @@ impl LyricsProvider for LrclibProvider {
         "lrclib"
     }
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
-        super::lrclib::fetch_lyrics_with_match(&self.base_url, track)
-            .await
-            .map(|hit| {
-                hit.map(|(document, kind)| ProviderHit { document, exact: kind == super::lrclib::LrclibMatchKind::Exact })
-            })
-            .map_err(ProviderError::from)
+        Ok(super::lrclib::fetch_lyrics(&self.base_url, track).await?)
     }
 }
 
@@ -110,10 +125,7 @@ impl LyricsProvider for NetEaseProvider {
         "netease"
     }
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
-        super::netease::fetch_lyrics(&self.base_url, track)
-            .await
-            .map(|doc| doc.map(|document| ProviderHit { document, exact: false }))
-            .map_err(ProviderError::from)
+        Ok(super::netease::fetch_lyrics(&self.base_url, track).await?)
     }
 }
 
@@ -155,7 +167,8 @@ mod tests {
     #[tokio::test]
     async fn lrclib_server_error_is_a_failure_not_a_miss() {
         let provider = LrclibProvider::with_base_url(serve(|_| "500").await);
-        assert!(matches!(provider.fetch(&track()).await, Err(ProviderError::Http(_))));
+        let Err(ProviderError::Http(error)) = provider.fetch(&track()).await else { panic!("a 500 is a failure") };
+        assert!(error.contains("500") && !error.contains("127.0.0.1") && !error.contains("cure"), "the log gets no address: {error}");
     }
 
     #[tokio::test]

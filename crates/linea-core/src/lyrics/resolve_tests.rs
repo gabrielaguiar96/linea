@@ -151,9 +151,9 @@ mod wrong_track_guard_tests {
         }
     }
 
-    // ── Fix 1: prefetch relevance gate ───────────────────────────────────
+    // ── Fix 1: the relevance bar ─────────────────────────────────────────
     #[test]
-    fn prefetch_gate_discards_irrelevant_doc() {
+    fn an_irrelevant_doc_is_below_the_bar() {
         let track = des_fleurs_track();
         // The wrong song's lyrics — same artist, but the content is unrelated.
         let wrong = doc(
@@ -167,43 +167,17 @@ mod wrong_track_guard_tests {
             score < MIN_DOC_RELEVANCE,
             "wrong-song doc should score below the relevance bar (got {score:.2})"
         );
-        assert!(
-            !prefetch_doc_passes_relevance_gate(&track, &wrong),
-            "prefetch must NOT cache an irrelevant doc"
-        );
     }
 
     #[test]
-    fn prefetch_gate_keeps_relevant_doc() {
+    fn a_relevant_doc_is_above_the_bar() {
         let track = des_fleurs_track();
         let correct = doc(
             "des fleurs",
             "Tove Lo",
             &["des fleurs pour toi", "des fleurs encore des fleurs"],
         );
-        assert!(
-            prefetch_doc_passes_relevance_gate(&track, &correct),
-            "prefetch must cache the correct, relevant doc"
-        );
-    }
-
-    #[test]
-    fn prefetch_gate_rejects_empty_doc() {
-        let track = des_fleurs_track();
-        let empty = LyricDocument {
-            timing_quality: Default::default(),
-            source: "none".into(),
-            track_title: track.title.clone(),
-            artist: track.artist.clone(),
-            synced: false,
-            current_line_id: None,
-            lines: vec![],
-            calibration_offset_ms: 0,
-        };
-        assert!(
-            !prefetch_doc_passes_relevance_gate(&track, &empty),
-            "an empty doc carries no lyrics and must not be cached by prefetch"
-        );
+        assert!(doc_relevance_score(&track.title, &track.artist, &correct) >= MIN_DOC_RELEVANCE);
     }
 
     // ── Fix 2: same-video hatch re-validation ────────────────────────────
@@ -562,7 +536,7 @@ mod wrong_track_guard_tests {
             "test setup: title overlap must clear relevance (got {relevance:.2})"
         );
         assert!(
-            document_has_clear_artist_mismatch(&track, &madonna),
+            document_has_clear_artist_mismatch(&track, &madonna, None),
             "Des Fleurs request must not accept Madonna lyrics for the same title"
         );
     }
@@ -576,7 +550,7 @@ mod wrong_track_guard_tests {
             &["bring your love to me", "bring your love"],
         );
         assert!(
-            !document_has_clear_artist_mismatch(&track, &collab),
+            !document_has_clear_artist_mismatch(&track, &collab, None),
             "collab superset artist is consistent — do not discard"
         );
     }
@@ -599,21 +573,12 @@ mod wrong_track_guard_tests {
             &["click clack symphony", "click clack"],
         );
         assert!(
-            !document_has_clear_artist_mismatch(&track, &correct),
+            !document_has_clear_artist_mismatch(&track, &correct, None),
             "title containing doc artist must vouch (lagging mediaSession artist)"
         );
     }
 }
 
-/// MULTI-SECTION sync calibration.
-///
-/// Some tracks have a mid-song PAUSE that shifts the timing of everything after it
-/// by a constant offset (intercept STEP, slope unchanged). The robust global affine
-/// fit snaps its intercept `b` to the larger anchor cluster and REJECTS the smaller
-/// post-pause cluster as outliers, so that section stays mis-synced. These tests
-/// drive the per-SECTION cascade that detects the intercept step, fits one intercept
-/// per section sharing the global slope, and bakes the right offset per region —
-/// guarded so it can NEVER be worse than the single global fit.
 #[cfg(test)]
 mod lrclib_content_recall_bypass {
     use super::*;
@@ -756,6 +721,7 @@ mod resolver_tests {
                 ..Default::default()
             },
             exact: source == "lrclib",
+            ..Default::default()
         })
     }
 
@@ -804,6 +770,95 @@ mod resolver_tests {
         assert!(out.elapsed_ms < 3500, "elapsed {}", out.elapsed_ms);
     }
 
+    /// Answers after `.1`, and counts what it was asked.
+    struct After(Option<ProviderHit>, Duration, Arc<std::sync::atomic::AtomicUsize>);
+    #[async_trait]
+    impl LyricsProvider for After {
+        fn name(&self) -> &'static str { "ytm" }
+        async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+            self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(self.1).await;
+            Ok(self.0.clone())
+        }
+    }
+
+    /// YouTube Music's lyrics of a video, which never say its title.
+    fn from_ytm() -> Option<ProviderHit> {
+        let lines = (0..4).map(|i| LyricLine { id: format!("l{i}"), text: format!("invented line {i}"), timestamp_ms: None, is_instrumental: false, words: vec![] }).collect();
+        Some(ProviderHit { document: LyricDocument { source: "ytm".into(), track_title: "the cure".into(), artist: "Olivia Rodrigo".into(), lines, ..Default::default() }, exact: true, ..Default::default() })
+    }
+
+    /// What the resolver answers for a video, with this YouTube Music, and how many times it was asked.
+    async fn with_ytm(lrclib: impl LyricsProvider + 'static, netease: impl LyricsProvider + 'static, ytm: (Option<ProviderHit>, u64), video_id: Option<&str>) -> (crate::lyrics::Resolution, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ytm = After(ytm.0, Duration::from_millis(ytm.1), asked.clone());
+        let r = Resolver::with_ytm(Arc::new(lrclib), Arc::new(netease), crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()), Some(Arc::new(ytm)));
+        let out = r.resolve(&LyricsTrackRequest { video_id: video_id.map(String::from), ..request() }).await;
+        (out, asked.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ytm_runs_in_parallel_and_only_wins_alone() {
+        let none = || After(None, Duration::from_millis(1_000), Default::default());
+        let (out, asked) = with_ytm(none(), none(), (from_ytm(), 1_500), Some("lineaTest01")).await;
+        assert_eq!((out.origin, asked, out.elapsed_ms), (ResolutionOrigin::Ytm, 1, 1_500), "asked with the others, not after them");
+        let (out, _) = with_ytm(none(), none(), (from_ytm(), 100), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.elapsed_ms), (ResolutionOrigin::Ytm, 1_000), "theirs may still come");
+        for (lrclib, netease, origin) in [(hit("lrclib"), None, ResolutionOrigin::Lrclib), (None, hit("netease"), ResolutionOrigin::NetEase)] {
+            let (out, _) = with_ytm(StaticProvider("lrclib", lrclib), StaticProvider("netease", netease), (from_ytm(), 0), Some("lineaTest01")).await;
+            assert_eq!(out.origin, origin);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_ytm_never_holds_the_lyrics_of_the_others() {
+        let (out, _) = with_ytm(StaticProvider("lrclib", hit("lrclib")), StaticProvider("netease", None), (from_ytm(), 2_000), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.elapsed_ms), (ResolutionOrigin::Lrclib, 0));
+        let (out, _) = with_ytm(HangingProvider, HangingProvider, (from_ytm(), 60_000), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.elapsed_ms), (ResolutionOrigin::NotFound, 2_800), "and all of them have one budget");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_a_video_id_ytm_is_not_asked() {
+        let (out, asked) = with_ytm(StaticProvider("lrclib", None), StaticProvider("netease", None), (from_ytm(), 0), None).await;
+        assert_eq!((out.origin, asked), (ResolutionOrigin::NotFound, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_ytm_failure_never_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        for ytm in [Arc::new(FailingProvider) as Arc<dyn LyricsProvider>, Arc::new(HangingProvider)] {
+            let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+            let r = Resolver::with_ytm(Arc::new(StaticProvider("lrclib", None)), Arc::new(StaticProvider("netease", None)), cache, Some(ytm));
+            let out = r.resolve(&LyricsTrackRequest { video_id: Some("lineaTest01".into()), ..request() }).await;
+            assert_eq!((out.origin, out.provider_failed), (ResolutionOrigin::NotFound, false));
+        }
+    }
+
+    /// "It failed" is not "it has none": YouTube Music's, which have no times, are shown, and the others asked again.
+    #[tokio::test(start_paused = true)]
+    async fn ytm_lyrics_while_another_source_fails_are_shown_and_it_is_asked_again() {
+        let none = || StaticProvider("other", None);
+        let (out, _) = with_ytm(FailingProvider, none(), (from_ytm(), 0), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.provider_failed), (ResolutionOrigin::Ytm, true));
+        let (out, _) = with_ytm(none(), HangingProvider, (from_ytm(), 0), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.provider_failed, out.elapsed_ms), (ResolutionOrigin::Ytm, true, 2_800));
+        let (out, _) = with_ytm(none(), none(), (from_ytm(), 0), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.provider_failed), (ResolutionOrigin::Ytm, false), "both say it has none");
+    }
+
+    /// Neither the title's words nor another song's name are looked for in them: they are the video's own.
+    #[tokio::test(start_paused = true)]
+    async fn ytm_skips_the_title_recall_and_is_not_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = || crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+        let track = LyricsTrackRequest { video_id: Some("lineaTest01".into()), ..request() };
+        let r = Resolver::with_ytm(Arc::new(StaticProvider("lrclib", None)), Arc::new(StaticProvider("netease", None)), cache(), Some(Arc::new(StaticProvider("ytm", from_ytm()))));
+        assert_eq!(r.resolve(&track).await.document, from_ytm().map(|hit| hit.document));
+        assert_eq!(cache().get(&track), None);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn resolve_serves_cache_without_calling_providers() {
         let dir = tempfile::tempdir().unwrap();
@@ -812,6 +867,34 @@ mod resolver_tests {
         let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), cache);
         let out = r.resolve(&request()).await;
         assert_eq!(out.origin, ResolutionOrigin::Cache);
+    }
+
+    /// "Exhibitionism" (2026-12-24): LRCLIB's exact match, whose text never says the title, was thrown out of the cache each
+    /// time its song came back.
+    #[tokio::test(start_paused = true)]
+    async fn lyrics_that_never_sing_their_title_are_served_from_the_cache() {
+        let mut found = hit("lrclib").unwrap();
+        for (i, line) in found.document.lines.iter_mut().enumerate() {
+            line.text = format!("another verse {i}");
+        }
+        let (r, dir) = resolver(StaticProvider("lrclib", Some(found.clone())), StaticProvider("netease", None));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Lrclib);
+        let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()));
+        let again = r.resolve(&request()).await;
+        assert_eq!((again.origin, again.document), (ResolutionOrigin::Cache, Some(found.document)));
+    }
+
+    /// A minute without a word is a solo, not other lyrics: it does not send the song to the network each time it comes back.
+    #[tokio::test(start_paused = true)]
+    async fn a_song_with_a_long_solo_is_served_from_the_cache() {
+        let mut found = hit("lrclib").unwrap();
+        for line in &mut found.document.lines[2..] {
+            line.timestamp_ms = line.timestamp_ms.map(|at| at + 60_000);
+        }
+        let (r, dir) = resolver(StaticProvider("lrclib", Some(found.clone())), StaticProvider("netease", None));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Lrclib);
+        let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Cache);
     }
 
     #[tokio::test(start_paused = true)]
@@ -825,6 +908,58 @@ mod resolver_tests {
         assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Lrclib);
         let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
         assert!(cache.get(&request()).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lyrics_are_foreseen_as_soon_as_lrclib_has_them() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let foreseen_at = |r: Resolver| async move {
+            let (start, at) = (tokio::time::Instant::now(), AtomicU64::new(u64::MAX));
+            let out = r.resolve_foreseen(&request(), || at.store(start.elapsed().as_millis() as u64, Ordering::SeqCst)).await;
+            (at.load(Ordering::SeqCst), out)
+        };
+        // NetEase never answers: the result waits for its budget, the word that there are lyrics does not.
+        let (r, _dir) = resolver(StaticProvider("lrclib", hit("lrclib")), HangingProvider);
+        let (at, out) = foreseen_at(r).await;
+        assert_eq!((at, out.origin), (0, ResolutionOrigin::Lrclib));
+        assert!(out.elapsed_ms > 2_000);
+        // Another artist's lyrics are not the track's, and NetEase's alone are only known with the result.
+        let mut other = hit("lrclib");
+        other.as_mut().unwrap().document.artist = "The Prodigy".into();
+        for lrclib in [None, other] {
+            let (r, _dir) = resolver(StaticProvider("lrclib", lrclib), StaticProvider("netease", hit("netease")));
+            let (at, out) = foreseen_at(r).await;
+            assert_eq!((at, out.origin), (u64::MAX, ResolutionOrigin::NetEase));
+        }
+    }
+
+    /// `hit`, with other lyrics: `lines` of them, which say the title or not.
+    fn other_lyrics(source: &str, lines: usize, says_the_title: bool, exact: bool) -> Option<ProviderHit> {
+        let mut other = hit(source).unwrap();
+        other.exact = exact;
+        other.document.lines = (0..lines)
+            .map(|i| LyricLine { id: format!("o{i}"), text: (if says_the_title { "the cure again" } else { "nothing alike here" }).into(), timestamp_ms: Some(10_000 + i as u64 * 4_000), is_instrumental: false, words: vec![] })
+            .collect();
+        Some(other)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lyrics_that_are_not_the_tracks_never_win_the_choice() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // NetEase's are longer and tell of another song: they won the choice, and were dropped after it.
+        let foreseen = AtomicBool::new(false);
+        let (r, _dir) = resolver(StaticProvider("lrclib", hit("lrclib")), StaticProvider("netease", other_lyrics("netease", 9, false, false)));
+        let out = r.resolve_foreseen(&request(), || foreseen.store(true, Ordering::SeqCst)).await;
+        assert_eq!(out.origin, ResolutionOrigin::Lrclib);
+        assert!(foreseen.load(Ordering::SeqCst), "foreseen, and there");
+        // The other way round: LRCLIB's are a guess of a search, and NetEase has the track's.
+        let (r, _dir) = resolver(StaticProvider("lrclib", other_lyrics("lrclib", 9, false, false)), StaticProvider("netease", hit("netease")));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::NetEase);
+        // Both are the track's: the choice is as it was.
+        for (longer, origin) in [(9, ResolutionOrigin::NetEase), (3, ResolutionOrigin::Lrclib)] {
+            let (r, _dir) = resolver(StaticProvider("lrclib", other_lyrics("lrclib", 4, false, true)), StaticProvider("netease", other_lyrics("netease", longer, true, false)));
+            assert_eq!(r.resolve(&request()).await.origin, origin);
+        }
     }
 
     #[tokio::test(start_paused = true)]

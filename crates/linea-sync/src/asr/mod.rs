@@ -34,8 +34,9 @@ pub enum AsrError {
     Archive(String),
     #[error("the speech server did not start: {0}")]
     Start(String),
-    #[error("LINEA_CRISPASR_BIN does not name the CrispASR binary (scripts/macos/build-crispasr.sh)")]
-    NoMacBinary,
+    /// Where it was looked for, when the caller had a place for it.
+    #[error("{}", match .0 { Some(path) => format!("the CrispASR binary is missing: {}", path.display()), None => "no CrispASR binary for this Mac".into() })]
+    NoMacBinary(Option<PathBuf>),
     #[error("no CrispASR build for {0}")]
     Unsupported(String),
     /// Windows lacks DLLs the CrispASR build loads but does not ship (Visual C++ runtime, Media
@@ -59,6 +60,13 @@ pub trait Transcriber: Send + Sync {
     /// `Err(AsrError::ChunkFailed)`: only that chunk is lost, and the caller can tell it from a
     /// chunk where nothing was sung (`Ok(vec![])`).
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError>;
+
+    /// Gets ready to transcribe (starts the speech server), so that the first chunk does not wait
+    /// for it. A session calls it when it starts, beside its search and download. Ready already,
+    /// or nothing to start: `Ok`.
+    async fn warm(&self) -> Result<(), AsrError> {
+        Ok(())
+    }
 }
 
 /// The CrispASR build for Linux and Windows. The Mac always runs its Metal build.
@@ -108,7 +116,7 @@ struct BackendChoice {
 /// - no Vulkan loader on the machine (`vulkan_loader_present` false, Windows only): the CPU build,
 ///   without starting the Vulkan build;
 /// - otherwise `probe` gives the Vulkan build's startup log and [`choose_backend`] decides. A probe
-///   that could not run the build is an error, and nothing is written.
+///   that could not run the build, or saw no end of its start, is an error, and nothing is written.
 pub(crate) async fn load_or_choose<F, Fut>(models_dir: &Path, vulkan_loader_present: bool, probe: F) -> Result<Backend, AsrError>
 where
     F: FnOnce() -> Fut,
@@ -120,42 +128,46 @@ where
         return Ok(choice.backend);
     }
     let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
-    std::fs::create_dir_all(models_dir)?;
     let json = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other)?;
-    std::fs::write(&path, json)?;
+    linea_core::disk::write_whole(&path, &json)?;
     Ok(backend)
 }
 
 /// The speech server for this machine. Linux and Windows: the remembered backend, or the one the
-/// capability rule decides (the first time only). Mac: the Metal build.
-pub async fn start_for_machine(cache: &Path, model: PathBuf) -> Result<CrispServer, AsrError> {
+/// capability rule decides (the first time only). Mac: the Metal build, `mac_binary`.
+pub async fn start_for_machine(cache: &Path, model: PathBuf, mac_binary: Option<&Path>) -> Result<CrispServer, AsrError> {
     if cfg!(target_os = "macos") {
         // The backend argument is ignored on the Mac.
-        return CrispServer::start(ensure_crispasr(cache, Backend::Cpu).await?, model).await;
+        return CrispServer::start(ensure_crispasr(cache, Backend::Cpu, mac_binary).await?, model).await;
     }
     let backend = load_or_choose(&cache.join("models"), system::vulkan_loader_present(), || async {
-        let vulkan = ensure_crispasr(cache, Backend::Vulkan).await?;
-        crisp::startup_log(&vulkan, &model).await
+        let vulkan = ensure_crispasr(cache, Backend::Vulkan, None).await?;
+        crisp::startup_log(&vulkan, &model, crisp::HEALTH_WAIT).await
     })
     .await?;
-    CrispServer::start(ensure_crispasr(cache, backend).await?, model).await
+    CrispServer::start(ensure_crispasr(cache, backend, None).await?, model).await
 }
 
-/// The speech server the app keeps for its whole life, started by the first chunk it is asked to
-/// transcribe, never earlier: the model is downloaded first when missing, then [`start_for_machine`]
-/// starts the server. A failed start (`WindowsRuntimeMissing`, ...) is that call's error and leaves
+/// The speech server the app keeps for its whole life, started by the first sync session (`warm`,
+/// when the session starts) or the first chunk it is asked to transcribe, never with the app: the
+/// model is downloaded first when missing, then [`start_for_machine`] starts the server. A failed start (`WindowsRuntimeMissing`, ...) is that call's error and leaves
 /// the server unstarted; a session ends on that error, so each session tries at most one start and
 /// the next session tries again.
 pub struct OnDemandServer(OnDemand<CrispServer, AsrError>);
 
 impl OnDemandServer {
-    /// Starts nothing: `cache` is where the model and the server binary live (`<cache>/models`, `<cache>/bin`).
-    pub fn new(cache: PathBuf) -> Self {
+    /// Starts nothing: `cache` is where the model and the server binary live (`<cache>/models`, `<cache>/bin`);
+    /// `mac_binary` is the Mac's Metal build, which no cache holds.
+    pub fn new(cache: PathBuf, mac_binary: Option<PathBuf>) -> Self {
         Self(OnDemand::new(move || {
-            let cache = cache.clone();
+            let (cache, mac_binary) = (cache.clone(), mac_binary.clone());
             Box::pin(async move {
+                let started = std::time::Instant::now();
+                tracing::info!(at_ms = crate::timeline::at_ms(), "speech server starting");
                 let model = ensure_model(&cache, |_| {}).await?;
-                start_for_machine(&cache, model).await
+                let server = start_for_machine(&cache, model, mac_binary.as_deref()).await?;
+                tracing::info!(at_ms = crate::timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "speech server ready");
+                Ok(server)
             })
         }))
     }
@@ -171,5 +183,10 @@ impl OnDemandServer {
 impl Transcriber for OnDemandServer {
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
         self.0.get().await?.transcribe(wav, language).await
+    }
+
+    /// Starts the server now (the model download included, when it is missing).
+    async fn warm(&self) -> Result<(), AsrError> {
+        self.0.get().await.map(drop)
     }
 }
