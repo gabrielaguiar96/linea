@@ -1640,6 +1640,24 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(oneAtATime()).toBe(true);
   }, TEST_LIMIT);
 
+  test("similar_songs_needed_as_the_page_comes_back_are_asked_for_once_it_is_there", async () => {
+    await reset();
+    await play("lineaplong1");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    ytmusic!.options.playerAtMs = 3_000;
+    try {
+      await ctlOk("player", "crash");
+      await ctlOk("player", "autoplay", "on");
+      // One that failed is asked for again after 30 s.
+      const from = Date.now();
+      expect(await until(async () => (await state()).player!.queue.length > 1, 15_000)).toBe(true);
+      console.log(`MEASURE the similar songs came ${Date.now() - from} ms after the page went`);
+    } finally {
+      ytmusic!.options.playerAtMs = 0;
+      await ctlOk("player", "autoplay", "off");
+    }
+  }, TEST_LIMIT);
+
   test("the_page_comes_with_the_search_and_never_for_who_only_follows_another_player", async () => {
     await reset();
     await noPage();

@@ -43,7 +43,6 @@ pub fn run() {
     });
     #[cfg(all(feature = "control", target_os = "macos"))]
     let builder = builder.activate_ignoring_other_apps(!window::out_of_sight());
-    #[cfg(feature = "control")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         first_state,
         window_ready,
@@ -74,39 +73,8 @@ pub fn run() {
         music_sign_in_place,
         music_sign_out,
         player_video_seen,
+        #[cfg(feature = "control")]
         control::server::control_dom_reply
-    ]);
-    #[cfg(not(feature = "control"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        first_state,
-        window_ready,
-        control_media,
-        retry_lyrics,
-        artwork_data_url,
-        get_settings,
-        set_settings,
-        player_mode,
-        hide_main,
-        resize_window,
-        stretch_window,
-        place_window,
-        window_now,
-        player_prepare,
-        player_search,
-        player_queue,
-        player_add,
-        player_autoplay,
-        player_choose,
-        player_recording,
-        player_place,
-        music_home,
-        music_home_more,
-        music_open,
-        music_sign_in,
-        music_sign_in_cancel,
-        music_sign_in_place,
-        music_sign_out,
-        player_video_seen
     ]);
     let app = builder
         .on_window_event(|window, event| {

@@ -74,7 +74,7 @@ pub struct Site {
 pub struct Engine {
     orders: mpsc::UnboundedSender<Order>,
     video_seen: Arc<AtomicBool>,
-    /// This page was asked for its Home before: the one it came with was given.
+    /// The document that is there gave its Home: another ask for it is for a newer one, and what comes after it can be asked for.
     gave_home: Arc<AtomicBool>,
 }
 
@@ -85,8 +85,8 @@ enum Order {
     /// The account's things go, with the page closed and nothing else done meanwhile (`account::music_sign_out`).
     SignOut,
     Event(Event),
-    /// Somebody waits for the page itself (`Engine::up`), until they drop the other end. Dropped here, the page closed.
-    Wait(oneshot::Sender<()>),
+    /// Somebody waits for the page itself (`Engine::up`): whether somebody is signed in to it. Dropped, the page closed.
+    Wait(oneshot::Sender<bool>),
     /// Of the page's webview `n`: of one that is gone it says nothing.
     Of(u64, Event),
     Ask(String, oneshot::Sender<String>),
@@ -229,7 +229,7 @@ struct Worker {
     audio: Audio,
     sheet: account::Sheet,
     /// Who waits for the page itself ([`Order::Wait`]).
-    waiting: Vec<oneshot::Sender<()>>,
+    waiting: Vec<oneshot::Sender<bool>>,
     /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
     #[cfg(target_os = "linux")]
     apart: bool,
@@ -319,11 +319,13 @@ impl Worker {
             if matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
-            self.waiting.retain(|who| !who.is_closed());
             let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
             self.times.event(&event);
             if event == Event::Tick {
-                radio::keep(&app, &self.engine);
+                // One asked of a page on its way would fail, and wait for the next time it may be asked.
+                if self.driver.hears() {
+                    radio::keep(&app, &self.engine);
+                }
                 #[cfg(target_os = "macos")]
                 self.asks_whether_anything_comes();
                 if self.driver.has_account() {
@@ -333,8 +335,14 @@ impl Worker {
             match &event {
                 Event::Command(PlayerCommand::Load { video_id, load_id, .. }) => self.audio.plays(Some((*load_id, video_id))),
                 Event::Command(PlayerCommand::Stop) => self.audio.plays(None),
-                Event::Document(_) => self.audio.another_page(),
+                Event::Document(_) => {
+                    self.audio.another_page();
+                    self.engine.gave_home.store(false, Ordering::SeqCst);
+                }
                 _ => {}
+            }
+            if event == Event::Rescaled {
+                self.sheet_moves();
             }
             let (ticked, leaves) = (event == Event::Tick, event == Event::Leaves);
             for effect in self.driver.on(event, now) {
@@ -407,6 +415,11 @@ impl Worker {
             }
             Effect::Browse(url) => self.app.state::<Links>().open(&self.app, &url),
             Effect::Ready(session) => context.player.frame_ready(session),
+            Effect::Up(signed_in) => {
+                for who in self.waiting.drain(..) {
+                    let _ = who.send(signed_in); // who no longer waits is not told
+                }
+            }
             Effect::Report(report) => context.player.report(report),
             Effect::Reload(load_id) => {
                 tracing::info!("the YouTube Music page lost its song: asked for again");
@@ -471,7 +484,8 @@ impl Worker {
             // The person may be typing in Linea's search.
             .focused(false)
             .on_new_window(Links::hook(&self.app))
-            // Only of the page itself, never of a frame in it (`on_navigation` does not tell them apart).
+            // Only of the page itself, never of a frame in it. `on_navigation` is asked for the frames' too on macOS and Linux,
+            // with nothing but the address (measured), so nothing is refused there: an ad's frame would be, or a sign-in's.
             .on_page_load(move |_, load| {
                 if load.event() == PageLoadEvent::Started {
                     let _ = engine.orders.send(Order::Of(number, Event::Document(load.url().clone())));
@@ -538,13 +552,24 @@ mod tests {
     }
 
     #[test]
-    fn each_page_has_a_label_of_its_own_and_no_capability_names_any() {
+    fn each_page_has_a_label_of_its_own_and_every_capability_is_of_lineas_page_alone() {
         assert_eq!(number_of(&format!("{LABEL}12")), Some(12));
         for other in ["main", "youtube-music", "youtube-music-", "youtube-music-x"] {
             assert_eq!(number_of(other), None, "{other}");
         }
-        let capability: Value = serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
-        assert_eq!((&capability["webviews"], &capability["windows"]), (&serde_json::json!(["main"]), &Value::Null));
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |file: std::path::PathBuf| std::fs::read_to_string(file).unwrap();
+        let given: Vec<_> = std::fs::read_dir(here.join("capabilities")).unwrap().map(|file| file.unwrap().path()).collect();
+        assert!(!given.is_empty());
+        for file in given {
+            let capability: Value = serde_json::from_str(&read(file.clone())).unwrap_or_else(|error| panic!("{file:?} is one capability, in JSON: {error}"));
+            assert_eq!((&capability["webviews"], &capability["windows"], &capability["remote"]), (&serde_json::json!(["main"]), &Value::Null, &Value::Null), "{file:?}");
+        }
+        // Nor does the app's configuration, which may bring its own.
+        for file in ["tauri.conf.json", "tauri.windows.conf.json"] {
+            let config: Value = serde_json::from_str(&read(here.join(file))).unwrap();
+            assert_eq!(config["app"]["security"]["capabilities"], Value::Null, "{file}");
+        }
     }
 
     #[test]

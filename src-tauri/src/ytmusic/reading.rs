@@ -169,6 +169,11 @@ impl Reader {
         })
     }
 
+    /// The computer slept: what the page waits for has all its time from now on.
+    pub fn slept(&mut self) {
+        self.waiting = None;
+    }
+
     fn failure(&mut self, page: &Snapshot, now_ms: u64) -> Option<Failure> {
         let waiting = match &page.song {
             _ if !page.ready => Some(Waiting::NoPlayer),

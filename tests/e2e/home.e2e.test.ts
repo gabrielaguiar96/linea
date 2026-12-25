@@ -532,6 +532,99 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("a Home of nobody's", async () => (await titles()).length >= 2);
   }, 120_000);
 
+  const invokes = (command: string, args = "{}") => evaluate(`(window.__TAURI_INTERNALS__.invoke('${command}', ${args}), '')`);
+  /** What a list opened from Home came to, in the page. */
+  const opens = () => evaluate(`(window.__opened = "on its way", window.__TAURI_INTERNALS__.invoke('music_open', ${album}).then((player) => (window.__opened = player === null ? "not wanted" : "opened"), (error) => (window.__opened = error)), '')`);
+  const said = (what: string) => log().split(what).length - 1;
+  const album = JSON.stringify({ item: { opens: { type: "collection", id: "OLAK5uy_lineaalbum" }, title: "Linea album", detail: "", thumbnailUrl: null } });
+  /** Nobody plays, and there is no page. */
+  async function nobody() {
+    await ctlOk("player", "clear");
+    await ctlOk("player", "leave");
+    if ((await run(["player", "page", "1"], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) })).code === 0) await ctlOk("player", "crash");
+    await until("no page", async () => (await run(["player", "page", "1"], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) })).code !== 0);
+  }
+
+  test("signed_out_twice_in_a_row_both_are_done", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    const [LEFT, STAYED] = ["signed out of YouTube Music", "what YouTube Music keeps did not go"];
+    const [left, stayed] = [said(LEFT), said(STAYED)];
+    await evaluate("(['', '', ''].forEach(() => window.__TAURI_INTERNALS__.invoke('music_sign_out')), '')");
+    await until("all of them", async () => said(LEFT) + said(STAYED) >= left + stayed + 3);
+    expect(said(STAYED)).toBe(stayed);
+    await until("a Home of nobody's", async () => (await titles()).length >= 2);
+  }, 120_000);
+
+  test("a_page_whose_document_is_slow_to_come_is_waited_for", async () => {
+    await nobody();
+    ytmusic.options.documentMs = 15_000; // 26 s was the slowest opening measured
+    try {
+      const openings = ytmusic.openings();
+      await opens();
+      const ms = await until("the album", async () => (await state()).player?.status.status === "playing", 40_000);
+      console.log(`MEASURE an album opened with a page whose document takes 15 s plays ${ms} ms later`);
+      expect(ytmusic.openings()).toBe(openings + 1);
+      expect(await evaluate("window.__opened")).toBe("opened");
+    } finally {
+      ytmusic.options.documentMs = 0;
+    }
+  }, 120_000);
+
+  test("the_window_closed_while_a_list_is_read_stays_closed_and_nothing_plays", async () => {
+    await ctlOk("player", "clear");
+    await ctlOk("player", "leave");
+    const visible = async () => ((await ctlOk("window")) as { visible: boolean }).visible;
+    ytmusic.options.listMs = 3_000;
+    try {
+      // With nothing playing, as it is when Linea is opened: hiding has nothing to stop.
+      for (const close of [["window", "--hide"], ["player", "leave"]]) {
+        const [lists, sounds] = [ytmusic.calls().filter((call) => call.endpoint === "next").length, ytmusic.sounds().length];
+        await opens();
+        await until("the list is asked for", async () => ytmusic.calls().filter((call) => call.endpoint === "next").length > lists);
+        await ctlOk(...close);
+        await Bun.sleep(5_000);
+        expect([close[0], await visible(), ytmusic.sounds().length - sounds, (await state()).player?.shown]).toEqual([close[0], close[0] === "player", 0, false]);
+        expect(await evaluate("window.__opened")).toBe("not wanted");
+        await ctlOk("window", "--show");
+        await until("the window", visible);
+      }
+      // Another song asked for meanwhile plays on.
+      const lists = ytmusic.calls().filter((call) => call.endpoint === "next").length;
+      await opens();
+      await until("the list is asked for", async () => ytmusic.calls().filter((call) => call.endpoint === "next").length > lists);
+      await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+      await ctlOk("player", "play", "0");
+      await until("the list is there", async () => (await evaluate("window.__opened")) !== "on its way");
+      const { queue, current } = (await state()).player!; // the similar songs may be there already, after it
+      expect([await evaluate("window.__opened"), current, queue[0]?.videoId]).toEqual(["not wanted", 0, "lineaplay01"]);
+    } finally {
+      ytmusic.options.listMs = 0;
+    }
+  }, 120_000);
+
+  test("the_shelves_go_on_when_the_page_that_gave_them_is_gone", async () => {
+    await nobody();
+    await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
+    ytmusic.options.noMore = true;
+    try {
+      await invokes("music_sign_out"); // a new Home, whose next part does not come
+      await until("the first shelves", async () => (await surface()) === "home" && (await titles()).length === 2);
+      await until("more is asked for, in vain", async () => said("no more of the Home came") > 0);
+    } finally {
+      ytmusic.options.noMore = false;
+    }
+    const first = await titles();
+    await nobody();
+    const failed = said("no more of the Home came");
+    await until("the last shelves", async () => {
+      await evaluate("(() => { const home = document.querySelector('[data-home]'); home?.scrollTo(0, home.scrollHeight); return ''; })()");
+      return (await titles()).includes("Para relaxar");
+    }, 30_000);
+    expect(said("no more of the Home came") - failed).toBeLessThanOrEqual(1);
+    expect((await titles()).slice(0, 2)).toEqual(first); // what was there is where it was, once
+    expect(new Set(await titles()).size).toBe((await titles()).length);
+  }, 120_000);
+
   /** Nothing said of it has the account, its shelves or an address. */
   function signedInLog() {
     for (const secret of ["fake-account", "Pessoa Inventada", "Ouça de novo", "signin?", "ServiceLogin"]) expect(log()).not.toContain(secret);
