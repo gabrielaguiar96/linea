@@ -304,7 +304,10 @@ describe.skipIf(!chosen)("the opening", () => {
       expect((await app.ctl("hold", "--before")).code).toBe(0);
       expect(await until(async () => ((await app.ctl("hold")).output as { resizeHeld: boolean } | null)?.resizeHeld === true)).toBe(true);
       await change(app);
-      await Bun.sleep(3 * STATE_TICK_MS);
+      // The page has it, though it draws nothing yet: the app tells it before anyone who listens since.
+      const told = `(() => { const t = window.__TAURI_INTERNALS__; window.__told = 0; t.invoke("plugin:event|listen", { event: "linea://state", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => { if (payload.nowPlaying) window.__told++; }) }); return "on"; })()`;
+      expect((await app.ctl("eval", told)).code).toBe(0);
+      expect(await until(async () => Number(((await app.ctl("eval", "String(window.__told)")).output as { value: string }).value) > 0)).toBe(true);
       expect((await app.ctl("hold", "--end")).code).toBe(0);
       return app;
     };

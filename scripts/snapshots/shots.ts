@@ -55,7 +55,7 @@ const BAR_AND_BLOCK: OpticGroup[] = ["top-bar", "bottom-block"];
 const BAR: OpticGroup[] = ["top-bar"];
 const NONE: OpticGroup[] = [];
 
-/** The backdrop a playing window wears, by the layout drawn (`playingBackdrop`). */
+/** The backdrop a playing window wears, by the layout drawn. */
 const wears = (look: "sharp" | "blurred"): DomFact[] => [{ selector: "[data-backdrop-look]", count: 1, attrs: { "data-backdrop-look": look } }];
 /** The queue's current row: the equalizer alone, no ↑ ↓ ✕ (lote 2, frame 9). */
 const CURRENT_ROW: DomFact[] = [
@@ -93,7 +93,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
   { fixture: "playing-resolving", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-unsynced", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "playing-instrumental", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-instrumental", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: [{ selector: "[data-line][role=button] .instr", count: 1 }, { selector: "[data-line][role=button] [data-tauri-drag-region]", count: 0 }] },
   { fixture: "playing-words", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-syncing", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-sync-done", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
@@ -206,7 +206,7 @@ export const SHOTS: Shot[] = [
   // The narrowest panel beside the video (248 px at 760 wide): its 224 px rows, the ＋ beside a title of one line or two.
   { fixture: "youtube-beside-search", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-760", optics: BAR, dom: cutTitles(1) },
   // In the queue no title is cut there, nor the one of an item with none, over its video's id.
-  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title[role=img]", count: 0 }, QUEUE_CHANNELS] },
+  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title [role=img]", count: 0 }, QUEUE_CHANNELS] },
   { fixture: "youtube-beside-queue", width: 810, height: 423, group: "lists", tones: ALL_VIDEO, check: true, optics: BAR },
   // The default window (960 x 480) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
   // panel's top, over the thumbnail's white area.
@@ -225,6 +225,14 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-wide-queue", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-queue-640", optics: BAR },
   // Linea's queue in the regular window (its ≡), over the column, side by side, no lyrics and nothing playing.
   { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: CURRENT_ROW },
+  // "Autoplay": the similar songs after the chosen ones, and the section with none.
+  { fixture: "queue-automatic", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "queue-automatic", width: 820, height: 560, group: "wide", tones: BOTH, check: true, name: "queue-automatic-wide", optics: BAR },
+  { fixture: "youtube-queue-automatic", width: 960, height: 530, group: "lists", tones: ["dark"], check: true, optics: BAR },
+  ...(["loading", "empty", "failed", "off"] as const).map((state): Shot => ({ fixture: `queue-automatic-${state}`, width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK })),
+  // "Music | Video" at the widths where the bar has the least room for it.
+  ...[320, 360, 379, 380, 400, 401].map((width): Shot => ({ fixture: "playing-clip-choice", width, height: 600, group: "column", tones: ["dark"], check: true, name: `playing-clip-choice-${width}`, optics: BAR_AND_BLOCK })),
+  { fixture: "nolyrics-clip-choice", width: 320, height: 488, group: "nolyrics", tones: ["dark"], check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-queue-empty", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-queue", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   // Nothing playing (screen 5) and no lyrics (screen 6), the mini-player at its content's height
@@ -243,6 +251,10 @@ export const SHOTS: Shot[] = [
   { fixture: "home-short", width: 712, height: 860, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-short", width: 440, height: 1100, group: "home", tones: ["dark"], check: true, name: "home-short-440", optics: BAR },
   { fixture: "home-still-in", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-still-in", width: 360, height: 420, group: "home", tones: ["dark"], check: true, name: "home-still-in-360", optics: BAR },
+  { fixture: "home-list-failed", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-list-failed", width: 360, height: 420, group: "home", tones: ["dark"], check: true, name: "home-list-failed-360", optics: BAR },
+  { fixture: "home-queue", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
   { fixture: "home-failed", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet", width: 712, height: 538, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet-failed", width: 440, height: 560, group: "home", tones: ["dark"], check: true, optics: BAR },
