@@ -143,6 +143,14 @@ export const SHOTS: Shot[] = [
   { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-instrumental", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
+  // On the browser's video: one line, whole, over the blurred cover. At 480 x 108, a screen of 1.5 on Linux.
+  { fixture: "attached", width: 320, height: 72, group: "attached", tones: ALL, check: true, optics: NONE },
+  { fixture: "attached", width: 480, height: 108, group: "attached", tones: ["dark"], check: true, name: "attached-480", optics: NONE },
+  { fixture: "attached-long", width: 320, height: 72, group: "attached", tones: BOTH, check: true, optics: NONE },
+  { fixture: "attached-rtl", width: 320, height: 72, group: "attached", tones: ["dark"], check: true, optics: NONE },
+  { fixture: "attached-words", width: 320, height: 72, group: "attached", tones: ALL, check: true, optics: NONE },
+  { fixture: "attached-instrumental", width: 320, height: 72, group: "attached", tones: ["dark"], check: true, optics: NONE },
+  { fixture: "attached-loading", width: 320, height: 72, group: "attached", tones: ["dark"], check: true, optics: NONE },
   // The YouTube mode (screens 8, 9 and 11): one background, the video under the bar, the info strip and
   // the player's states in it. Measured, the gate of Task 7.
   // Beside the video at the heights that hug the content (`besideHeight`, spec 10.1): the default window, a

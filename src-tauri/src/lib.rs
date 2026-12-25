@@ -1,4 +1,5 @@
 mod app_state;
+mod attached;
 mod bridge;
 mod media_commands;
 mod opening;
@@ -12,6 +13,7 @@ mod ytmusic;
 mod control;
 
 use app_state::{start_ticker, AppContext};
+use attached::{strip_enter, strip_home, strip_leave};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use opening::{first_state, window_ready};
 use player::commands::{hide_main, music_open, player_add, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
@@ -59,6 +61,9 @@ pub fn run() {
         stretch_window,
         place_window,
         window_now,
+        strip_enter,
+        strip_leave,
+        strip_home,
         player_prepare,
         player_search,
         player_queue,
@@ -91,6 +96,9 @@ pub fn run() {
         stretch_window,
         place_window,
         window_now,
+        strip_enter,
+        strip_leave,
+        strip_home,
         player_prepare,
         player_search,
         player_queue,
@@ -127,6 +135,7 @@ pub fn run() {
             #[cfg(feature = "control")]
             control::server::start_playing(&app.state::<AppContext>());
             player::window::build_main(app.handle())?;
+            attached::follow(app.handle());
             opening::show_anyway(app.handle());
             window::install_tray(app.handle());
             start_ticker(app.handle());

@@ -217,7 +217,7 @@ export type PfbFixture = {
    * quem escolhe o componente é o App — e no fixture não há `resize` para
    * derivar dele com confiança.
    */
-  surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home";
+  surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home" | "attached";
   /** O Início, sem rede. */
   home?: HomeState & { search?: Partial<SearchView> };
   /** A folha do login sobre o Início. */
@@ -522,6 +522,22 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     positionMs: INSTRUMENTAL_POSITION_MS,
     durationMs: INSTRUMENTAL_DURATION_MS,
   },
+  /** A faixa sobre o vídeo do navegador: uma linha, a mais longa dos testes, as palavras, o vão e a letra a caminho. */
+  attached: { ...BASE, name: "attached", cover: COVERS.dark, surface: "attached" },
+  "attached-long": { ...BASE, name: "attached-long", cover: COVERS.dark, surface: "attached", lines: DOCK_LONG_LINES },
+  "attached-rtl": { ...BASE, name: "attached-rtl", cover: COVERS.dark, surface: "attached", lines: RTL_LINES },
+  "attached-words": { ...BASE, name: "attached-words", cover: COVERS.dark, surface: "attached", lines: WORD_LINES, positionMs: 7_600 },
+  "attached-instrumental": {
+    ...BASE,
+    name: "attached-instrumental",
+    cover: COVERS.dark,
+    surface: "attached",
+    lines: INSTRUMENTAL_LINES,
+    currentLineId: INSTRUMENTAL_CURRENT_ID,
+    positionMs: INSTRUMENTAL_POSITION_MS,
+    durationMs: INSTRUMENTAL_DURATION_MS,
+  },
+  "attached-loading": { ...BASE, name: "attached-loading", cover: COVERS.dark, surface: "attached", lines: [], lyricsPhase: "resolving" },
   /** A barra travada sem música: capa vazia, "Nada tocando" e só o expandir. */
   "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", hasTrack: false, surface: "dock" },
   /** Nada tocando (tela 5, 320×528): a capa vazia, os dois textos e o botão do YouTube. */

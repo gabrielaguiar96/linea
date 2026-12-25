@@ -170,6 +170,11 @@ impl WindowWatch {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The person has the window on the screen: neither hidden nor minimized.
+    pub fn on_screen(&self) -> bool {
+        self.lock().last == (true, false)
+    }
+
     /// Taken by the ticker before it reads the window.
     pub fn generation(&self) -> u64 {
         self.lock().generation
@@ -553,6 +558,11 @@ pub fn open_main(app: &AppHandle) -> bool {
     true
 }
 
+/// `main` has opened, with its first screen.
+pub fn is_open() -> bool {
+    STAGE.load(Ordering::SeqCst) == OPEN
+}
+
 /// Shows, unminimizes and focuses `main`, and tells the ticker and the player the window is back
 /// before returning (a reopen from the tray never leaves the player thinking it is hidden).
 pub fn show_main(app: &AppHandle) {
@@ -593,7 +603,7 @@ pub fn toggle_main(app: &AppHandle) {
 /// ends (measured on macOS 15): it is hidden again.
 pub fn watch_main(app: &AppHandle) {
     let (Some(context), Some(window)) = (app.try_state::<AppContext>(), app.get_window("main")) else { return };
-    if STAGE.load(Ordering::SeqCst) != OPEN {
+    if !is_open() {
         return;
     }
     let generation = context.window_watch.generation();

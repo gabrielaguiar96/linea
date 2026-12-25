@@ -1,6 +1,6 @@
 //! The bridge's server: two routes, each of them for the extension alone (`security`).
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use linea_core::browser::{validate, BridgeStatus, BrowserCell, BrowserReport};
@@ -24,16 +24,34 @@ pub struct Served {
     pub preferences: PreferenceStore,
     /// The answer to a report, once the cell has it.
     pub reply: Box<dyn Fn(&BrowserReport) -> Reply + Send + Sync>,
+    /// Told of every report the cell took and of every preference changed, before the answer (`attached::refresh`).
+    changed: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Served {
     pub fn new(cell: BrowserCell, preferences: PreferenceStore) -> Self {
         let told = cell.clone();
         let reply = move |report: &BrowserReport| {
-            let attached = told.attached_to(report.tab_id);
-            Reply { attached, hide_captions: attached && report.hide_captions_pref }
+            Reply { attached: told.attached_to(report.tab_id), hide_captions: told.timed_on(report.tab_id) && report.hide_captions_pref }
         };
-        Self { cell, preferences, reply: Box::new(reply) }
+        Self { cell, preferences, reply: Box::new(reply), changed: OnceLock::new() }
+    }
+
+    /// Who follows the tabs and the preference: one, for the app's whole life.
+    pub fn followed_by(&self, changed: impl Fn() + Send + Sync + 'static) {
+        let _ = self.changed.set(Box::new(changed));
+    }
+
+    /// The person's choice, from the extension's page or from the tray.
+    pub fn prefer(&self, to: Preferences) {
+        self.preferences.set(to);
+        self.tell();
+    }
+
+    fn tell(&self) {
+        if let Some(changed) = self.changed.get() {
+            changed();
+        }
     }
 }
 
@@ -123,7 +141,7 @@ fn respond(request: &mut Request, host: &str, served: &Served) -> Answer {
     };
     let route: fn(&[u8], &Served) -> Option<String> = match request.url() {
         "/v1/report" => |body, served| to_json(&Told { ok: true, reply: take_report(serde_json::from_slice(body).ok()?, served)? }),
-        "/v1/preferences" => |body, served| to_json(&preferences(serde_json::from_slice(body).ok()?, &served.preferences)),
+        "/v1/preferences" => |body, served| to_json(&preferences(serde_json::from_slice(body).ok()?, served)),
         _ => return Answer::refused(404),
     };
     let allowed = ("Access-Control-Allow-Origin", origin.to_string());
@@ -169,6 +187,7 @@ struct Told {
 pub fn take_report(report: BrowserReport, served: &Served) -> Option<Reply> {
     validate(&report).ok()?;
     served.cell.accept(report.clone());
+    served.tell();
     Some((served.reply)(&report))
 }
 
@@ -180,9 +199,9 @@ struct Asked {
     attach_to_video: Option<bool>,
 }
 
-fn preferences(asked: Asked, store: &PreferenceStore) -> Preferences {
+fn preferences(asked: Asked, served: &Served) -> Preferences {
     if let Some(attach_to_video) = asked.attach_to_video {
-        store.set(Preferences { attach_to_video });
+        served.prefer(Preferences { attach_to_video });
     }
-    store.get()
+    served.preferences.get()
 }

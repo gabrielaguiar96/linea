@@ -53,6 +53,7 @@ describe("surface", () => {
   test("the_mini_player_rule_leaves_the_clip_alone", () => {
     expect(compactFor("youtube", "none", true)).toBeNull();
     expect(compactFor("youtube", "found", true)).toBeNull();
+    expect(compactFor("attached", "none", true)).toBeNull();
     expect(compactFor("column", "none", true)).toBe(true);
     expect(compactFor("column", "found", true)).toBe(false);
     expect(compactFor("bar", "none", true)).toBe(false);

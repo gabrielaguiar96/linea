@@ -48,7 +48,8 @@ pub struct BrowserReport {
     pub geometry: Option<Geometry>,
 }
 
-/// The browser's window and the video in it, in CSS pixels, raw.
+/// The browser's window and the video in it, raw. The window's place and outer size are in the desktop's units; what is inside
+/// the page, in CSS pixels, which its zoom makes bigger.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Geometry {
@@ -58,11 +59,19 @@ pub struct Geometry {
     pub outer_height: f64,
     pub inner_width: f64,
     pub inner_height: f64,
+    /// The screen's scale times the page's zoom.
     pub device_pixel_ratio: f64,
+    /// The tab's zoom, which the page itself cannot tell from the screen's scale.
+    #[serde(default = "no_zoom")]
+    pub zoom: f64,
     pub video: VideoRect,
     /// YouTube's own controls are over the video now.
     pub controls_visible: bool,
     pub fullscreen: bool,
+}
+
+fn no_zoom() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,6 +138,6 @@ impl Geometry {
     fn is_possible(&self) -> bool {
         let places = [self.screen_x, self.screen_y, self.video.x, self.video.y];
         let sizes = [self.outer_width, self.outer_height, self.inner_width, self.inner_height, self.video.width, self.video.height];
-        places.iter().all(|n| n.is_finite()) && sizes.iter().all(|n| n.is_finite() && *n >= 0.0) && self.device_pixel_ratio.is_finite() && self.device_pixel_ratio > 0.0
+        places.iter().all(|n| n.is_finite()) && sizes.iter().all(|n| n.is_finite() && *n >= 0.0) && [self.device_pixel_ratio, self.zoom].iter().all(|n| n.is_finite() && *n > 0.0)
     }
 }

@@ -34,13 +34,13 @@ impl From<Size> for LogicalSize<f64> {
     }
 }
 
-/// A rectangle of the desktop: the window's outer one, or a screen's work area.
+/// A rectangle of the desktop, in its one space ([`desktop_unit`]): the window's outer one, or a screen's work area.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Frame {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 /// What divides a value tao calls "physical", of something at `scale`, into the desktop's one space. Windows
@@ -59,7 +59,7 @@ fn frame_in(unit: f64, position: PhysicalPosition<i32>, size: tauri::PhysicalSiz
     Frame { x: f64::from(position.x) / unit, y: f64::from(position.y) / unit, width: f64::from(size.width) / unit, height: f64::from(size.height) / unit }
 }
 
-fn window_frame(window: &Window) -> tauri::Result<Frame> {
+pub fn window_frame(window: &Window) -> tauri::Result<Frame> {
     Ok(frame_in(desktop_unit(window.scale_factor()?), window.outer_position()?, window.outer_size()?))
 }
 
@@ -216,6 +216,42 @@ pub fn place_window(window: Window, x: f64, y: f64) -> Result<(), String> {
     window.set_position(desktop_position(x, y)).map_err(|error| error.to_string())
 }
 
+/// The window at `frame` at once, where nothing pulls it back: the strip on the browser's video, and its way home
+/// (`attached`). What is there already is not asked for again. On another screen it may take that one's scale only after, and
+/// the next word of the browser's puts it right.
+pub fn put(window: &Window, frame: Frame) -> tauri::Result<()> {
+    let now = window_frame(window)?;
+    if (now.x - frame.x).abs() >= 1.0 || (now.y - frame.y).abs() >= 1.0 {
+        window.set_position(desktop_position(frame.x, frame.y))?;
+    }
+    let page = if cfg!(windows) { window.scale_factor()? } else { 1.0 };
+    let size = Size { width: frame.width / page, height: frame.height / page };
+    if inner(window)?.near(size) { Ok(()) } else { give(window, size) }
+}
+
+/// `frame`, or the same size in the middle of the window's screen, when the one it was on is gone.
+pub fn in_reach(window: &Window, frame: Frame) -> Frame {
+    let screens: Vec<Frame> = window.available_monitors().unwrap_or_default().iter().filter_map(work_area).collect();
+    let here = window.current_monitor().ok().flatten().as_ref().and_then(work_area);
+    reached(frame, &screens, here)
+}
+
+/// As much of it as a hand can take is on some screen.
+const REACH: f64 = 24.0;
+
+fn reached(frame: Frame, screens: &[Frame], here: Option<Frame>) -> Frame {
+    let on = |area: &Frame| {
+        let shared = |at: f64, long: f64, area_at: f64, area_long: f64| (at + long).min(area_at + area_long) - at.max(area_at);
+        shared(frame.x, frame.width, area.x, area.width) >= REACH && shared(frame.y, frame.height, area.y, area.height) >= REACH
+    };
+    match here {
+        Some(area) if !screens.iter().any(on) => {
+            Frame { x: area.x + ((area.width - frame.width) / 2.0).max(0.0), y: area.y + ((area.height - frame.height) / 2.0).max(0.0), ..frame }
+        }
+        _ => frame,
+    }
+}
+
 /// A point of the desktop's one space ([`desktop_unit`]), as tao takes it.
 fn desktop_position(x: f64, y: f64) -> Position {
     if cfg!(windows) {
@@ -321,6 +357,18 @@ mod tests {
         assert_eq!(real_area(SCREEN), Some(SCREEN));
         // Unknown before the resize: nothing holds the window.
         assert_eq!(held_to(frame(1700.0, 100.0, 320.0, 300.0), None, &[SCREEN], Some(SCREEN)), None);
+    }
+
+    #[test]
+    fn a_window_goes_back_to_its_place_unless_no_screen_has_it_any_more() {
+        let second = frame(1512.0, 0.0, 1920.0, 1080.0);
+        let there = frame(1700.0, 100.0, 320.0, 300.0);
+        assert_eq!(reached(there, &[SCREEN, second], Some(SCREEN)), there);
+        assert_eq!(reached(there, &[SCREEN], Some(SCREEN)), frame(596.0, 325.0, 320.0, 300.0));
+        // Left partly out by the person, it is still theirs to take.
+        let out = frame(1480.0, 100.0, 320.0, 300.0);
+        assert_eq!(reached(out, &[SCREEN], Some(SCREEN)), out);
+        assert_eq!(reached(there, &[], None), there, "no screen to ask about");
     }
 
     #[test]

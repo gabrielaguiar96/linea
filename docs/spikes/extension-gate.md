@@ -81,12 +81,14 @@ São 21 arquivos, contando os clipes com dois na mesma língua. Medido antes de 
 - **Não são letra limpa.** 17 dos 21 têm `♪`, quase sempre em cada fala; há descrições de som entre colchetes (até 57 em 214 falas)
   e nomes de quem canta.
 - **Uma fala tem muitas vezes duas linhas** (em 8 dos 21, mais da metade das falas), e a segunda não tem tempo próprio.
-- **Como relógio, servem todas.** Com as palavras da legenda no lugar das ouvidas, o alinhador da sincronia
-  (`word_anchors` e `line_times`) dá tempo a todas as linhas cantadas da letra achada, nos 21 arquivos; de 79 % a 100 % delas
-  casam direto com a legenda, e as outras vão pelas vizinhas. Isso inclui os clipes com cenas a mais, onde a letra do LRCLIB
-  está 34 e 75 s fora do vídeo. Em 2 dos 21 o desvio muda ao longo do clipe (num deles, de 165 a 328 s), e nesses o acerto linha a
-  linha não foi conferido.
-- Falta medir: o erro desses tempos contra o do áudio ouvido.
+- **O texto casa.** Com as palavras da legenda no lugar das ouvidas, o alinhador da sincronia (`word_anchors` e `line_times`)
+  casa direto de 79 % a 100 % das linhas cantadas da letra achada, nos 21 arquivos; as outras vão pelas vizinhas. Isso inclui os
+  clipes com cenas a mais, onde a letra do LRCLIB está 34 e 75 s fora do vídeo.
+- **O tempo não é o do canto.** Contra os tempos que a sincronia pelo áudio deu às mesmas linhas (4 clipes, 7 arquivos; o quinto
+  clipe não coube no tempo da medição), o começo da linha na legenda fica, na mediana de cada arquivo, a −530, −440, −204, −105,
+  −84, +150 e +689 ms (negativo: a legenda vem antes). Dentro de um arquivo o desvio varia pouco (de 230 a 550 ms entre
+  o 10º e o 90º percentil, com pelo menos 25 linhas), então é quem a fez que a adianta ou atrasa: dois arquivos do mesmo clipe
+  diferem em 0,54 s. A sincronia pelo áudio terminou esses quatro em 7 a 13 s.
 
 ## Como repetir
 

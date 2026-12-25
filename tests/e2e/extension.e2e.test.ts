@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { idOf, launchWithExtension, type ExtBrowser } from "../extension/harness";
+import { boxOf, capture, magenta } from "../extension/screen";
 import { startWatchFake, type WatchFake } from "../extension/watch-fake";
 import { connect } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
@@ -24,7 +25,7 @@ interface State {
   positionMs: number | null;
   activeLine: number | null;
   lyrics: { status: string; origin: string | null; document: { synced: boolean; lines: { text: string; timestampMs?: number }[] } | null };
-  browser: { bridge: string; tabs: number; matchedTab: number | null; attached: boolean } | null;
+  browser: { bridge: string; tabs: number; matchedTab: number | null; attached: boolean; attachBlocked: string | null } | null;
 }
 const state = async () => (await ctlOk("state")) as State;
 
@@ -46,6 +47,41 @@ async function until(what: string, wanted: (s: State) => boolean, limitMs = 10_0
     await Bun.sleep(50);
   }
 }
+interface Place {
+  x: number;
+  y: number;
+  outerWidth: number;
+  outerHeight: number;
+}
+const place = async (): Promise<Place> => {
+  const { x, y, outerWidth, outerHeight } = (await ctlOk("window")) as Place;
+  return { x, y, outerWidth, outerHeight };
+};
+/** The window's place once it rests: the same for `ms`, past the mini-player's wait. */
+async function rests(ms = 1_800): Promise<Place> {
+  let [last, since] = [await place(), Date.now()];
+  while (Date.now() - since < ms) {
+    await Bun.sleep(100);
+    const now = await place();
+    if (JSON.stringify(now) !== JSON.stringify(last)) [last, since] = [now, Date.now()];
+  }
+  return last;
+}
+const surface = async () => ((await ctlOk("eval", "document.getElementById('linea').dataset.surface")) as { value: string }).value;
+/** How long until the window is on the video, or off it. */
+async function until_attached(on: boolean, limitMs: number): Promise<number> {
+  const since = Date.now();
+  await until(on ? "the lyrics are on the video" : "the lyrics are off the video", (s) => s.browser?.attached === on, limitMs);
+  return Date.now() - since;
+}
+/** The window is back where it was, with its own screen in it. */
+async function is_back(home: Place): Promise<void> {
+  const deadline = Date.now() + 1_500;
+  while (Date.now() < deadline && (JSON.stringify(await place()) !== JSON.stringify(home) || (await surface()) === "attached")) await Bun.sleep(50);
+  expect(await place()).toEqual(home);
+  expect(await surface()).not.toBe("attached");
+}
+
 /** Every state in the next `ms`. */
 async function during(ms: number): Promise<State[]> {
   const [seen, end] = [[] as State[], Date.now() + ms];
@@ -91,7 +127,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(now.nowPlaying).toMatchObject({ title: ONE.title, artist: ONE.artist, playing: true });
     // The system is still who says what plays.
     expect(now.nowPlaying!.source).not.toStartWith("linea:");
-    expect(now.browser).toMatchObject({ bridge: "on", tabs: 1, attached: false });
+    expect(now.browser).toMatchObject({ bridge: "on", tabs: 1 });
     expect(now.browser!.matchedTab).not.toBeNull();
     // Its clock is the video's: each read of the app's between two of the page's.
     await page.evaluate("(document.querySelector('video').currentTime = 60, true)");
@@ -165,6 +201,161 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     const back = await until("the video is back", (s) => s.nowPlaying?.playing === true);
     expect(back.nowPlaying).toMatchObject({ title: ONE.title, videoId: ONE.id });
     expect((await during(3_000)).filter((s) => s.nowPlaying?.title !== ONE.title || s.lyrics.status !== "found")).toEqual([]);
+  }, 60_000);
+
+  // --- The lyrics on the video ---
+  const prefers = (attachToVideo: boolean) => browser!.worker.evaluate(`ask("preferences", { attachToVideo: ${attachToVideo} })`);
+  /** The song in its tab, its lyrics found and the window at rest away from the video. */
+  const openAtHome = async (options: Parameters<WatchFake["url"]>[1] = {}) => {
+    await open(watch.url(ONE.id, { ...ONE, ...options }));
+    await prefers(false);
+    await until("its lyrics are there", (s) => s.nowPlaying?.videoId === ONE.id && s.lyrics.status === "found" && s.browser?.attached === false);
+    await rests();
+    await ctlOk("window", "--size", "380x600");
+    await ctlOk("window", "--at", "860,40");
+    const home = await rests();
+    expect([home.outerWidth, home.outerHeight]).toEqual([380, 600]);
+    return { page: browser!.page, home };
+  };
+  /** How far the window is from the left and the foot of the video, as the screen shows it. */
+  const off = async () => {
+    const [seen, at] = [capture(), await place()];
+    const video = boxOf(seen, magenta, 150);
+    expect(video).not.toBeNull();
+    return { px: Math.max(Math.abs(at.x - video!.x), Math.abs(at.y + at.outerHeight - video!.y - video!.height)), at, video: video! };
+  };
+
+  test("the_lyrics_go_on_the_video_and_the_window_comes_back_as_it_was", async () => {
+    const { page, home } = await openAtHome();
+    await prefers(true);
+    console.log(`on the video ${await until_attached(true, 5_000)} ms after it is asked for`);
+    await Bun.sleep(400);
+    expect(await surface()).toBe("attached");
+    const first = await off();
+    expect([first.at.outerWidth, first.at.outerHeight]).toEqual([320, 72]);
+    expect(first.px).toBeLessThanOrEqual(8);
+    const active = (await state()).activeLine!;
+    expect(((await ctlOk("eval", "document.querySelector('#linea [data-content]').textContent.trim()")) as { value: string }).value).toMatch(new RegExp(`^line (${active + 1}|${active + 2})$`));
+    // YouTube's own captions would say it twice.
+    const captionsHidden = () => page.evaluate<boolean>("document.getElementById('linea-hide-captions') !== null");
+    expect(await captionsHidden()).toBe(true);
+    // It follows its video, and never takes the browser's focus.
+    const { windowId, bounds } = await page.send<{ windowId: number; bounds: { left: number; top: number } }>("Browser.getWindowForTarget");
+    await page.send("Browser.setWindowBounds", { windowId, bounds: { left: bounds.left + 90, top: bounds.top + 30 } });
+    await Bun.sleep(1_000);
+    const moved = await off();
+    expect([moved.video.x - first.video.x, moved.video.y - first.video.y]).toEqual([90, 30]);
+    expect(moved.px).toBeLessThanOrEqual(8);
+    expect(await page.evaluate<boolean>("document.hasFocus()")).toBe(true);
+    // The person turns it off.
+    await prefers(false);
+    expect(await until_attached(false, 1_000)).toBeLessThanOrEqual(1_000);
+    await is_back(home);
+    expect((await state()).browser!.attachBlocked).toBe("off");
+    await Bun.sleep(700);
+    expect(await captionsHidden()).toBe(false);
+    expect(await rests()).toEqual(home);
+    await prefers(true);
+  }, 90_000);
+
+  test("another_window_or_tab_in_front_sends_the_window_back", async () => {
+    const { page, home } = await openAtHome();
+    await prefers(true);
+    for (const [newWindow, why] of [[true, "unfocused"], [false, "hidden"]] as const) {
+      await until_attached(true, 5_000);
+      await Bun.sleep(400);
+      const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", newWindow });
+      const took = await until_attached(false, 3_000);
+      console.log(`${why}: off the video in ${took} ms`);
+      await is_back(home);
+      expect((await state()).browser!.attachBlocked).toBe(why);
+      await page.send("Target.closeTarget", { targetId });
+      await page.send("Page.bringToFront");
+    }
+    await until_attached(true, 5_000);
+  }, 90_000);
+
+  test("an_ad_and_the_full_screen_have_the_video_to_themselves", async () => {
+    const { page, home } = await openAtHome();
+    await prefers(true);
+    await until_attached(true, 5_000);
+    await page.evaluate("(fake.ad(4_000), true)");
+    await until("the ad has it", (s) => s.browser?.attached === false && s.browser.attachBlocked === "ad", 2_000);
+    await is_back(home);
+    await until_attached(true, 10_000);
+    expect(await page.evaluate<true | string>("document.getElementById('movie_player').requestFullscreen().then(() => true, String)", true)).toBe(true);
+    await until("the full screen has it", (s) => s.browser?.attached === false && s.browser.attachBlocked === "fullscreen", 3_000);
+    await is_back(home);
+    await page.evaluate("document.exitFullscreen().then(() => true)");
+    await until_attached(true, 5_000);
+    await Bun.sleep(400);
+    expect((await off()).px).toBeLessThanOrEqual(8);
+  }, 90_000);
+
+  test("with_the_page_zoomed_or_the_browser_maximized_it_is_on_the_video_too", async () => {
+    const { page } = await openAtHome();
+    await prefers(true);
+    await until_attached(true, 5_000);
+    const { windowId } = await page.send<{ windowId: number }>("Browser.getWindowForTarget");
+    const zoomed = (zoom: number) => browser!.worker.evaluate(`chrome.tabs.query({ url: "https://www.youtube.com/*" }).then(([tab]) => chrome.tabs.setZoom(tab.id, ${zoom})).then(() => true)`);
+    const steps: [string, () => Promise<unknown>][] = [
+      ["zoomed in", () => zoomed(1.25)],
+      ["zoomed out", () => zoomed(0.8)],
+      ["maximized", async () => (await zoomed(1), await page.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "maximized" } }))],
+    ];
+    for (const [what, step] of steps) {
+      await step();
+      await Bun.sleep(1_200);
+      const { px, at, video } = await off();
+      console.log(`${what}: ${px} px off a video of ${video.width} x ${video.height}`);
+      expect([at.outerWidth, at.outerHeight]).toEqual([320, 72]);
+      expect(px).toBeLessThanOrEqual(8);
+    }
+  }, 60_000);
+
+  test("the_next_video_finds_the_window_still_there", async () => {
+    const { page } = await openAtHome();
+    await prefers(true);
+    await until_attached(true, 5_000);
+    await Bun.sleep(400);
+    const there = await place();
+    await page.evaluate(`(fake.navigate(${JSON.stringify(watch.url(TWO.id, TWO))}, 800), true)`);
+    const [seen, places] = [[] as State[], [] as Place[]];
+    for (const since = Date.now(); Date.now() - since < 4_000; await Bun.sleep(50)) [seen[seen.length], places[places.length]] = [await state(), await place()];
+    expect(seen.filter((s) => s.browser?.attached !== true)).toEqual([]);
+    expect(places.filter((at) => JSON.stringify(at) !== JSON.stringify(there))).toEqual([]);
+    expect(seen.at(-1)!.nowPlaying).toMatchObject({ videoId: TWO.id, title: TWO.title });
+  }, 60_000);
+
+  test("hidden_by_the_person_on_the_video_the_window_is_back_in_its_place", async () => {
+    const { home } = await openAtHome();
+    await prefers(true);
+    await until_attached(true, 5_000);
+    await Bun.sleep(400);
+    await ctlOk("window", "--hide");
+    await until("the hidden window is off the video", (s) => s.browser?.attached === false && s.browser.attachBlocked === "window-hidden", 2_000);
+    // Past what the app waits for a page out of sight.
+    await Bun.sleep(1_500);
+    await prefers(false);
+    await ctlOk("window", "--show");
+    expect(await rests()).toEqual(home);
+    expect(await surface()).not.toBe("attached");
+    await prefers(true);
+  }, 60_000);
+
+  test("from_the_mini_player_the_window_goes_back_to_the_persons_size", async () => {
+    const mini = await rests();
+    expect([mini.outerWidth, mini.outerHeight]).not.toEqual([380, 600]);
+    await open(watch.url(ONE.id, ONE));
+    await until_attached(true, 15_000);
+    await Bun.sleep(400);
+    expect((await off()).px).toBeLessThanOrEqual(8);
+    await prefers(false);
+    await until_attached(false, 2_000);
+    const back = await rests();
+    expect(await surface()).toBe("column");
+    expect(back.outerHeight).toBeGreaterThan(220);
+    await prefers(true);
   }, 60_000);
 
   test("a_page_cannot_reach_the_bridge", async () => {
