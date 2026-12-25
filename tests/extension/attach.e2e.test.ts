@@ -156,6 +156,15 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
       // Then with the strip moved all along, as one that follows its video.
       const lost = await watched(3_000, (n) => strip.place({ ...home, x: home.x + (n % 2) }));
       record("focus-kept", { alone, lost, browser: await strip.foreground() });
+      // And as the app's own window comes and goes: any window beside the browser, then the strip, and back.
+      const away = { x: 0, y: 0, width: 380, height: 600 };
+      const switched = await watched(6_000, async (n) => {
+        await strip.passive(n % 2 === 0);
+        await strip.place(n % 2 === 0 ? home : away);
+      });
+      await strip.passive(true);
+      await strip.place(home);
+      record("focus-switched", { lost: switched, browser: await strip.foreground() });
       // As YouTube's own button does it: the player's element, by a press. (Chrome for Testing keeps its notice above it.)
       expect(await browser.page.evaluate<true | string>("document.getElementById('movie_player').requestFullscreen().then(() => true, String)", true)).toBe(true);
       const full = await settled("it is full screen", (g, fullscreen) => fullscreen && g.outerWidth > OPENS[0]);
@@ -165,6 +174,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
       const seen = capture();
       record("fullscreen", { geometry: full.geometry, video: boxOf(seen, magenta, 200, windowOf(full.geometry)), strip: boxOf(seen, green, 40, windowOf(full.geometry)), focused: gate.latest()?.focused });
       expect(lost).toEqual([]);
+      expect(switched).toEqual([]);
     } finally {
       await browser.close();
     }

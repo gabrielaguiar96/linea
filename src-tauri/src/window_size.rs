@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{LogicalPosition, LogicalSize, Monitor, PhysicalPosition, Position, Window};
+use tauri::{LogicalPosition, LogicalSize, Monitor, PhysicalPosition, PhysicalSize, Position, Window};
 
 use crate::pointer::{Drag, coming, drag, tells_release};
 
@@ -62,7 +62,7 @@ fn desktop_unit(scale: f64) -> f64 {
     }
 }
 
-fn frame_in(unit: f64, position: PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>) -> Frame {
+fn frame_in(unit: f64, position: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> Frame {
     Frame { x: f64::from(position.x) / unit, y: f64::from(position.y) / unit, width: f64::from(size.width) / unit, height: f64::from(size.height) / unit }
 }
 
@@ -227,8 +227,16 @@ pub fn place_window(window: Window, x: f64, y: f64) -> Result<(), String> {
 /// (`attached`). It is asked for whatever the window says of itself: a size asked for a moment ago may still be on its way.
 pub fn put(window: &Window, frame: Frame) -> tauri::Result<()> {
     window.set_position(desktop_position(frame.x, frame.y))?;
-    let page = if cfg!(windows) { window.scale_factor()? } else { 1.0 };
-    give(window, Size { width: frame.width / page, height: frame.height / page })
+    let (outer, inner) = (window.outer_size()?, window.inner_size()?);
+    give(window, page_size(frame, (outer, inner), window.scale_factor()?))
+}
+
+/// The page's size in a window that is `frame` whole: a border of the system's, if there is one, is the window's and not the
+/// page's (`now`, the whole window and its page as they are).
+fn page_size(frame: Frame, now: (PhysicalSize<u32>, PhysicalSize<u32>), scale: f64) -> Size {
+    let border = |outer: u32, inner: u32| f64::from(outer.saturating_sub(inner)) / scale;
+    let page = if cfg!(windows) { scale } else { 1.0 };
+    Size { width: frame.width / page - border(now.0.width, now.1.width), height: frame.height / page - border(now.0.height, now.1.height) }
 }
 
 /// As [`put`], for a window that is to stay there: nothing is asked of one that is there already.
@@ -240,8 +248,15 @@ pub fn keep(window: &Window, frame: Frame) -> tauri::Result<()> {
 pub async fn put_there(window: &Window, frame: Frame) -> tauri::Result<Size> {
     put(window, frame)?;
     let asked = Instant::now();
+    let mut scale = window.scale_factor()?;
     while !window_frame(window)?.is(frame) && asked.elapsed() < LANDS_WITHIN {
         tokio::time::sleep(LOOK_EVERY).await;
+        // On a screen of another scale the size asked for was another.
+        let now = window.scale_factor()?;
+        if now != scale {
+            scale = now;
+            put(window, frame)?;
+        }
     }
     inner(window)
 }
@@ -314,6 +329,14 @@ mod tests {
     }
 
     const SCREEN: Frame = Frame { x: 0.0, y: 25.0, width: 1512.0, height: 900.0 };
+
+    #[test]
+    fn a_window_put_back_never_grows_by_its_border() {
+        let whole = frame(0.0, 0.0, 380.0, 600.0);
+        let size = |width, height| PhysicalSize::new(width, height);
+        assert_eq!(page_size(whole, (size(320, 72), size(320, 72)), 1.0), Size { width: 380.0, height: 600.0 });
+        assert_eq!(page_size(whole, (size(336, 80), size(320, 72)), 1.0), Size { width: 364.0, height: 592.0 });
+    }
 
     #[test]
     fn a_window_that_grew_past_the_edge_comes_back_by_that_much() {

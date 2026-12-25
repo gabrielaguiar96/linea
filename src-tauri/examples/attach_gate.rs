@@ -5,6 +5,7 @@
 //! physical pixels. tests/extension/attach.e2e.test.ts gives the orders and looks at the screen.
 //!
 //!   place <x> <y> <width> <height>    -> {"kind":"placed","x","y","width","height","scale","clickThrough"}
+//!   passive <true|false>              -> {"kind":"passive"} (as the app's window on its way to the video, and back)
 //!   foreground                        -> {"kind":"foreground","window":{"class","title","pid"}} (Windows: who has the focus)
 //!   over-fullscreen                   -> {"kind":"over-fullscreen","asked"} (macOS: joins other apps' full screen spaces)
 //!
@@ -69,6 +70,12 @@ fn obey(window: &WebviewWindow, line: &str) -> Result<serde_json::Value, Box<dyn
                 "kind": "placed", "x": at.x, "y": at.y, "width": size.width, "height": size.height,
                 "scale": window.scale_factor()?, "clickThrough": on_main(window, click_through)?,
             }))
+        }
+        ["passive", on] => {
+            let on: bool = on.parse()?;
+            window.set_ignore_cursor_events(on)?;
+            window.set_focusable(!on)?;
+            Ok(json!({ "kind": "passive" }))
         }
         ["foreground"] => Ok(json!({ "kind": "foreground", "window": foreground() })),
         ["over-fullscreen"] => Ok(json!({ "kind": "over-fullscreen", "asked": on_main(window, over_fullscreen)? })),
