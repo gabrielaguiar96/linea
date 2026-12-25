@@ -2,7 +2,8 @@
 // same processor. Its own app instance, with the models in LINEA_E2E_RUNTIME_DIR before it starts, so that no download is in a
 // time below (`.github/workflows/translate-app.yml` puts them there and runs this). LINEA_E2E_TRANSLATE selects it:
 //   alone    the sync of the Spanish song with nothing translated: the time to compare with
-//   beside   three songs translated, one by each model, then the same sync while each engine translates that song
+//   beside   three songs translated, one by each model; one of them again, as it plays, left in the middle and taken to its end;
+//            then the same sync while each engine translates that song
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -26,13 +27,17 @@ type State = {
 };
 const state = async () => (await ctl("state")).output as State;
 
-/** The gate's made-up lyrics (`crates/linea-translate/examples/lyrics`), one line every 4 s. */
-function song(language: string): FakeLyrics {
+/** The gate's made-up lyrics (`crates/linea-translate/examples/lyrics`), one line every `every` seconds, from the first on. */
+function song(language: string, every = 4): FakeLyrics {
   const lines = readFileSync(resolve(import.meta.dir, `../../crates/linea-translate/examples/lyrics/${language}.txt`), "utf8").split("\n").filter((line) => line.trim() !== "");
-  const lrc = lines.map((line, i) => `[${String(Math.floor((4 * i + 4) / 60)).padStart(2, "0")}:${String((4 * i + 4) % 60).padStart(2, "0")}.00]${line}`).join("\n");
-  return { title: `Linea translate ${language}`, artist: "Linea E2E", durationMs: 4_000 * (lines.length + 2), lrc };
+  const at = (i: number) => every * (i + 1);
+  const lrc = lines.map((line, i) => `[${String(Math.floor(at(i) / 60)).padStart(2, "0")}:${String(at(i) % 60).padStart(2, "0")}.00]${line}`).join("\n");
+  return { title: `Linea translate ${language}${every === 4 ? "" : ` ${every}`}`, artist: "Linea E2E", durationMs: 1_000 * every * (lines.length + 2), lrc };
 }
 const SONGS = ["en", "es", "ko"].map((language) => ({ language, ...song(language) }));
+
+/** Played as a person hears them: the pace of an ordinary song, and of a quick one. */
+const LIVE = [4, 3].map((every) => ({ every, ...song("ko", every) }));
 
 const FIXTURES = resolve(import.meta.dir, "../media/fixtures");
 /** Sentence i is heard at 3 + 5 i s, and the LRC has it at 6 + 5 i s (`make-sync-fixture.sh es`). Once a round, by another name. */
@@ -44,14 +49,16 @@ const SPOKEN = BESIDE.flatMap((target) => Array.from({ length: ROUNDS }, (_, rou
 const median = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)];
 const CORRECTED_WITHIN_MS = 60_000;
 
-const play = (track: FakeLyrics, ...more: string[]) => ctlOk("fake", "--title", track.title, "--artist", track.artist, "--duration", String(track.durationMs), "--position", "0", "--paused", ...more);
+const start = (track: FakeLyrics, ...more: string[]) => ctlOk("fake", "--title", track.title, "--artist", track.artist, "--duration", String(track.durationMs), "--position", "0", ...more);
+const play = (track: FakeLyrics, ...more: string[]) => start(track, "--paused", ...more);
+const forget = (...kept: string[]) => kept.forEach((name) => rmSync(join(process.env.LINEA_CACHE_DIR!, name), { recursive: true, force: true }));
 
 describe.if(mode !== undefined && mode !== "")("the real translators, in the background", () => {
   let lyrics: { stop: () => void } | null = null;
   beforeAll(() => {
     expect(["alone", "beside"]).toContain(mode!);
     expect(process.env.LINEA_TRANSLATE_FAKE ?? "").toBe("");
-    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [...SONGS, ...SPOKEN.map(({ track }) => track)]);
+    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [...SONGS, LIVE[1], ...SPOKEN.map(({ track }) => track)]);
   });
   afterAll(async () => {
     await ctl("aux", "--translate", "off", "--target", "system");
@@ -92,11 +99,82 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
     }, 420_000);
   }
 
+  test.if(mode === "beside")("a_song_heard_again_is_translated_at_once", async () => {
+    const [ko, en] = ["ko", "en"].map((language) => SONGS.find((one) => one.language === language)!);
+    await play(en);
+    await ctlOk("wait", "--state", "found", "--timeout", "3000");
+    await play(ko);
+    const from = Date.now();
+    let now = await state();
+    while ((now.lyrics.document?.trackTitle !== ko.title || !now.lyrics.translation) && Date.now() - from < 10_000) {
+      await Bun.sleep(20);
+      now = await state();
+    }
+    console.log(`MEASURE ko again: translated ${Date.now() - from} ms after the song`);
+    expect(now.lyrics.translation?.status).toEqual({ status: "done" });
+    expect(Object.keys(now.lyrics.translation!.lines).length).toBeGreaterThanOrEqual(now.lyrics.document!.lines.length - 2);
+  }, 30_000);
+
+  // The song goes on as it is translated, on a processor alone and with the server already up: what a person sees as each line
+  // comes to be sung.
+  for (const { every, ...track } of LIVE) {
+    test.if(mode === "beside")(`as_it_plays_with_a_line_every_${every}_s`, async () => {
+      forget("translations");
+      await ctlOk("aux", "--translate", "on", "--target", "pt");
+      await start(track);
+      const sungAt: number[] = [];
+      const saidAt: number[] = [];
+      const from = Date.now();
+      while (Date.now() - from < track.durationMs) {
+        const { activeLine, lyrics: { document, translation } } = await state();
+        if (document?.trackTitle === track.title) {
+          if (activeLine !== null) sungAt[activeLine] ??= Date.now();
+          document.lines.forEach(({ id }, i) => {
+            if (translation?.lines[id] !== undefined) saidAt[i] ??= Date.now();
+          });
+        }
+        await Bun.sleep(50);
+      }
+      const late = sungAt.map((at, i) => (saidAt[i] ?? Infinity) - at);
+      const seconds = late.map((ms, i) => (ms > 0 ? `line ${i + 1}: ${(ms / 1000).toFixed(1)}` : "")).filter((text) => text !== "");
+      console.log(`MEASURE ko played with a line every ${every} s: ${late.filter((ms) => ms <= 0).length} of ${late.length} lines translated before they were sung; late, in seconds: ${seconds.join(", ") || "none"}`);
+      expect(late.length).toBeGreaterThan(25);
+    }, 200_000);
+  }
+
+  // The turn goes back as the song is left, and the server only sees it a moment later.
+  test.if(mode === "beside")("the_server_stops_soon_after_a_song_is_left", async () => {
+    const [ko, en] = ["ko", "en"].map((language) => SONGS.find((one) => one.language === language)!);
+    forget("translations");
+    await ctlOk("aux", "--translate", "on", "--target", "pt");
+    const server = Bun.spawnSync(["ps", "-C", "llama-server", "-o", "pid="]).stdout.toString().trim().split("\n")[0].trim();
+    /** Processor time it took so far, in hundredths of a second. */
+    const spent = () => readFileSync(`/proc/${server}/stat`, "utf8").split(") ")[1].split(" ").slice(11, 13).reduce((sum, ticks) => sum + Number(ticks), 0);
+    const goesOn: number[] = [];
+    for (let round = 0; round < 5; round += 1) {
+      await play(ko);
+      await Bun.sleep(4_000 + 700 * round);
+      const at = spent();
+      await play(en);
+      const left = Date.now();
+      let [last, moved] = [spent(), left];
+      while (Date.now() - moved < 1_500 && Date.now() - left < 60_000) {
+        await Bun.sleep(50);
+        const now = spent();
+        if (now > last + 1) moved = Date.now();
+        last = now;
+      }
+      expect(at).toBeGreaterThan(0);
+      goesOn.push(moved - left);
+    }
+    console.log(`MEASURE the server goes on for ${JSON.stringify(goesOn)} ms after its song is left, median ${median(goesOn)} ms`);
+  }, 200_000);
+
   // Where the person takes the song, the lyrics and how they read are there at once; what they say comes after the lines
   // under way, however many are left before it.
   test.if(mode === "beside")("after_a_skip_to_the_end_the_line_there_comes_next", async () => {
     const track = SONGS.find(({ language }) => language === "ko")!;
-    rmSync(join(process.env.LINEA_CACHE_DIR!, "translations"), { recursive: true, force: true });
+    forget("translations");
     await ctlOk("aux", "--translate", "on", "--target", "pt");
     await play(track);
     const until = async (passes: (now: State) => boolean) => {
@@ -122,7 +200,7 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
       const waits: number[] = [];
       for (const { track } of SPOKEN.filter((one) => one.target === target)) {
         // Heard and translated again each time: the words of a track's audio are kept too.
-        for (const kept of ["translations", "sync/words"]) rmSync(join(process.env.LINEA_CACHE_DIR!, kept), { recursive: true, force: true });
+        forget("translations", "sync/words");
         await ctlOk("aux", "--translate", target === null ? "off" : "on", "--target", target ?? "system");
         await play(track, "--audio", join(FIXTURES, "sync-fixture-es.m4a"));
         await ctlOk("wait", "--state", "found", "--timeout", "3000");
