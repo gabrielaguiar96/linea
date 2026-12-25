@@ -54,8 +54,9 @@ export class AppUnderTest {
     if (platform === "darwin") {
       execFileSync("tar", ["-xzf", from, "-C", into]);
       const program = join(into, "Linea.app/Contents/MacOS/linea");
-      // As a browser leaves what it downloads, once the person let it open ("Open Anyway", the 0x40).
-      execFileSync("xattr", ["-w", "com.apple.quarantine", `00c1;${Math.floor(Date.now() / 1000).toString(16)};Safari;`, join(into, "Linea.app")]);
+      // As a browser leaves what it downloads, once the person let it open ("Open Anyway", the 0x40) and moved it in the
+      // Finder (0x100): without that move the system runs a copy of its own, read-only, from another place.
+      execFileSync("xattr", ["-w", "com.apple.quarantine", `01c1;${Math.floor(Date.now() / 1000).toString(16)};Safari;`, join(into, "Linea.app")]);
       return new AppUnderTest(folder, program, program);
     }
     // (NSIS takes no quotes there: a CI machine's folder has no space to ask for any.)
@@ -114,6 +115,7 @@ export class AppUnderTest {
   async answers(otherThan = 0): Promise<number> {
     return until("the app answers", async () => {
       const { pid } = ((await ctl("state")) as { control: { pid: number } }).control;
+      if (!this.running().includes(pid)) throw new Error(`the port is of another app (${pid})`);
       return pid !== otherThan && pid;
     }, 90_000);
   }
