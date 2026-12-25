@@ -27,7 +27,8 @@
     const asked = performance.now();
     void artworkDataUrl(picture).then((dataUrl) => {
       if (cancelled) return;
-      comes = performance.now() - asked > AT_ONCE_MS;
+      // A sharper one, for a window made bigger, takes the place of the one that is there.
+      comes = !cover && performance.now() - asked > AT_ONCE_MS;
       cover = dataUrl;
     });
     return () => {

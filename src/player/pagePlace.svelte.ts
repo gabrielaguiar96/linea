@@ -13,7 +13,7 @@ export class PagePlace {
   /** An ad was on as the screen itself put the page away, before the state told of it: it is on until the state tells more. */
   #held = $state(false);
   #kept: { rect: Rect; clip: boolean } | null = null;
-  #stop: Promise<() => void> | null = null;
+  #stops: Promise<() => void>[] = [];
   /** Once the page is where it was last told to be. */
   sent: Promise<unknown> = Promise.resolve();
 
@@ -22,17 +22,18 @@ export class PagePlace {
     private readonly offline: boolean,
   ) {
     if (offline) return;
-    this.#stop = listen<boolean>("linea://video-seen", ({ payload }) => {
+    const seen = listen<boolean>("linea://video-seen", ({ payload }) => {
       const ad = this.#kept !== null && !this.#kept.clip;
       // Put away by the screen itself, it ends nothing.
       if (ad && this.#over && !payload) this.#ended = true;
       if (payload) this.#ended = false;
       this.#over = ad && payload;
-    }).catch(() => () => {});
-    // At every state, when `told` reads it.
+    });
+    // At every state, whether it changes what `told` reads or not: an ad may come and go between two of them.
+    const state = listen("linea://state", () => (this.#held = false));
+    this.#stops = [seen, state].map((stop) => stop.catch(() => () => {}));
     $effect(() => {
       if (!this.told()) this.#ended = false;
-      this.#held = false;
     });
   }
 
@@ -52,6 +53,6 @@ export class PagePlace {
 
   destroy(): void {
     this.keep(null, false);
-    void this.#stop?.then((stop) => stop());
+    for (const stop of this.#stops) void stop.then((stops) => stops());
   }
 }
