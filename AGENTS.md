@@ -211,8 +211,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     intro, which YouTube Music leaves out of its answers (`crates/linea-sync/src/fetch/searched.rs` has the
     measurement). The query is the artist and the title as the source reports them.
     `scripts/fixtures/capture-youtube-videos.sh` captures its test answers.
-- **Seams, control builds only**, every one the app reads (the release guard in `ci.yml` checks none
-  is in a release binary): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
+- **Seams, control builds only**, every one the app reads (`scripts/release-guard.sh`, run by
+  `ci.yml` and `ui.yml` on the three systems, checks that none is in a release binary and that a control build has them all): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
   `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YTMUSIC_URL` (where the YouTube Music page is; it needs a

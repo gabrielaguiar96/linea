@@ -64,6 +64,7 @@ export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE
 XVFB_DIR="$(mktemp -d)"
 XVFB=
 XVFB_DISPLAY=
+SESSION=
 . "$ROOT/scripts/headless/xvfb.sh"
 # The Xvfb goes, and is waited for: the next run must not meet it on its way out. The fresh cache and
 # config go on exit; on a failure, the end of the app's log (kept in it) and of the Xvfb's go to stderr
@@ -71,6 +72,18 @@ XVFB_DISPLAY=
 # so LINEA_E2E_RUNTIME_DIR stays.
 on_exit() {
   status=$?
+  # First whatever the session still runs (stopped from outside, all of it): the app writes in the cache. It leads a
+  # process group of its own, so its bus, the app and the command go with it.
+  if [ -n "$SESSION" ]; then
+    kill -TERM "-$SESSION" 2>/dev/null || true
+    tries=0
+    while kill -0 "-$SESSION" 2>/dev/null; do
+      tries=$((tries + 1))
+      [ $tries -le 50 ] || { kill -KILL "-$SESSION" 2>/dev/null || true; break; }
+      sleep 0.1
+    done
+    wait "$SESSION" 2>/dev/null || true
+  fi
   if [ -n "$XVFB" ]; then
     kill "$XVFB" 2>/dev/null || true
     wait "$XVFB" 2>/dev/null || true
@@ -112,7 +125,8 @@ export NO_AT_BRIDGE=1
 export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
 export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}" LINEA_HEADLESS_ONLY="${LINEA_HEADLESS_ONLY:-}"
 
-dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -c '
+# In the background, so a signal to this script is met at once and not when the command ends; `<&0` keeps its input.
+setsid dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -c '
   PID=
   if [ "$LINEA_HEADLESS_ONLY" != "1" ]; then
     "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
@@ -149,4 +163,6 @@ dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -
     wait $PID 2>/dev/null # gone before its cache is deleted
   fi
   exit $STATUS
-'
+' <&0 &
+SESSION=$!
+wait "$SESSION"
