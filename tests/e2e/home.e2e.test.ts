@@ -353,9 +353,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const seen = async () => JSON.parse(await evaluate("(() => { clearInterval(window.__lyrics.timer); return JSON.stringify(window.__lyrics); })()")) as { states: string[]; least: number; lines: (number | null)[] };
     const turns = async (view: string, id: string, openingMs: number) => {
       const lookups = lyrics.hits() + lyrics.neteaseHits();
+      await until(`the choice of ${view}`, async () => (await evaluate(`String(document.querySelector('[data-view=${view}]') !== null)`)) === "true");
+      // Right before a line, one every 2 s from the first: the screen, told late that the song stopped to turn, gets to it.
+      await until("right before a line", async () => ((((await state()).positionMs ?? 0) + 1_000) % 2_000) >= 1_800);
       await watch();
       const [from, at] = [(await state()).positionMs!, Date.now()];
-      await until(`the choice of ${view}`, async () => (await evaluate(`String(document.querySelector('[data-view=${view}]') !== null)`)) === "true");
       await ctlOk("click", `[data-view=${view}]`);
       await plays(id);
       const now = (await state()).positionMs! - openingMs;
