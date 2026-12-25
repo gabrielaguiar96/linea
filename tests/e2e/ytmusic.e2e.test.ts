@@ -230,7 +230,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await loaded("lineaplay01");
     await ctlOk("click", "[data-action=expand]");
     expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
-    // An ad's place in one column is smaller, and no clip's.
+    // An ad's place in one column is smaller, and no clip's. The song that is asked for over it may be loaded before the
+    // page has left it (its size comes to the page by another way than what it is told), and has its picture as it is seen.
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
     await add("lineaadlong");
@@ -241,6 +242,14 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     await ctlOk("player", "play", "1");
     await loaded("lineaplay01");
+    await ctlOk("player", "play", "2");
+    expect(await until(async () => !(await outOfSight()))).toBe(true);
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
+    await large();
+    expect(await until(async () => (await page<string>("document.getElementById('movie_player').getPlaybackQuality()")).value === "large")).toBe(true);
     // From a song to its clip.
     await add("lineaplong1", "song", "lineaplay01");
     await ctlOk("player", "play", "3");
@@ -250,6 +259,39 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-view=video]");
     await loaded("lineaplay01");
     expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
+    await ctlOk("window", "--size", "960x530");
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_clip_that_grows_as_it_plays_gets_a_better_picture_and_the_page_keeps_no_choice", async () => {
+    await reset();
+    await play("lineaplong1");
+    await showTheClip();
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+    await Bun.sleep(1_200); // the size of the clip is the one it rests at
+    await noPage(); // one that opens at that size
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await until(inPlace)).toBe(true);
+    const picture = async () => (await page<{ quality: string; best: string; asked: string[]; kept: string | null }>(`((player) => ({ quality: player.getPlaybackQuality(), best: player.getStatsForNerds().resolution.split(" / ")[1], asked: window.ytmusicFake.calls.filter((call) => call.name === "setPlaybackQualityRange").map((call) => call.range[1]), kept: localStorage.getItem("yt-player-quality") }))(document.getElementById("movie_player"))`)).value;
+    await Bun.sleep(1_500);
+    expect(await picture()).toEqual({ quality: "medium", best: "640x360@30", asked: [], kept: null });
+    const [before, soundsBefore] = [(await state()).positionMs ?? 0, sounds().length];
+    await ctlOk("window", "--size", "1280x780");
+    expect(await until(async () => (await picture()).asked.length === 2)).toBe(true);
+    const { kept, ...after } = await picture();
+    expect(after).toEqual({ quality: "large", best: "853x480@30", asked: ["large", "auto"] });
+    expect(JSON.parse(JSON.parse(kept!).data).quality).toBe(0);
+    // The song went on: one load, and no other sound.
+    expect((await state()).positionMs ?? 0).toBeGreaterThan(before);
+    expect((await page<number>("window.ytmusicFake.calls.filter((call) => call.name === 'loadVideoById').length")).value).toBe(1);
+    expect(sounds()).toHaveLength(soundsBefore);
+    // The page dies with one asked for: the next one finds nothing.
+    await page(`(localStorage.setItem("yt-player-quality", JSON.stringify({ data: JSON.stringify({ quality: 144 }) })), 1)`);
+    await noPage();
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await picture()).toMatchObject({ quality: "large", kept: null });
     await ctlOk("window", "--size", "960x530");
     expect(await screenIs("youtube", 960, 530)).toBe(true);
   }, TEST_LIMIT);
