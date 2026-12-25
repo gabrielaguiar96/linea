@@ -286,8 +286,11 @@ person wrote for the video, only correct their timing.
   ```sh
   LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_HEADLESS_WM=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
     LINEA_NETEASE_URL=http://127.0.0.1:17910 LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
   ```
+  On macOS and Windows, on the CI's machines alone (`extension.yml`), through `bun scripts/run-app.ts`: it opens a browser's
+  window too, so `LINEA_BACKGROUND=1` does not do.
 - The gate (`tests/extension/`, `.github/workflows/extension-gate.yml`) measures in real browsers what all this depends on; its
   numbers are in `docs/spikes/extension-gate.md`. `LINEA_CHROME_BRANDED=1` runs it in the Chrome people have, which takes no
   `--load-extension`.

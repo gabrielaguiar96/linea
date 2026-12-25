@@ -14,6 +14,7 @@ export interface ExtBrowser {
 }
 
 interface Target {
+  id: string;
   type: string;
   url: string;
   webSocketDebuggerUrl: string;
@@ -43,14 +44,27 @@ export interface ExtOptions extends Pick<ChromeOptions, "size" | "args" | "prefe
   fake?: Pick<WatchFake, "port" | "spki">;
 }
 
+/** The targets of a browser's, as it lists them. */
+export const targetsOf = async (address: string) => (await (await fetch(`http://${address}/json/list`)).json()) as Target[];
+
 /** Whether a window may open here: a CI machine, the Linux runners' own display, or a person who said so. */
 export function mayOpen(env: Record<string, string | undefined> = process.env, platform: string = process.platform): boolean {
   const ownDisplay = platform === "linux" && env.LINEA_HEADLESS === "1" && !!env.DISPLAY && env.XVFB_DISPLAY === env.DISPLAY;
   return ownDisplay || env.CI === "true" || env.LINEA_ALLOW_WINDOWS === "1";
 }
 
-export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences }: ExtOptions = {}): Promise<ExtBrowser> {
+/** The same browser with no extension: who follows Linea without it. */
+export async function launchWithout(url: string, { fake, size = [1100, 720], args = [], preferences }: ExtOptions = {}): Promise<Browser> {
+  allowed();
+  return launchChrome(url, { size, preferences, args: [...toFake(fake), ...args] });
+}
+
+function allowed(): void {
   if (!mayOpen()) throw new Error("it opens a browser's window: under scripts/headless's runners, or with LINEA_ALLOW_WINDOWS=1");
+}
+
+export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences }: ExtOptions = {}): Promise<ExtBrowser> {
+  allowed();
   const page = await launchChrome(url, { size, preferences, ...(BRANDED ? { unpacked: dir } : {}), args: [...(BRANDED ? [] : [`--load-extension=${dir}`, `--disable-extensions-except=${dir}`]), ...toFake(fake), ...args] });
   try {
     const target = await workerOf(page.address, idOf(dir));
@@ -73,7 +87,7 @@ async function workerOf(address: string, id: string): Promise<Target> {
   // By its id: Chrome has extensions of its own, with workers too.
   const deadline = Date.now() + WORKER_MS;
   for (;;) {
-    const targets = (await (await fetch(`http://${address}/json/list`)).json()) as Target[];
+    const targets = await targetsOf(address);
     const worker = targets.find((target) => target.type === "service_worker" && new URL(target.url).host === id);
     if (worker) return worker;
     if (Date.now() > deadline) throw new Error(`no extension's service worker in ${WORKER_MS} ms: ${targets.map((target) => `${target.type} ${target.url}`).join("; ")}`);

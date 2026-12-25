@@ -700,64 +700,40 @@ Feita em 2026-12-25. Este texto descreve o que ficou; o anterior dizia que a leg
 
 ### Task 7: Prova em background nos três sistemas, com o YouTube falso
 
-**Files:**
-- **Create:**
-  - `tests/e2e/extension.e2e.test.ts` (`LINEA_E2E_EXTENSION=1`);
-  - `tests/media/fixtures/sync-fixture.words.json`: as palavras da fixture da sincronia, gravadas pelo `make-sync-fixture.sh` e versionadas ao lado do `sync-fixture.m4a` e do `sync-fixture.lrc`;
-  - `.github/workflows/extension.yml`: `extension-linux` (`run-linux.sh`), `extension-macos` (`macos-15`) e `extension-windows` (`windows-2025`), com o Chrome for Testing do cache e a extensão de `extension/`. Em todos:
-    - `LINEA_E2E_EXTENSION=1`, `LINEA_YTMUSIC_URL=http://127.0.0.1:17915` (a página falsa, para `the_player_owns_the_clock_and_the_extension_is_ignored`), `LINEA_LRCLIB_URL` e `LINEA_NETEASE_URL` em `http://127.0.0.1:17910` e `LINEA_INNERTUBE_URL=http://127.0.0.1:17914`;
-    - cada job cria o `dist/` antes de compilar (`bun install --frozen-lockfile && bun run build`, como o `ci.yml`);
-    - `extension-macos` compila o `mediaremote-adapter` por `scripts/macos/build-mediaremote-adapter.sh` e exporta `LINEA_MEDIAREMOTE_DIR`, como o `media.yml` e o `embed-gate.yml` do plano 5 (sem isso não há fonte `mediaremote:`).
-- **Modify:**
-  - `scripts/headless/run-linux.sh`: o Chrome do teste roda no mesmo `dbus-run-session` do app (o MPRIS do Chrome precisa estar no barramento que o app lê), com a sessão X11 do Xvfb e o `openbox` da Task 1;
-  - `scripts/run-app.ts` (do plano 5): também sobe o Chrome for Testing com a extensão, quando o teste pede;
-  - `tests/extension/watch-fake.ts`: o modo anúncio com o comportamento que a Task 1 mediu;
-  - `scripts/fixtures/make-sync-fixture.sh`: grava também `sync-fixture.words.json` (as palavras de cada frase nos tempos em que o script as põe, no formato `Stored` de `session/cache.rs`, com `covered = [[0, 44000]]`);
-  - `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`: `linea-ctl captions VIDEO_ID LANG FILE`;
-  - `tests/media/lrclib-fake.ts`: as letras de "Linea extension one" (`lineaext001`, o `sync-fixture.lrc` que o `scripts/fixtures/make-sync-fixture.sh` gera), da faixa de `lineaextad1` e da de `lineaextcc1`;
-  - `scripts/macos/capture-modes.sh`: a captura da faixa colada no Mac do CI, sem navegador: `ctl fake` com a faixa e `ctl extension report` com um relatório que casa e tem geometria (o `EnrichedSource` enriquece o `fake`, Task 2). Um relatório envelhece em 1,5 s (`BROWSER_FRESH_MS`) e a faixa descola duas leituras depois, antes dos 2,5 s de espera do `shoot` (`capture-modes.sh:25`). Então o script manda um relatório novo (com `positionAtMs` de agora) a cada 500 ms, num laço em segundo plano, enquanto captura a faixa, e espera `ctl wait --attached true` antes do `shoot`.
+Este texto descreve o que ficou (2026-12-25); o anterior listava 15 testes, e hoje são 23 na suíte do app e um no portão.
 
-**Interfaces:**
-- **Consumes:** tudo das Tasks 2–6; `player/audio` (plano 5) para o áudio local do vídeo; a rota `captions` (Task 6) para a legenda de `lineaextcc1`.
-- **Catálogo do falso:**
-  - `lineaext001`: "Linea extension one", "Linea E2E", 44 s (a duração do `sync-fixture.m4a`, `make-sync-fixture.sh:20`);
-  - `lineaext002`: "Linea extension two", 40 s;
-  - `lineaextad1`: 5 s de anúncio e depois 30 s;
-  - `lineaextcc1`: com legenda curada dada só para ele (`ctl captions lineaextcc1 en <json3>`); os outros vídeos não têm legenda.
+**Onde:**
+- `tests/e2e/extension.e2e.test.ts` (`LINEA_E2E_EXTENSION=1`), com o app, a extensão que vai para as lojas e um Chrome for Testing;
+- `tests/extension/quiet.e2e.test.ts`, no portão (`extension-gate.yml`), onde nenhum Linea roda;
+- `.github/workflows/extension.yml`: `extension-linux` (`run-linux.sh`), `extension-macos` (`macos-15`) e `extension-windows` (`windows-2025`), estes por `run-app.ts`, que o teste usa como está: quem abre o Chrome é o próprio teste;
+- `scripts/macos/capture-modes.sh`: a faixa sem navegador, com os relatórios de `scripts/macos/report-tab.ts`.
 
-- [ ] **Step 1: Testes que falham.** Instância própria, com o LRCLIB e o NetEase falsos.
-  - `the_extension_enriches_the_browser_track`:
-    - `nowPlaying.source` é a fonte do sistema (`mpris:`, `gsmtc:` ou `mediaremote:`) e `videoId == "lineaext001"`;
-    - a posição fica a ≤ 150 ms do `currentTime` do Chrome, lido por CDP;
-    - o `epoch` da letra não muda quando o id chega.
-  - `the_sync_takes_the_video_by_its_id`: prova que o id que a extensão trouxe chega à sessão e que ela pula a busca, sem o modelo e sem rede.
-    - Antes de tocar: `player audio lineaext001 <sync-fixture.m4a>` (o `GivenAudio::for_video` do plano 5) e as palavras de `lineaext001` já no cache (`$LINEA_CACHE_DIR/sync/words/lineaext001.json`, o `sync-fixture.words.json` que o `make-sync-fixture.sh` passa a gravar, no formato `Stored` de `session/cache.rs`, cobrindo os 44 s).
-    - Com o id, a sessão acha o vídeo por `known(id)`, lê as palavras completas e chega a `corrected` sem `prepare()` (sem baixar modelo nem CrispASR) e sem `download` (`session/mod.rs:230-252`).
-    - Sem o id, ela iria a `find`, e o `LocalAudio::find` com um `GivenAudio` de vídeo dá `None` (`control/local_audio.rs:78-83`): a sessão terminaria em `unavailable("no-equivalent")`. Então `corrected` só acontece pelo id.
-    - O teste confere `lyrics.sync.status == "corrected"` em ≤ 5 s desde o id e, no fim, que o yt-dlp nunca rodou (`LINEA_SYNC_OFFLINE=1`).
-  - `without_the_id_the_sync_has_no_equivalent`: a mesma faixa e o mesmo áudio dado, com a extensão sem relatório; a sessão termina em `unavailable("no-equivalent")`.
-  - `the_strip_attaches_to_the_video`:
-    - **Linux (X11 do Xvfb) e Windows:** `data-surface="attached"`, `state.browser.attached == true` e a janela, lida pelo `GET window` (`x`, `y`, `outerHeight`, Task 3), a ≤ 8 px da esquerda e da base do vídeo calculadas pela captura;
-    - **Mac:** a mesma conferência, se a Task 1 aprovou.
-  - `the_strip_leaves_when_the_browser_loses_focus`: o CDP abre e ativa outra janela do Chrome. A faixa descola em ≤ 1 s e a janela volta à posição e ao tamanho de antes (o `GET window` antes de colar e depois de descolar dá os mesmos `x`, `y`, `width` e `height`).
-  - `attaching_keeps_the_browser_focused`: depois de colar, `document.hasFocus()` da aba continua verdadeiro e `state.browser.attached` não muda, amostrados a cada 100 ms por 3 s.
-  - `the_strip_leaves_when_the_tab_hides`: outra aba ativada pelo CDP.
-  - `two_tabs_only_the_matching_one_enriches`: `lineaext002` tocando mudo numa 2ª aba, sem ser a faixa do sistema, nunca dá o id dele.
-  - `spa_navigation_never_mixes_videos`: depois de `pushState` para `lineaext002`, nenhum estado traz o título de um com o id do outro, amostrado a cada 100 ms por 3 s.
-  - `an_ad_freezes_the_lyrics`: durante os 5 s de `lineaextad1`, a linha ativa é nula e a posição não anda.
-  - `the_captions_somebody_wrote_time_the_lyrics_and_never_are_them`: em `lineaextcc1`, com `ctl captions lineaextcc1 en <json3>` dado antes, a letra do YTM ganha os tempos da legenda, com o texto dela, e a faixa entra nessa hora; outro vídeo com a mesma letra fica sem tempo.
-  - `captions_are_hidden_only_while_attached`: o `<style>` de esconder existe na página só com `state.browser.attached`.
-  - `the_player_owns_the_clock_and_the_extension_is_ignored`: com o player do Linea tocando (a página falsa), o relatório do navegador não muda o `nowPlaying` e nada cola.
-  - `without_the_app_the_extension_stays_quiet`: com o app fechado, a página não tem erro no console além do `fetch` recusado, e as legendas não são escondidas.
-  - `a_page_cannot_reach_the_bridge`: um `fetch` com JSON feito pela página falsa dá erro de CORS, e o `cell` não muda.
-- [ ] **Step 2:** falham.
-- [ ] **Step 3: Implementar** o que faltar no arnês.
-- [ ] **Step 4: Verificar.**
-  - Na máquina Linux de testes: `extension.e2e.test.ts` passa 15/15, e os e2e de hoje continuam verdes.
-  - No CI: `extension-linux`, `extension-macos` e `extension-windows` verdes, com os testes de faixa colada pulados onde a Task 1 reprovou, cada um com o motivo impresso.
-  - O `release-guard` está verde.
-  - As capturas da faixa colada no Linux e no Mac do CI são lidas e medidas por mim.
-- [ ] **Step 5:** commit `test(extensão): id, posição, faixa colada, anúncio, abas e legenda em background nos três sistemas`.
+**Diferenças do que estava planejado:**
+- As palavras ouvidas (`sync/words/<id>.json`) são escritas pelo teste, com a letra dele, e não gravadas pelo `make-sync-fixture.sh`: a sessão que as acha completas não abre o áudio, então a fixture não acrescentaria nada.
+- A letra e o vídeo de cada caso têm id próprio (`lineaext001` a `lineaext008`, `lineaextcc1` e `lineaextcc2`), todos de 240 s; o anúncio é pedido ao falso (`fake.ad`).
+- O navegador abre em 900 × 640, como no portão: a tela do Mac do CI tem 1024 × 768.
+
+**O que cada teste prova:**
+
+| o que se queria | teste |
+|---|---|
+| o id, a posição do vídeo (≤ 150 ms) e a letra que não recomeça | `the_extension_enriches_the_browser_track` |
+| com o id a sincronia acha o áudio; sem a extensão, `no-equivalent` | `the_sync_takes_the_video_by_its_id` |
+| letra sem tempo: a faixa só entra quando o áudio os dá | `the_audio_times_lyrics_that_had_no_times_and_they_go_on_the_video_then` |
+| o mesmo quando o LRCLIB volta, e com a legenda | `lyrics_with_no_times_stay_in_the_window…`, `the_captions_somebody_wrote…` |
+| a faixa a ≤ 8 px do vídeo, o foco que fica no navegador (3 s, a cada 100 ms), as legendas do YouTube escondidas só ali | `the_lyrics_go_on_the_video_and_the_window_comes_back_as_it_was` |
+| outra janela ou outra aba na frente | `another_window_or_tab_in_front_sends_the_window_back` |
+| duas abas, uma muda | `two_tabs_only_the_matching_one_enriches` |
+| troca de vídeo sem recarregar | `spa_navigation_never_mixes_videos`, `the_next_video_finds_the_window_still_there` |
+| anúncio e tela cheia | `an_ad_freezes_the_lyrics`, `an_ad_and_the_full_screen_have_the_video_to_themselves` |
+| o player do Linea é o dono do relógio | `the_player_owns_the_clock_and_the_extension_is_ignored` |
+| o app fechado | `without_the_app_the_extension_stays_quiet` (no portão) |
+| uma página não fala com a ponte | `a_page_cannot_reach_the_bridge` |
+
+- [x] Os testes que faltavam, escritos e passando no Linux.
+- [ ] `extension-macos` e `extension-windows` verdes no CI; o que um sistema não permitir, pulado com o motivo impresso.
+- [x] A captura da faixa no Linux: 320 × 72, com a linha.
+- [ ] A captura da faixa no Mac do CI, lida e medida.
 
 ### Task 8: YouTube real, pacote para as lojas, documentação e entrega ao dono
 
