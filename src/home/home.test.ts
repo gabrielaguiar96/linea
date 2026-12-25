@@ -56,7 +56,7 @@ describe("the rows of the shelves", () => {
 });
 
 test("what_there_was_stays_whatever_failed", () => {
-  const home: HomeState = { shelves: [], signedIn: false, fresh: false, more: false, error: null, stillIn: false, parts: [] };
+  const home: HomeState = { shelves: [], signedIn: false, fresh: false, more: false, error: null, stillIn: false, outdated: false, parts: [] };
   const shelves = [{ title: "One", items: [] }];
   expect([null, home, { ...home, error: "network" as const }, { ...home, shelves, error: "network" as const }, { ...home, shelves }].map(homeShows)).toEqual([
     "loading",

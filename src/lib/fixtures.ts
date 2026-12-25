@@ -396,6 +396,7 @@ const HOME_SHELVES: HomeState = {
   more: false,
   error: null,
   stillIn: false,
+  outdated: false,
   parts: [],
   shelves: [
     {
