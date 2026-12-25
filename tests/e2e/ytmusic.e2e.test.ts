@@ -9,7 +9,7 @@
 //     LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/ytmusic.e2e.test.ts"
 // On a Mac, `LINEA_BACKGROUND=1` and `bun scripts/run-app.ts` in place of run-linux.sh.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
@@ -24,11 +24,13 @@ import { okWith } from "./ctl-ok";
 import { type Kept, keptApart } from "./kept-apart";
 import { preferMotion } from "./line-step";
 import { ROWS_SONG, lineaE2ELyrics } from "./lyrics-fake";
+import { partedTest } from "./parts";
 import { cornerAt, placedOnScreen } from "./screen-place";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
 const ctlOk = okWith(ctl);
+const test = partedTest();
 
 type Box = { x: number; y: number; width: number; height: number };
 
