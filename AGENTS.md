@@ -6,8 +6,8 @@ person wrote for the video, only correct their timing.
 
 ## Layout
 
-- `crates/linea-core/`: plain Rust, no Tauri. Types, title normalization, lyric sources, cache, resolver,
-  calibration and the playback clock. Everything here is testable with `cargo test` on any OS.
+- `crates/linea-core/`: plain Rust, no Tauri. Types, title normalization, lyric sources, cache, resolver
+  and the playback clock. Everything here is testable with `cargo test` on any OS.
 - `crates/linea-sync/`: the audio sync. Pure alignment (`align/`) plus the I/O that feeds it: yt-dlp
   (`fetch/`), decoding (`audio/`), the speech server (`asr/`) and one session per track (`session/`).
   A track's audio has two suppliers at once, yt-dlp and the page that plays it (`page.rs`, the contract
@@ -92,6 +92,14 @@ person wrote for the video, only correct their timing.
   the page (needs `cargo build -p linea-media --example probe`, and `LINEA_MEDIAREMOTE_DIR` on macOS): the fake page then
   really plays a tone, so it is for the CI machines only. On macOS it also needs `LINEA_YTMUSIC_STORED=1`: WebKit tells
   the system nothing of what a page that keeps nothing plays, and that is what the page of a run is there without it.
+- The network gone and back, as the system says it (Linux; its own app instance, in a network of its own by a user namespace,
+  whose only route the test takes away: nothing of the machine's changes. Run by hand, not in CI):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_NETWORK=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    sh scripts/headless/own-network.sh "bun test tests/e2e/network.e2e.test.ts"
+  ```
 - Linea's own player around that page, end to end (its own app instance, with the same local fakes: the search, the
   queue, the clip's place, the errors, links and window; `LINEA_E2E_PLAYER=1` selects it):
   ```sh
@@ -166,12 +174,12 @@ person wrote for the video, only correct their timing.
   never plays, pauses nor loads. The YouTube Music page plays out of sight and is only seen where the screen keeps a
   place for it (`src/player/pagePlace.svelte.ts`): the clip's, in two columns with "Video", or an ad's, in every form but
   the bar, which says there is one. Plan: `docs/plans/2026-12-24-modos-da-janela.md`.
-- **With the clip**, the video needs 480 × 270, and nothing (glass,
-  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). The window's
-  minimum there is 480 × 423, and it hugs its content: once the border a person drags is released, it takes
-  the height its width gives, or the width its height gives, never more than its screen holds
-  (`src/player/fit.ts`). On Wayland, which never says when the border is released, the window is never fitted and
-  the minimum is 480 × 536 instead.
+- **With the clip**, every size the app itself gives the window has room for a 480 × 270 video, and nothing (glass,
+  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). It hugs its content: once
+  the border a person drags is released, it takes the height its width gives, or the width its height gives, never under
+  480 × 423 nor more than its screen holds (`src/player/fit.ts`). None of that is the window's own least size: a drag
+  goes on past it to one column or to the bar, and at every height on the way there (or on Wayland, which never says when
+  the border is released, so the window is never fitted) the video, and an ad, are as big as they fit, never gone.
 - **Only a border drag that the person did and finished chooses a size**: it is what each form
   remembers (with the clip, the size the window ends at once fitted), and what leaves the locked bar (a drag taller than a
   bar). A size from the control CLI, the window manager, another screen or scale, a maximized, tiled, full screen
@@ -191,6 +199,10 @@ person wrote for the video, only correct their timing.
     or is not as Linea knows it is closed, and "Try again" opens a new webview; one the system reloads goes on by itself.
     That is with the song wanted playing. Paused, a silent page is no failure (the system stops the process of a page
     that does nothing): it is asked again, or opened again with its song, when it is needed (`Driver::needed`).
+  - **YouTube chooses a clip's picture by the size the page has as the song is loaded**, and hardly changes it afterwards. So
+    out of sight the page has the size the clip last rested at, or before the first one the whole window the clip is seen in
+    (`Effect::Stays`, the one owner of that size). A place that grows as the song plays asks the player for a better picture
+    and gives it back to "auto" (`ytmusic/picture.js`); `page.js` takes away what the player keeps of it as every page begins.
   - It keeps what a site keeps with the app's own things: an app given a `LINEA_CONFIG_DIR`, as every script gives, has
     its own and never reaches the person's (`ytmusic/storage.rs`; the e2es ask the webview itself).
   - No box of the page's or of the browser's is ever for the person: `beforeunload` goes no further, and a play in Linea
@@ -216,8 +228,9 @@ person wrote for the video, only correct their timing.
     intro, which YouTube Music leaves out of its answers (`crates/linea-sync/src/fetch/searched.rs` has the
     measurement). The query is the artist and the title as the source reports them.
     `scripts/fixtures/capture-youtube-videos.sh` captures its test answers.
-- **Seams, control builds only**, every one the app reads (`scripts/release/guard.sh` checks none
-  is in a release binary): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
+- **Seams, control builds only**, every one the app reads (`scripts/release/guard.sh`, run by `ci.yml` and `ui.yml` on
+  the three systems and on every package, checks that none is in a release binary and that a control build has them
+  all): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
   `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, and of YouTube Music's lyrics, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YTMUSIC_URL` (where the YouTube Music page is; it needs a

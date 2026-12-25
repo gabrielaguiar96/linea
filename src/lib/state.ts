@@ -119,6 +119,8 @@ export interface WirePlayer {
   radio: RadioStatus;
   /** An ad plays in the place of the current song, whose clock waits. */
   ad: boolean;
+  /** The page says whether the current item has a clip, or only its art; absent until it does. */
+  clip?: boolean;
 }
 
 export interface WireState {

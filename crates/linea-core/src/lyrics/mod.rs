@@ -8,6 +8,8 @@ pub mod provider;
 pub mod resolve;
 pub mod ytm;
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod resolve_tests;
 
 pub use crate::types::*;

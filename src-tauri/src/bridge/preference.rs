@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use linea_core::write_atomic;
+use linea_core::disk::write_whole;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +67,7 @@ impl PreferenceStore {
 
     fn keep(&self, now: &mut Kept, to: Preferences) {
         *now = Kept { preferences: to, met: true };
-        let saved = serde_json::to_vec(&to).map_err(std::io::Error::other).and_then(|bytes| write_atomic(&self.path, &bytes));
+        let saved = serde_json::to_vec(&to).map_err(std::io::Error::other).and_then(|bytes| write_whole(&self.path, &bytes));
         if let Err(error) = saved {
             tracing::warn!(%error, "the extension's preference was not saved");
         }

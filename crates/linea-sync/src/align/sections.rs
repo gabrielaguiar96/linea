@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use super::gate::median;
 use super::anchors::may_be;
-use super::tokenize::tokenize;
+use super::tokenize;
 use super::{js_round, Anchor, HeardAudio, LyricLine};
 
 /// A thousand is one anchor, of a line the lyrics have once, that disagrees with its section.

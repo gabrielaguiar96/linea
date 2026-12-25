@@ -198,6 +198,9 @@ pub struct Wants {
     /// How many times a song was asked for, by the person or by the queue going on: never by a
     /// [`reload`](YouTubePlayer::reload), which gives back the one there was.
     pub orders: u64,
+    /// How many times the person moved on: asked for a song, closed the window or left the mode. What they had asked for
+    /// before then, and is still on its way, is not wanted any more. Never by the queue going on by itself.
+    pub moved_on: u64,
 }
 
 /// The player as the UI and the control CLI see it (`AppState.player`).
@@ -229,6 +232,9 @@ pub struct PlayerState {
     /// An ad plays in the place of the current song, whose clock waits.
     /// Until it ends, a seek and a return to the start of the song do nothing.
     pub ad: bool,
+    /// The page says whether the current item has a clip, or is a song with only its art; `None` until it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 /// The player's state a report carries.
@@ -277,6 +283,9 @@ pub struct PlayerReport {
     /// `state` counts, and an ended ad is not an ended song.
     #[serde(default)]
     pub ad: bool,
+    /// Whether the song has a clip (`false`: only its art), about the song during an ad too; `None`: not known yet.
+    #[serde(default)]
+    pub clip: Option<bool>,
 }
 
 /// What the app must do to the engine (or, for `Show`, to the window).

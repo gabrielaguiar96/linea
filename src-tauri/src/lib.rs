@@ -24,7 +24,7 @@ use attached::{strip_enter, strip_home, strip_leave};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use bridge::invite::{extension_invited, open_extension_page};
 use opening::{first_state, window_ready};
-use player::commands::{hide_main, music_open, player_add, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
+use player::commands::{hide_main, music_open, player_add, player_autoplay, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use update::{update_notice, update_open_release, update_restart};
@@ -54,7 +54,6 @@ pub fn run() {
     });
     #[cfg(all(feature = "control", target_os = "macos"))]
     let builder = builder.activate_ignoring_other_apps(!window::out_of_sight());
-    #[cfg(feature = "control")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         first_state,
         window_ready,
@@ -78,6 +77,7 @@ pub fn run() {
         player_search,
         player_queue,
         player_add,
+        player_autoplay,
         player_choose,
         player_recording,
         player_place,
@@ -92,46 +92,8 @@ pub fn run() {
         update_notice,
         update_restart,
         update_open_release,
+        #[cfg(feature = "control")]
         control::server::control_dom_reply
-    ]);
-    #[cfg(not(feature = "control"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        first_state,
-        window_ready,
-        control_media,
-        retry_lyrics,
-        artwork_data_url,
-        get_settings,
-        set_settings,
-        player_mode,
-        hide_main,
-        resize_window,
-        stretch_window,
-        place_window,
-        window_now,
-        strip_enter,
-        strip_leave,
-        strip_home,
-        extension_invited,
-        open_extension_page,
-        player_prepare,
-        player_search,
-        player_queue,
-        player_add,
-        player_choose,
-        player_recording,
-        player_place,
-        music_home,
-        music_home_more,
-        music_open,
-        music_sign_in,
-        music_sign_in_cancel,
-        music_sign_in_place,
-        music_sign_out,
-        player_video_seen,
-        update_notice,
-        update_restart,
-        update_open_release
     ]);
     let app = builder
         .on_window_event(|window, event| {

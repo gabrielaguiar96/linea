@@ -46,7 +46,7 @@ Andersson, under the SIL Open Font License 1.1 (https://openfontlicense.org).
 
 ## OpenCC
 
-`crates/linea-sync/src/align/TSCharacters.txt` is the Traditional-to-Simplified character table of
+`crates/linea-core/src/text/TSCharacters.txt` is the Traditional-to-Simplified character table of
 [OpenCC](https://github.com/BYVoid/OpenCC) (`data/dictionary/TSCharacters.txt`), under the Apache License 2.0
 (https://www.apache.org/licenses/LICENSE-2.0). Linea embeds it unmodified and uses it to fold Traditional Chinese
 characters to Simplified before matching lyrics against transcribed words.

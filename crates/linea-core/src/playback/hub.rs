@@ -407,26 +407,6 @@ pub struct PlaybackHub {
 }
 
 impl PlaybackHub {
-    /// A hub without covers (`artwork` stays idle).
-    pub fn new(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>) -> Self {
-        Self::with_options(source, resolver, HubOptions::default())
-    }
-
-    /// A hub that also finds the album cover of each track.
-    pub fn with_artwork(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, artwork: Arc<dyn ArtworkProvider>) -> Self {
-        Self::with_options(source, resolver, HubOptions { artwork: Some(artwork), ..HubOptions::default() })
-    }
-
-    /// A hub that also syncs the found lyrics to the track's audio.
-    pub fn with_sync(
-        source: Arc<dyn NowPlayingSource>,
-        resolver: Arc<Resolver>,
-        artwork: Option<Arc<dyn ArtworkProvider>>,
-        sync: Arc<dyn SyncProvider>,
-    ) -> Self {
-        Self::with_options(source, resolver, HubOptions { artwork, sync: Some(sync), ..HubOptions::default() })
-    }
-
     pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
         let HubOptions { artwork, sync, captions, player, browser } = options;
         let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };

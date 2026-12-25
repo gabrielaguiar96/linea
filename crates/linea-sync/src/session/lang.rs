@@ -1,40 +1,37 @@
 //! The language of the lyrics, which the speech model is told on every request (spec 4.4): the
 //! script decides first, then `whatlang` (trigrams). Japanese with many kanji reads as Mandarin to
-//! `whatlang`, so any kana means Japanese before it is asked.
+//! `whatlang`, so its kana are counted before it is asked.
 
+use linea_core::text::{is_han, is_hangul, is_kana, words};
 use whatlang::Lang;
 
 use crate::align::LyricLine;
 
-fn is_kana(c: char) -> bool {
-    matches!(c as u32,
-        0x3041..=0x3096 | 0x309D..=0x309F // Hiragana
-        | 0x30A1..=0x30FA | 0x30FD..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF6F | 0xFF71..=0xFF9D) // Katakana
-}
+/// Songs in Korean or Japanese have English in them, often for most of a chorus, and are heard as what they are; a line or
+/// two in another language does not make a song one of it. In tokens: a word, or a letter of Han, kana or Hangul.
+const PART_OF_ITS_LANGUAGE: usize = 4;
+/// Japanese in kanji still has kana between them; Chinese may have a の, or a line borrowed.
+const KANA_OF_JAPANESE: usize = 20;
 
-fn is_hangul(c: char) -> bool {
-    matches!(c as u32, 0xAC00..=0xD7A3 | 0x1100..=0x11FF | 0x3131..=0x318E)
-}
-
-fn is_han(c: char) -> bool {
-    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x323AF)
-}
-
-/// One of the 14 languages of the speech model (`ar de el en es fr it ja ko nl pl pt vi zh`):
-/// any kana gives `ja`, any Hangul `ko`, Han without either `zh`; the rest is `whatlang`'s guess
-/// over the whole lyric. `None` for a language outside the 14.
+/// One of the 14 languages of the speech model (`ar de el en es fr it ja ko nl pl pt vi zh`). Hangul, or Han and kana, when
+/// a quarter of the lyric is in them: `ko` when Hangul is the most, `ja` when a twentieth of the rest is kana, `zh` when
+/// not. Any other is `whatlang`'s guess over the lyric without them. `None` for a language outside the 14.
 pub fn language_of(lines: &[LyricLine]) -> Option<&'static str> {
     let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
-    if text.chars().any(is_kana) {
-        return Some("ja");
+    let count = |of: fn(char) -> bool| text.chars().filter(|c| of(*c)).count();
+    let (hangul, kana, han) = (count(is_hangul), count(is_kana), count(is_han));
+    let (cjk, japanese_or_chinese) = (hangul + kana + han, kana + han);
+    let rest: String = text.chars().map(|c| if is_hangul(c) || is_kana(c) || is_han(c) { ' ' } else { c }).collect();
+    if cjk > 0 && cjk * PART_OF_ITS_LANGUAGE >= cjk + words(&rest).len() {
+        return Some(if hangul >= japanese_or_chinese {
+            "ko"
+        } else if kana * KANA_OF_JAPANESE >= japanese_or_chinese {
+            "ja"
+        } else {
+            "zh"
+        });
     }
-    if text.chars().any(is_hangul) {
-        return Some("ko");
-    }
-    if text.chars().any(is_han) {
-        return Some("zh");
-    }
-    Some(match whatlang::detect_lang(&text)? {
+    Some(match whatlang::detect_lang(&rest)? {
         Lang::Ara => "ar",
         Lang::Deu => "de",
         Lang::Ell => "el",
@@ -42,13 +39,10 @@ pub fn language_of(lines: &[LyricLine]) -> Option<&'static str> {
         Lang::Spa => "es",
         Lang::Fra => "fr",
         Lang::Ita => "it",
-        Lang::Jpn => "ja",
-        Lang::Kor => "ko",
         Lang::Nld => "nl",
         Lang::Pol => "pl",
         Lang::Por => "pt",
         Lang::Vie => "vi",
-        Lang::Cmn => "zh",
         _ => return None,
     })
 }
