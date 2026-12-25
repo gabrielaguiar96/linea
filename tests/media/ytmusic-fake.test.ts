@@ -313,12 +313,25 @@ describe("its server", () => {
     expect(await open({ cookie })).toContain('"signedIn":true');
   });
 
+  test("the_end_of_one_sound_and_the_start_of_the_next_in_one_millisecond_may_arrive_in_any_order", async () => {
+    const fake = startYtmusicFake(0);
+    const says = (body: unknown) => fetch(`${fake.url}/fake/sound`, { method: "POST", body: JSON.stringify(body) });
+    await says({ now: { videoId: "lineaadbef1", ad: true }, atMs: 1_000, nth: 1 });
+    await says({ now: null, atMs: 1_000, nth: 0 });
+    await says({ now: { videoId: "lineaadbef1", ad: false }, atMs: 6_000, nth: 2 });
+    expect(fake.sounds()).toEqual([
+      { videoId: "lineaadbef1", ad: true, fromMs: 1_000, toMs: 6_000 },
+      { videoId: "lineaadbef1", ad: false, fromMs: 6_000, toMs: null },
+    ]);
+    fake.stop();
+  });
+
   test("pictures_and_sounds", async () => {
     const picture = await fetch(`${fake.url}/yt3/lineasong01=w60-h60-l90-rj`);
     expect(picture.headers.get("content-type")).toBe("image/png");
     expect((await fetch(`${fake.url}/yt3/nothing=w60-h60-l90-rj`)).status).toBe(404);
-    await post("/fake/sound", { now: { videoId: "lineaplay01", ad: false }, atMs: 1_000 });
-    await post("/fake/sound", { now: null, atMs: 3_000 });
+    await post("/fake/sound", { now: { videoId: "lineaplay01", ad: false }, atMs: 1_000, nth: 0 });
+    await post("/fake/sound", { now: null, atMs: 3_000, nth: 1 });
     expect(fake.sounds()).toMatchObject([{ videoId: "lineaplay01", ad: false }]);
     expect(fake.sounds()[0].toMs).not.toBeNull();
   });
