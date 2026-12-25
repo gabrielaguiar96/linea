@@ -22,11 +22,11 @@ until xprop -root _NET_WM_CM_S0 >/dev/null 2>&1 && kill -0 "$COMPOSITOR"; do
 done
 sleep 0.5
 kill -0 "$COMPOSITOR" || { echo "store-shots.sh: the compositor ended" >&2; exit 3; }
-# Each on a screen of its own density: on the video, as on a dense one, the words are read in the store's small pictures too.
-for shot in on-the-video:2 in-its-own-window:1; do
-  GDK_SCALE="${shot#*:}" "${LINEA_APP_BIN:-./target/debug/linea}" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
+# As on a dense screen (`SCALE` in store-shots.ts): the words are read in the store's small pictures too.
+for shot in on-the-video in-its-own-window; do
+  GDK_SCALE=2 "${LINEA_APP_BIN:-./target/debug/linea}" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
   APP=$!
-  bun scripts/extension/store-shots.ts "$1" "${shot%:*}" "${shot#*:}"
+  bun scripts/extension/store-shots.ts "$1" "$shot"
   kill "$APP"
   wait "$APP" 2>/dev/null || true
   APP=

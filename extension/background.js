@@ -4,10 +4,11 @@ importScripts("consent.js", "content-scripts.js");
 const { consent, contentScripts } = globalThis.__linea;
 const APP = "http://127.0.0.1:17931/v1/";
 const FETCH_TIMEOUT_MS = 1_200;
+/** `BROWSER_FRESH_MS` in the app. */
+const APP_GOES_BY_IT_MS = 1_500;
 
-/** The app's answer; `null` when it is closed, or refuses. With no consent it is not asked. */
-async function ask(route, body) {
-  if (!(await consent.given())) return null;
+/** The app's answer; `null` when it is closed, or refuses. */
+async function post(route, body) {
   try {
     const answer = await fetch(APP + route, {
       method: "POST",
@@ -21,17 +22,42 @@ async function ask(route, body) {
   }
 }
 
+/** With no consent the app is not asked. */
+const ask = async (route, body) => ((await consent.given()) ? post(route, body) : null);
+
+/** Of each tab, what the app was told last, and its answer. */
+const told = new Map();
+
+async function tell(body) {
+  if (!(await consent.given())) return null;
+  const answer = post("report", body);
+  told.set(body.tabId, { body, answer });
+  return answer;
+}
+
+/** The consent was taken back. The app goes by what it was told last until it is old, and the lyrics would stay on the video
+ *  meanwhile: it hears that again as of a page that goes, with nothing read since. */
+async function farewell() {
+  const last = [...told.values()].filter(({ body }) => Date.now() - body.positionAtMs < APP_GOES_BY_IT_MS);
+  told.clear();
+  await Promise.all(last.map(async ({ body, answer }) => {
+    // After what was on its way, or that would be the last word.
+    await answer;
+    await post("report", { ...body, pageVisible: false, windowFocused: false, geometry: null });
+  }));
+}
+
 /** Where the page starts in the browser's window, by one place of the pointer. The pointer's own stays in the browser. */
 const pageAt = ({ x, y, clientX, clientY }, zoom) => ({ x: x - clientX * zoom, y: y - clientY * zoom });
 
 /** A tab's report, with what its page cannot know: which tab it is, and its zoom. */
 async function report({ geometry, ...said }, tabId) {
-  if (!geometry) return ask("report", { ...said, geometry: null, tabId });
+  if (!geometry) return tell({ ...said, geometry: null, tabId });
   const zoom = await chrome.tabs.getZoom(tabId).catch(() => null);
   // The tab is gone meanwhile.
   if (zoom === null) return null;
   const { pointer, ...raw } = geometry;
-  return ask("report", { ...said, geometry: { ...raw, zoom, pageAt: pointer ? pageAt(pointer, zoom) : null }, tabId });
+  return tell({ ...said, geometry: { ...raw, zoom, pageAt: pointer ? pageAt(pointer, zoom) : null }, tabId });
 }
 
 function asked(message, sender) {
@@ -70,7 +96,10 @@ async function settle() {
 let settling = Promise.resolve();
 const settleNext = () => (settling = settling.then(settle, settle));
 
-consent.watch(settleNext);
+consent.watch((agreed) => {
+  if (!agreed) farewell();
+  settleNext();
+});
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason !== "install" && reason !== "update") return;
   settleNext();
