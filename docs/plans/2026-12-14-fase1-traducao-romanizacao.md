@@ -78,7 +78,7 @@
   - os tipos `Target`, `TranslationRequest`, `TranslationStatus` e `TranslationEvent` moram no `linea-translate`, como os da sincronia moram no `linea-sync`; o hub tem os seus, e o app adapta um ao outro;
   - o `translate` recebe também os lotes já traduzidos da mesma letra (`before: &[Done]`), que vão ao Qwen como a conversa até ali;
   - o cache tem teto de 20 MB, pelo `linea_core::disk` que já existe, no lugar de 2000 arquivos;
-  - **`aux` é um nome reservado no Windows, com qualquer extensão**: `aux.rs`, `aux.ts`, `aux.test.ts` e `aux.json` não podem existir ali (nem o `git checkout` os cria). Os arquivos passam a se chamar `aux_lines.rs`, `aux-lines.ts`, `aux-lines.test.ts`, `aux-lines.e2e.test.ts` e `aux-lines.json`. Rotas, tipos e funções chamados `aux` podem ficar;
+  - **`aux` é um nome reservado no Windows, com qualquer extensão**: `aux.rs`, `aux.ts`, `aux.test.ts` e `aux.json` não podem existir ali (nem o `git checkout` os cria). Os arquivos passam a se chamar `auxiliary.rs`, `auxLines.ts`, `auxLines.test.ts`, `aux-lines.e2e.test.ts` e `aux-lines.json`. Rotas, tipos e funções chamados `aux` podem ficar;
   - o `.deb` precisa de `libgomp1`, `libssl3t64` e `libstdc++6` nos `depends` quando a tradução for ligada ao app: o `llama-server` do Linux carrega as duas primeiras do sistema, e o CTranslate2 a última.
 
 ## Conflito na spec: dentro ou fora do beta
@@ -403,7 +403,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 ### Task 4: Hub, estado e preferências
 
 **Files:**
-- **Create:** `crates/linea-core/src/playback/aux_lines.rs`, `src-tauri/src/aux_settings.rs`.
+- **Create:** `crates/linea-core/src/playback/auxiliary.rs`, `src-tauri/src/aux_settings.rs`.
 - **Modify:**
   - `crates/linea-core/src/playback/{hub.rs,mod.rs,tests.rs}`;
   - `src-tauri/src/{window.rs,app_state.rs,lib.rs}`. O `settings.rs` não muda: as preferências moram no `aux-lines.json` (Global Constraints).
@@ -589,7 +589,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 ### Task 7: A linha auxiliar na janela e os controles
 
 **Files:**
-- **Create:** `src/lib/aux-lines.ts`, `src/lib/aux-lines.test.ts`.
+- **Create:** `src/lib/auxLines.ts`, `src/lib/auxLines.test.ts`.
 - **Modify:**
   - `src/lib/{state.ts,state.test.ts,i18n.ts,i18n.test.ts,PlayingTwoCol.svelte,LyricLines.svelte,SyncPill.svelte}`: o `PlayingTwoCol` ganha a prop `notice: string | null` e a repassa ao `LyricLines`, que a passa ao `SyncPill` (o `LyricLines` é quem renderiza o `<SyncPill>`, ao lado do `pill`, e ganha a mesma prop `notice`, separada do `pill` para não misturar o selo da sincronia, que o e2e lê por `data-sync-status`, com o aviso); o `SyncPill` desenha a segunda pílula. A linha auxiliar e a prop `aux` do `LyricLines` já existem e não mudam;
   - `src/lib/fixtures.ts`: o `PfbFixture` já tem o `aux?` (o redesenho o trouxe; o plano 6 só o preenche) e ganha `approximateTiming?` e `notice?`, e entra a fixture `playing2col-notice-approx`, com as capas de `COVERS`, o selo de tempo aproximado e o aviso de preparo ao mesmo tempo, e romanização e tradução em duas linhas;
@@ -602,7 +602,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 - **Produces:**
   - `WireState.lyrics` ganha `romanization?: Record<string, string> | null` e `translation?: { status: TranslationStatus; target: "pt" | "en"; lines: Record<string, string> } | null`.
   - `ViewState` ganha `aux: { romanization: Record<string, string>; translation: Record<string, string>; translationStatus: TranslationStatus | null }`. A identidade dos objetos se mantém quando nada mudou, como o `sameLines` faz com as linhas.
-  - `auxLinesFor(view, lineId): { romanization: string | null; translation: string | null }` (`aux-lines.ts`).
+  - `auxLinesFor(view, lineId): { romanization: string | null; translation: string | null }` (`auxLines.ts`).
   - `translationNotice(status, loc): string | null`, o texto do aviso:
     - `preparing` → `t("translationPreparing")` seguido de `` ` ${percent}%` `` ("Baixando o tradutor… 40%"). A tabela do `i18n.ts` é plana, sem interpolação (`i18n.ts:5-35`), então a chave guarda só o prefixo;
     - `unavailable` com `model`, `runtime`, `windows-runtime` ou `unsupported` → `t("translationUnavailable")`;
@@ -626,7 +626,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - `state.test.ts`:
     - `aux_is_kept_when_unchanged`: o mesmo `WireState` duas vezes dá o mesmo objeto `aux`;
     - `aux_clears_when_the_track_changes`.
-  - `aux-lines.test.ts`:
+  - `auxLines.test.ts`:
     - `a_line_gets_its_romanization_and_translation`;
     - `an_instrumental_line_gets_nothing`;
     - `notices_follow_the_status`: `preparing` 40 dá "Baixando o tradutor… 40%" em pt-BR.
