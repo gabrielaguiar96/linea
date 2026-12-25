@@ -1071,6 +1071,38 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(sounds()).toHaveLength(1);
   }, TEST_LIMIT);
 
+  // The driver alone says when the page opens (`driver.rs`): one more try after the first, whoever waits for the page.
+  test("with_nothing_at_the_pages_address_the_home_opens_two_pages_says_so_and_comes_back_by_itself", async () => {
+    const said = (what: string) => readFileSync(join(process.env.LINEA_CACHE_DIR!, "app.log"), "utf8").split(what).length - 1;
+    const [OPENS, FAILS, LEFT] = ["the YouTube Music page opens", "no Home came", "signed out of YouTube Music"];
+    const shelves = async () => Number(await evaluate("String(document.querySelectorAll('[data-home] h2').length)"));
+    await reset();
+    await play("lineaplong1");
+    await showTheClip();
+    await ctlOk("click", "[data-action=home]");
+    expect(await until(async () => (await surface()) === "home" && (await shelves()) >= 2)).toBe(true);
+    ytmusic!.stop();
+    const [opened, failed, left] = [OPENS, FAILS, LEFT].map(said);
+    try {
+      // The page goes, what there was of the Home too, and it is asked for again.
+      await evaluate("(window.__TAURI_INTERNALS__.invoke('music_sign_out'), '')");
+      expect(await until(async () => said(LEFT) > left)).toBe(true);
+      const askedAt = Date.now();
+      expect(await until(async () => said(FAILS) > failed)).toBe(true);
+      console.log(`MEASURE with nothing there, the Home says so after ${Date.now() - askedAt} ms`);
+      expect(said(OPENS) - opened).toBe(2);
+      expect(Date.now() - askedAt).toBeLessThan(12_000); // each of two pages is given 3 s
+      expect(await until(async () => (await evaluate("String(document.querySelector('[data-action=retryHome]') !== null)")) === "true")).toBe(true);
+    } finally {
+      ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl!).port), {}, innertubeUrl);
+      mark = 0;
+    }
+    expect(await until(async () => (await shelves()) >= 2)).toBe(true); // with nobody asking
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await until(async () => (await surface()) === "youtube")).toBe(true);
+  }, TEST_LIMIT);
+
   for (const [name, end] of [
     ["hangs", () => page("(setTimeout(() => { for (;;); }, 0), 1)")],
     ["dies", () => ctlOk("player", "crash")],

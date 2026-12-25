@@ -18,7 +18,7 @@
   import Card from "./Card.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf, rowsOf } from "./home";
+  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf, retryAfterMs, rowsOf } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
@@ -88,11 +88,17 @@
   async function ask() {
     if (!offline) home = await invoke<HomeState>("music_home").catch(() => home);
   }
-  // It goes on trying by itself, as a network that comes back is not said here.
+  /** How many asks failed in a row, with the screen here: each says how it went once (`heard`, below). */
+  let failures = $state(0);
+  // It goes on trying by itself, less and less often; at once when the system says there is a network again.
   $effect(() => {
-    if (offline || !home?.error) return;
-    const timer = setInterval(ask, HOME.retryMs);
-    return () => clearInterval(timer);
+    if (failures === 0) return;
+    const timer = setTimeout(ask, retryAfterMs(failures));
+    window.addEventListener("online", ask);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", ask);
+    };
   });
   onMount(() => {
     if (offline) return;
@@ -100,6 +106,7 @@
     const heard = listen<HomeState>("linea://music-home", ({ payload }) => {
       home = payload;
       again = false;
+      failures = payload.error ? failures + 1 : 0;
     });
     void heard.then(ask);
     return () => void heard.then((unlisten) => unlisten());
