@@ -18,11 +18,18 @@ Add-Type 'using System; using System.Runtime.InteropServices; public class U { [
 $b = New-Object System.Drawing.Bitmap ([U]::GetSystemMetrics(0)), ([U]::GetSystemMetrics(1))
 $g = [System.Drawing.Graphics]::FromImage($b)
 $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
-$b.Save('${file}', [System.Drawing.Imaging.ImageFormat]::Bmp)`;
+$b.Save('${file}', [System.Drawing.Imaging.ImageFormat]::${file.endsWith(".png") ? "Png" : "Bmp"})`;
 
 function run(...command: string[]): void {
   const done = Bun.spawnSync(command, { stdout: "pipe", stderr: "pipe" });
   if (done.exitCode !== 0) throw new Error(`${command[0]} (${done.exitCode}): ${done.stderr.toString().slice(-600)}`);
+}
+
+/** The whole screen into a PNG; into a BMP too, but on a Mac. */
+export function shoot(file: string): void {
+  if (process.platform === "darwin") run("screencapture", "-x", "-m", file);
+  else if (process.platform === "win32") run("powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL(file));
+  else run("ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-i", process.env.DISPLAY!, "-frames:v", "1", file);
 }
 
 export function capture(): Screen {
@@ -31,10 +38,9 @@ export function capture(): Screen {
   try {
     if (process.platform === "darwin") {
       const png = join(dir, "screen.png");
-      run("screencapture", "-x", "-m", png);
+      shoot(png);
       run("sips", "-s", "format", "bmp", png, "--out", bmp);
-    } else if (process.platform === "win32") run("powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL(bmp));
-    else run("ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-i", process.env.DISPLAY!, "-frames:v", "1", bmp);
+    } else shoot(bmp);
     return readBmp(readFileSync(bmp));
   } finally {
     rmSync(dir, { recursive: true, force: true });
