@@ -33,7 +33,7 @@ jobs:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 curl openbox x11-utils
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 curl openbox x11-utils ffmpeg
         timeout-minutes: 15
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
