@@ -10,4 +10,4 @@ mod tests;
 pub use cell::{AttachBlocked, BridgeStatus, BrowserCell, BrowserState, Seen, BROWSER_FRESH_MS};
 pub use enrich::{enrich, Enriched, EnrichedSource, BROWSER_MAX_SKEW_MS};
 pub use key::extension_id_from_key;
-pub use report::{validate, BrowserReport, Geometry, Names, Provider, ReportError, VideoRect, REPORT_VERSION};
+pub use report::{validate, BrowserReport, Geometry, Names, Point, Provider, ReportError, Area, REPORT_VERSION};

@@ -42,10 +42,29 @@ function toFake(fake: Pick<WatchFake, "port" | "spki"> | undefined): string[] {
 export interface ExtOptions extends Pick<ChromeOptions, "size" | "args" | "preferences"> {
   /** The local YouTube, or the real one when there is none. */
   fake?: Pick<WatchFake, "port" | "spki">;
+  /** The folders of other extensions, beside the one under test. */
+  beside?: readonly string[];
 }
 
 /** The targets of a browser's, as it lists them. */
 export const targetsOf = async (address: string) => (await (await fetch(`http://${address}/json/list`)).json()) as Target[];
+
+/** An extension whose one thing is a panel at the page's side. */
+export const PANEL = join(import.meta.dir, "panel-ext");
+
+/** Opens it, for a browser launched with `PANEL` beside the extension: from a tab with a page of its own, which goes again. */
+export async function openPanel({ page }: ExtBrowser): Promise<void> {
+  const own = `chrome-extension://${idOf(PANEL)}/panel.html`;
+  const opened = (await (await fetch(`http://${page.address}/json/new?${encodeURIComponent(own)}`, { method: "PUT" })).json()) as Target;
+  const tab = await connect(opened.webSocketDebuggerUrl);
+  const deadline = Date.now() + 5_000;
+  while ((await tab.evaluate<string>("document.readyState")) !== "complete" && Date.now() < deadline) await Bun.sleep(50);
+  const said = await tab.evaluate<string>("chrome.windows.getCurrent().then(({ id }) => chrome.sidePanel.open({ windowId: id })).then(() => 'open', String)", true);
+  tab.close();
+  await fetch(`http://${page.address}/json/close/${opened.id}`);
+  if (said !== "open") throw new Error(`the panel did not open: ${said}`);
+  await page.send("Page.bringToFront");
+}
 
 /** Whether a window may open here: a CI machine, the Linux runners' own display, or a person who said so. */
 export function mayOpen(env: Record<string, string | undefined> = process.env, platform: string = process.platform): boolean {
@@ -63,9 +82,10 @@ function allowed(): void {
   if (!mayOpen()) throw new Error("it opens a browser's window: under scripts/headless's runners, or with LINEA_ALLOW_WINDOWS=1");
 }
 
-export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences }: ExtOptions = {}): Promise<ExtBrowser> {
+export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences, beside = [] }: ExtOptions = {}): Promise<ExtBrowser> {
   allowed();
-  const page = await launchChrome(url, { size, preferences, ...(BRANDED ? { unpacked: dir } : {}), args: [...(BRANDED ? [] : [`--load-extension=${dir}`, `--disable-extensions-except=${dir}`]), ...toFake(fake), ...args] });
+  const all = [dir, ...beside].join(",");
+  const page = await launchChrome(url, { size, preferences, ...(BRANDED ? { unpacked: dir } : {}), args: [...(BRANDED ? [] : [`--load-extension=${all}`, `--disable-extensions-except=${all}`]), ...toFake(fake), ...args] });
   try {
     const target = await workerOf(page.address, idOf(dir));
     const worker = await connect(target.webSocketDebuggerUrl);

@@ -73,10 +73,12 @@ describe("the report", () => {
       hideCaptionsPref: true,
       geometry: {
         screenX: 100, screenY: 50, outerWidth: 1440, outerHeight: 900, innerWidth: 1424, innerHeight: 760, devicePixelRatio: 2,
+        screen: { x: 0, y: 25, width: 1512, height: 900 },
         // As the page has them: the density of the screen is the app's to apply.
         video: { x: 24, y: 56, width: 1280, height: 720 },
         controlsVisible: false,
         fullscreen: false,
+        pointer: null,
       },
     });
   });
@@ -176,6 +178,34 @@ describe("when it goes", () => {
     const after = tab.sent.length;
     await tab.time.pass(40);
     expect(tab.sent).toHaveLength(after);
+  });
+
+  test("the_pointer_says_where_the_page_is_while_the_window_is_as_it_was", async () => {
+    const tab = page();
+    tab.load();
+    const pointer = () => tab.sandbox.__linea.report.makeReport({}).geometry.pointer;
+    const move = (over) => tab.window.fire("pointermove", { isTrusted: true, screenX: 700, screenY: 400, clientX: 200, clientY: 100, ...over });
+    move({ isTrusted: false });
+    expect(pointer()).toBeNull();
+    await tab.time.pass(250);
+    const before = tab.sent.length;
+    move();
+    expect(pointer()).toEqual({ x: 600, y: 350, clientX: 200, clientY: 100 });
+    // The first is told at once; the ones after it go with the next report, as the page has not moved.
+    await tab.time.pass(110);
+    const first = tab.sent.length;
+    expect(first).toBeGreaterThan(before);
+    await tab.time.pass(300);
+    const still = tab.sent.length;
+    move({ screenX: 710, clientX: 210 });
+    await tab.time.pass(110);
+    expect(tab.sent.length - still).toBeLessThanOrEqual(1);
+    // Its window goes elsewhere with it.
+    tab.window.screenX = 300;
+    expect(pointer()).toEqual({ x: 610, y: 350, clientX: 210, clientY: 100 });
+    // Another size: something came or went at its side.
+    tab.window.innerWidth = 1_000;
+    expect(pointer()).toBeNull();
   });
 
   test("another_track_an_ad_and_a_pause_are_told_at_once", async () => {
