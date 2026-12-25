@@ -155,7 +155,7 @@ async fn session(pair: &Pair, case: Case, cache: &Path) -> Value {
         }
     }
     // Nothing is kept of a page that never had all of it.
-    let heard = cache::load(&cache::words_file(cache, "vid-a").unwrap()).unwrap_or_default();
+    let heard = cache::load(&cache::words_file(cache, "vid-a").unwrap(), IN_ENGLISH).unwrap_or_default();
     let chunks = chunks.lock().unwrap().clone();
     json!({ "times": last, "first_ms": first_ms, "statuses": ended, "chunks": chunks, "quiet": heard.quiet, "duration_ms": heard.duration_ms,
         "words": heard.words.iter().map(|w| (w.text.clone(), w.start_ms)).collect::<Vec<_>>() })

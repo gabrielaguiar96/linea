@@ -7,10 +7,10 @@
 //!
 //! Blocking file I/O: callers run it on the blocking pool.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use linea_core::disk;
 use serde::{Deserialize, Serialize};
 
 use super::coverage::Coverage;
@@ -25,6 +25,13 @@ const PART_SUFFIX: &str = ".part";
 /// A temporary directory or file this old belongs to no running session (a download is at most
 /// 60 s, a words file is written in milliseconds).
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// What the words of a file were heard by, and as what language: words heard otherwise are of no use, and are heard again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Hearing {
+    pub model: &'static str,
+    pub language: &'static str,
+}
 
 /// The words heard in one upload and the ranges they cover. A chunk that was lost to the speech
 /// server is not in `covered`.
@@ -77,6 +84,9 @@ struct StoredWord {
 
 #[derive(Serialize, Deserialize)]
 struct Stored {
+    // Both are in every file that is read: one from before they were has them missing, and is not.
+    model: String,
+    language: String,
     duration_ms: u64,
     covered: Vec<(u64, u64)>,
     words: Vec<StoredWord>,
@@ -98,11 +108,14 @@ pub(crate) static LOADED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new
 #[cfg(test)]
 pub(crate) static STORED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
-/// What was kept for this upload; `None` when there is nothing readable.
-pub(crate) fn load(path: &Path) -> Option<Heard> {
+/// What was kept for this upload; `None` when there is nothing readable, or it was heard otherwise than `by`.
+pub(crate) fn load(path: &Path, by: Hearing) -> Option<Heard> {
     #[cfg(test)]
     LOADED.lock().unwrap_or_else(|e| e.into_inner()).push(path.to_path_buf());
-    let stored: Stored = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let stored: Stored = serde_json::from_slice(&disk::read_kept(path).ok()?).ok()?;
+    if (stored.model.as_str(), stored.language.as_str()) != (by.model, by.language) {
+        return None;
+    }
     Some(Heard {
         duration_ms: stored.duration_ms,
         covered: Coverage::from_spans(&stored.covered),
@@ -112,32 +125,29 @@ pub(crate) fn load(path: &Path) -> Option<Heard> {
     })
 }
 
-/// Written to a temporary file of its own in the same directory and renamed over `path`: a reader
-/// never sees half a file, and two sessions writing at once never share a temporary file (the
-/// last rename wins).
-pub(crate) fn store(path: &Path, heard: &Heard) -> std::io::Result<()> {
+/// Written whole ([`disk::write_whole_named`]): two sessions that write at once never mix.
+pub(crate) fn store(path: &Path, by: Hearing, heard: &Heard) -> std::io::Result<()> {
     #[cfg(test)]
     STORED.lock().unwrap_or_else(|e| e.into_inner()).push(path.to_path_buf());
     let stored = Stored {
+        model: by.model.into(),
+        language: by.language.into(),
         duration_ms: heard.duration_ms,
         covered: heard.covered.spans().to_vec(),
         words: heard.words.iter().map(|w| StoredWord { text: w.text.clone(), start_ms: w.start_ms, end_ms: w.end_ms }).collect(),
         quiet: heard.quiet.clone(),
     };
     let json = serde_json::to_vec(&stored).map_err(std::io::Error::other)?;
-    let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent directory"))?;
-    std::fs::create_dir_all(dir)?;
-    let mut part = tempfile::Builder::new().prefix(PART_PREFIX).suffix(PART_SUFFIX).tempfile_in(dir)?;
-    part.write_all(&json)?;
-    part.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    disk::write_whole_named(path, &json, PART_PREFIX, PART_SUFFIX)
 }
 
 /// Removes what crashed sessions left in `sync` (`<cache>/sync`), last modified more than an hour
-/// before `now`: session directories in `tmp/` and half-written word files in `words/`.
+/// before `now`: session directories in `tmp/` and half-written word files in `words/`. The words themselves stay under
+/// their limit here too, once a session and not at each of its chunks.
 pub(crate) fn sweep_stale(sync: &Path, now: SystemTime) {
     sweep(&sync.join("tmp"), now, |name| name.starts_with(TMP_PREFIX));
     sweep(&sync.join("words"), now, |name| name.starts_with(PART_PREFIX) && name.ends_with(PART_SUFFIX));
+    disk::keep_under(&sync.join("words"), disk::MAX_WORDS_BYTES);
 }
 
 fn sweep(dir: &Path, now: SystemTime, ours: impl Fn(&str) -> bool) {

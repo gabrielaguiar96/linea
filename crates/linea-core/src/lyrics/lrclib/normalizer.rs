@@ -1,5 +1,6 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/lrclib/normalizer.rs
 use super::super::LyricsTrackRequest;
+use super::client::Search;
 use crate::track_normalization::{
     clean_youtube_title, join_compound_surname, normalize_for_match, split_artist_title_parts,
     split_youtube_artist_prefix, strip_all_parenthetical, strip_feature_suffix,
@@ -98,37 +99,22 @@ fn artist_metadata_looks_contaminated(artist: &str, title: &str) -> bool {
     false
 }
 
-pub(super) fn search_query_candidates(track: &LyricsTrackRequest) -> Vec<String> {
-    let mut candidates = Vec::new();
-    let artists = artist_candidates(track);
+/// What LRCLIB is searched for, all at once, two to four: the artist and the title, as read from what came; the title alone,
+/// which finds the song kept under the artist's name in another script; and, where the title was read as "Artist - Title" with
+/// another artist than the one that came, the two as they came: a song may have a dash in its name; and a title with marks its
+/// script may leave out, without them.
+pub(super) fn searches(track: &LyricsTrackRequest) -> Vec<Search> {
     let titles = title_candidates(&track.title);
-
-    if let Some(primary_title) = titles.first() {
-        for artist in &artists {
-            push_unique_candidate(&mut candidates, &format!("{artist} {primary_title}"));
-            if candidates.len() >= 4 {
-                return candidates;
-            }
-        }
+    let Some(title) = titles.first() else { return Vec::new() };
+    let artists = artist_candidates(track);
+    let named = |artist: &str, title: &str| format!("{artist} {title}").trim().to_string();
+    let mut searches = vec![Search::Words(named(artists.first().map_or("", String::as_str), title)), Search::Title(title.clone())];
+    let artist = strip_vevo_suffix(&track.artist);
+    if artists.first().is_some_and(|first| !artist.is_empty() && !crate::text::names_overlap(first, &artist)) {
+        searches.push(Search::Words(named(&artist, &clean_youtube_title(&track.title))));
     }
-
-    for artist in artists {
-        for title in &titles {
-            push_unique_candidate(&mut candidates, &format!("{artist} {title}"));
-            if candidates.len() >= 4 {
-                return candidates;
-            }
-        }
-    }
-
-    push_unique_candidate(&mut candidates, &clean_youtube_title(&track.title));
-    if candidates.len() >= 4 {
-        return candidates;
-    }
-
-    push_unique_candidate(&mut candidates, &track.title);
-
-    candidates
+    searches.extend(crate::text::without_marks(title).map(Search::Title));
+    searches
 }
 
 pub(super) fn title_candidates(title: &str) -> Vec<String> {
@@ -190,9 +176,7 @@ pub(super) fn title_candidates(title: &str) -> Vec<String> {
 /// quote characters; **does not** trim terminal sentence punctuation
 /// (`.`, `!`, `?`) because titles like "SHE DID IT AGAIN!" or
 /// "Where are we?" are valid YouTube title candidates that must
-/// round-trip through the LRCLIB lookup. Use
-/// `track_normalization::normalize_candidate_part` for artwork query
-/// candidates where terminal punctuation should be stripped.
+/// round-trip through the LRCLIB lookup.
 fn push_unique_candidate(candidates: &mut Vec<String>, candidate: &str) {
     let candidate = candidate
         .trim()
@@ -218,6 +202,6 @@ pub(super) fn public_artist_candidates_for_test(track: &LyricsTrackRequest) -> V
 }
 
 #[cfg(test)]
-pub(super) fn public_search_query_candidates_for_test(track: &LyricsTrackRequest) -> Vec<String> {
-    search_query_candidates(track)
+pub(super) fn searches_for_test(track: &LyricsTrackRequest) -> Vec<Search> {
+    searches(track)
 }

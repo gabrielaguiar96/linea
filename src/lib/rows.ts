@@ -17,34 +17,39 @@ export function piecesAt<T extends { text: string }>(pieces: readonly T[], break
   );
 }
 
-/** Where `nodes`, one text, wraps as it is laid out now: the places in it where a row begins, but the first. */
+/**
+ * How much of the room beside a row is on its left, on the way between two forms: none for a row that starts at the left and
+ * all for one that starts at the right, half once in the middle (`centre`), and none in the bar, whose line is on the left in
+ * any script. The rows and the bar's line over the current one go by it, or they would part.
+ */
+export function rowShare(centre: number, bar: number, fromRight: boolean): number {
+  return fromRight ? (1 - bar) * (1 - centre / 2) : centre / 2;
+}
+
+const LETTERS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Where `nodes`, one text, wraps as it is laid out now: the places in it where a row begins, but the first. By whole letters,
+ *  as read (an emoji is several units of the string); the spaces a row ends with are its own. */
 export function breaksOf(nodes: readonly Text[]): number[] {
   const breaks: number[] = [];
   const range = document.createRange();
   let before = 0;
   let row: DOMRect | null = null;
   for (const node of nodes) {
-    const text = node.data;
-    const boxOf = (at: number): DOMRect | null => {
-      range.setStart(node, at);
-      range.setEnd(node, at + 1);
+    const letters = Array.from(LETTERS.segment(node.data)).filter(({ segment }) => segment.trim() !== "");
+    const boxOf = ({ index, segment }: { index: number; segment: string }): DOMRect | null => {
+      range.setStart(node, index);
+      range.setEnd(node, index + segment.length);
       const box = range.getBoundingClientRect();
       return box.height > 0 ? box : null;
     };
-    // The spaces a row ends with are its own.
-    const letterFrom = (at: number) => {
-      while (at < text.length && /\s/.test(text[at])) at++;
-      return at;
-    };
     const under = (at: number) => {
-      const letter = letterFrom(at);
-      const box = letter < text.length ? boxOf(letter) : null;
+      const box = boxOf(letters[at]);
       return box !== null && row !== null && box.top >= row.top + row.height / 2;
     };
-    const first = letterFrom(0);
-    if (first < text.length) row ??= boxOf(first);
-    const last = text.trimEnd().length - 1;
-    for (let from = first; row !== null && from <= last && under(last); ) {
+    const last = letters.length - 1;
+    if (last >= 0) row ??= boxOf(letters[0]);
+    for (let from = 0; row !== null && from <= last && under(last); ) {
       let [on, off] = [from, last];
       if (under(from)) off = from;
       while (off - on > 1) {
@@ -52,12 +57,11 @@ export function breaksOf(nodes: readonly Text[]): number[] {
         if (under(middle)) off = middle;
         else on = middle;
       }
-      const begins = letterFrom(off);
-      breaks.push(before + begins);
-      row = boxOf(begins);
-      from = begins;
+      breaks.push(before + letters[off].index);
+      row = boxOf(letters[off]);
+      from = off;
     }
-    before += text.length;
+    before += node.data.length;
   }
   return breaks;
 }

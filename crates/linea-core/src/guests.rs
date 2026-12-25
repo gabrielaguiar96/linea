@@ -16,6 +16,11 @@ const CLOSING: &str = " részvételével";
 const AND: [&str; 20] = [
     " & ", " e ", " y ", " et ", " und ", " en ", " i ", " и ", " ve ", " och ", " og ", " và ", " और ", " และ ", " і ", " a ", " ja ", " și ", " és ", " και ",
 ];
+/// The openings that are a common word too: YouTube Music writes the credit's in small letters, and a title its own with a
+/// capital ("Música (Com Amor)").
+const COMMON_WORDS: [&str; 7] = ["com ", "con ", "avec ", "mit ", "met ", "med ", "cu "];
+/// The artists with a comma in their name, small letters: it parts no two guests.
+const WITH_A_COMMA: [&str; 3] = ["tyler, the creator", "earth, wind & fire", "crosby, stills & nash"];
 /// The openings the song's own title may have in English: there a lone "a" or "i" is a name's, unless it ends a list.
 const ENGLISH: usize = 5;
 
@@ -58,13 +63,27 @@ fn guests_text(inside: &str) -> Option<(&str, bool)> {
         // Letter by letter: a lowercased text may have another length.
         opening.chars().all(|wanted| rest.next().is_some_and(|(_, c)| c.to_lowercase().eq(wanted.to_lowercase()))).then(|| rest.as_str().trim())
     };
-    let known = OPENINGS.iter().chain(&GREEK_OPENINGS).enumerate();
+    let small = inside.starts_with(char::is_lowercase);
+    let known = OPENINGS.iter().chain(&GREEK_OPENINGS).enumerate().filter(|(_, words)| small || !COMMON_WORDS.contains(words));
     known.filter_map(|(nth, words)| Some((opening(words)?, nth < ENGLISH))).find(|(names, _)| !names.is_empty())
 }
 
 fn split_guests(names: &str, english: bool) -> Vec<String> {
+    // Same length in small letters: only ASCII changes.
+    let small = names.to_ascii_lowercase();
+    if let Some((at, whole)) = WITH_A_COMMA.iter().find_map(|name| Some((small.find(name)?, *name))) {
+        let (before, after) = (&names[..at], &names[at + whole.len()..]);
+        let mut guests = split_list(before, english);
+        guests.push(names[at..at + whole.len()].to_string());
+        guests.extend(split_list(after, english));
+        return guests;
+    }
+    split_list(names.trim(), english)
+}
+
+/// The names of a list. Its spaces tell an "and" at either end: after a last comma, or beside a name taken out of it.
+fn split_list(names: &str, english: bool) -> Vec<String> {
     let (firsts, end) = names.rsplit_once(',').map_or(("", names), |(firsts, end)| (firsts, end));
-    let end = end.trim();
     let and = AND.iter().filter(|and| !english || !firsts.is_empty() || **and == " & ");
     let last = and.filter_map(|and| end.rsplit_once(and)).next().or_else(|| end.rsplit_once(" ו-"));
     let ends = match last {
@@ -123,11 +142,17 @@ mod tests {
 
     #[test]
     fn what_is_no_credit_stays_as_it_is() {
-        for title in ["expectations", "Hello (Live from Rehearsal)", "Song (with Ariana Grande)", "Компас (Remix)", "Amor (Contigo)", "Partition (Part. )", "Open (feat. X"] {
+        for title in ["expectations", "Hello (Live from Rehearsal)", "Song (with Ariana Grande)", "Компас (Remix)", "Amor (Contigo)", "Música (Com Amor)", "Canción (Con Orquesta)", "Lied (Mit dir)", "Partition (Part. )", "Open (feat. X"] {
             assert_eq!(plain_guests(title), (title.to_string(), vec![]), "{title}");
         }
         // One guest, whose name has the word that is "and" elsewhere.
         assert_eq!(plain_guests("Song (feat. Post i Malone)").1, names(&["Post i Malone"]));
+        assert_eq!(plain_guests("Song (feat. Ana, Bia, & Caio)").1, names(&["Ana", "Bia", "Caio"]));
+        // A name with a comma is one guest, alone or with others.
+        assert_eq!(plain_guests("Song (part. Tyler, The Creator)"), ("Song (feat. Tyler, The Creator)".into(), names(&["Tyler, The Creator"])));
+        let (song, guests) = plain_guests("Song (part. Ana, Tyler, The Creator e Bia)");
+        assert_eq!((song.as_str(), guests), ("Song (feat. Ana, Tyler, The Creator & Bia)", names(&["Ana", "Tyler, The Creator", "Bia"])));
+        assert_eq!(plain_guests("Song (com Ana e Tyler, The Creator)").1, names(&["Ana", "Tyler, The Creator"]));
         // What follows the credit is kept.
         assert_eq!(plain_guests("Song (part. Ana) (Ao Vivo)").0, "Song (feat. Ana) (Ao Vivo)");
     }

@@ -1,9 +1,9 @@
 //! What the engine does with each thing that happens: an order from the player, a document of the page, one of its
 //! answers, the passing of time. Pure: the webview and the player are the other side of [`Effect`] (`mod.rs`).
 use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
-use tauri::Url;
+use tauri::{PhysicalSize, Url};
 
-use super::place::{place, Bounds, Kept};
+use super::place::{bounds, place, Bounds, Kept, Rect};
 use super::reading::{Failure, Reader, Snapshot};
 
 /// The page is read this often.
@@ -21,6 +21,8 @@ const NOT_OURS: u32 = 12;
 const QUIET: u32 = 4;
 /// How long a silent page has to wake up, once it is needed (5 s): it is opened anew after that.
 const WAKES: u32 = 20;
+/// A clip this long in one place has that size: from one form to another its place passes by many.
+const AT_REST_MS: u64 = 1_000;
 /// Two ticks this far apart: the computer slept in between, and the page with it.
 const SLEPT_MS: u64 = 2_000;
 /// How many documents in a row the page may go through with no music in between: it comes up with one, and is given its
@@ -52,8 +54,6 @@ pub enum Event {
     /// The page is needed with no song to ask for: one is about to be, or somebody waits for the page itself
     /// ([`Now::waited`]). Said once for each need: what becomes of the page from there on is only decided here.
     Prepare,
-    /// Who waited for the page itself waits for it no more: it goes, unless it came up or somebody else wants it.
-    GivenUp,
     /// The player started to wait for the page (`Wants::awaits`).
     Awaited,
     /// Linea's window is in view again.
@@ -72,8 +72,8 @@ pub struct Now {
     /// The computer's clock, which goes on while it sleeps: `ms` may not.
     pub wall_ms: u64,
     pub wants: Wants,
-    /// Somebody waits for the page itself, whatever the player wants: the Home, a list, the account (`Engine::up`). The
-    /// page closed is their answer: it did not come up.
+    /// Somebody waits for the page itself, whatever the player wants: the Home, a list, the account (`Engine::up`). They are
+    /// told by [`Effect::Up`], or by the page closed: it did not come up.
     pub waited: bool,
     /// The scale of the window's monitor.
     pub scale: f64,
@@ -91,9 +91,13 @@ pub enum Effect {
     Tell(String),
     /// Move the page there; `None` is out of sight.
     Move(Option<Bounds>),
+    /// The size it has out of sight, from now on.
+    Stays(PhysicalSize<u32>),
     /// An address that is not the page's: the person's browser opens it.
     Browse(Url),
     Ready(u64),
+    /// Who waits for the page itself has it ([`Now::waited`]): whether somebody is signed in to it.
+    Up(bool),
     Report(PlayerReport),
     Reload(u64),
     /// What the player was told had failed is over (`YouTubePlayer::go_on`).
@@ -259,6 +263,13 @@ pub struct Driver {
     /// so the clip does not show there for the moment an ad's end takes to be read.
     clip: bool,
     at: Option<Bounds>,
+    /// The clip's last place, or one no smaller while there was none. YouTube chooses the picture of a song by the size
+    /// the page has as it is loaded, mostly out of sight, and hardly changes it afterwards: this is the one owner of it.
+    clip_at: Rect,
+    /// That, as it was last said ([`Effect::Stays`]).
+    stays: Option<PhysicalSize<u32>>,
+    /// The clip's place now, and since when.
+    clip_now: Option<(Rect, u64)>,
     /// The documents it has gone through since a song last played for good, or was last asked for.
     documents: u32,
     /// Since then it was already given one more chance on its own: another page for one that hung or died, or the same
@@ -283,8 +294,8 @@ fn awaited(now: Now) -> bool {
 }
 
 impl Driver {
-    /// For the page of `origin` (`https://music.youtube.com`).
-    pub fn new(origin: &str, radius: u32) -> Self {
+    /// For the page of `origin` (`https://music.youtube.com`), whose clip goes to no bigger a place than `first`, the first time.
+    pub fn new(origin: &str, radius: u32, first: Rect) -> Self {
         Driver {
             origin: origin.into(),
             radius,
@@ -301,6 +312,9 @@ impl Driver {
             kept: None,
             clip: true,
             at: None,
+            clip_at: first,
+            stays: None,
+            clip_now: None,
             documents: 0,
             retried: false,
             adrift: false,
@@ -338,13 +352,20 @@ impl Driver {
 
     pub fn on(&mut self, event: Event, now: Now) -> Vec<Effect> {
         let mut fx = Vec::new();
+        if matches!(event, Event::Tick | Event::Answer { .. }) {
+            self.sleeps(now);
+        }
         if std::mem::replace(&mut self.orders, now.wants.orders) != now.wants.orders {
             self.forgive();
+        }
+        if let Some((rect, _)) = self.clip_now.take_if(|(_, since)| now.ms.saturating_sub(*since) >= AT_REST_MS) {
+            self.clip_at = rect;
         }
         match event {
             Event::Command(command) => self.command(command, now, &mut fx),
             Event::Place(kept) => {
                 self.kept = kept;
+                self.clip_now = kept.filter(|kept| kept.clip && bounds(kept.rect, now.scale).is_some()).map(|kept| (kept.rect, now.ms));
                 if let Some(Kept { clip, .. }) = kept {
                     if clip != std::mem::replace(&mut self.clip, clip) && matches!(self.page, Page::Ready | Page::Asleep | Page::Called) {
                         fx.push(self.only());
@@ -371,12 +392,12 @@ impl Driver {
             Event::Renewed => self.happens(Happens::Renewed, None, now, &mut fx),
             Event::Leaves if self.page == Page::None => {}
             Event::Leaves => self.closes(&mut fx),
-            Event::Prepare => self.happens(Happens::Needed, None, now, &mut fx),
-            // Coming up includes the system's own "no network" page, which has the address asked for (WebKitGTK).
-            Event::GivenUp => match self.page {
-                Page::Opening | Page::Away | Page::Rising if !self.wanted(now) => self.closes(&mut fx),
-                Page::None | Page::Opening | Page::Away | Page::Rising | Page::Ready | Page::Asleep | Page::Called => {}
-            },
+            Event::Prepare => {
+                self.happens(Happens::Needed, None, now, &mut fx);
+                if now.waited && self.page == Page::Ready {
+                    self.asks(&mut fx); // a page that is there says so at once
+                }
+            }
             Event::Seen => self.looked_at(now, &mut fx),
             Event::Awaited if now.wants.awaits.is_some() => self.happens(Happens::Needed, None, now, &mut fx),
             Event::Awaited => {}
@@ -392,6 +413,12 @@ impl Driver {
             self.at = at;
             // First: the cover is back in the video's place before the page is told of another song.
             fx.insert(0, Effect::Move(at));
+        }
+        // Before that: out of sight is at this size, and so is the page that opens.
+        let stays = bounds(self.clip_at, now.scale).map(|at| PhysicalSize::new(at.width, at.height));
+        if let Some(size) = stays.filter(|_| stays != self.stays) {
+            self.stays = stays;
+            fx.insert(0, Effect::Stays(size));
         }
         self.listens = match self.page {
             Page::None | Page::Asleep => false,
@@ -429,7 +456,7 @@ impl Driver {
             PlayerCommand::Seek { position_ms } => (format!("seek({position_ms})"), self.load.is_some()),
             PlayerCommand::Pause => ("pause()".into(), false),
             PlayerCommand::Stop => {
-                self.load = None;
+                (self.load, self.adrift) = (None, false);
                 ("stop()".into(), false)
             }
             PlayerCommand::Show => return,
@@ -543,10 +570,25 @@ impl Driver {
         fx.push(Effect::Close);
     }
 
-    fn tick(&mut self, now: Now, fx: &mut Vec<Effect>) {
+    /// The time the computer slept is nobody's: not the page's silence, nor its wait for the song, nor the song's playing.
+    fn sleeps(&mut self, now: Now) {
         if self.ticked_ms.replace(now.wall_ms).is_some_and(|before| now.wall_ms.saturating_sub(before) >= SLEPT_MS) {
             self.silent = self.silent.min(QUIET);
+            self.reader.slept();
+            self.playing_since = self.playing_since.map(|_| now.ms);
         }
+    }
+
+    /// The page is asked for a snapshot, unless its last answer is still to come.
+    fn asks(&mut self, fx: &mut Vec<Effect>) {
+        if self.asked.is_none() {
+            self.turn += 1;
+            self.asked = Some(self.load);
+            fx.push(Effect::Read(self.turn));
+        }
+    }
+
+    fn tick(&mut self, now: Now, fx: &mut Vec<Effect>) {
         self.silent = self.silent.saturating_add(1);
         if self.page == Page::Ready && self.may_sleep && self.silent >= QUIET {
             self.page = Page::Asleep;
@@ -557,10 +599,8 @@ impl Driver {
         if silence(self.page).is_some_and(|most| self.silent >= most) {
             return self.happens(Happens::Silent, None, now, fx);
         }
-        if matches!(self.page, Page::Rising | Page::Ready | Page::Called) && self.asked.is_none() {
-            self.turn += 1;
-            self.asked = Some(self.load);
-            fx.push(Effect::Read(self.turn));
+        if matches!(self.page, Page::Rising | Page::Ready | Page::Called) {
+            self.asks(fx);
         }
     }
 
@@ -589,6 +629,9 @@ impl Driver {
             if let Some(session) = now.wants.awaits {
                 fx.push(Effect::Ready(session));
             }
+            if now.waited {
+                fx.push(Effect::Up(page.signed_in));
+            }
             if page.online && std::mem::take(&mut self.adrift) {
                 fx.push(Effect::GoOn);
             }
@@ -596,7 +639,7 @@ impl Driver {
         let reading = self.reader.read(&page, asked, now.ms);
         self.played(reading.report.as_ref(), now);
         fx.extend(reading.report.map(Effect::Report));
-        let offline = !page.online;
+        let (offline, has_player) = (!page.online, page.ready);
         self.last = Some(page);
         if asked != self.load {
             return; // another song was asked for since: what is wrong was of the one before
@@ -616,7 +659,7 @@ impl Driver {
                 return fx.push(Effect::Reload(load));
             }
             // A page that cannot be used as it is is opened anew; one that only lacks the network or a stream is not.
-            let anew = self.page != Page::Ready || failure == Failure::Changed && !offline;
+            let anew = self.page != Page::Ready || !has_player || failure == Failure::Changed && !offline;
             self.fail(failure.reason(), anew, now, fx);
             self.adrift = offline && !anew;
         }
@@ -654,7 +697,6 @@ impl Driver {
 
 #[cfg(test)]
 mod tests {
-    use super::super::place::Rect;
     use super::super::reading::tests::snapshot;
     use super::super::reading::{Again, Song};
     use super::*;
@@ -671,7 +713,9 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            Rig { driver: Driver::new(ORIGIN, 10), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, scale: 1.0 } }
+            let mut rig = Rig { driver: Driver::new(ORIGIN, 10, RECT), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, scale: 1.0 } };
+            assert_eq!(rig.on(Event::Rescaled), [Effect::Stays(PhysicalSize::new(480, 270))]);
+            rig
         }
         /// The page open and ready, with nothing asked of it.
         fn ready() -> Self {
@@ -833,13 +877,44 @@ mod tests {
         assert_eq!(rig.reads(Some(snapshot()))[0], Effect::Move(Some(there)));
         // The screen moves it at once, with no reading.
         let moved = Kept { rect: Rect { width: 640.0, height: 360.0, ..RECT }, ..CLIP };
-        assert_eq!(rig.on(Event::Place(Some(moved))), [Effect::Move(Some(Bounds { width: 640, height: 360, ..there }))]);
+        assert_eq!(rig.on(Event::Place(Some(moved))), [Effect::Stays(PhysicalSize::new(640, 360)), Effect::Move(Some(Bounds { width: 640, height: 360, ..there }))]);
         assert_eq!(rig.on(Event::Place(None)), [Effect::Move(None)]);
         rig.on(Event::Place(Some(CLIP)));
         // Out of sight before the page hears of the next one.
         assert_eq!(rig.command(load(8)), [Effect::Move(None), tell(r#"load("lineaplay01", true, 1500, 8)"#)]);
         let mut rig = Rig::playing();
         assert_eq!(rig.command(PlayerCommand::Stop)[0], Effect::Move(None));
+    }
+
+    /// YouTube takes the picture of a song from the size the page has as it is loaded.
+    #[test]
+    fn the_page_is_never_smaller_than_the_clip_will_be_as_a_song_is_loaded() {
+        let first = Rect { x: 0.0, y: 0.0, width: 960.0, height: 530.0 };
+        let clip = |width: f64, height: f64| Event::Place(Some(Kept { rect: Rect { width, height, ..RECT }, clip: true }));
+        let stays = |width, height| Effect::Stays(PhysicalSize::new(width, height));
+        for (scale, px) in [(1.0, 1), (2.0, 2)] {
+            let mut rig = Rig::new();
+            rig.driver = Driver::new(ORIGIN, 10, first);
+            rig.now.scale = scale;
+            // The first song: the page opens at that size, whatever asks for it.
+            assert_eq!(rig.awaited(1), [stays(960 * px, 530 * px), Effect::Open]);
+            // The clip has a place before its first frame; the next song is loaded at it, wherever the page is by then.
+            assert_eq!(rig.on(clip(1228.0, 691.0)), []);
+            rig.now.ms += AT_REST_MS;
+            // On the way to one column it is smaller and smaller, and then it has no place.
+            assert_eq!(rig.on(clip(900.0, 506.0)), [stays(1228 * px, 691 * px)]);
+            rig.now.ms += AT_REST_MS - 1;
+            assert_eq!(rig.on(clip(582.0, 327.0)), []);
+            rig.now.ms += AT_REST_MS - 1;
+            // Neither the bar nor a cover, an ad's place, nor a window that has no size, makes it smaller.
+            assert_eq!(rig.on(Event::Place(None)), []);
+            assert_eq!(rig.on(Event::Place(Some(COVER))), []);
+            assert_eq!(rig.on(clip(0.0, 0.0)), []);
+            rig.now.ms += AT_REST_MS;
+            // To a monitor of another scale.
+            rig.now.scale = 3.0 - scale;
+            assert_eq!(rig.on(Event::Rescaled), [stays(1228 * (3 - px), 691 * (3 - px))]);
+        }
     }
 
     #[test]
@@ -930,6 +1005,28 @@ mod tests {
         }
     }
 
+    /// Its first song too, of which it never said a word: it is loading meanwhile, and nobody is left waiting. One that fell
+    /// silent with nothing due may only be asleep, and that is no failure of a page's.
+    #[test]
+    fn a_page_that_hangs_as_it_is_given_a_song_is_replaced_and_a_second_one_is_said() {
+        for (idle_before, others) in [(true, vec![QUIET + WAKES, UNANSWERED]), (false, vec![UNANSWERED])] {
+            let mut rig = if idle_before { Rig::ready() } else { Rig::playing() };
+            rig.now.wants.loading = true;
+            let ends = |rig: &mut Rig| (1..=NOT_OPEN).find_map(|reads| Some((reads, rig.tick())).filter(|(_, fx)| fx.iter().any(|e| matches!(e, Effect::Open | Effect::Close)))).unwrap();
+            rig.command(load(8));
+            for most in others {
+                let (reads, fx) = ends(&mut rig);
+                assert!(fx.ends_with(&[Effect::Open]) && reads <= most, "{reads} {fx:?}");
+                rig.document("https://music.youtube.com/");
+                rig.reads(Some(idle()));
+                rig.command(load(8));
+            }
+            let (reads, fx) = ends(&mut rig);
+            assert_eq!(fx, [Effect::Close, Effect::Fail(Some(8), "ytmusic-crashed")]);
+            assert!(reads <= UNANSWERED, "{reads}");
+        }
+    }
+
     #[test]
     fn a_page_that_dies_as_it_comes_up_is_replaced_once() {
         let mut rig = Rig::new();
@@ -1006,16 +1103,53 @@ mod tests {
         let after: Vec<_> = (0..=NOT_OPEN).flat_map(|_| rig.tick()).collect();
         assert_eq!(after, [Effect::Close]);
         assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
-        // Who asked for it may wait no more before that: it goes, but for one that came up, or that somebody else waits for.
-        assert_eq!(rig.on(Event::GivenUp), [Effect::Close]);
-        assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
-        assert_eq!(rig.awaited(1), []);
-        assert_eq!(rig.on(Event::GivenUp), []);
-        rig.now.wants.awaits = None;
-        // With no network WebKitGTK has a page of its own, at the address that was asked for.
-        rig.document("https://music.youtube.com/");
-        assert_eq!(rig.on(Event::GivenUp), [Effect::Close]);
-        assert_eq!(Rig::ready().on(Event::GivenUp), []);
+    }
+
+    /// As long as any other page: there is no other clock than the driver's.
+    #[test]
+    fn who_waits_for_the_page_itself_is_told_when_it_is_there_and_whose_it_is() {
+        for signed_in in [false, true] {
+            let page = || Some(Snapshot { signed_in, ..idle() });
+            let mut rig = Rig::new();
+            (rig.now.wants.shown, rig.now.waited) = (false, true);
+            assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
+            // The slowest one measured took 26 s, and its document may take most of them.
+            let of_ms = |ms: u64| ms / READ_MS;
+            assert_eq!((0..of_ms(20_000)).flat_map(|_| rig.tick()).collect::<Vec<_>>(), []);
+            rig.document("https://music.youtube.com/");
+            assert_eq!((0..of_ms(15_000)).flat_map(|_| rig.reads(rising())).collect::<Vec<_>>(), []);
+            assert_eq!(rig.reads(page()), [Effect::Up(signed_in)]);
+            rig.now.waited = false; // told
+            assert_eq!(rig.reads(page()), []);
+            assert!(!rig.driver.listens());
+            // One that is there is asked at once, and only what it says from then on counts.
+            rig.now.waited = true;
+            let fx = rig.on(Event::Prepare);
+            let [Effect::Read(turn)] = fx[..] else { panic!("{fx:?}") };
+            assert_eq!(rig.on(Event::Prepare), [], "two who wait, one ask");
+            assert_eq!(rig.on(Event::Answer { turn, page: page() }), [Effect::Up(signed_in)]);
+        }
+        // One that sleeps is woken up, and one that does not wake up is another.
+        let mut rig = Rig::asleep();
+        rig.now.waited = true;
+        assert_eq!(rig.on(Event::Prepare), []);
+        let fx = rig.reads(Some(snapshot()));
+        assert!(fx.contains(&Effect::Up(true)), "{fx:?}");
+    }
+
+    /// It answers, so it is not silent, and it has no player: that has an end too, whatever the network.
+    #[test]
+    fn who_waits_for_a_page_that_never_has_a_player_is_told_that_it_did_not_come_up() {
+        for online in [true, false] {
+            for page in [Page::Rising, Page::Ready, Page::Called] {
+                let mut rig = Rig::new();
+                rig.now.waited = true;
+                rig.driver.page = page;
+                rig.driver.listens = true;
+                let told = (0..=NOT_OPEN).find_map(|_| rig.reads(Some(Snapshot { online, ..rising().unwrap() })).into_iter().find(|e| matches!(e, Effect::Close | Effect::Up(_))));
+                assert_eq!(told, Some(Effect::Close), "{page:?}, online: {online}");
+            }
+        }
     }
 
     #[test]
@@ -1075,12 +1209,11 @@ mod tests {
         assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
         assert_eq!(strange(&mut rig), [Effect::Open]);
         rig.document("https://music.youtube.com/");
-        assert_eq!(rig.reads(Some(idle())), []);
-        // One of two waits no more: the page stays for the other. And an account that changed is no end of the wait.
+        assert_eq!(rig.reads(Some(idle())), [Effect::Up(true)]);
+        // An account that changed is no end of the wait.
         let mut rig = Rig::new();
         rig.now.waited = true;
         rig.on(Event::Prepare);
-        assert_eq!(rig.on(Event::GivenUp), []);
         assert_eq!(rig.on(Event::Renewed), [Effect::Open]);
         // The song it had, paused, is not a failure of the player's.
         let mut rig = Rig::asleep();
@@ -1235,6 +1368,57 @@ mod tests {
         // Awake for good, and still silent: it hangs.
         let after: Vec<_> = (0..UNANSWERED).flat_map(|_| rig.tick()).collect();
         assert_eq!(after, [Effect::Move(None), Effect::Reload(7), Effect::Open]);
+    }
+
+    /// Windows counts the time asleep in both clocks. What the page answers first may be of before it, or come before a tick.
+    #[test]
+    fn what_the_page_waited_for_as_the_computer_slept_starts_anew() {
+        let buffering = || with(|_, song| song.state = 3);
+        for tick_first in [true, false] {
+            let mut rig = Rig::playing();
+            assert!(matches!(rig.reads(buffering())[..], [Effect::Report(_)]));
+            let turn = rig.turn();
+            rig.now.ms += 3_600_000;
+            rig.now.wall_ms += 3_600_000;
+            if tick_first {
+                assert_eq!(rig.tick(), []);
+            }
+            let fx = rig.on(Event::Answer { turn, page: buffering() });
+            assert!(matches!(fx[..], [Effect::Report(_)]), "tick first: {tick_first}: {fx:?}");
+            // From there on it has the time any other has.
+            let after = (0..100).position(|_| rig.reads(buffering()).contains(&Effect::Reload(7)));
+            assert!(after.is_some_and(|reads| (78..=81).contains(&reads)), "tick first: {tick_first}: {after:?}");
+        }
+    }
+
+    /// With no network and its song failed the page may fall asleep, and what it was asked last is what it answers as it
+    /// wakes up: it is heard, and no page is opened, nor closed, meanwhile.
+    #[test]
+    fn a_page_asleep_as_the_network_comes_back_is_heard_as_it_wakes_up() {
+        for wakes_offline in [false, true] {
+            let mut rig = Rig::playing();
+            let no_network = || with(|page, song| (page.online, song.state) = (false, 3));
+            assert!((0..20).any(|_| rig.reads(no_network()).iter().any(|e| matches!(e, Effect::Fail(..)))));
+            rig.now.wants.plays = false;
+            assert_eq!(rig.reads(Some(Snapshot { online: false, ..idle() })), []);
+            let mut turn = rig.turn();
+            assert_eq!((0..10 * UNANSWERED).flat_map(|_| rig.tick()).collect::<Vec<_>>(), [], "asleep");
+            assert_eq!(rig.driver.page, Page::Asleep);
+            if wakes_offline {
+                assert_eq!(rig.on(Event::Answer { turn, page: Some(Snapshot { online: false, ..idle() }) }), []);
+                turn = rig.turn();
+            }
+            assert_eq!(rig.on(Event::Answer { turn, page: Some(idle()) }), [Effect::GoOn]);
+        }
+    }
+
+    #[test]
+    fn a_queue_emptied_with_no_network_has_nothing_to_go_on_with() {
+        let mut rig = Rig::playing();
+        assert!((0..20).any(|_| rig.reads(with(|page, song| (page.online, song.state) = (false, 3))).iter().any(|e| matches!(e, Effect::Fail(..)))));
+        rig.now.wants.plays = false;
+        rig.command(PlayerCommand::Stop);
+        assert!(!rig.driver.listens());
     }
 
     #[test]
@@ -1507,7 +1691,6 @@ mod tests {
             Event::Ended,
             Event::Renewed,
             Event::Prepare,
-            Event::GivenUp,
             Event::Awaited,
             Event::Seen,
             Event::Tick,
@@ -1519,7 +1702,7 @@ mod tests {
         for (page, event, bits) in [Page::None, Opening, Away, Rising, Ready, Asleep, Called].into_iter().flat_map(|page| events.iter().flat_map(move |event| (0..512).map(move |bits| (page, event, bits)))) {
             let [plays, loading, awaits, shown, has_song, retried, adrift, may_sleep, waited] = flags(bits);
             let mut rig = Rig::new();
-            rig.now.wants = Wants { plays, loading, awaits: awaits.then_some(1), shown, orders: 0 };
+            rig.now.wants = Wants { plays, loading, awaits: awaits.then_some(1), shown, ..Wants::default() };
             rig.now.waited = waited;
             let is_due = plays || loading || awaits;
             let is_order = matches!(event, Event::Command(PlayerCommand::Load { .. } | PlayerCommand::Play | PlayerCommand::Seek { .. }));
@@ -1557,14 +1740,18 @@ mod tests {
                     }
                 }
                 if fx.iter().any(|e| matches!(e, Effect::Fail(..))) {
-                    break;
+                    // The player waits no more. Who waits for the page itself is not told by its failure.
+                    (rig.now.wants.plays, rig.now.wants.loading, rig.now.wants.awaits) = (false, false, None);
+                    if !rig.now.waited {
+                        break;
+                    }
                 }
-                rig.now.waited &= !fx.contains(&Effect::Close);
+                rig.now.waited &= !fx.iter().any(|e| matches!(e, Effect::Close | Effect::Up(_)));
                 fx.extend(rig.tick());
             }
             let told = fx.iter().any(|e| matches!(e, Effect::Fail(..)));
             assert_eq!(told, is_due, "{case}: {fx:?}");
-            assert!(!waited || told || fx.contains(&Effect::Close), "{case}: {fx:?}");
+            assert!(!waited || fx.iter().any(|e| matches!(e, Effect::Close | Effect::Up(_))), "{case}: {fx:?}");
             assert!(fx.iter().filter(|e| matches!(e, Effect::Open)).count() <= 3, "{case}: {fx:?}");
             if !is_due {
                 assert!(!rig.driver.listens(), "{case}: for ever");

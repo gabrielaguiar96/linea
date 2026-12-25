@@ -23,10 +23,18 @@ export function pictureKind(url: string | null | undefined): ResultKind {
   return /=w(\d+)-h\1(?!\d)/.test(url ?? "") ? "song" : "video";
 }
 
-/** The side a row asks a song's art at: one YouTube Music gives, and enough for the 56 px square on a double-density screen. */
-const ROW_ART_PX = 120;
+/** The sides a square art is asked at: a few, so that one album is one picture in the Home's cards of nearly one size, and
+ *  a window that grows asks for few again. The first is a list's row, the last the biggest YouTube Music's answers name. */
+const ART_SIDES = [120, 240, 360, 544] as const;
+const BIGGEST = ART_SIDES[ART_SIDES.length - 1];
 
-/** The picture a row asks for: a song's art at the row's own size (the item has it at up to 544 px), any other as it is. */
-export function rowPicture(url: string | null | undefined): string | null {
-  return url?.replace(/=w(\d+)-h\1(?!\d)/, `=w${ROW_ART_PX}-h${ROW_ART_PX}`) ?? null;
+/**
+ * The picture to ask for, to be drawn `side` px wide (none: as big as it gets) on a double-density screen. A square art's
+ * address says its size (`…=w60-h60-l90-rj`) and gives any other, so each screen asks for its own, whatever size YouTube
+ * Music named: a song's row in its Home has 120 px at most, a card's 544 (measured 2026-12-25: 360 gives 360, 70 KB, and
+ * 544 130 KB). Any other picture, as a video's still, is only at the sizes it was named with: as it came.
+ */
+export function pictureAt(url: string | null | undefined, side = Infinity): string | null {
+  const px = ART_SIDES.find((art) => art >= 2 * side) ?? BIGGEST;
+  return url?.replace(/=w(\d+)-h\1(?!\d)/, `=w${px}-h${px}`) ?? null;
 }

@@ -26,10 +26,22 @@ pub struct LrcLibLyricsResponse {
     pub synced_lyrics: Option<String>,
 }
 
+impl LrcLibLyricsResponse {
+    pub fn duration_ms(&self) -> Option<u64> {
+        self.duration.filter(|seconds| *seconds > 0.0).map(|seconds| (seconds * 1_000.0).round() as u64)
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum LrcLibError {
     #[error("LRCLIB request failed: {0}")]
-    Request(#[from] reqwest::Error),
+    Request(#[from] crate::http::ReadError),
+}
+
+impl From<reqwest::Error> for LrcLibError {
+    fn from(error: reqwest::Error) -> Self {
+        LrcLibError::Request(error.into())
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

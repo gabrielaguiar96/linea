@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LYRICS, NEXT_SLACK, PILL, cutLines, fadeAlpha, lyricFade, openHead } from "../lib/look";
+import { LYRICS, NEXT_SLACK, PILL, STACK_META, cutLines, fadeAlpha, lyricFade, openHead } from "../lib/look";
 import { anchorScrollTop, middleAnchor } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 import {
@@ -10,10 +10,10 @@ import {
   EMPTY_BAND_MAX,
   PLAYER_DEFAULT_SIZE,
   PLAYER_MIN_SIZE,
-  STACK_HEIGHT,
   STRIP_GAP,
   STRIP_HEIGHT,
   VIDEO_INSET_MAX,
+  VIDEO_MIN,
   WINDOW_RADIUS,
   belowMinHeight,
   besideHeight,
@@ -24,7 +24,6 @@ import {
   lyricsText,
   pillTopOf,
   playerLayout,
-  videoFits,
 } from "./layout";
 
 /** Every window size of the mode, 480 × 423 to 1920 × 1200, with the edges named in the brief. */
@@ -76,7 +75,7 @@ describe("player layout", () => {
   test("the_numbers", () => {
     expect(STRIP_HEIGHT).toBe(72);
     expect(STRIP_GAP).toEqual({ beside: 13, below: 8, stack: 16 });
-    expect(STACK_HEIGHT).toBe(119);
+    expect(STACK_META).toBe(119);
     expect(VIDEO_INSET_MAX).toBe(16);
     expect(BESIDE_BOTTOM).toBe(20);
     expect(EMPTY_BAND_MAX).toBe(0.1);
@@ -287,7 +286,7 @@ describe("player layout", () => {
       expect({ size: [width, height], video, strip, disjoint: disjoint(video, strip) }).toEqual({ size: [width, height], video, strip, disjoint: true });
       // Right under the video, as wide as it: its 72 px, or the stack at its scale, under its gap.
       const { stripGap, stripShape, scale } = playerLayout(width, height);
-      const block = stripShape === "row" ? STRIP_HEIGHT : Math.ceil(STACK_HEIGHT * scale);
+      const block = stripShape === "row" ? STRIP_HEIGHT : Math.ceil(STACK_META * scale);
       expect(strip).toEqual({ x: video.x, y: video.y + video.height, width: video.width, height: block + stripGap });
     }
   });
@@ -370,14 +369,15 @@ describe("player layout", () => {
     }
   });
 
-  test("the_player_loads_only_once_the_video_fits", () => {
-    expect(videoFits(playerLayout(0, 0).video)).toBe(false);
-    expect(videoFits(playerLayout(320, 54).video)).toBe(false);
-    expect(videoFits(playerLayout(480, 380).video)).toBe(false);
-    expect(videoFits({ x: 0, y: 0, width: 480, height: 269 })).toBe(false);
-    expect(videoFits({ x: 0, y: 0, width: 479, height: 270 })).toBe(false);
-    expect(videoFits(playerLayout(PLAYER_MIN_SIZE.width, PLAYER_MIN_SIZE.height).video)).toBe(true);
-    expect(videoFits(playerLayout(960, 530).video)).toBe(true);
+  test("the_video_is_there_at_every_height_a_drag_goes_through", () => {
+    for (const width of [640, 760, 960, 1400]) {
+      for (let height = 221; height <= 700; height += 1) {
+        const { video, strip } = playerLayout(width, height);
+        expect(video.height).toBeGreaterThanOrEqual(Math.min(VIDEO_MIN.height, height - 48 - STRIP_HEIGHT));
+        expect(Math.abs(video.width / video.height - 16 / 9)).toBeLessThan(0.02);
+        expect(strip.y).toBeGreaterThanOrEqual(video.y + video.height);
+      }
+    }
   });
 
   test("below_the_lyrics_start_where_the_strip_text_does", () => {

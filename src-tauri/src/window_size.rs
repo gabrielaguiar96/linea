@@ -124,11 +124,18 @@ const LOOK_EVERY: Duration = Duration::from_millis(8);
 
 /// Resizes the window to `width` × `height` and answers with the size it really has then: hidden, GTK takes it only
 /// when it is shown, and a window manager may refuse. Async, so the main thread is free to resize it meanwhile. The work area is the screen's the window was on before
-/// ([`held_to`]).
+/// ([`held_to`]). At the end of a way, `way` is the size the window had for it (`Way`): with another by then, the desktop
+/// gave it one meanwhile (a shortcut that tiles, a window manager), and it keeps that.
 #[tauri::command]
-pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Size, String> {
+pub async fn resize_window(window: Window, width: f64, height: f64, way: Option<Size>) -> Result<Size, String> {
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::Before).await;
+    if let Some(way) = way {
+        let has = taking(inner(&window).map_err(|error| error.to_string())?);
+        if !has.near(way) {
+            return Ok(has);
+        }
+    }
     let landed = resize(&window, Size { width, height }).await.map_err(|error| error.to_string());
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;
@@ -172,11 +179,18 @@ async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     Ok(landed)
 }
 
-/// Where the window goes with its content while one form becomes another, on the desktop: from `from`, by `by`.
+/// The size the window has, or takes as soon as it can.
+fn taking(has: Size) -> Size {
+    coming().unwrap_or(has)
+}
+
+/// Where the window goes with its content while one form becomes another, on the desktop: from `from`, by `by`; and the
+/// `size` it has for that.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Way {
     from: (f64, f64),
     by: (f64, f64),
+    size: Size,
 }
 
 /// The window made big enough to hold what it shows now (`content`) and what it goes to (`to`), at the same top left
@@ -201,18 +215,23 @@ async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way>
     let end = on.and_then(|area| pulled_back(sized(content), sized(to), area)).unwrap_or((place.x, place.y));
     let now = inner(window)?;
     let both = Size { width: now.width.max(to.width), height: now.height.max(to.height) };
-    if both.near(now) {
+    let has = if both.near(now) {
         // No size to give, but a drag from before it counts no more here either: one on the way is the person's (`landOn`).
         crate::pointer::program_asks(now, both);
+        now
     } else {
-        land(window, both).await?;
-    }
-    Ok(Way { from: (place.x, place.y), by: (end.0 - place.x, end.1 - place.y) })
+        land(window, both).await?.0
+    };
+    Ok(Way { from: (place.x, place.y), by: (end.0 - place.x, end.1 - place.y), size: taking(has) })
 }
 
-/// The window's top left corner at `x`, `y` of the desktop, on its way (`stretch_window`).
+/// The window's top left corner at `x`, `y` of the desktop, on its way (`stretch_window`). Once the person takes its border
+/// (the way began with no drag, `program_asks`) it is theirs, and no step of the way pulls it from the hand.
 #[tauri::command]
 pub fn place_window(window: Window, x: f64, y: f64) -> Result<(), String> {
+    if drag(&window).is_some() {
+        return Ok(());
+    }
     window.set_position(desktop_position(x, y)).map_err(|error| error.to_string())
 }
 

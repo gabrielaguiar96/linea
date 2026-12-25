@@ -60,6 +60,8 @@
     gap = INSTRUMENTAL_DOT_GAP,
     /** A bolinha ainda não cheia: `null` = anel vazio; um número = disco de branco com essa opacidade. */
     track = null,
+    /** A fileira arrasta a janela; numa linha que busca, o toque é dela. */
+    drag = true,
   }: {
     startMs: number;
     endsAtMs?: number | null;
@@ -68,6 +70,7 @@
     size?: number;
     gap?: number;
     track?: number | null;
+    drag?: boolean;
   } = $props();
 
   /** A fileira inteira: derivada, para a máscara nunca desencontrar das bolinhas. */
@@ -112,7 +115,7 @@
   class="instr"
   role="img"
   aria-label={t("instrumental")}
-  data-tauri-drag-region
+  data-tauri-drag-region={drag ? "" : undefined}
   style:width="{rowWidth}px"
   style:height="{size}px"
   style:--dot="{size}px"

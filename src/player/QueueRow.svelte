@@ -6,7 +6,7 @@
   import { LIST, type LitRole, REASON_COLOR, disabledInk as disabledInkIn } from "../lib/look";
   import { nearView } from "../lib/nearView";
   import { fitText } from "./ellipsize";
-  import { THUMB, THUMB_COLUMN, pictureKind, rowPicture } from "./thumb";
+  import { THUMB, THUMB_COLUMN, pictureAt, pictureKind } from "./thumb";
 
   /**
    * One row of Linea's local queue, loose on the window's background: no card, no glass, no pill. A
@@ -81,7 +81,7 @@
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
     if (!near) return;
-    const url = rowPicture(thumbnailUrl);
+    const url = pictureAt(thumbnailUrl, THUMB_COLUMN);
     let cancelled = false;
     thumb = null;
     void artworkDataUrl(url).then((dataUrl) => {
@@ -92,6 +92,11 @@
     };
   });
 </script>
+
+<!-- Measured to its room only near the view: a long queue would lay itself out over and over for rows no one sees. -->
+{#snippet cut(text: string)}
+  {#if near}<span class="row__cut" use:fitText={text}></span>{:else}<span class="row__cut">{text}</span>{/if}
+{/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
@@ -115,7 +120,7 @@
       {#if thumb}<img src={thumb} alt="" />{/if}
     </span>
     <span class="row__text">
-      <span class="row__title" style:font-size="{LIST.titlePx}px" style:line-height="{LIST.titleLine}px" data-contrast={role("meta")} data-content use:fitText={title}></span>
+      <span class="row__title" style:font-size="{LIST.titlePx}px" style:line-height="{LIST.titleLine}px" data-contrast={role("meta")} data-content>{@render cut(title)}</span>
       <span
         class="row__detail"
         style:font-size="{LIST.detailPx}px"
@@ -123,7 +128,7 @@
         style:color="rgba(255,255,255,{LIST.detailAlpha})"
         data-contrast={role(isPlayed ? "inactive" : "meta")}
       >
-        {#if detail}<span class="row__channel" data-channel data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{#if detail}<span class="row__before">&nbsp;·{" "}</span>{/if}{length}</span>{/if}
+        {#if detail}<span class="row__channel" data-channel data-content>{@render cut(detail)}</span>{/if}{#if length}<span class="row__length" data-content>{#if detail}<span class="row__before">&nbsp;·{" "}</span>{/if}{length}</span>{/if}
       </span>
       {#if reason}
         <!-- In its own orange (`REASON_COLOR`, held by the veil at the meta floor, and over a lit row's highlight); dimmed with a played row, it recedes as the detail does. -->
@@ -223,6 +228,11 @@
   .row__channel {
     min-width: 0;
     overflow: hidden;
+  }
+  .row__cut {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .row__length {
     flex: none;

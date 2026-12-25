@@ -1,20 +1,18 @@
-//! Pure alignment of lyric lines to timed transcript words: word matching, the early offset
-//! gate, per-section offsets, chunk planning and word-stream merging. No I/O, no clocks.
+//! Pure alignment of lyric lines to timed transcript words: word matching, the offset gate,
+//! per-section offsets and word-stream merging. No I/O, no clocks.
 
 mod anchors;
 mod chunks;
 mod gate;
 mod sections;
-mod tokenize;
-mod zh;
 
 #[cfg(test)]
 mod tests;
 
 pub use anchors::{align_unsynced, word_anchors};
-pub use chunks::{chunk_plan, merge_words};
-pub use gate::{early_offset_gate, line_times};
-pub use tokenize::tokenize;
+pub use chunks::merge_words;
+pub use gate::line_times;
+pub use linea_core::text::tokens as tokenize;
 
 /// A transcribed word with its time range in the audio.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,13 +51,13 @@ pub struct HeardAudio<'a> {
     pub quiet: &'a [(u64, u64)],
 }
 
-/// Verdict of the early offset gate over a set of anchors.
+/// Verdict of the offset gate over a set of anchors.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Gate {
-    pub trusted: bool,
-    pub offset_ms: Option<i64>,
-    pub inliers: usize,
-    pub reason: &'static str,
+struct Gate {
+    trusted: bool,
+    offset_ms: Option<i64>,
+    inliers: usize,
+    reason: &'static str,
 }
 
 /// JavaScript `Math.round`: halves go toward +infinity (Rust's `round` goes away from zero).

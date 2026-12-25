@@ -146,7 +146,8 @@ function songRow(video: PageVideo, origin: string): unknown {
   const column = (value: unknown) => ({ musicResponsiveListItemFlexColumnRenderer: { text: value } });
   return {
     musicResponsiveListItemRenderer: {
-      thumbnail: pictureOf(video, origin),
+      // A row's picture is small, as the real one's: 120 px at most.
+      thumbnail: { musicThumbnailRenderer: { thumbnail: { thumbnails: thumbnailsOf(video, origin).filter(({ width }) => width <= 120) } } },
       flexColumns: [column({ runs: [{ text: video.title, navigationEndpoint: watchOf(video) }] }), column(text(video.channel))],
       overlay: overlayOf(watchOf(video)),
     },
@@ -204,7 +205,7 @@ function listCard(list: PageList, origin: string): unknown {
 export function homeShelves(signedIn: boolean, origin: string): { header: unknown; contents: unknown[] }[] {
   const { videos, lists } = PAGE_CATALOG;
   const shelf = (title: string, contents: unknown[]) => ({ header: { musicCarouselShelfBasicHeaderRenderer: { title: text(title) } }, contents });
-  const songs = videos.filter((video) => video.kind === "song");
+  const songs = videos.filter((video) => video.kind === "song" && video.channel === "Linea E2E");
   const clips = videos.filter((video) => video.kind !== "song" && !video.bad && video.channel === "Linea E2E");
   const shelves = [shelf("Músicas para começar", songs.map((video) => songRow(video, origin))), shelf("Vídeos em alta", clips.slice(0, 6).map((video) => videoCard(video, origin)))];
   if (signedIn) shelves.unshift(shelf("Ouça de novo", [...lists.map((list) => listCard(list, origin)), videoCard(videos[0], origin)]));
@@ -377,8 +378,10 @@ const COOKIES = { consent: "fake-consent=1", signin: "fake-account=1" };
 
 export interface YtmusicFake {
   url: string;
-  /** What the next page to open is like; `signedIn` is the cookie's, not this. `signInLost`: the sign-in leaves no cookie. */
-  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean };
+  /** What the next page to open is like; `signedIn` is the cookie's, not this. `signInLost`: the sign-in leaves no cookie.
+   *  `documentMs`, `listMs`: how long the page's document, and the songs of a list, take to be answered. `noMore`: the
+   *  Home's next part never is. */
+  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; noMore: boolean };
   /** Every sound the page made, in order. */
   sounds: () => Sound[];
   /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
@@ -395,7 +398,7 @@ export interface YtmusicFake {
 /** `pictures`: where the thumbnails come from, when the app only takes them from there; else from this page. */
 export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}, pictures: string | null = null): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
-  const options = { ...defaults, needsConsent: false, signInLost: false, ...given };
+  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, noMore: false, ...given };
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
   const said: { now: { videoId: string; ad: boolean } | null; atMs: number }[] = [];
   const sounds = (): Sound[] => {
@@ -441,6 +444,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/" && down) return new Promise<Response>(() => {});
         if (url.pathname === "/") {
           openings += 1;
+          await Bun.sleep(options.documentMs);
           if (options.needsConsent && !cookies.includes(COOKIES.consent)) return Response.redirect(`${google}/consent`, 303);
           openedAt = Date.now();
           said.push({ now: null, atMs: openedAt }); // the page before this one is gone, and said no goodbye
@@ -466,7 +470,9 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       const endpoint = url.pathname.split("/").at(-1)!;
       calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId ?? body.videoIds), signedIn });
       if ((endpoint === "browse" || endpoint === "get_queue") && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
+      if (endpoint === "browse" && options.noMore && url.searchParams.has("continuation")) return new Promise<Response>(() => {});
       if (endpoint === "browse" && !url.searchParams.has("continuation")) await Bun.sleep(homeMs.shift() ?? 0);
+      if (endpoint === "next" && !String(body.playlistId).startsWith("RDAMVM")) await Bun.sleep(options.listMs);
       return Response.json(answer);
     },
   });

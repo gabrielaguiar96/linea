@@ -5,7 +5,7 @@
 import { type Size, fitPlayer } from "../player/fit";
 import { pictureKind } from "../player/thumb";
 import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
-import { WIDTH_TWO_COLUMN_MIN, WINDOW_PRESETS } from "./design";
+import { WIDE_SIZE, WIDTH_TWO_COLUMN_MIN } from "./design";
 import { isDockSurface } from "./dock";
 import type { QueueItem } from "./state";
 
@@ -47,10 +47,26 @@ export function formOf(size: Size, dockLocked: boolean): Form {
 }
 
 /**
- * The recording that plays of the item: a song has its album's cover, a clip its own picture. With both, it is the other
- * one than its pair; alone, its picture says which (`pictureKind`).
+ * The recording that plays of the item: a song with its album's cover, or a clip. With both, it is the other one than its
+ * pair; alone, what the page says of it (`WirePlayer.clip`), and until it does the shape of its picture (`pictureKind`).
  */
-export const recordingOf = (item: QueueItem): PlayerView => ((item.pair?.kind ?? (pictureKind(item.thumbnailUrl) === "song" ? "video" : "song")) === "song" ? "video" : "music");
+export function recordingOf(item: QueueItem, clip: boolean | undefined): PlayerView {
+  if (item.pair) return item.pair.kind === "song" ? "video" : "music";
+  return (clip ?? pictureKind(item.thumbnailUrl) === "video") ? "video" : "music";
+}
+
+/** The other recording, asked for of the item `videoId`: the player turns to it in a moment, or once its ad is over. */
+export interface Turning {
+  videoId: string;
+  view: PlayerView;
+}
+
+/** Whether it is still to come: not once the item is another (the recording it turned to is one), nor once the player has
+ *  none or another player has the window. `item` is `null` for a moment between two songs too, which ends nothing. */
+export function stillTurning(turning: Turning, now: { item: QueueItem | null; current: number | null; hasTrack: boolean }): boolean {
+  if (now.item !== null) return now.item.videoId === turning.videoId;
+  return now.current !== null && !now.hasTrack;
+}
 
 export type FormButton = "one" | "two" | "bar" | "expand" | "music" | "video";
 
@@ -93,11 +109,12 @@ export function kept(settings: WindowSettings, size: Size, two: TwoColumns): Win
   }
 }
 
-/** The size the window takes in a form: the person's last one there. The clip's hugs its content and is whole on the screen. */
+/** The size the window takes in a form: the person's last one there, no bigger than the screen it is on. The clip's hugs its content. */
 export function sizeOf(form: TallForm, two: TwoColumns, settings: WindowSettings, room: Size): Size {
   const saved = (size: [number, number] | null, first: Size) => (size === null ? { ...first } : { width: size[0], height: size[1] });
-  if (form === "one") return saved(settings.lastColumnSize, COLUMN_SIZE);
-  if (two === "cover") return saved(settings.lastWideSize, WINDOW_PRESETS.twoColumn);
+  const inside = ({ width, height }: Size) => ({ width: Math.min(width, Math.floor(room.width)), height: Math.min(height, Math.floor(room.height)) });
+  if (form === "one") return inside(saved(settings.lastColumnSize, COLUMN_SIZE));
+  if (two === "cover") return inside(saved(settings.lastWideSize, WIDE_SIZE));
   const { width, height } = saved(settings.lastPlayerSize, PLAYER_DEFAULT_SIZE);
   const size = { width: Math.max(WIDTH_TWO_COLUMN_MIN, width), height: Math.max(PLAYER_MIN_SIZE.height, height) };
   return fitPlayer(size, size, room);

@@ -287,7 +287,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await inForm("two");
     await searchInUi("linea song", 1);
     expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.textContent ?? ''")).toMatch(/^(Song|Música)$/);
-    // Whole, filling its square, asked for at the row's own size (`rowPicture`).
+    // Whole, filling its square, asked for at the row's own size (`pictureAt`).
     expect(await until(async () => (await evaluate(ROW_ART_DRAWN(1))) === "true", 10_000)).toBe(true);
     const art = JSON.parse(
       await still(
@@ -494,7 +494,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await inForm("two");
     await add("lineaplay01", whole);
     await ctlOk("click", "[data-player-tab=queue]");
-    const row = () => evaluate("(() => { const t = document.querySelector('[data-queue-index=\"1\"] .row__title'); return t ? JSON.stringify([t.textContent, t.getAttribute('aria-label')]) : ''; })()");
+    const row = () => evaluate("(() => { const t = document.querySelector('[data-queue-index=\"1\"] .row__title'); return t ? JSON.stringify([t.textContent, t.querySelector('[aria-label]')?.getAttribute('aria-label') ?? null]) : ''; })()");
     // Cut, the shown text ends in "…" and the whole one is its name.
     await sized(760, 423);
     expect(await until(async () => (await row()).endsWith(`…",${JSON.stringify(whole)}]`))).toBe(true);

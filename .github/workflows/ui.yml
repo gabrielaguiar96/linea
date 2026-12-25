@@ -8,6 +8,8 @@ on:
       - src-tauri/**
       - crates/**
       - scripts/macos/**
+      - scripts/release/guard.sh
+      - scripts/release/forbidden-strings.txt
       # The captures' fakes: lyrics (tests/e2e/lyrics-fake.ts) and YouTube search (tests/media/).
       - tests/e2e/lyrics-fake.ts
       - tests/media/**
@@ -38,6 +40,12 @@ jobs:
       - run: cargo clippy -p linea --all-targets -- -D warnings
       - run: cargo clippy -p linea --all-targets --features control -- -D warnings
       - run: cargo build -p linea --features control,tauri/custom-protocol
+      # Seams of this system alone: the Linux release guard (ci.yml) compiles none of them.
+      - run: cargo build -p linea --release
+      - name: Release build has no control endpoint nor test seam
+        run: |
+          sh scripts/release/guard.sh --present target/debug/linea
+          sh scripts/release/guard.sh target/release/linea
       - name: Capture each mode of the real window
         run: sh scripts/macos/capture-modes.sh shots
       - uses: actions/upload-artifact@v6
@@ -61,4 +69,8 @@ jobs:
       # Both builds: the release one (no `control`) has code of its own on this OS.
       - run: cargo clippy -p linea --all-targets -- -D warnings
       - run: cargo clippy -p linea --all-targets --features control -- -D warnings
-      - run: cargo build -p linea
+      - run: cargo build -p linea --release
+      # Seams of this system alone: the Linux release guard (ci.yml) compiles none of them.
+      - name: Release build has no control endpoint nor test seam
+        shell: bash
+        run: sh scripts/release/guard.sh target/release/linea.exe
