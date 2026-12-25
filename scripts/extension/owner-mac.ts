@@ -3,9 +3,9 @@
 // screen, the names the system shows for the real YouTube, which takes CI's machines for robots, and the app itself there. It
 // takes the screen meanwhile, silent, so the machine's owner runs it, knowingly:
 //
-//   bun scripts/extension/owner-mac.ts --check <gate run | .tgz>        opens nothing: says what is still in the way
+//   bun scripts/extension/owner-mac.ts --check <gate run | .tgz> [the same options]    opens nothing: says what is still in the way
 //   LINEA_ALLOW_WINDOWS=1 bun scripts/extension/owner-mac.ts <gate run | .tgz> [--app <player run | .tgz>] [--screen-only]
-//     [--runtime <dir>] [--out <dir>]
+//     [--model <the .gguf a Linea here has>] [--runtime <dir>] [--out <dir>]
 //   bun scripts/extension/owner-mac.ts --undo                           what a killed run left goes
 //
 // 1. A page of this checkout's in a browser that moves by itself, and a green strip over its video: about a minute, the mouse
@@ -14,7 +14,8 @@
 //    The last one is then loaded again, for how
 //    long a page takes to come back. The first anti-bot answer ends it.
 // 3. With `--app`: the app and the extension itself on one clip (`youtube-real.ts --extension`), through the page that asks for
-//    the person's consent: under a minute, once the speech model is there (504 MB, into `--runtime`, or thrown away at the end).
+//    the person's consent: under a minute, once the speech model is there (504 MB, into `--runtime`, or thrown away at the end;
+//    with `--model`, a copy of the one a Linea of this Mac has, which is only read).
 //
 // The gate's binaries are the `extension-gate` workflow's (`gate-bin-macos`), the app's the `player` workflow's
 // (`youtube-bin-macos`); an id is downloaded with `gh`, a .tgz of the same shape is used as it is. The browser is a Chrome for
@@ -24,13 +25,14 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { commitOf, giveModel, isTheModel, pinned } from "./owner-mac-app";
 import { inTheWay, screenNow } from "./owner-mac-screen";
 import { Run } from "./leftovers";
 
-const USAGE = "usage, on a Mac: [LINEA_ALLOW_WINDOWS=1] bun scripts/extension/owner-mac.ts <gate run | .tgz> [--check] [--app <player run | .tgz>] [--screen-only] [--runtime <dir>] [--out <dir>], or --undo";
+const USAGE = "usage, on a Mac: [LINEA_ALLOW_WINDOWS=1] bun scripts/extension/owner-mac.ts <gate run | .tgz> [--check] [--app <player run | .tgz>] [--screen-only] [--model <.gguf>] [--runtime <dir>] [--out <dir>], or --undo";
 const root = resolve(import.meta.dir, "../..");
 const { values: asked, positionals } = parseArgs({
-  options: { check: { type: "boolean" }, undo: { type: "boolean" }, "screen-only": { type: "boolean" }, app: { type: "string" }, runtime: { type: "string" }, out: { type: "string" } },
+  options: { check: { type: "boolean" }, undo: { type: "boolean" }, "screen-only": { type: "boolean" }, app: { type: "string" }, model: { type: "string" }, runtime: { type: "string" }, out: { type: "string" } },
   allowPositionals: true,
 });
 function refuse(why: string): never {
@@ -99,17 +101,27 @@ try {
   await must(["tar", "-xzf", await binaries(gate, "gate-bin-macos"), "-C", bin]);
   // `probe` and what it reads the system with are one: it runs from here on.
   process.env.LINEA_MEDIAREMOTE_DIR = join(bin, "mra");
+  const app = asked.app ? await binaries(asked.app, "youtube-bin-macos") : null;
+  if (app) {
+    const folder = join(mine.work, "app");
+    mkdirSync(folder);
+    await must(["tar", "-xzf", app, "-C", folder]);
+    console.log(`The app is of ${commitOf(folder)}; this checkout, the extension's, is at ${(await must(["git", "rev-parse", "HEAD"], true)).trim()}.`);
+  }
+  const model = app && asked.model ? resolve(asked.model) : null;
+  if (model) await isTheModel(model, pinned(root));
   const why = await inTheWay(screenNow(), playing, asked.app ? [17900, 17930, 17931] : [17930]);
   if (why.length > 0) throw new Error(`nothing was opened. First:\n- ${why.join("\n- ")}`);
   if (asked.check) console.log("Nothing is in the way, and nothing was opened.");
   else {
     mkdirSync(out, { recursive: true });
     const chrome = process.env.CHROME ?? (await must(["sh", "scripts/extension/chrome-for-testing.sh", join(mine.work, "chrome")], true)).trim().split("\n").at(-1)!;
-    const app = asked.app ? await binaries(asked.app, "youtube-bin-macos") : null;
     const env = { CHROME: chrome, LINEA_CHROME_BRANDED: "", LINEA_ALLOW_WINDOWS: "1" };
     await part("the screen", "windows open and move by themselves for about a minute. Leave the mouse and the keyboard alone.", ["bun", "test", "tests/extension/attach.e2e.test.ts"], { ...env, LINEA_EXTENSION_GATE: "1", LINEA_GATE_OUT: join(out, "gate.jsonl"), LINEA_ATTACH_GATE: join(bin, "attach_gate") });
     if (!asked["screen-only"]) await part("the names", "8 videos of YouTube, one after the other, silent.", ["bun", "scripts/extension/measure-youtube.ts", out], { ...env, LINEA_GATE_CLIPS: "8", LINEA_GATE_MUTED: "1", LINEA_PROBE: join(bin, "probe") });
-    if (app) await part("the app", "one clip with the extension itself and Linea's test build, silent.", ["bun", "scripts/youtube-real.ts", app, resolve(asked.runtime ?? join(mine.work, "runtime")), "--extension"], { ...env, LINEA_E2E_SHOTS: out });
+    const runtime = resolve(asked.runtime ?? join(mine.work, "runtime"));
+    if (model) giveModel(model, runtime);
+    if (app) await part("the app", "one clip with the extension itself and Linea's test build, silent.", ["bun", "scripts/youtube-real.ts", app, runtime, "--extension"], { ...env, LINEA_E2E_SHOTS: out });
   }
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);
