@@ -43,6 +43,8 @@ export interface Placed {
   ad: Rect | null;
   /** The clip's layout. */
   player: PlayerLayout | null;
+  /** The bar shows the line after the current one: a bar as low as 54 px has no room for it over the progress. */
+  next: boolean;
 }
 
 export interface Asked {
@@ -119,10 +121,11 @@ function stacked(x: number, y: number, width: number, scale: number): Measures {
 /** The ad's place on the way (to and from the bar's cover too), and how much of the lyrics shows. */
 const adAt = ({ x, y, width, height }: Rect, radius: number, lyrics: number): Measures => ({ adX: x, adY: y, adW: width, adH: height, adR: radius, lyrics });
 
-/** The column's ad, in the lyrics' place: 16:9, in the middle; over the search or the queue, which keep the rest. */
-export const AD_OVER_PANEL = { share: 0.45, gap: 8 } as const;
+/** The column's ad, in the lyrics' place: 16:9, in the middle; over the search or the queue, which keep the rest: a low
+ *  window's ad still takes `least`, or all there is. */
+export const AD_OVER_PANEL = { share: 0.45, gap: 8, least: 90 } as const;
 export function columnAd(room: Rect, marginX: number, panel: boolean): { ad: Rect; room: Rect } {
-  const most = panel ? room.height * AD_OVER_PANEL.share : room.height;
+  const most = panel ? Math.max(room.height * AD_OVER_PANEL.share, Math.min(room.height, AD_OVER_PANEL.least)) : room.height;
   const width = Math.max(0, Math.min(room.width - 2 * marginX, (most * 16) / 9));
   const height = (width * 9) / 16;
   const ad = { x: room.x + (room.width - width) / 2, y: room.y + (panel ? 0 : (room.height - height) / 2), width, height };
@@ -216,6 +219,7 @@ function columnPlaces(asked: Asked): Placed {
     room: ad.room,
     ad: ad.ad,
     player: null,
+    next: asked.next,
   };
 }
 
@@ -242,6 +246,7 @@ function widePlaces(asked: Asked): Placed | null {
     ad: square,
     room: asked.panel ? wideList(wide.cover, wide.lyrics, asked.width) : wide.lyrics,
     player: null,
+    next: asked.next,
   };
 }
 
@@ -298,6 +303,7 @@ function clipPlaces(asked: Asked): Placed {
     ad: video,
     room: panel,
     player,
+    next: asked.next,
   };
 }
 
@@ -315,7 +321,9 @@ function barPlaces(asked: Asked): Placed {
   const x = DOCK.padX + DOCK.cover + DOCK.gap;
   const text = Math.max(0, width - DOCK.padX - controls - DOCK.gap - x);
   const lineH = DOCK.linePx * BAR_LINE.line;
-  const nextH = asked.next ? BAR_LINE.gap + DOCK.nextPx * BAR_LINE.next : 0;
+  const nextLine = BAR_LINE.gap + DOCK.nextPx * BAR_LINE.next;
+  const next = asked.next && (strip + lineH + nextLine) / 2 <= progress.y;
+  const nextH = next ? nextLine : 0;
   const lineY = top + (strip - lineH - nextH) / 2;
   return {
     shown: "bar",
@@ -364,6 +372,7 @@ function barPlaces(asked: Asked): Placed {
     ad: null,
     room: { x, y: 0, width: text, height },
     player: null,
+    next,
   };
 }
 

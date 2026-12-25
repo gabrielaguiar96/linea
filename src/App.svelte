@@ -15,7 +15,7 @@
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
-  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type PlayerView, type TallForm, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf } from "./lib/forms";
+  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type Turning, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning } from "./lib/forms";
   import { IDLE } from "./lib/look";
   import { t } from "./lib/i18n";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
@@ -108,14 +108,13 @@
   /** The item of Linea's player that is the window's track; `null` when the track is another player's. */
   const playerItem = $derived(player === null || player.current === null || (!fixture && view.videoId === null) ? null : (player.queue[player.current] ?? null));
   /** The other recording, just asked for of the item `videoId`: the player turns to it in a moment, or once its ad is over. */
-  let turning = $state<{ videoId: string; view: PlayerView } | null>(null);
+  let turning = $state<Turning | null>(null);
   /** The recording that plays, or is to; `null` for another player's track. */
   const recording = $derived(playerItem === null ? null : turning?.videoId === playerItem.videoId ? turning.view : recordingOf(playerItem, player?.clip));
   /** What two columns show of this track. */
   const two = $derived<TwoColumns>(recording === "video" ? "clip" : "cover");
   $effect(() => {
-    // Turned: the item is the other recording's now.
-    if (turning !== null && playerItem !== null && turning.videoId !== playerItem.videoId) turning = null;
+    if (turning !== null && !stillTurning(turning, { item: playerItem, current: player?.current ?? null, hasTrack })) turning = null;
   });
   /** What they show now: `two`, once its turn comes (`settleTwo`). */
   let twoShown = $state<TwoColumns>("cover");
@@ -245,8 +244,9 @@
   }
 
   /** Every size the program gives the window (`window_size.rs`): what it grew never puts it past its screen, and
-   *  a drag from before it is forgotten. Answers with the size it really has then. */
-  const resize = (next: Size) => invoke<Size>("resize_window", { width: next.width, height: next.height });
+   *  a drag from before it is forgotten. Answers with the size it really has then. At the end of a `way`, the size the
+   *  window had for it: one that has another by then keeps it. */
+  const resize = (next: Size, way: Size | null = null) => invoke<Size>("resize_window", { width: next.width, height: next.height, way });
 
   /** Window geometry changes run one at a time, in order: two chains never interleave. */
   let geometry: Promise<unknown> = Promise.resolve();
@@ -267,6 +267,8 @@
   let still = $state(true);
   /** The change of form the window is on: a later one takes its place on the way. */
   let turn = 0;
+  /** The size the window was given for that way (`stretch_window`). */
+  let stretched: Size | null = null;
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   /** The page has the window's new size too: it comes a little after the window's. */
@@ -290,9 +292,10 @@
     if (still || mine !== turn) return;
     // The person took the border on the way (`stretch_window` forgets any drag from before it): the size is theirs. With
     // no way there was no time to: a drag the window still tells of is from before, and the form asked for takes its size.
+    // A size that came from the desktop on the way stays too (`resize`).
     const now = straight ? null : await windowNow().catch(() => null);
     const theirs = now !== null && now.drag !== null;
-    const has = theirs ? now.size : await resize(to).catch(() => to);
+    const has = theirs ? now.size : await resize(to, straight ? null : stretched).catch(() => to);
     await pageIs(has);
     if (mine !== turn) return;
     size = has;
@@ -311,10 +314,12 @@
     const from = screen;
     if (from === null || !opened || hidden || calm()) return straight(to, mutate);
     const mine = ++turn;
-    // No page over the clip's place from the first step on.
-    if (still && (surface === "youtube" || player?.ad)) await invoke("player_place", { kept: null }).catch(() => {});
-    still = false;
-    const way = await invoke<{ from: [number, number]; by: [number, number] }>("stretch_window", { content: from.content(), to });
+    // No page over the clip's place, nor the ad's, from the first step on.
+    await from.uncover(() => (still = false));
+    const way = await invoke<{ from: [number, number]; by: [number, number]; size: Size }>("stretch_window", { content: from.content(), to }).catch(() => null);
+    // The window did not make room for the way: it goes there without one.
+    if (way === null) return straight(to, mutate);
+    stretched = way.size;
     if (screen !== from) {
       // What it showed is gone meanwhile (the track ended).
       size = to;
@@ -578,27 +583,33 @@
     );
   }
 
-  /** The window made the mini-player of `screen`, `height` tall, or given back the size from before it. */
-  async function settleCompact(compact: boolean, screen: string, height: number) {
+  /** Whether the window should be the mini-player now; `null`, it keeps the size it has (`compactFor`). The clip has a
+   *  screen without lyrics too: back in two columns, it waits for none. */
+  const compactNow = () => (compactForm === "two" && hasTrack && twoShown === "clip" ? false : compactFor(surface, lyricsPhase, settingsLoaded));
+
+  /** The window made the mini-player of the screen there is, or given back the size from before it: `compact`, as it was
+   *  asked for. What came while this waited its turn (another form, a track with lyrics) has the last word. */
+  async function settleCompact(compact: boolean) {
     if (compact) {
-      // The clip took the window while this waited its turn: it is not the mini-player's.
-      if (surface === "youtube") return;
+      if (compactNow() !== true) return;
       const from = compactApplied;
-      const to = { ...compactTarget(), height };
-      compactScreen = screen;
-      if (from !== null && from.width === to.width && from.height === to.height) return;
+      const to = compactTarget();
+      if (from !== null && from.width === to.width && from.height === to.height) return void (compactScreen = surface);
       // The size to give back is the one before the mini-player, never one of its own.
       if (from === null) {
         await look();
         const at = placeNow(await windowNow());
+        if (compactNow() !== true) return;
         away = kept(settings, at, twoShown);
         compactForm = away.twoColumns ? "two" : "one";
       }
       stop();
-      compactApplied = to;
-      await fixCompact(from, to);
+      compactScreen = surface;
+      compactApplied = compactTarget();
+      await fixCompact(from, compactApplied);
     } else if (compactApplied !== null) {
       const now = await windowNow();
+      if (compactNow() === true) return;
       const back = compactForm !== null && restoreStillValid(placeOf(now), compactApplied) && !settings.dockLocked ? compactForm : null;
       await release();
       const sizes = away ?? settings;
@@ -609,12 +620,10 @@
 
   $effect(() => {
     if (fixture || !opened) return;
-    // The clip has a screen without lyrics too: back in two columns, it waits for none.
-    const compact = compactForm === "two" && hasTrack && twoShown === "clip" ? false : compactFor(surface, lyricsPhase, settingsLoaded);
+    void compactHeight;
+    const compact = compactNow();
     if (compact === null) return;
-    const height = compactHeight;
-    const screen = surface;
-    const timer = setTimeout(() => inWindow(() => settleCompact(compact, screen, height)), compact && compactApplied !== null && compactScreen === screen ? 0 : COMPACT_DEBOUNCE_MS);
+    const timer = setTimeout(() => inWindow(() => settleCompact(compact)), compact && compactApplied !== null && compactScreen === surface ? 0 : COMPACT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   });
 
@@ -678,13 +687,13 @@
       else if (!near(last, tall, 1)) await resize(last);
       for (let sized = ""; ; ) {
         takeHeld();
-        const compact = compactFor(surface, lyricsPhase, settingsLoaded) === true;
+        const compact = compactNow() === true;
         const asked = [two, atHome, going !== null, compact, compact && compactHeight].join();
         if (asked === sized) break;
         sized = asked;
         await settleTwo();
         await leaveHome();
-        await settleCompact(compact, surface, compactHeight);
+        await settleCompact(compact);
         size = placeOf(await windowNow());
         await tick();
       }
@@ -754,7 +763,11 @@
   const playerNote = $derived.by(() => {
     if (playerItem === null) return null;
     if (player?.shown && player.ad) return t("playerAd");
-    if (player?.status.status === "failed") return t(PAGE_FAILURES[player.status.reason] ?? "playerFailed");
+    if (player?.status.status === "failed") {
+      const page = PAGE_FAILURES[player.status.reason];
+      // The page's own failures are said in the clip's place where there is one, empty then.
+      if (page === undefined || surface !== "youtube") return t(page ?? "playerFailed");
+    }
     return playerItem.unplayable ? t(UNPLAYABLE_REASONS[playerItem.unplayable]) : null;
   });
 
@@ -776,9 +789,13 @@
   $effect(() => {
     const url = coverUrl;
     if (url === null) return;
+    let cancelled = false;
     void artworkDataUrl(url).then((dataUrl) => {
-      if (dataUrl) coverLoad = { key: url, value: dataUrl };
+      if (!cancelled && dataUrl) coverLoad = { key: url, value: dataUrl };
     });
+    return () => {
+      cancelled = true;
+    };
   });
 
   function onState(next: WireState) {
@@ -847,6 +864,7 @@
     window.addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      clearTimeout(lookAgain);
       ticker.setActive(false);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);

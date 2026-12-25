@@ -314,6 +314,7 @@
       };
       beyond = { above: 0, below: 0 };
       await settle();
+      if (flight === null || lyricLines === null) return onLanded();
       const from = flight.from;
       const scale = from.textPx / lay.fontPx;
       const top = lyricLines.lineTop();
@@ -323,6 +324,7 @@
       beyond = { above: Math.max(0, (body - from.lyricsY) / scale), below: Math.max(0, (from.lyricsY + from.lyricsH - body) / scale - lay.height) };
       flushSync();
       await settle();
+      if (flight === null) return onLanded();
     }
     // Cut anew, as the new form wraps them.
     cutRows();
@@ -640,7 +642,7 @@
         {/if}
       </div>
     {/if}
-    {#if hasTrack && barNext !== null}
+    {#if hasTrack && barNext !== null && placed.next}
       {@const scale = at.textPx / DOCK.linePx}
       <!-- The next lyric line: it recedes as every line off the current one does (`inactive`). -->
       <div

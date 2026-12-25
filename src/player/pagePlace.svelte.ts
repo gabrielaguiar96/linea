@@ -12,6 +12,8 @@ export class PagePlace {
   #ended = $state(false);
   #kept: { rect: Rect; clip: boolean } | null = null;
   #stop: Promise<() => void> | null = null;
+  /** Once the page is where it was last told to be. */
+  sent: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly told: () => boolean,
@@ -40,7 +42,7 @@ export class PagePlace {
     if (JSON.stringify(kept) === JSON.stringify(this.#kept)) return;
     this.#kept = kept;
     if (rect === null || clip) this.#over = false;
-    if (!this.offline) void invoke("player_place", { kept: this.#kept }).catch(() => {});
+    if (!this.offline) this.sent = invoke("player_place", { kept: this.#kept }).catch(() => {});
   }
 
   destroy(): void {
