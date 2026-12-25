@@ -16,6 +16,13 @@ export type SyncStatus =
   | { status: "corrected" }
   | { status: "unavailable"; reason: string };
 
+/** The translation of the shown lyrics (Rust `TranslationStatus`). */
+export type TranslationStatus =
+  | { status: "preparing"; percent: number }
+  | { status: "translating"; done: number; total: number }
+  | { status: "done" }
+  | { status: "unavailable"; reason: string };
+
 export interface WireNowPlaying {
   /** Who tells it: `linea:…` is Linea's own player, anything else another one. */
   source: string;
@@ -128,8 +135,16 @@ export interface WireState {
   nowPlaying: WireNowPlaying | null;
   positionMs: number | null;
   /** `sync` is absent or null while no sync session runs for this track; `romanization`, how each line reads by its id,
-   *  when no line needs it or the person has it off. */
-  lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null; sync?: SyncStatus | null; romanization?: Record<string, string> | null };
+   *  when no line needs it or the person has it off; `translation`, what the lines say in the person's language so far,
+   *  until it starts or while they do not want it. */
+  lyrics: {
+    status: LyricsStatus;
+    origin: string | null;
+    document: WireDocument | null;
+    sync?: SyncStatus | null;
+    romanization?: Record<string, string> | null;
+    translation?: { status: TranslationStatus; target: "pt" | "en"; lines: Record<string, string> } | null;
+  };
   activeLine: number | null;
   artwork?: { status: ArtworkStatus; url: string | null };
   /** Absent or null when the app has no player of its own. */
@@ -160,6 +175,7 @@ export interface ViewState {
   clock: Clock | null;
   artwork: { status: ArtworkStatus; url: string | null };
   sync: SyncStatus | null;
+  translation: TranslationStatus | null;
   /** The video playing in Linea's own player; `null` for any other source, whose video, when the browser's extension
    *  tells it, says nothing of the player. */
   videoId: string | null;
@@ -179,6 +195,7 @@ export const initialView: ViewState = {
   clock: null,
   artwork: { status: "idle", url: null },
   sync: null,
+  translation: null,
   videoId: null,
   player: null,
 };
@@ -214,7 +231,7 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     artist: next.nowPlaying?.artist ?? null,
     album: next.nowPlaying?.album ?? null,
     lines,
-    aux: auxLines(prev.aux, found ? next.lyrics.romanization : null),
+    aux: found ? auxLines(prev.aux, next.lyrics.romanization, next.lyrics.translation?.lines) : null,
     // Unsynced lyrics never have an active line, whatever the core sent.
     activeIndex: (document?.synced ?? false) && active !== null && active >= 0 && active < lines.length ? active : null,
     synced: document?.synced ?? false,
@@ -222,6 +239,7 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     clock: clockFrom(next.nowPlaying),
     artwork: prev.artwork.status === artwork.status && prev.artwork.url === artwork.url ? prev.artwork : artwork,
     sync: next.lyrics.sync ?? null,
+    translation: found ? (next.lyrics.translation?.status ?? null) : null,
     videoId: next.nowPlaying?.source.startsWith("linea:") ? (next.nowPlaying.videoId ?? null) : null,
     // The same player keeps its identity between ticks, so the queue does not re-render at 4 Hz.
     player: samePlayer(prev.player, next.player ?? null) ? prev.player : (next.player ?? null),

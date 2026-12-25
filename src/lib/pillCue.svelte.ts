@@ -1,28 +1,24 @@
-// The pill over the lyrics: `syncPill`'s text, a cue gone after `SYNC_CUE_MS`. App.svelte is its one owner and hands the
-// text to `Playing`.
-import { SYNC_CUE_MS, shownSyncPill, syncPill, syncPillIsCue } from "./syncPill";
-import type { SyncStatus } from "./state";
+// A pill's text over the lyrics, where it is a cue: something said once, gone after `SYNC_CUE_MS`.
+import { SYNC_CUE_MS, shownSyncPill } from "./syncPill";
 
-export interface SyncPillInput {
-  /** The shown lines: a new array per track and per change of their times (`applyState` keeps it
-   *  otherwise), so a cue starts again for each track even when its text is the same. */
-  lines: readonly unknown[];
-  synced: boolean;
-  sync: SyncStatus | null;
+export interface CueInput {
+  text: string | null;
+  cue: boolean;
+  /** What the cue is about: another one, by identity, says it again even where the words are the same. */
+  key: unknown;
 }
 
 /**
- * The pill's text now (`null`: no pill), read in a component's script (it holds a timer). With `hold`, a
- * cue never goes (the gallery's fixtures: a shot of an ended sync must not depend on the clock).
+ * The text now (`null`: no pill), read in a component's script (it holds a timer). With `hold`, a cue never goes (the
+ * gallery's fixtures: a shot of one must not depend on the clock).
  */
-export function cuedSyncPill(read: () => SyncPillInput, options: { hold?: boolean } = {}): { readonly text: string | null } {
-  const lines = $derived(read().lines);
-  const text = $derived(syncPill(lines.length > 0, read().synced, read().sync));
-  const cue = $derived(syncPillIsCue(read().synced, read().sync));
+export function cued(read: () => CueInput, options: { hold?: boolean } = {}): { readonly text: string | null } {
+  const key = $derived(read().key);
+  const text = $derived(read().text);
+  const cue = $derived(read().cue);
   let shownMs = $state(0);
   $effect(() => {
-    void text;
-    void lines;
+    void key;
     shownMs = 0;
     if (!cue || text === null || options.hold) return;
     const timer = setTimeout(() => (shownMs = SYNC_CUE_MS), SYNC_CUE_MS);

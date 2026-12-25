@@ -60,6 +60,16 @@ describe("applyState", () => {
     expect(applyState(first, wire({ lyrics: { ...lyrics, status: "loading", document: null } })).aux).toBeNull();
   });
 
+  test("the translation goes under the reading, says where it is, and goes with the lyrics", () => {
+    const translation = { status: { status: "translating", done: 1, total: 2 }, target: "pt", lines: { l0: "o mar da noite" } } as const;
+    const lyrics = { ...wire().lyrics, romanization: { l0: "yoru no umi" }, translation };
+    const view = applyState(initialView, wire({ lyrics }));
+    expect(view.aux).toEqual({ l0: ["yoru no umi", "o mar da noite"] });
+    expect(view.translation).toEqual(translation.status);
+    const next = applyState(view, wire({ lyrics: { ...lyrics, status: "loading", document: null } }));
+    expect([next.aux, next.translation]).toEqual([null, null]);
+  });
+
   test("the same document keeps the same lines array between ticks", () => {
     const first = applyState(initialView, wire());
     const second = applyState(first, wire({ activeLine: 0 }));
