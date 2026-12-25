@@ -107,7 +107,7 @@ async fn a_probe_that_cannot_start_the_build_is_not_remembered() {
     let missing = dir.path().join("no-such-dir").join("crispasr");
     let model = dir.path().join(MODEL_FILE);
     // `Start` (cannot spawn); on a Windows without the runtime DLLs, `WindowsRuntimeMissing` first.
-    let error = load_or_choose(dir.path(), true, || crisp::startup_log(&missing, &model)).await.unwrap_err();
+    let error = load_or_choose(dir.path(), true, || crisp::startup_log(&missing, &model, crisp::HEALTH_WAIT)).await.unwrap_err();
     assert!(matches!(error, AsrError::Start(_) | AsrError::WindowsRuntimeMissing(_)), "{error}");
     assert!(!dir.path().join("backend.json").exists());
 }
@@ -119,7 +119,7 @@ async fn a_probe_of_a_build_that_is_not_executable_is_not_remembered() {
     let bin = dir.path().join("crispasr");
     std::fs::write(&bin, "#!/bin/sh\necho 'ggml_vulkan: 0 = AMD Radeon RX 6750 XT' >&2\n").unwrap(); // mode 644
     let model = dir.path().join(MODEL_FILE);
-    assert!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model)).await.is_err());
+    assert!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model, crisp::HEALTH_WAIT)).await.is_err());
     assert!(!dir.path().join("backend.json").exists());
 }
 
@@ -132,7 +132,7 @@ async fn a_vulkan_build_that_starts_and_exits_without_a_device_means_cpu() {
     std::fs::write(&bin, "#!/bin/sh\necho 'error while loading shared libraries: libvulkan.so.1' >&2\nexit 127\n").unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let model = dir.path().join(MODEL_FILE);
-    assert_eq!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model)).await.unwrap(), Backend::Cpu);
+    assert_eq!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model, crisp::HEALTH_WAIT)).await.unwrap(), Backend::Cpu);
     assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
 }
 
@@ -989,12 +989,52 @@ async fn the_probe_reads_the_startup_log_and_stops_the_build() {
     // exits): the line the fake writes right after it is never read. No clock in the assertion,
     // so a loaded machine cannot fail it; the timeout, past the 90 s, only stops a hang.
     let model = dir.path().join(MODEL_FILE);
-    let probe = crisp::startup_log(&bin, &model);
+    let probe = crisp::startup_log(&bin, &model, crisp::HEALTH_WAIT);
     let log = tokio::time::timeout(crisp::HEALTH_WAIT + Duration::from_secs(30), probe).await.expect("the probe returns").unwrap();
     assert!(log.contains("crispasr-server: listening on"), "{log}");
     assert!(!log.contains(tail), "read past listening: {log}");
     assert!(log.contains("ggml_vulkan: 0 = AMD Radeon RX 6750 XT"), "{log}");
     assert_eq!(choose_backend(&log), Backend::Vulkan);
+    // Already stopped: the server started next would load the model beside it.
+    assert!(reaped(server_pids(dir.path())[0]));
+}
+
+/// A build that says one line and never listens; its pid goes to `dir/pids`.
+#[cfg(unix)]
+fn stuck_crispasr(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("crispasr");
+    std::fs::write(&bin, format!("#!/bin/sh\necho $$ >> '{}'\necho loading >&2\nexec sleep 600\n", dir.join("pids").display())).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_probe_that_runs_out_of_time_is_stopped_and_not_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, model) = (stuck_crispasr(dir.path()), dir.path().join(MODEL_FILE));
+    let probe = || async {
+        let log = crisp::startup_log(&bin, &model, Duration::from_millis(500)).await;
+        assert!(eventually(|| !server_pids(dir.path()).is_empty()).await, "it was started");
+        log
+    };
+    let error = load_or_choose(dir.path(), true, probe).await.unwrap_err();
+    assert!(matches!(&error, AsrError::Start(text) if text.contains("not ready")), "{error}");
+    assert!(!dir.path().join("backend.json").exists());
+    assert!(reaped(server_pids(dir.path())[0]), "the probe is left behind");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_probe_no_one_waits_for_any_more_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, model) = (stuck_crispasr(dir.path()), dir.path().join(MODEL_FILE));
+    let probe = tokio::spawn(async move { crisp::startup_log(&bin, &model, crisp::HEALTH_WAIT).await });
+    assert!(eventually(|| !server_pids(dir.path()).is_empty()).await, "it was started");
+    probe.abort();
+    let pid = server_pids(dir.path())[0];
+    assert!(eventually(|| reaped(pid)).await, "probe {pid} left behind");
 }
 
 // --- on-demand server ---
