@@ -7,6 +7,7 @@
   import { flushSync, onMount, tick, untrack } from "svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
+  import { forgetReading } from "./lib/LyricLines.svelte";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
@@ -794,7 +795,10 @@
       if (item) goOn(item.videoId);
     } else if (silent && began && !wentHome) goOn(null);
     // A pending play/pause or seek belongs to the track it was asked on.
-    if (trackKey(view) !== before) clearHolds();
+    if (trackKey(view) !== before) {
+      clearHolds();
+      forgetReading();
+    }
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;
     if (seekHold !== null) {
       const polled = view.clock ? interpolatedPositionMs(clockInput(view.clock), Date.now()) : 0;

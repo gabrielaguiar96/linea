@@ -22,9 +22,12 @@ export function activeLineId(lines: readonly LyricLine[], positionMs: number, ca
  */
 export const CLOCK_SLACK_MS = 2 * STATE_TICK_MS;
 
-/** The active line, but `lit`, the one on the screen, while it starts no more than `CLOCK_SLACK_MS` from here. */
+/** The active line, but `lit`, the one on the screen, while it starts no more than `CLOCK_SLACK_MS` from here, whatever starts in between. */
 export function steadyLineId(lines: readonly LyricLine[], lit: string | null, positionMs: number, calibrationOffsetMs: number, synced: boolean): string | null {
   const active = activeLineId(lines, positionMs, calibrationOffsetMs, synced);
-  if (lit === null || lit === active) return active;
-  return activeLineId(lines, positionMs + CLOCK_SLACK_MS, calibrationOffsetMs, synced) === lit ? lit : active;
+  if (!synced || lit === null || lit === active) return active;
+  const start = lines.find((line) => line.id === lit)?.timestampMs;
+  if (start === undefined || start === null) return active;
+  const early = start + calibrationOffsetMs - positionMs;
+  return early > 0 && early <= CLOCK_SLACK_MS ? lit : active;
 }
