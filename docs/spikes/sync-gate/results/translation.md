@@ -32,3 +32,29 @@ Quem avaliou foi o agente, que lê as cinco línguas. O critério é o sentido c
 - **Com GPU, o Qwen3 4B é viável.** Uma letra inteira leva ~6–10 s e pode ser traduzida enquanto a música toca. No Mac, o Metal deve ficar na mesma faixa (não medido).
 - **O Opus-MT serve para ES→PT** e, com ressalvas, para EN→PT, com modelos pequenos e rápidos.
 - **Não medido:** romanização (coreano e japonês com kana precisam de análise morfológica) e o Qwen3 4B no Metal do Mac.
+
+# Runtimes e destino inglês (plano 6, Task 1)
+
+Data: 2026-12-25. Tudo medido nas máquinas do GitHub pelo `translate-gate.yml`, com as letras inventadas de
+`crates/linea-translate/examples/lyrics` (32 linhas em ko, ja, zh, en, es e pt; 8 nas outras), pelo caminho do app: a rota, a sessão,
+os modelos baixados e conferidos. Linux e Windows têm 4 CPUs virtuais e nenhuma GPU; o Mac é uma VM de um M1, com Metal.
+
+## Opus-MT no CTranslate2, dentro do processo
+
+`ct2rs` 0.12.0 com CTranslate2 em int8. As duas conversões são nossas (`scripts/translate/convert-opus.sh`): as publicadas são de
+terceiros, e só do en-pt. Duas rodadas deram os mesmos bytes. O vocabulário dos dois modelos tem `>>pob<<`, e as amostras de
+EN→PT e ES→PT saem em pt-BR.
+
+| Sistema | Aritmética | Partida do modelo | 16 linhas, 4 hipóteses | Biblioteca a mais | Compilação a frio |
+|---|---|---|---|---|---|
+| Linux | **ruy** | 0,12 s | **1,6–1,8 s** | `libstdc++` | 2 min 18 s |
+| Linux | oneDNN | 0,13 s | 0,5 s | `libstdc++`, `libgomp` | 11 min 49 s |
+| Mac | **ruy + Accelerate** | 0,2 s | **2,3–2,7 s** | nenhuma | 2 min 29 s |
+| Windows, CRT dinâmico | ruy | não linka: `LNK2038`, `/MT` contra `/MD` | | | |
+| Windows, CRT estático | ruy | 0,5 s | 10,9–12,9 s | nenhuma | 3 min 38 s |
+| Windows, CRT estático | **oneDNN** | 0,9 s | **1,8–2,5 s** | `VCOMP140.DLL` | 13 min 0 s |
+
+- **Escolha:** em negrito. No Linux o ruy já fica abaixo de 2 s, sem mais uma biblioteca do sistema nem 9 min de compilação. No
+  Windows o ruy é seis vezes mais lento que o oneDNN, e a `VCOMP140.DLL` é das que o CrispASR já exige e o instalador já confere.
+- **O CRT estático vale para o workspace inteiro no Windows** (`.cargo/config.toml`), porque um programa só aceita um.
+- Só com a parte de inferência do oneDNN, a compilação a frio no Windows cai para 10 min 45 s.
