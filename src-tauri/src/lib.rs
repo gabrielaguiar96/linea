@@ -1,12 +1,18 @@
+mod app_exit;
 mod app_state;
 mod attached;
 mod bridge;
 mod captions;
+mod helpers;
+mod instance;
+mod log;
 mod media_commands;
 mod opening;
 mod player;
 mod pointer;
+mod port;
 mod settings;
+mod update;
 mod window;
 mod window_size;
 mod ytmusic;
@@ -21,6 +27,7 @@ use opening::{first_state, window_ready};
 use player::commands::{hide_main, music_open, player_add, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
+use update::{update_notice, update_open_release, update_restart};
 use window_size::{place_window, resize_window, stretch_window, window_now};
 use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
@@ -30,16 +37,15 @@ pub fn run() {
     std::sync::LazyLock::force(&opening::STARTED);
     #[cfg(target_os = "linux")]
     ytmusic::native::ask_the_kernel_for_the_network();
-    #[cfg(feature = "control")]
-    control::log::init();
+    log::init();
     #[cfg(all(feature = "control", target_os = "macos"))]
     control::background::init();
     #[cfg(feature = "control")]
     let server = control::server::listen().unwrap_or_else(|error| {
-        startup_failed(&mut std::io::stderr(), &error);
+        log::startup_failed(&error);
         std::process::exit(1)
     });
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = instance::alone(tauri::Builder::default()).plugin(tauri_plugin_opener::init());
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
         if let Some(engine) = &webview.state::<AppContext>().engine {
@@ -83,6 +89,9 @@ pub fn run() {
         music_sign_in_place,
         music_sign_out,
         player_video_seen,
+        update_notice,
+        update_restart,
+        update_open_release,
         control::server::control_dom_reply
     ]);
     #[cfg(not(feature = "control"))]
@@ -119,7 +128,10 @@ pub fn run() {
         music_sign_in_cancel,
         music_sign_in_place,
         music_sign_out,
-        player_video_seen
+        player_video_seen,
+        update_notice,
+        update_restart,
+        update_open_release
     ]);
     let app = builder
         .on_window_event(|window, event| {
@@ -134,15 +146,20 @@ pub fn run() {
         .setup(|app| {
             // The player's sink needs the handle, and everything after counts on the context and
             // on `main` (created here, not from the config, to have its `on_new_window`).
-            let context = AppContext::new(app.handle()).inspect_err(|error| startup_failed(&mut std::io::stderr(), error))?;
+            let context = AppContext::new(app.handle()).inspect_err(log::startup_failed)?;
             settings::told_to_player(&context.player);
-            app.manage(bridge::server::start(bridge::security::BRIDGE_PORT, context.bridge.clone()));
+            let open = port::Open::default();
+            if let Some(serving) = bridge::server::start(bridge::security::BRIDGE_PORT, context.bridge.clone()) {
+                open.keep(serving);
+            }
+            app.manage(open);
             app.manage(context);
             #[cfg(feature = "control")]
             control::server::start_playing(&app.state::<AppContext>());
             player::window::build_main(app.handle())?;
             attached::follow(app.handle());
             opening::show_anyway(app.handle());
+            update::start(app.handle())?;
             window::install_tray(app.handle());
             start_ticker(app.handle());
             #[cfg(unix)]
@@ -159,33 +176,21 @@ pub fn run() {
         control::background::prepare(&mut app);
         app
     };
-    // Every way out saves the player's position first (`player::window::before_exit`). That save is
+    // Every way out saves the player's position first (`app_exit`). That save is
     // the player's last: `YouTubePlayer::quit` closes its outbox for good, so nothing is saved after
     // it. Nothing here may call `api.prevent_exit()` on `ExitRequested`: the app would go on running
     // with every later save silently dropped.
     app.run(|app, event| {
-        if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
-            player::window::before_exit(app);
+        app_exit::on_run_event(app, &event);
+        // The Dock's icon, or the app opened again: the window comes back (`window::hide_on_close` only hid it).
+        #[cfg(target_os = "macos")]
+        if matches!(event, tauri::RunEvent::Reopen { .. }) {
+            player::window::show_main(app);
         }
-        #[cfg(feature = "control")]
         if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(feature = "control")]
             control::log::exit_reached();
+            port::leave_all(app);
         }
     });
-}
-
-/// Why the app could not start, on stderr in every build: release builds have no log subscriber yet
-/// (plan 8 adds one), so a `tracing` event would go nowhere. Tauri's own panic message follows it.
-fn startup_failed(out: &mut impl std::io::Write, error: &std::io::Error) {
-    let _ = writeln!(out, "Linea cannot start: {error}");
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_startup_failure_reaches_stderr() {
-        let mut out = Vec::new();
-        super::startup_failed(&mut out, &std::io::Error::other("the control server could not listen on 127.0.0.1: denied"));
-        assert_eq!(String::from_utf8(out).unwrap(), "Linea cannot start: the control server could not listen on 127.0.0.1: denied\n");
-    }
 }

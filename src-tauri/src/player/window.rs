@@ -421,12 +421,6 @@ pub fn before_exit(app: &AppHandle) {
     }
 }
 
-/// The tray's Quit.
-pub fn quit(app: &AppHandle) {
-    before_exit(app);
-    app.exit(0);
-}
-
 /// The exit status of a SIGTERM: 128 + 15, as a process ended by the signal reports it.
 #[cfg(unix)]
 pub const SIGTERM_EXIT: i32 = 128 + 15;

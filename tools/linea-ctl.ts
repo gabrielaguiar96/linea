@@ -24,6 +24,10 @@
 //     (whether the lyrics' window is on the browser's video)
 //   linea-ctl extension report FILE|-
 //     (what the browser's extension says of a tab, as JSON, `-` for stdin)
+//   linea-ctl update [check | restart | open]
+//     (what the app says of new versions; a look now; the tray's "Restart now"; the page of the one it only tells of)
+//   linea-ctl quit [--as-system]      (the tray's "Quit Linea"; on macOS, --as-system: Cmd-Q's way out)
+//   linea-ctl wait --update idle|checking|upToDate|downloading|ready|available|failed [--timeout MS]
 //   linea-ctl home                    (what the Home is made of, in YouTube Music's type names and counts: no title,
 //     name nor id)
 //   linea-ctl player search QUERY
@@ -85,6 +89,7 @@ function count(value: string | undefined, what: string): number {
 }
 
 const PLAYER_STATUSES = ["playing", "paused", "ended", "idle", "failed"];
+const UPDATE_STATUSES = ["idle", "checking", "upToDate", "downloading", "ready", "available", "failed"];
 
 /** A search result, as the page sends it: the app makes the queue item. `--song` marks a song
  *  (YouTube Music's art track); a video otherwise. */
@@ -176,6 +181,16 @@ export function buildRequest(argv: string[]): ControlRequest {
       // The app's working directory is not this one.
       return { method: "POST", path: `${PREFIX}captions`, body: { videoId, lang, file: resolve(file) } };
     }
+    case "update": {
+      const [asked] = rest;
+      if (asked === undefined) return { method: "GET", path: `${PREFIX}update` };
+      if (rest.length !== 1 || !["check", "restart", "open"].includes(asked)) throw new Error("update takes one of check, restart and open");
+      return { method: "POST", path: `${PREFIX}update/${asked}` };
+    }
+    case "quit":
+      if (rest.length === 0) return { method: "POST", path: `${PREFIX}quit` };
+      if (rest.length !== 1 || rest[0] !== "--as-system") throw new Error("quit takes only --as-system");
+      return { method: "POST", path: `${PREFIX}quit?as=system` };
     case "player":
       return playerRequest(rest);
     case "window": {
@@ -288,16 +303,20 @@ const LOOK_AGAIN_MS = 1_000;
 export async function run(argv: string[], opts: { port: number }): Promise<{ code: number; output: unknown }> {
   if (argv[0] === "wait") {
     const f = flags(argv.slice(1));
-    // `--player STATUS` waits for the player's status, `--attached` for the window's place, `--state STATUS` for the lyrics'.
+    // `--player STATUS` waits for the player's status, `--update STATUS` for the new version's, `--attached` for the window's
+    // place, `--state STATUS` for the lyrics'.
+    const update = typeof f.update === "string" ? f.update : null;
+    if (update !== null && !UPDATE_STATUSES.includes(update)) throw new Error(`--update takes ${UPDATE_STATUSES.join("|")}`);
     const player = typeof f.player === "string" ? f.player : null;
     if (player !== null && !PLAYER_STATUSES.includes(player)) throw new Error(`--player takes ${PLAYER_STATUSES.join("|")}`);
     const attached = f.attached;
     if (attached !== undefined && attached !== "true" && attached !== "false") throw new Error("--attached takes true or false");
-    const want = player ?? attached ?? required(f, "state");
-    type Seen = { player?: { status?: { status?: string } }; browser?: { attached?: boolean }; lyrics?: { status?: string } } | null;
+    const want = player ?? update ?? attached ?? required(f, "state");
+    type Seen = { player?: { status?: { status?: string } }; browser?: { attached?: boolean }; lyrics?: { status?: string }; status?: string } | null;
     const reached = (state: unknown) => {
       const seen = state as Seen;
       if (player !== null) return seen?.player?.status?.status === want;
+      if (update !== null) return seen?.status === want;
       return attached !== undefined ? String(seen?.browser?.attached) === want : seen?.lyrics?.status === want;
     };
     const timeout = Number(typeof f.timeout === "string" ? f.timeout : 10_000);
@@ -305,7 +324,7 @@ export async function run(argv: string[], opts: { port: number }): Promise<{ cod
     let last: unknown = null;
     while (Date.now() < deadline) {
       try {
-        last = (await send(opts.port, { method: "GET", path: `${PREFIX}state` })).json;
+        last = (await send(opts.port, { method: "GET", path: `${PREFIX}${update === null ? "state" : "update"}` })).json;
         if (reached(last)) return { code: 0, output: last };
       } catch {
         // app not up yet

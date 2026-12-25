@@ -142,7 +142,7 @@ impl AppContext {
         let engine = Engine::start(app, ends.page.clone());
         let waits = engine.clone();
         let waits = Arc::new(move || waits.awaited());
-        Ok(Self::assemble(player_sink(app.clone(), engine.clone()), waits, &crate::settings::config_dir(), linea_media::system_source(), Some(engine), ends))
+        Ok(Self::assemble(player_sink(app.clone(), engine.clone()), waits, &crate::settings::config_dir(), linea_media::system_source(crate::helpers::adapter_paths()), Some(engine), ends))
     }
 
     /// The context over `sink` and `waits` (`YouTubePlayer::whose_wait_is_told_to`), the files in `config` and the platform's `system` source. The saved queue
@@ -324,7 +324,7 @@ impl AudioSync {
     /// Starts nothing: the first session that needs the speech server starts it (the model is a
     /// first-use download, and the server holds GB of RAM), and the same holds for yt-dlp.
     fn new(fetcher: Arc<dyn AudioFetcher>, page: Arc<dyn PageAudio>, cache: PathBuf) -> Self {
-        Self { fetcher, page, asr: Arc::new(OnDemandServer::new(cache.clone())), cache }
+        Self { fetcher, page, asr: Arc::new(OnDemandServer::new(cache.clone(), crate::helpers::mac_crispasr())), cache }
     }
 }
 

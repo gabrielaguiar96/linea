@@ -9,7 +9,7 @@ pub mod server;
 
 #[cfg(test)]
 mod tests {
-    use super::server::{action_response, route, ControlRequest, RouteError};
+    use super::server::{action_response, leaves, route, ControlRequest, Leaving, RouteError};
     use linea_core::playback::PlaybackAction;
 
     #[test]
@@ -237,6 +237,24 @@ mod tests {
         let port = taken.local_addr().unwrap().port();
         let Err(error) = super::server::listen_on(port) else { panic!("listened on a taken port") };
         assert!(error.to_string().starts_with(&format!("the control server cannot listen on 127.0.0.1:{port}: ")), "{error}");
+    }
+
+    /// The answer goes first: the route only says how the app leaves, and the server does it after.
+    #[test]
+    fn quit_responds_before_exiting() {
+        for (path, leaving) in [
+            ("quit", Leaving::Quit),
+            ("update/restart", Leaving::Restart),
+            #[cfg(target_os = "macos")]
+            ("quit?as=system", Leaving::System),
+        ] {
+            let asked = route("POST", &format!("/__linea_control/{path}"), "");
+            assert_eq!((&asked, leaves(&asked)), (&Ok(ControlRequest::Leave(leaving)), Some(leaving)));
+        }
+        for (method, path, request) in [("GET", "update", ControlRequest::Update), ("POST", "update/check", ControlRequest::UpdateCheck), ("POST", "update/open", ControlRequest::UpdateOpen)] {
+            let asked = route(method, &format!("/__linea_control/{path}"), "");
+            assert_eq!((&asked, leaves(&asked)), (&Ok(request), None));
+        }
     }
 
     #[test]

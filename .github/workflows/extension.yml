@@ -33,10 +33,14 @@ concurrency:
 env:
   LINEA_E2E: "1"
   LINEA_E2E_EXTENSION: "1"
+  LINEA_ONE_INSTANCE: "1"
   LINEA_LRCLIB_URL: http://127.0.0.1:17910
   LINEA_NETEASE_URL: http://127.0.0.1:17910
   LINEA_INNERTUBE_URL: http://127.0.0.1:17914
   LINEA_YTMUSIC_URL: http://127.0.0.1:17915
+
+permissions:
+  contents: read
 
 jobs:
   # What the owner sends to the stores (extension/store/), from each push to `main`: no `key`, the app's version.

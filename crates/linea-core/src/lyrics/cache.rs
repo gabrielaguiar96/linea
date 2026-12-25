@@ -109,10 +109,7 @@ impl LyricsCache {
             return Ok(());
         }
         let path = self.path_for_key(&cache_key_for_track(track));
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, serde_json::to_string_pretty(document)?)
+        crate::write_atomic(&path, &serde_json::to_vec_pretty(document)?)
     }
 
     pub fn remove(&self, track: &LyricsTrackRequest) -> io::Result<()> {
@@ -347,6 +344,19 @@ mod tests {
     fn removing_missing_cached_documents_is_ok() {
         let dir = tempfile::tempdir().unwrap();
         assert!(LyricsCache::open(dir.path().to_path_buf()).remove(&track()).is_ok());
+    }
+
+    /// Another Linea may be reading it: what it opened stays whole.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_never_changes_under_who_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LyricsCache::open(dir.path().to_path_buf());
+        let old = doc("lrclib", LyricTimingQuality::Provider);
+        cache.put(&track(), &old).unwrap();
+        let reader = std::fs::File::open(cache.path_for_key(&cache_key_for_track(&track()))).unwrap();
+        cache.put(&track(), &doc("netease", LyricTimingQuality::Calibrated)).unwrap();
+        assert_eq!(serde_json::from_reader::<_, LyricDocument>(reader).unwrap(), old);
     }
 
     #[test]

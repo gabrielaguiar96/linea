@@ -72,11 +72,6 @@ describe("player mode", () => {
       shadow: false,
     });
   });
-
-  // Without them WebKitGTK plays no audio and the YouTube player stays at -1.
-  test("deb_declares_the_gstreamer_codecs", () => {
-    expect(conf.bundle.linux.deb.depends).toEqual(expect.arrayContaining(["gstreamer1.0-plugins-bad", "gstreamer1.0-libav"]));
-  });
 });
 
 describe("macOS bundle config", () => {

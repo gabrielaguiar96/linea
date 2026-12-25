@@ -34,8 +34,9 @@ pub enum AsrError {
     Archive(String),
     #[error("the speech server did not start: {0}")]
     Start(String),
-    #[error("LINEA_CRISPASR_BIN does not name the CrispASR binary (scripts/macos/build-crispasr.sh)")]
-    NoMacBinary,
+    /// Where it was looked for, when the caller had a place for it.
+    #[error("{}", match .0 { Some(path) => format!("the CrispASR binary is missing: {}", path.display()), None => "no CrispASR binary for this Mac".into() })]
+    NoMacBinary(Option<PathBuf>),
     #[error("no CrispASR build for {0}")]
     Unsupported(String),
     /// Windows lacks DLLs the CrispASR build loads but does not ship (Visual C++ runtime, Media
@@ -127,25 +128,24 @@ where
         return Ok(choice.backend);
     }
     let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
-    std::fs::create_dir_all(models_dir)?;
     let json = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other)?;
-    std::fs::write(&path, json)?;
+    linea_core::write_atomic(&path, &json)?;
     Ok(backend)
 }
 
 /// The speech server for this machine. Linux and Windows: the remembered backend, or the one the
-/// capability rule decides (the first time only). Mac: the Metal build.
-pub async fn start_for_machine(cache: &Path, model: PathBuf) -> Result<CrispServer, AsrError> {
+/// capability rule decides (the first time only). Mac: the Metal build, `mac_binary`.
+pub async fn start_for_machine(cache: &Path, model: PathBuf, mac_binary: Option<&Path>) -> Result<CrispServer, AsrError> {
     if cfg!(target_os = "macos") {
         // The backend argument is ignored on the Mac.
-        return CrispServer::start(ensure_crispasr(cache, Backend::Cpu).await?, model).await;
+        return CrispServer::start(ensure_crispasr(cache, Backend::Cpu, mac_binary).await?, model).await;
     }
     let backend = load_or_choose(&cache.join("models"), system::vulkan_loader_present(), || async {
-        let vulkan = ensure_crispasr(cache, Backend::Vulkan).await?;
+        let vulkan = ensure_crispasr(cache, Backend::Vulkan, None).await?;
         crisp::startup_log(&vulkan, &model).await
     })
     .await?;
-    CrispServer::start(ensure_crispasr(cache, backend).await?, model).await
+    CrispServer::start(ensure_crispasr(cache, backend, None).await?, model).await
 }
 
 /// The speech server the app keeps for its whole life, started by the first sync session (`warm`,
@@ -156,15 +156,16 @@ pub async fn start_for_machine(cache: &Path, model: PathBuf) -> Result<CrispServ
 pub struct OnDemandServer(OnDemand<CrispServer, AsrError>);
 
 impl OnDemandServer {
-    /// Starts nothing: `cache` is where the model and the server binary live (`<cache>/models`, `<cache>/bin`).
-    pub fn new(cache: PathBuf) -> Self {
+    /// Starts nothing: `cache` is where the model and the server binary live (`<cache>/models`, `<cache>/bin`);
+    /// `mac_binary` is the Mac's Metal build, which no cache holds.
+    pub fn new(cache: PathBuf, mac_binary: Option<PathBuf>) -> Self {
         Self(OnDemand::new(move || {
-            let cache = cache.clone();
+            let (cache, mac_binary) = (cache.clone(), mac_binary.clone());
             Box::pin(async move {
                 let started = std::time::Instant::now();
                 tracing::info!(at_ms = crate::timeline::at_ms(), "speech server starting");
                 let model = ensure_model(&cache, |_| {}).await?;
-                let server = start_for_machine(&cache, model).await?;
+                let server = start_for_machine(&cache, model, mac_binary.as_deref()).await?;
                 tracing::info!(at_ms = crate::timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "speech server ready");
                 Ok(server)
             })

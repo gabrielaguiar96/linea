@@ -1,0 +1,66 @@
+# The packages of a pull request, and a new version put over an old one. Nothing here publishes: the last job stops where
+# release.yml would write the draft.
+name: package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/macos/**
+      - scripts/release/**
+      - src-tauri/tauri*.json*
+      - src-tauri/icons/**
+      - src-tauri/Entitlements.plist
+      - src-tauri/Cargo.toml
+      - src-tauri/src/app_exit.rs
+      - src-tauri/src/helpers.rs
+      - src-tauri/src/instance.rs
+      - src-tauri/src/log.rs
+      - src-tauri/src/update/**
+      - src-tauri/windows/**
+      - crates/linea-media/src/mediaremote/**
+      - scripts/headless/run-linux.sh
+      - tests/e2e/packaged.e2e.test.ts
+      - tests/e2e/update.e2e.test.ts
+      - tests/release/**
+      - .github/workflows/package.yml
+      - .github/workflows/packages.yml
+      - .github/workflows/update-e2e.yml
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    uses: ./.github/workflows/packages.yml
+
+  update:
+    uses: ./.github/workflows/update-e2e.yml
+    with:
+      macos: true
+
+  release-dry-run:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: linea-*
+          path: packages
+      - run: |
+          echo "A dry run." > notes.md
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml)"
+          sh scripts/release/assemble.sh packages release "$version" notes.md
+          cat release/latest.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-dry-run
+          path: release/latest.json
+          retention-days: 7

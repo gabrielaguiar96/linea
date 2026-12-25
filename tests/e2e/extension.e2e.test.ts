@@ -695,6 +695,31 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await prefers(true);
   }, 60_000);
 
+  // As the release: whoever opens Linea again, with the lyrics on the video, gets the one that runs (src-tauri/src/instance.rs).
+  test("another_start_leaves_the_extension_to_the_app_that_runs", async () => {
+    if (process.env.LINEA_ONE_INSTANCE !== "1") throw new Error("the app of this run must be the only one: LINEA_ONE_INSTANCE=1");
+    const bin = process.env.APP ?? process.env.LINEA_APP_BIN;
+    if (!bin) throw new Error("the runner says which app it opened: APP or LINEA_APP_BIN");
+    const { page } = await open(watch.url(ONE.id, ONE));
+    await prefers(true);
+    await until_attached(true, 10_000);
+    const pid = async () => ((await ctlOk("state")) as { control: { pid: number } }).control.pid;
+    const first = await pid();
+    const second = Bun.spawn([bin], { env: { ...process.env, LINEA_CONTROL_PORT: String(port + 1) }, stdio: ["ignore", "ignore", "ignore"] });
+    const late = setTimeout(() => second.kill("SIGKILL"), 20_000);
+    expect(await second.exited).toBe(0);
+    clearTimeout(late);
+    const kept = await during(2_000);
+    expect(await pid()).toBe(first);
+    expect(kept.filter((s) => s.browser?.bridge !== "on" || s.browser.tabs !== 1 || s.nowPlaying?.videoId !== ONE.id)).toEqual([]);
+    console.log(`after another start: on the video in ${kept.filter((s) => s.browser?.attached).length} of ${kept.length} looks`);
+    // Where the start brought the window to the front, the browser gets it back by the person's press on the page: macOS and
+    // Windows give it to no program that asks.
+    if (process.platform !== "linux") return;
+    await page.send("Page.bringToFront");
+    await until_attached(true, 5_000);
+  }, 60_000);
+
   test("a_page_cannot_reach_the_bridge", async () => {
     const { page } = await open(watch.url(ONE.id, ONE));
     const before = await until("the first", (s) => s.nowPlaying?.videoId === ONE.id);

@@ -215,20 +215,22 @@ person wrote for the video, only correct their timing.
     intro, which YouTube Music leaves out of its answers (`crates/linea-sync/src/fetch/searched.rs` has the
     measurement). The query is the artist and the title as the source reports them.
     `scripts/fixtures/capture-youtube-videos.sh` captures its test answers.
-- **Seams, control builds only**, every one the app reads (the release guard in `ci.yml` checks none
+- **Seams, control builds only**, every one the app reads (`scripts/release/guard.sh` checks none
   is in a release binary): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
   `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, and of YouTube Music's lyrics, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YTMUSIC_URL` (where the YouTube Music page is; it needs a
   `LINEA_CONFIG_DIR`), `LINEA_YTMUSIC_STORED=1` (macOS: that page keeps its things in a store of
-  its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above),
+  its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above), `LINEA_UPDATER_URL` and `LINEA_UPDATER_POLICY` (below, "Packages, updates and
+  releases"),
+  `LINEA_ONE_INSTANCE=1` (one Linea at a time, as the release: `src-tauri/src/instance.rs`),
   `LINEA_FAKE_TRACK` (the fake player's track, already playing when the app starts) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
   (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
   on disk) and `i.ytimg.com`, `yt3.googleusercontent.com`, `lh3.googleusercontent.com`, `yt3.ggpht.com`,
   `music.youtube.com` and `www.gstatic.com` (a video's thumbnail, a song's square art, an album's or a playlist's: never on disk, and
-  only what is an image), `crates/linea-core/src/artwork/data_url.rs`. A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
+  only what is an image), `crates/linea-core/src/artwork/data_url.rs`. A control build logs to stderr (`src-tauri/src/log.rs`: the track's pipeline
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | sheet | look | crash | audio`,
@@ -303,7 +305,7 @@ person wrote for the video, only correct their timing.
 - With the app, end to end (its own app instance; a Chrome for Testing in `CHROME`, from
   `scripts/extension/chrome-for-testing.sh`; `LINEA_E2E_EXTENSION=1` selects it):
   ```sh
-  LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_HEADLESS_WM=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
+  LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_ONE_INSTANCE=1 LINEA_HEADLESS_WM=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
     LINEA_NETEASE_URL=http://127.0.0.1:17910 LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
     LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
@@ -324,6 +326,39 @@ person wrote for the video, only correct their timing.
 - The gate (`tests/extension/`, `.github/workflows/extension-gate.yml`) measures in real browsers what all this depends on; its
   numbers are in `docs/spikes/extension-gate.md`. `LINEA_CHROME_BRANDED=1` runs it in the Chrome people have, which takes no
   `--load-extension`.
+
+## Packages, updates and releases
+
+- **What is in a release and what is not**: `scripts/release/forbidden-strings.txt` is the one list of the control build's
+  texts, and `scripts/release/guard.sh` looks for them in the binary inside every package. A new seam goes in the list in
+  the same commit (`release-config.test.ts` compares it with the code).
+- **Packages** (`.github/workflows/packages.yml`): each system has a script that prepares what the package carries besides the
+  app and prints a config for `tauri build --config` (`scripts/macos/stage-bundle.sh`, `scripts/release/stage-linux.sh`,
+  `stage-windows.ps1`), and one that looks at the result (`verify-macos.sh`, `verify-linux.sh`, `verify-windows.ps1`).
+  The Linux ones also open and play in a clean container (`verify-linux-clean.sh`, needs docker). The least Linux is Ubuntu
+  24.04 or Debian 13.
+- **Icons**: the two drawings are `src-tauri/icons/app-icon.svg` and `menu-bar.svg` (macOS's menu bar never has the app's icon);
+  `sh scripts/release/make-icons.sh` writes all the others from them.
+- **Updates** (`src-tauri/src/update/`, `app_exit.rs`): found and downloaded by themselves, installed only as the app ends, by
+  the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. The window says it on the Home of
+  Linux alone (`notice.rs`): what is only told, and what waits where no tray can end the app. Every way out of the app goes
+  through `app_exit`, and the ports only one app can have are left before the next one is opened (`port.rs`). A config with no `plugins.updater` looks for nothing. Control builds look only at
+  `LINEA_UPDATER_URL`, with `LINEA_UPDATER_POLICY=self|notify`; both are needed. `linea-ctl update [check | restart |
+  open]`, `quit [--as-system]` and `wait --update STATUS` drive it. End to end, with two real packages:
+  ```sh
+  bash scripts/release/build-update-fixture.sh <dir>
+  LINEA_HEADLESS_ONLY=1 LINEA_E2E_UPDATE=1 LINEA_UPDATE_FIXTURE=<dir> \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"
+  ```
+  On macOS and Windows it installs the app and writes to the session's environment: CI machines only.
+- **Keys**: the public half of the owner's updater key goes in `tauri.conf.json` (not there yet: with none, no build looks for new
+  versions, and `release.yml` refuses to run); the private one and its password are the
+  repository's secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which only `release.yml` reads.
+  Every other build signs with a key made for the run (`scripts/release/updater-key.sh`).
+- **A release**: the version is `src-tauri/Cargo.toml`'s (and `package.json`'s, the same), its notes are
+  `docs/releases/v<version>.md`, and the tag `v<version>`, with no suffix, makes a draft (`release.yml`). The owner alone
+  tags and publishes. The repository's variable `LINEA_MAC_SIGNING` says how the Mac's is signed: `adhoc` or
+  `developer-id`.
 
 ## Speech runtime
 

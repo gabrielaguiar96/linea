@@ -26,8 +26,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     })
     .await?;
+    let mac_binary = std::env::var_os("LINEA_CRISPASR_BIN").map(PathBuf::from);
     let started = Instant::now();
-    let server = start_for_machine(&cache, model).await?;
+    let server = start_for_machine(&cache, model, mac_binary.as_deref()).await?;
     let choice = std::fs::read_to_string(cache.join("models/backend.json")).unwrap_or_else(|_| "none (Mac build)".into());
     eprintln!("server ready in {:.1} s, backend.json {choice}", started.elapsed().as_secs_f32());
     // The server's own startup lines say which device it runs on.

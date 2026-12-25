@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   core:
     runs-on: ubuntu-24.04
@@ -49,8 +52,7 @@ jobs:
       - name: Release build has no control endpoint nor test seam
         run: |
           cargo build -p linea --release
-          # One command, the last: with `bash -e`, a `!` command in the middle never fails the step.
-          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" -e "LINEA_ITUNES_URL" -e "LINEA_SYNC_OFFLINE" -e "LINEA_INNERTUBE_URL" -e "LINEA_YTMUSIC_URL" -e "LINEA_YTMUSIC_STORED" -e "openedUrls" -e "resizeHeld" -e "LINEA_CONTROL_PORT" -e "LINEA_BACKGROUND" -e "LINEA_FAKE_TRACK" -e "seenSizes" -e "attach-gate-record" -e "extension/report" target/release/linea
+          sh scripts/release/guard.sh target/release/linea
 
   app-linux:
     runs-on: ubuntu-24.04

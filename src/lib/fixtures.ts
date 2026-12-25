@@ -6,7 +6,7 @@
  * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
 
-import type { HomeItem, HomeState, SignIn } from "../home/home";
+import type { HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
 import type { SearchView } from "../player/search";
 import { instrumentalDisplayLines } from "./instrumental";
 import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
@@ -219,7 +219,7 @@ export type PfbFixture = {
    */
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home" | "attached";
   /** O Início, sem rede. */
-  home?: HomeState & { search?: Partial<SearchView> };
+  home?: HomeState & { search?: Partial<SearchView>; update?: UpdateNotice };
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -564,6 +564,9 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     },
   },
   "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
+  /** A versão nova (só no Linux): a do `.deb`, e a do AppImage num desktop sem bandeja. */
+  "home-update": { ...HOME_BASE, name: "home-update", home: { ...HOME_SHELVES, signedIn: true, update: { kind: "available", version: "0.2.0" } } },
+  "home-update-ready": { ...HOME_BASE, name: "home-update-ready", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true, update: { kind: "ready", version: "0.2.0" } } },
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
   "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },
