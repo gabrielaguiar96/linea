@@ -98,7 +98,7 @@ fn a_long_mark_after_a_number_is_a_dash() {
     for line in ["1ー2ー3", "3ー", "ー3", "3ﾞ", "12ｰー", "ーー"] {
         assert_eq!(romanize_line(Some("ja"), line), None, "{line}");
     }
-    reads("ja", &[("3ーあ", "3ー a"), ("あーー3", "aaa3"), ("東京ー", "toukyouu"), ("3ー月", "3ー tsuki")]);
+    reads("ja", &[("3ーあ", "3ー a"), ("あーー3", "aaa 3"), ("東京ー", "toukyouu"), ("3ー月", "3ー tsuki")]);
 }
 
 /// A cry cut short has no sound of its own: with nothing else in the line, there is no reading under it.

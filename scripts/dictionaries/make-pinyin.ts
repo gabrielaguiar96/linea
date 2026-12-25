@@ -30,6 +30,8 @@ const ADDED: Record<string, string> = {
   背着: "bēi zhe", 相片: "xiàng piàn", 露出: "lòu chū", 落下: "luò xià", 漂亮: "piào liang", 睡不着觉: "shuì bù zháo jiào", 睡不着: "shuì bù zháo",
   // Only in traditional characters there, as another word or with the reading of another sense: 拚命, 特徵, 搶水.
   拼命: "pīn mìng", 特征: "tè zhēng", 抢水: "qiǎng shuǐ",
+  // 干 once simplified, which is "gān" or "gàn" anywhere else.
+  乾坤: "qián kūn",
 };
 /** Written as they are in a dictionary, never as the tone after them bends them: the phrases have it both ways. */
 const UNBENT: Record<string, string> = { 一: "yī", 不: "bù" };
