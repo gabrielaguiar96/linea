@@ -41,9 +41,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Inter
 
-The interface font, `public/fonts/inter-variable-latin.woff2` (and `inter-variable-pinyin.woff2`, its letters with the
-tones of pinyin), is [Inter](https://rsms.me/inter/) by Rasmus
-Andersson, under the SIL Open Font License 1.1 (https://openfontlicense.org).
+The interface font, `public/fonts/inter-variable-latin.woff2`, is [Inter](https://rsms.me/inter/) by Rasmus Andersson,
+under the SIL Open Font License 1.1 (https://openfontlicense.org). `inter-variable-pinyin.woff2` has 18 more letters of it,
+the ones of pinyin with their tones: a subset of the "latin-ext" file of Inter 4.001 (git-66647c0bb) as Google Fonts serves
+it. `scripts/fonts/make-inter-pinyin.sh` makes it, and has the address and the sha256 of both files.
 
 ## OpenCC
 

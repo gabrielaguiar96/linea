@@ -92,6 +92,52 @@ fn kana_reads_by_itself() {
     ]);
 }
 
+/// A mark is of the kana before it, past other marks; after a number, or anything else, it is a dash.
+#[test]
+fn a_long_mark_after_a_number_is_a_dash() {
+    for line in ["1ー2ー3", "3ー", "ー3", "3ﾞ", "12ｰー", "ーー"] {
+        assert_eq!(romanize_line(Some("ja"), line), None, "{line}");
+    }
+    reads("ja", &[("3ーあ", "3ー a"), ("あーー3", "aaa 3"), ("東京ー", "toukyouu"), ("3ー月", "3ー tsuki")]);
+}
+
+/// A cry cut short has no sound of its own: with nothing else in the line, there is no reading under it.
+#[test]
+fn a_line_with_no_sound_has_no_reading() {
+    for line in ["っ", "っ!", "ッ", "(っ)", "っ…っ", "oh っ"] {
+        assert_eq!(romanize_line(Some("ja"), line), None, "{line}");
+    }
+    // Neither has one whose characters no table has.
+    assert_eq!(romanize_line(Some("zh"), "\u{323AF}"), None);
+    reads("ja", &[("あっ!", "a!"), ("っ、愛", "、ai")]);
+}
+
+/// Every short text of what tells a reader from another, in the lyrics of each language, and the longest lines.
+#[test]
+fn any_text_is_read_to_its_end() {
+    let pieces = ["あ", "ッ", "愛", "3", "３", "ー", "ｰ", "ﾞ", "ﾟ", "a", "밟", "ㅋ", " "];
+    let mut texts = vec![String::new()];
+    let mut last = texts.clone();
+    for _ in 0..3 {
+        last = last.iter().flat_map(|text| pieces.iter().map(move |piece| format!("{text}{piece}"))).collect();
+        texts.extend(last.iter().cloned());
+    }
+    for language in [Some("ja"), Some("zh"), None] {
+        for text in &texts {
+            romanize_line(language, text);
+        }
+    }
+    const LONG: usize = 200_000;
+    let began = std::time::Instant::now();
+    for piece in ["1", "ー", "1ー", "ﾞ1"] {
+        assert_eq!(romanize_line(Some("ja"), &piece.repeat(LONG)), None, "{piece}");
+    }
+    for (line, end) in [("あ".to_string() + &"ー".repeat(LONG), "aaa"), ("1".repeat(LONG) + "月", "gatsu"), ("っ".repeat(LONG) + "か", "kka")] {
+        assert!(romanize_line(Some("ja"), &line).is_some_and(|read| read.ends_with(end)), "{end}");
+    }
+    assert!(began.elapsed().as_secs() < 20, "the time grows with the line, not with its square: {:?}", began.elapsed());
+}
+
 #[test]
 fn han_reads_by_the_lyrics_language() {
     assert_eq!(romanize_line(Some("ja"), "永遠").as_deref(), Some("eien"), "a line of kanji alone, in Japanese lyrics");
@@ -132,6 +178,27 @@ fn a_chinese_character_reads_as_its_phrase_does() {
     reads("zh", &[("看著你", "kàn zhe nǐ"), ("看着你", "kàn zhe nǐ"), ("長大", "zhǎng dà"), ("長髮", "cháng fà")]);
 }
 
+/// One list for both ways of writing: a phrase is found however the lyrics have it.
+#[test]
+fn a_phrase_is_found_in_traditional_characters_too() {
+    reads("zh", &[
+        ("哪吒", "né zhā"),
+        ("乾坤", "qián kūn"),
+        ("朗朗乾坤", "lǎng lǎng qián kūn"),
+        ("扭轉乾坤", "niǔ zhuǎn qián kūn"),
+        ("睡不著", "shuì bù zháo"),
+        ("睡不着", "shuì bù zháo"),
+        ("別著急", "bié zháo jí"),
+        ("著名", "zhù míng"),
+        // What only the traditional one was there for, with a rarer reading, says nothing of the simplified one.
+        ("应征", "yìng zhēng"),
+        ("應徵", "yìng zhēng"),
+        ("特徵", "tè zhēng"),
+        ("拚命", "pīn mìng"),
+        ("拼命", "pīn mìng"),
+    ]);
+}
+
 #[test]
 fn korean_applies_the_sound_rules() {
     reads("ko", &[
@@ -166,6 +233,15 @@ fn korean_applies_the_sound_rules() {
         ("사랑을", "sarangeul"),
         ("전화", "jeonhwa"),
         ("밝히다", "balkida"),
+        // 밟다 alone says the ㅂ of its ㄼ, and only before a consonant.
+        ("밟아", "balba"),
+        ("밟으면", "balbeumyeon"),
+        ("밟다", "bapda"),
+        ("밟고", "bapgo"),
+        ("밟는", "bamneun"),
+        ("밟히다", "balpida"),
+        ("짓밟", "jitbap"),
+        ("넓다", "neolda"),
         ("ㅋㅋ", "kk"),
     ]);
     reads("ko", &[("너를 처음 만난 그날 밤", "neoreul cheoeum mannan geunal bam")]);
@@ -188,5 +264,10 @@ fn lines_are_read_by_their_id() {
     assert!(applies(&lines));
     let read = romanize_lines(&lines);
     assert_eq!(read.iter().map(|(id, text)| (id.as_str(), text.as_str())).collect::<Vec<_>>(), [("a", "kimi to mita yozora"), ("d", "eien")]);
+    // What is only said of the music counts for none of it: not to know the language, nor that there is something to read.
+    let said = |text: &str| LyricLine { is_instrumental: true, ..line("m", text) };
+    assert!(!applies(&[line("a", "I will remember"), said("間奏")]));
+    let chinese = [said("ピアノのソロがここからはじまる"), line("a", "永远")];
+    assert_eq!(romanize_lines(&chinese).get("a").map(String::as_str), Some("yǒng yuǎn"));
     assert!(!applies(&[line("a", "I will remember")]) && romanize_lines(&[line("a", "I will remember")]).is_empty());
 }

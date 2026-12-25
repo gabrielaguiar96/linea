@@ -9,7 +9,7 @@ use pinyin::ToPinyin;
 use crate::text::to_simplified;
 
 /// The phrases that do not read as their characters do alone, and the characters whose first reading in the table is not
-/// the one of a lyric (`scripts/dictionaries/make-pinyin.ts`).
+/// the one of a lyric (`scripts/dictionaries/make-pinyin.ts`): all in simplified characters, as a line is looked up in them.
 static PHRASES: &str = include_str!("phrases.txt");
 
 struct Phrases {

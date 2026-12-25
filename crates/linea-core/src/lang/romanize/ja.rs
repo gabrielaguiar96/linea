@@ -27,11 +27,20 @@ fn segmenter() -> &'static Segmenter {
     SEGMENTER.get_or_init(|| Segmenter::new(Mode::Normal, dictionary().expect("the dictionary in the binary is whole"), None))
 }
 
+/// Kept for as long as the app runs (23 MB), so it takes the room it needs and no more, once: the length is the last thing
+/// in the packed file.
+fn unpacked() -> Vec<u8> {
+    let (_, length) = PACKED.split_last_chunk().expect("the dictionary is in the binary");
+    let mut unpacked = vec![0; u32::from_le_bytes(*length) as usize];
+    let mut packed = flate2::read::GzDecoder::new(PACKED);
+    packed.read_exact(&mut unpacked).expect("the dictionary in the binary is whole");
+    // Its sum is only looked at once it is read past its end.
+    assert_eq!(packed.read(&mut [0]).expect("the dictionary in the binary is whole"), 0);
+    unpacked
+}
+
 fn dictionary() -> LinderaResult<Dictionary> {
-    let mut unpacked = Vec::new();
-    flate2::read::GzDecoder::new(PACKED).read_to_end(&mut unpacked).expect("the dictionary in the binary is whole");
-    // Kept for as long as the app runs, as the segmenter is.
-    let mut rest: &'static [u8] = unpacked.leak();
+    let mut rest: &'static [u8] = unpacked().leak();
     let mut file = || {
         let (length, after) = rest.split_at(4);
         let (file, after) = after.split_at(u32::from_le_bytes([length[0], length[1], length[2], length[3]]) as usize);
@@ -120,5 +129,15 @@ fn goes_with(before: &Word, word: &Word) -> bool {
         ("名詞", "数") => before.kind == "数",
         ("形容詞", "接尾") => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn nothing_is_kept_beside_the_dictionary() {
+        let unpacked = super::unpacked();
+        assert!(unpacked.len() > 20_000_000);
+        assert_eq!(unpacked.capacity(), unpacked.len());
     }
 }

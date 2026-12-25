@@ -27,24 +27,30 @@ enum Reader {
 /// The reading of each line that has one, by the line's id.
 pub type Romanization = BTreeMap<String, String>;
 
+/// The lines somebody sings: what is said of the music has no reading, and says nothing of the language.
+fn sung(lines: &[LyricLine]) -> impl Iterator<Item = &LyricLine> {
+    lines.iter().filter(|line| !line.is_instrumental)
+}
+
 /// Whether any line may have something to read: the rest of the work, a dictionary's first use included, is for these alone.
 pub fn applies(lines: &[LyricLine]) -> bool {
-    lines.iter().flat_map(|line| line.text.chars()).any(|ch| is_kana(ch) || is_hangul(ch) || is_han(ch))
+    sung(lines).flat_map(|line| line.text.chars()).any(|ch| is_kana(ch) || is_hangul(ch) || is_han(ch))
 }
 
 pub fn romanize_lines(lines: &[LyricLine]) -> Romanization {
-    let language = language_of(&lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>());
-    lines.iter().filter(|line| !line.is_instrumental).filter_map(|line| Some((line.id.clone(), romanize_line(language, &line.text)?))).collect()
+    let language = language_of(&sung(lines).map(|line| line.text.as_str()).collect::<Vec<_>>());
+    sung(lines).filter_map(|line| Some((line.id.clone(), romanize_line(language, &line.text)?))).collect()
 }
 
 /// `None`: nothing in the line to read. `language` is the lyrics', not the line's.
 pub fn romanize_line(language: Option<&str>, text: &str) -> Option<String> {
     let chars: Vec<char> = text.nfc().collect();
+    let readers = readers(language, &chars);
     let mut line = Line::default();
     let mut at = 0;
     while at < chars.len() {
-        let reader = reader_at(language, &chars, at);
-        let end = (at + 1..chars.len()).find(|&next| reader_at(language, &chars, next) != reader).unwrap_or(chars.len());
+        let reader = readers[at];
+        let end = (at + 1..chars.len()).find(|&next| readers[next] != reader).unwrap_or(chars.len());
         let stretch: String = chars[at..end].iter().collect();
         match reader {
             Some(Reader::Japanese) => line.read(&ja::romaji(&stretch)),
@@ -57,19 +63,42 @@ pub fn romanize_line(language: Option<&str>, text: &str) -> Option<String> {
     line.any_read.then(|| line.text.trim().to_string())
 }
 
-fn reader_at(language: Option<&str>, chars: &[char], at: usize) -> Option<Reader> {
-    let ch = chars[at];
-    match language {
+/// Who reads each character of a line. A mark goes with what is before it and a number with what is after it, and neither
+/// ever with the other: one pass each way.
+fn readers(language: Option<&str>, chars: &[char]) -> Vec<Option<Reader>> {
+    let by_script = |ch: char| match language {
         _ if is_hangul(ch) => Some(Reader::Korean),
         _ if is_kana(ch) => Some(Reader::Japanese),
-        // It lengthens or voices the kana before it; anywhere else it is a dash or a mark.
-        _ if matches!(ch, 'ー' | 'ｰ' | 'ﾞ' | 'ﾟ') => at.checked_sub(1).and_then(|before| reader_at(language, chars, before)).filter(|reader| *reader == Reader::Japanese),
         Some("ja") if is_han(ch) => Some(Reader::Japanese),
         Some("zh") if is_han(ch) => Some(Reader::Chinese),
-        // How what is counted reads depends on there being a number (3月, 3人).
-        Some("ja") if is_digit(ch) => chars.get(at + 1).and_then(|_| reader_at(language, chars, at + 1)).filter(|reader| *reader == Reader::Japanese),
         _ => None,
+    };
+    let mut readers: Vec<Option<Reader>> = chars.iter().copied().map(by_script).collect();
+    let japanese = |reader: Option<Reader>| reader.filter(|reader| *reader == Reader::Japanese);
+    // It lengthens or voices the kana before it; anywhere else it is a dash or a mark.
+    for at in 1..chars.len() {
+        if is_mark(chars[at]) {
+            readers[at] = japanese(readers[at - 1]);
+        }
     }
+    // How what is counted reads depends on there being a number (3月, 3人).
+    if language == Some("ja") {
+        for at in (1..chars.len()).rev() {
+            if is_digit(chars[at - 1]) && !is_mark(chars[at]) {
+                readers[at - 1] = japanese(readers[at]);
+            }
+        }
+    }
+    readers
+}
+
+fn is_mark(ch: char) -> bool {
+    matches!(ch, 'ー' | 'ｰ' | 'ﾞ' | 'ﾟ')
+}
+
+/// A letter of the readings, with its tone or not.
+fn is_latin(ch: char) -> bool {
+    ch.is_alphabetic() && ch < '\u{2000}'
 }
 
 fn is_digit(ch: char) -> bool {
@@ -80,13 +109,14 @@ fn is_digit(ch: char) -> bool {
 #[derive(Default)]
 struct Line {
     text: String,
+    /// Whether any reading has a sound: "っ" alone has none, and a character nobody can read stays as it is.
     any_read: bool,
     last_was_read: bool,
 }
 
 impl Line {
     fn read(&mut self, reading: &str) {
-        self.any_read = true;
+        self.any_read |= reading.chars().any(is_latin);
         self.part_from(reading);
         self.text.push_str(reading);
         self.last_was_read = true;

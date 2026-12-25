@@ -14,6 +14,16 @@ struct Syllable {
     last: &'static str,
 }
 
+impl Syllable {
+    /// What it ends in as `next` hears it. 밟다, alone of the ones in ㄼ, says the ㅂ and not the ㄹ (bapda); both are said
+    /// where the ㅂ goes on to the next syllable (밟아, "balba"; 밟히다, "balpida").
+    fn last_before(&self, next: Option<&Syllable>) -> &'static str {
+        let is_balp = (self.initial, self.vowel, self.last) == ('ㅂ', 'ㅏ', "ㄹㅂ");
+        let goes_on = next.is_some_and(|next| matches!(next.initial, 'ㅇ' | 'ㅎ'));
+        if is_balp && !goes_on { "ㅂ" } else { self.last }
+    }
+}
+
 fn syllable(ch: char) -> Option<Syllable> {
     let index = (ch as usize).checked_sub(0xAC00).filter(|index| *index < 11_172)?;
     Some(Syllable { initial: LETTERS.chars().nth(index / 588)?, vowel: VOWEL_LETTERS.chars().nth(index % 588 / 28)?, last: FINALS[index % 28] })
@@ -38,10 +48,6 @@ pub fn revised(text: &str) -> String {
                         next.initial = 'ㄴ';
                     }
                 }
-                // 밟다, alone of the ones that end in ㄼ, keeps the ㅂ.
-                if ch == '밟' {
-                    next.last = "ㅂ";
-                }
                 syllables.push(next);
             }
             None => {
@@ -62,9 +68,11 @@ fn write(syllables: &mut Vec<Syllable>, out: &mut String) {
     for (at, syllable) in syllables.iter().enumerate() {
         out.push_str(initial);
         out.push_str(letter(syllable.vowel).unwrap_or_default());
-        let (last, next) = match syllables.get(at + 1) {
-            Some(next) => meet(syllable.last, next),
-            None => (last_alone(syllable.last), ""),
+        let next = syllables.get(at + 1);
+        let last = syllable.last_before(next);
+        let (last, next) = match next {
+            Some(next) => meet(last, next),
+            None => (last_alone(last), ""),
         };
         out.push_str(last);
         initial = next;

@@ -399,7 +399,8 @@ person wrote for the video, only correct their timing.
   (`LyricsState.romanization`), in every form but the bar and the strip on a video, which are one line.
 - The dictionaries are files of the repository, made by `scripts/dictionaries/` (`make-ipadic.sh`, `make-pinyin.ts`): never edit
   them by hand. A reading that is wrong is put right in the tables of those scripts, or in `ja.rs`. To read some lines:
-  `cargo run -p linea-core --release --example romanize -- FILE`.
+  `cargo run -p linea-core --release --example romanize -- FILE`. The letters of pinyin that the interface's font does not have
+  are a file of their own (`scripts/fonts/make-inter-pinyin.sh`).
 - **What a line says in the person's language** (`crates/linea-core/src/playback/translation.rs` has the types, the only ones;
   `linea-translate` speaks them) goes under how it reads. The lyrics never wait for it: only the hub's `tick` starts it, for
   lyrics that are on the screen already, and it comes in batches from the line being sung. One session per lyrics, with a

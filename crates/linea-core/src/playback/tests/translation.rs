@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use tokio::sync::mpsc;
 
-use super::romanization::{read_of, stage, Stage, JA};
+use super::romanization::{read_of, stage, Lrclib, Stage, JA, OTHER};
 use super::*;
 use crate::playback::translation::to_translate;
 use TranslationStatus::{Done, Preparing, Translating};
@@ -53,7 +53,7 @@ async fn say(session: &mpsc::Sender<TranslationEvent>, status: TranslationStatus
 
 /// The Japanese song on the screen, its translation into Portuguese under way.
 async fn translating() -> Stage {
-    let stage = stage(JA, 0);
+    let stage = stage(JA, Lrclib::Answers);
     stage.hub.set_aux_prefs(wants(Some(Target::Pt)));
     found(&stage.hub).await;
     stage.hub.tick(0).await;
@@ -63,7 +63,7 @@ async fn translating() -> Stage {
 
 #[tokio::test(start_paused = true)]
 async fn nothing_starts_for_who_never_asked() {
-    let stage = stage(JA, 0);
+    let stage = stage(JA, Lrclib::Answers);
     assert_eq!(AuxPrefs::default().translate, None);
     found(&stage.hub).await;
     stage.hub.tick(0).await;
@@ -74,7 +74,7 @@ async fn nothing_starts_for_who_never_asked() {
 
 #[tokio::test(start_paused = true)]
 async fn the_lyrics_never_wait_for_the_translation() {
-    let stage = stage(JA, 0);
+    let stage = stage(JA, Lrclib::Answers);
     stage.hub.set_aux_prefs(wants(Some(Target::Pt)));
     // Nobody ever answers, and they are there all the same, with how they read.
     let state = found(&stage.hub).await;
@@ -143,10 +143,28 @@ async fn the_times_of_the_sync_keep_it() {
     assert_eq!(stage.translation.requests().len(), 1);
 }
 
+/// The track is the same one, and its lyrics are others.
+#[tokio::test(start_paused = true)]
+async fn lyrics_replaced_meanwhile_are_translated_anew() {
+    let stage = stage(JA, Lrclib::IsStoodInFor);
+    stage.hub.set_aux_prefs(wants(Some(Target::Pt)));
+    found(&stage.hub).await;
+    stage.hub.tick(0).await;
+    let session = stage.translation.session(0);
+    assert_eq!(stage.translation.requests()[0].lines[0].1, OTHER[0]);
+    say(&session, Done, &[("l0", "a noite de chuva")]).await;
+    let better = stage.until(|state| state.lyrics.origin == Some(ResolutionOrigin::Lrclib)).await;
+    assert_eq!(better.lyrics.translation, None, "the lines have the same ids");
+    stage.hub.tick(0).await;
+    settle().await;
+    assert!(session.is_closed());
+    assert_eq!(stage.translation.requests()[1].lines[0].1, JA[0]);
+}
+
 /// The tray and the control server call from threads with no runtime.
 #[tokio::test(start_paused = true)]
 async fn turned_on_in_the_middle_it_starts_at_the_line_being_sung() {
-    let stage = stage(JA, 0);
+    let stage = stage(JA, Lrclib::Answers);
     found(&stage.hub).await;
     let hub = stage.hub.clone();
     std::thread::spawn(move || hub.set_aux_prefs(wants(Some(Target::En)))).join().expect("no runtime is needed");

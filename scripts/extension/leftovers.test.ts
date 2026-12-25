@@ -35,6 +35,14 @@ describe.if(process.platform !== "win32")("what a run leaves on a person's Mac",
     expect(ofRun(all, [20], "/tmp/linea-mac-a", 10).sort()).toEqual([20, 21, 30, 31]);
   });
 
+  test("a command that lives by its stdin goes on for as long as it wants", async () => {
+    const run = Run.start(library, place);
+    expect((await run.run(["sh", "-c", 'cat; echo ended'], { cwd: place, quiet: true })).said).toBe("ended\n");
+    const lives = run.run(["sh", "-c", 'echo up; cat; echo ended'], { cwd: place, quiet: true, open: true });
+    expect(await Promise.race([lives, Bun.sleep(500).then(() => "still there")])).toBe("still there");
+    expect(await run.end()).toEqual([]);
+  });
+
   test("an interrupted run leaves no process, no folder and nothing in the Library but what was there", async () => {
     writeFileSync(join(library, "Preferences", "linea.plist"), "the person's, from before");
     const run = Run.start(library, place);

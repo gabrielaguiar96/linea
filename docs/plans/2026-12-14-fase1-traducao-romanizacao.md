@@ -128,7 +128,7 @@
 
     Sem hífens.
   - **Por trecho:** só Hangul, kana e Han são romanizados, pela regra do romanizador acima. Latim, números e pontuação passam como estão. Uma linha sem trecho a romanizar não ganha linha auxiliar. Linha instrumental e linha vazia também não.
-  - **Limite conhecido do chinês:** uma lista de 7302 frases dá a leitura dos caracteres de várias leituras (行, 长, 重, 乐) dentro das palavras dela; fora delas vale a leitura mais comum. Em 89 mil frases do corpus CPP, um caractere ambíguo por frase, acerta 87,9 % (84,2 % sem a lista, numa amostra de 20 mil).
+  - **Limite conhecido do chinês:** uma lista de 7364 frases dá a leitura dos caracteres de várias leituras (行, 长, 重, 乐) dentro das palavras dela; fora delas vale a leitura mais comum. Em 89 mil frases do corpus CPP, um caractere ambíguo por frase, acerta 87,8 % (84,2 % sem a lista, numa amostra de 20 mil).
   - **Dicionário japonês embutido no binário** (decisão 3 do dono; é o que mantém a romanização pura, síncrona e sem estado de download), se custar ≤ 25 MB no executável. Acima disso, volta ao dono com o número.
 - **Tradução** (spec 4.6):
   - **Modelos** (spec 4.6; as revisões e os sha256 são fixados na Task 1 e escritos na Task 5):
@@ -702,11 +702,11 @@ Feita antes da tradução, em um PR só dela: a Task 1 no Step 6, a Task 3, e da
 
 - **Nomes:** nenhum arquivo se chama `aux.*`. O Windows reserva `aux` com qualquer extensão, e um checkout ou uma gravação com esse nome falha lá. Por isso `aux-lines.json`, `auxLines.ts`, `playback/auxiliary.rs`. `aux_settings.rs`, a rota `aux` e o subcomando `aux` podem.
 - **Dicionário japonês (Step 6):** o IPADIC embutido pelo Lindera como ele vem pesa 47,5 MB e reprovaria. Só com o que a leitura usa (a classe e a leitura de cada palavra), e comprimido, são 7,3 MB. Com a romanização inteira, o app de release passa de 17,4 para 25,4 MB (+8,0 MB, Linux), e usa ~23 MB de RAM a mais depois da primeira letra japonesa. `scripts/dictionaries/make-ipadic.sh` o refaz.
-- **Chinês (Step 6):** o crate `pinyin` por caractere e a lista `phrases.txt` (188 KB, de `scripts/dictionaries/make-pinyin.ts`), pelo maior casamento. O `jieba-rs` não entrou: com ele o acerto sobe 0,1 a 0,2 ponto. A lista grande do mesmo projeto subiria 1,5 ponto, mas junta dados de licenças que não cabem aqui (CC-CEDICT e zdic).
+- **Chinês (Step 6):** o crate `pinyin` por caractere e a lista `phrases.txt` (188 KB, de `scripts/dictionaries/make-pinyin.ts`; só em simplificado, porque a linha é simplificada antes da busca), pelo maior casamento. O `jieba-rs` não entrou: com ele o acerto sobe 0,1 a 0,2 ponto. A lista grande do mesmo projeto subiria 1,5 ponto, mas junta dados de licenças que não cabem aqui (CC-CEDICT e zdic).
 - **Tempo:** 25 linhas japonesas, 52 ms na primeira letra e 0,2 ms depois; 20 chinesas, 2,2 ms e 0,04 ms; 15 coreanas, 0,05 ms (release, Linux).
 - **Estado:** `LyricsState.romanization`, por id da linha, calculada antes do lock nos dois caminhos que põem a letra (o laço e o "Tentar de novo"). Ligada no meio da faixa, o `tick` lê a letra que ainda não foi lida: ele olha o estado (`Reading::Unread`), e não há marca de "pendente". A tradução entra ao lado, em `AuxPrefs`, `AuxChange`, `LyricsState` e `auxLines`.
 - **Preferência:** `AuxStore` guarda e grava; `set_aux` é o único caminho (bandeja e CLI). Não há `get_aux` nem `set_aux` para a página: ela só recebe o estado.
-- **Fonte:** a Inter do app não tinha as vogais com tom do pinyin; `public/fonts/inter-variable-pinyin.woff2` (3,6 KB) tem as 18 que faltavam, da mesma versão.
+- **Fonte:** a Inter do app não tinha as vogais com tom do pinyin; `public/fonts/inter-variable-pinyin.woff2` (3,6 KB) tem as 18 que faltavam, da mesma versão. `scripts/fonts/make-inter-pinyin.sh` a refaz, byte a byte.
 - **Limites:** o ㄴ que o coreano insere em palavras compostas só entra nas de 잎 (꽃잎); 得 no sentido de "ter de" (děi) sai "de"; um nome próprio japonês sai pela leitura mais comum do dicionário.
 
 ## A tradução no app, como ficou (2026-12-25)

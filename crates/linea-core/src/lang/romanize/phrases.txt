@@ -173,6 +173,7 @@
 事假: shì jià
 二重: èr chóng
 于思: yú sāi
+于菟: wū tú
 亏累: kuī lěi
 互为: hù wéi
 五更: wǔ gēng
@@ -346,7 +347,6 @@
 倒闭: dǎo bì
 倒阁: dǎo gé
 倒霉: dǎo méi
-倔強: jué jiàng
 倔强: jué jiàng
 倘佯: cháng yáng
 候教: hòu jiào
@@ -748,6 +748,7 @@
 吱扭: zī niǔ
 吴堡: wú bǔ
 吸着: xī zhuó
+吸著: xī zhuó
 吾子: wú zǐ
 呀呀: yā yā
 告倒: gào dǎo
@@ -823,7 +824,7 @@
 哗笑: huá xiào
 哨卡: shào qiǎ
 哪个: nǎ ge
-哪吒: né zhā
+哪咤: né zhā
 哭丧: kū sāng
 哽咽: gěng yè
 哽塞: gěng sè
@@ -891,6 +892,7 @@
 困处: kùn chǔ
 困觉: kùn jiào
 固着: gù zhuó
+固著: gù zhuó
 国丧: guó sāng
 国乐: guó yuè
 国教: guó jiào
@@ -990,12 +992,14 @@
 央行: yāng háng
 失当: shī dàng
 失着: shī zhāo
+失著: shī zhāo
 失调: shī tiáo
 头儿: tóu er
 头发: tóu fà
 夹克: jiá kè
 夹衣: jiá yī
 夹袄: jiá ǎo
+夹袢: qiā pàn
 夹被: jiá bèi
 夹裤: jiá kù
 夺冠: duó guàn
@@ -1033,6 +1037,7 @@
 妃子: fēi zǐ
 妄为: wàng wéi
 妙着: miào zhāo
+妙著: miào zhāo
 妞儿: niū er
 妥当: tuǒ dàng
 妻子: qī zǐ
@@ -1237,6 +1242,7 @@
 干哭: gān kū
 干嘛: gàn má
 干嚎: gān háo
+干坤: qián kūn
 干城: gān chéng
 干姜: gān jiāng
 干娘: gān niáng
@@ -1318,7 +1324,6 @@
 应市: yìng shì
 应征: yìng zhēng
 应得: yīng dé
-应徵: yìng zhǐ
 应急: yìng jí
 应战: yìng zhàn
 应手: yìng shǒu
@@ -1532,6 +1537,7 @@
 批假: pī jià
 找头: zhǎo tou
 找着: zhǎo zháo
+找著: zhǎo zháo
 承应: chéng yìng
 抄没: chāo mò
 抓差: zhuā chāi
@@ -1651,7 +1657,6 @@
 搅和: jiǎo huo
 搅混: jiǎo gǔn
 搪塞: táng sè
-搶水: qiāng shuǐ
 摆擂: bǎi lèi
 摇把: yáo bà
 摔倒: shuāi dǎo
@@ -1688,6 +1693,7 @@
 支差: zhī chāi
 支应: zhī yìng
 支着: zhī zhāo
+支著: zhī zhāo
 收载: shōu zǎi
 改为: gǎi wéi
 改行: gǎi háng
@@ -1749,7 +1755,6 @@
 新教: xīn jiào
 新正: xīn zhēng
 新著: xīn zhù
-於菟: wū tú
 施为: shī wéi
 施教: shī jiào
 旅舍: lǚ shè
@@ -1760,6 +1765,7 @@
 无干: wú gān
 无着: wú zhuó
 无臭: wú xiù
+无著: wú zhuó
 无间: wú jiàn
 日头: rì tou
 日晕: rì yùn
@@ -2002,11 +2008,13 @@
 水溜: shuǐ liù
 求教: qiú jiào
 求降: qiú xiáng
+汉藏: hàn zàng
 江都: jiāng dū
 汤匙: tāng chí
 汩没: gǔ mò
 沉没: chén mò
 沉着: chén zhuó
+沉著: chén zhuó
 沓子: tà zǐ
 沙参: shā shēn
 没世: mò shì
@@ -2092,7 +2100,6 @@
 漂洗: piǎo xǐ
 漂白: piǎo bái
 漏斗: lòu dǒu
-漢藏: hàn zàng
 漯河: tà hé
 潦倒: liáo dǎo
 潦草: liáo cǎo
@@ -2116,6 +2123,7 @@
 点将: diǎn jiàng
 点着: diǎn zháo
 点种: diǎn zhòng
+点著: diǎn zháo
 烘干: hōng gān
 烟斗: yān dǒu
 烟杆: yān gǎn
@@ -2135,6 +2143,7 @@
 照相: zhào xiàng
 熏倒: xùn dǎo
 熏着: xùn zháo
+熏著: xùn zháo
 熨帖: yù tiē
 熨斗: yùn dǒu
 燕京: yān jīng
@@ -2156,12 +2165,12 @@
 牧畜: mù xù
 牵强: qiān qiǎng
 牵累: qiān lěi
-特徵: tè zhǐ
 犍为: qián wéi
 独处: dú chǔ
 猛将: měng jiàng
 猜度: cāi duó
 猜着: cāi zháo
+猜著: cāi zháo
 猪肚: zhū dǔ
 献血: xiàn xiě
 率先: shuài xiān
@@ -2192,7 +2201,6 @@
 甚为: shèn wéi
 甚么: shén me
 甚于: shén yú
-甚麼: shén me
 生发: shēng fà
 生角: shēng jué
 生还: shēng huán
@@ -2272,7 +2280,6 @@
 相应: xiāng yìng
 相术: xiàng shù
 相机: xiàng jī
-相機: xiàng jī
 相片: xiàng piàn
 相率: xiāng shuài
 相称: xiāng chèn
@@ -2329,6 +2336,7 @@
 着魔: zháo mó
 睡相: shuì xiàng
 睡着: shuì zháo
+睡著: shuì zháo
 睡觉: shuì jiào
 督率: dū shuài
 瞎蒙: xiā mēng
@@ -2528,6 +2536,7 @@
 络子: lào zi
 绝倒: jué dǎo
 绝着: jué zhāo
+绝著: jué zhāo
 统率: tǒng shuài
 绷脸: běng liǎn
 绿林: lù lín
@@ -2598,6 +2607,7 @@
 背筐: bēi kuāng
 背篓: bēi lǒu
 背脊: bèi jǐ
+背著: bēi zhe
 背负: bēi fù
 胎发: tāi fà
 胎教: tāi jiào
@@ -2605,6 +2615,7 @@
 胡同: hú tòng
 胳臂: gē bei
 胶着: jiāo zhuó
+胶著: jiāo zhuó
 胸椎: xiōng zhuī
 胸闷: xiōng mēn
 脉脉: mò mò
@@ -2617,7 +2628,6 @@
 脖颈: bó gěng
 脱发: tuō fà
 腌臜: ā zā
-腌臢: ā zā
 腰杆: yāo gǎn
 腰椎: yāo zhuī
 膀胱: páng guāng
@@ -2708,10 +2718,34 @@
 落炕: lào kàng
 落色: lào shǎi
 落难: luò nàn
+著凉: zháo liáng
+著力: zhuó lì
 著名: zhù míng
+著墨: zhuó mò
+著忙: zháo máng
+著急: zháo jí
+著想: zhuó xiǎng
+著意: zhuó yì
+著慌: zháo huāng
+著手: zhuó shǒu
+著数: zhāo shù
 著文: zhù wén
+著法: zhāo fǎ
+著火: zháo huǒ
+著眼: zhuó yǎn
+著笔: zhuó bǐ
+著色: zhuó sè
+著落: zhuó luò
+著装: zhuó zhuāng
+著边: zhuó biān
+著迷: zháo mí
+著重: zhuó zhòng
+著陆: zhuó lù
+著风: zháo fēng
+著魔: zháo mó
 蒙事: mēng shì
 蒙着: mēng zháo
+蒙著: mēng zháo
 蒙难: méng nàn
 蒙骗: mēng piàn
 蓄发: xù fà
@@ -2799,6 +2833,7 @@
 行间: háng jiān
 衡量: héng liáng
 衣着: yī zhuó
+衣著: yī zhuó
 补假: bǔ jià
 补种: bǔ zhòng
 补给: bǔ jǐ
@@ -2807,7 +2842,6 @@
 衷曲: zhōng qū
 袅娜: niǎo nuó
 被难: bèi nàn
-袷袢: qiā pàn
 裁处: cái chǔ
 裁度: cái duó
 裁缝: cái féng
@@ -2866,6 +2900,7 @@
 诘难: jié nán
 诚朴: chéng piáo
 该着: gāi zháo
+该著: gāi zháo
 语塞: yǔ sè
 误差: wù chā
 诱供: yòu gòng
@@ -3349,6 +3384,7 @@
 陂陀: pō tuó
 附和: fù hè
 附着: fù zhuó
+附著: fù zhuó
 附识: fù zhì
 附载: fù zǎi
 陆万: liù wàn
@@ -3460,6 +3496,7 @@
 高挑: gāo tiǎo
 高教: gāo jiào
 高着: gāo zhāo
+高著: gāo zhāo
 鬈发: quán fà
 鬈曲: quán qū
 鬓发: bìn fà
@@ -3473,6 +3510,7 @@
 鹄的: gǔ dì
 黄陂: huáng pí
 黏着: nián zhuó
+黏著: nián zhuó
 黑发: hēi fà
 鼓乐: gǔ yuè
 鼻塞: bí sè
@@ -3508,6 +3546,7 @@
 不干胶: bù gān jiāo
 不点儿: bù diǎn er
 不犯着: bù fàn zháo
+不犯著: bù fàn zháo
 不粘锅: bù nián guō
 不肖子: bù xiào zǐ
 不见得: bù jiàn de
@@ -3728,6 +3767,7 @@
 干电池: gān diàn chí
 干着急: gān zháo jí
 干瞪眼: gān dèng yǎn
+干著急: gān zháo jí
 干酵母: gān jiào mǔ
 应名儿: yìng míng ér
 应声虫: yìng shēng chóng
@@ -3796,6 +3836,7 @@
 摆摊儿: bǎi tān er
 摇滚乐: yáo gǔn yuè
 摸不着: mō bù zháo
+摸不著: mō bù zháo
 摸门儿: mō mén er
 摸黑儿: mō hēi er
 撒丫子: sā yā zǐ
@@ -3805,8 +3846,10 @@
 放大率: fàng dà lǜ
 数不清: shǔ bù qīng
 数不着: shǔ bù zháo
+数不著: shǔ bù zháo
 数得上: shǔ de shàng
 数得着: shǔ de zháo
+数得著: shǔ de zháo
 数星星: shǔ xīng xīng
 数来宝: shǔ lái bǎo
 旋转门: xuán zhuǎn mén
@@ -3890,8 +3933,10 @@
 爵士乐: jué shì yuè
 牛头刨: niú tóu bào
 犯不着: fàn bù zháo
+犯不著: fàn bù zháo
 犯得上: fàn děi shàng
 犯得着: fàn de zháo
+犯得著: fàn de zháo
 犹太教: yóu tài jiào
 独个儿: dú gè er
 猪倌儿: zhū guān er
@@ -3927,6 +3972,7 @@
 真菌界: zhēn jùn jiè
 眼见得: yǎn jiàn de
 睡不着: shuì bù zháo
+睡不著: shuì bù zháo
 瞎琢磨: xiā zuó mó
 石子儿: shí zǐ er
 破烂儿: pò làn er
@@ -3973,6 +4019,7 @@
 肚子痛: dù zi tòng
 肚子饿: dù zi è
 背着手: bèi zhe shǒu
+背著手: bèi zhe shǒu
 背黑锅: bēi hēi guō
 脊梁骨: jǐ liáng gǔ
 脏乱差: zāng luàn chà
@@ -4021,6 +4068,7 @@
 讨便宜: tǎo pián yí
 话把儿: huà bà er
 说不着: shuō bù zháo
+说不著: shuō bù zháo
 说头儿: shuō tou er
 谷壳儿: gǔ ké er
 豆腐干: dòu fǔ gān
@@ -4079,6 +4127,7 @@
 闹嚷嚷: nào rāng rāng
 闹肚子: nào dù zi
 阴着儿: yīn zhāo ér
+阴著儿: yīn zhāo ér
 阿房宫: ē páng gōng
 阿的平: ā dì píng
 雨珠儿: yǔ zhū er
@@ -4111,6 +4160,7 @@
 鼓囊囊: gǔ nāng nāng
 鼻咽癌: bí yān ái
 龙门刨: lóng mén bào
+㔉玉如泥: zhú yù rú ní
 一丘之貉: yī qiū zhī hé
 一丝不差: yī sī bù chā
 一举两得: yī jǔ liǎng dé
@@ -4235,6 +4285,7 @@
 不绝如发: bù jué rú fà
 不胜杯杓: bù shèng bēi sháo
 不胜桮杓: bù shèng bēi sháo
+不著疼热: bù zhuó téng rè
 不计得失: bù jì dé shī
 不识起倒: bù shí qǐ dǎo
 不贪为宝: bù tān wéi bǎo
@@ -4527,6 +4578,7 @@
 兆载永劫: zhào zǎi yǒng jié
 先得我心: xiān dé wǒ xīn
 先我着鞭: xiān wǒ zhuó biān
+先我著鞭: xiān wǒ zhuó biān
 先睹为快: xiān dǔ wéi kuài
 先自隗始: xiān zì wěi shǐ
 光阴似箭: guāng yīn sì jiàn
@@ -4595,8 +4647,6 @@
 刀耕火种: dāo gēng huǒ zhòng
 刁斗森严: diāo dǒu sēn yán
 分子晶体: fēn zǐ jīng tǐ
-分子晶體: fēn zǐ jīng tǐ
-分子結構: fēn zǐ jié gòu
 分子结构: fēn zǐ jié gòu
 分散染料: fēn sǎn rǎn liào
 分星擘两: fēn xīng bò liǎng
@@ -4789,6 +4839,7 @@
 吁天呼地: yù tiān hū dì
 吃着不尽: chī zhuó bù jìn
 吃苦受累: chī kǔ shòu lèi
+吃著不尽: chī zhuó bù jìn
 吃里扒外: chī lǐ pá wài
 各取所长: gè qǔ suǒ cháng
 各奔前程: gè bèn qián chéng
@@ -4825,6 +4876,7 @@
 否终则泰: pǐ zhōng zé tài
 否终复泰: pǐ zhōng fù tài
 吧的一声: bā de yī shēng
+启瞆振聋: qǐ guì zhèn lóng
 吹叶嚼蕊: chuī yè jiáo ruǐ
 吹弹得破: chuī tán dé pò
 吹花嚼蕊: chuī huā jiáo ruǐ
@@ -4882,7 +4934,6 @@
 啜菽饮水: chuò shū yǐn shuǐ
 啜食吐哺: chuò shí tǔ bǔ
 啮血为盟: niè xuè wéi méng
-啸吒风云: xiào zhà fēng yún
 啼饥号寒: tí jī háo hán
 善为说辞: shàn wéi shuō cí
 善善恶恶: shàn shàn wù è
@@ -4951,7 +5002,7 @@
 处心积虑: chǔ xīn jī lǜ
 处高临深: chǔ gāo lín shēn
 夏虫朝菌: xià chóng zhāo jūn
-夕惕朝乾: xī tì zhāo qián
+夕惕朝干: xī tì zhāo qián
 外合里应: wài hé lǐ yìng
 外强中干: wài qiáng zhōng gān
 外面儿光: wài miàn er guāng
@@ -5179,7 +5230,7 @@
 屯蹶否塞: tún juě fǒu sāi
 山公倒载: shān gōng dǎo zǎi
 山崩钟应: shān bēng zhōng yìng
-山殽野湋: shān yáo yě wéi
+山殽野𣲗: shān yáo yě wéi
 山溜穿石: shān liù chuān shí
 山羊胡子: shān yáng hú zǐ
 山行海宿: shān xíng hǎi xiǔ
@@ -5222,6 +5273,7 @@
 干霄凌云: gān xiāo líng yún
 干鲜果品: gān xiān guǒ pǐn
 并为一谈: bìng wéi yī tán
+幺么小丑: yāo mó xiǎo chǒu
 广寒仙子: guǎng hán xiān zǐ
 广种薄收: guǎng zhòng bó shōu
 广陵散绝: guǎng líng sǎn jué
@@ -5286,6 +5338,7 @@
 当中间儿: dāng zhōng jiān er
 当外人看: dàng wài rén kàn
 当着不着: dāng zhuó bù zhuó
+当著不著: dāng zhuó bù zhuó
 当行出色: dāng háng chū sè
 当行本色: dāng háng běn sè
 当轴处中: dāng zhóu chǔ zhōng
@@ -5293,7 +5346,6 @@
 形只影单: xíng zhī yǐng dān
 形孤影只: xíng gū yǐng zhī
 形枉影曲: xíng wǎng yǐng qū
-彫肝琢肾: diāo gān zhuó shèn
 彬彬济济: bīn bīn jǐ jǐ
 彰善瘅恶: zhāng shàn dàn è
 彰明较着: zhāng míng jiào zhù
@@ -5400,7 +5452,6 @@
 慈悲为本: cí bēi wéi běn
 慕古薄今: mù gǔ bó jīn
 戎马倥偬: róng mǎ kǒng zǒng
-戎马倥傯: róng mǎ kǒng zǒng
 成人教育: chéng rén jiào yù
 成佛作祖: chéng fó zuò zǔ
 成吉思汗: chéng jí sī hán
@@ -5430,7 +5481,6 @@
 打得火热: dǎ dé huǒ rè
 打躬作揖: dǎ gōng zuō yī
 扛大个儿: káng dà gè er
-扞格不入: hàn gé bù rù
 执经问难: zhí jīng wèn nán
 扪参历井: mén shēn lì jǐng
 扫眉才子: sǎo méi cái zǐ
@@ -5456,6 +5506,7 @@
 抛头露面: pāo tóu lù miàn
 抟沙嚼蜡: tuán shā jiáo là
 抠着手掌: kōu zhe shǒu zhǎng
+抠著手掌: kōu zhe shǒu zhǎng
 抢地呼天: qiāng dì hū tiān
 披发缨冠: pī fā yīng guàn
 抱关执钥: bào guān zhí yuè
@@ -5463,7 +5514,6 @@
 抱法处势: bào fǎ chǔ shì
 抱蔓摘瓜: bào wàn zhāi guā
 抹粉施脂: mò fěn shī zhī
-抽祕骋妍: chōu bì chěng yán
 拉枯折朽: lā kū shé xiǔ
 拉闲散闷: lā xián sàn mèn
 拐弯抹角: guǎi wān mò jiǎo
@@ -5495,7 +5545,6 @@
 指山说磨: zhǐ shān shuō mò
 指树为姓: zhǐ shù wéi xìng
 指甲盖儿: zhǐ jiǎ gài er
-指皁为白: zhǐ zào wéi bái
 指皂为白: zhǐ zào wéi bái
 指腹为婚: zhǐ fù wéi hūn
 指雁为羹: zhǐ yàn wéi gēng
@@ -5518,7 +5567,6 @@
 捣虚批吭: dǎo xū pī háng
 据为己有: jù wéi jǐ yǒu
 捰袖揎拳: luò xiù xuān quán
-捱风缉缝: āi fēng qī fèng
 捷足先得: jié zú xiān dé
 捻土为香: niǎn tǔ wéi xiāng
 掂斤抹两: diān jīn mò liǎng
@@ -5545,8 +5593,11 @@
 摇笔杆儿: yáo bǐ gǎn er
 摧刚为柔: cuī gāng wéi róu
 摸不着边: mō bù zhuó biān
+摸不著边: mō bù zhuó biān
 摸头不着: mō tóu bù zháo
+摸头不著: mō tóu bù zháo
 摸门不着: mō mén bù zháo
+摸门不著: mō mén bù zháo
 摽梅之年: biào méi zhī nián
 撅坑撅堑: jué kēng jué qiàn
 撇呆打堕: piě dāi dǎ duò
@@ -5594,7 +5645,6 @@
 教学相长: jiào xué xiāng zhǎng
 教导有方: jiào dǎo yǒu fāng
 教无常师: jiào wú cháng shī
-敝綈恶粟: bì tì è sù
 敢为敢做: gǎn wéi gǎn zuò
 敢作敢为: gǎn zuò gǎn wéi
 散言碎语: sǎn yán suì yǔ
@@ -5641,7 +5691,6 @@
 斩将搴旗: zhǎn jiàng qiān qí
 斩钉切铁: zhǎn dīng qiē tiě
 斫木为舟: zhuó mù wéi zhōu
-斫琱为朴: zhuó diāo wéi pǔ
 斫雕为朴: zhuó diāo wéi pǔ
 断发文身: duàn fà wén shēn
 断发纹身: duàn fà wén shēn
@@ -5665,7 +5714,6 @@
 无的放矢: wú dì fàng shǐ
 无能为力: wú néng wéi lì
 无能为役: wú néng wéi yì
-无適无莫: wú dí wú mò
 无间冬夏: wú jiān dōng xià
 无间可乘: wú jiān kě chéng
 无间可伺: wú jiān kě sì
@@ -5676,6 +5724,7 @@
 日中为市: rì zhōng wéi shì
 日中将昃: rì zhōng jiāng zè
 日削月朘: rì xuē yuè juān
+日干夕惕: rì qián xī tì
 日新月著: rì xīn yuè zhù
 日月参辰: rì yuè shēn chén
 日朘月减: rì juān yuè jiǎn
@@ -5783,8 +5832,6 @@
 朝不及夕: zhāo bù jí xī
 朝不虑夕: zhāo bù lǜ xī
 朝不谋夕: zhāo bù móu xī
-朝乾夕惕: zhāo qián xī tì
-朝乾夕愓: zhāo qián xī dàng
 朝云暮雨: zhāo yún mù yǔ
 朝令夕改: zhāo lìng xī gǎi
 朝令暮改: zhāo lìng mù gǎi
@@ -5796,6 +5843,8 @@
 朝夷暮跖: zhāo yí mù zhí
 朝奏夕召: zhāo zòu xī zhào
 朝奏暮召: zhāo zòu mù zhào
+朝干夕惕: zhāo qián xī tì
+朝干夕愓: zhāo qián xī dàng
 朝思暮想: zhāo sī mù xiǎng
 朝成夕毁: zhāo chéng xī huǐ
 朝成暮徧: zhāo chéng mù biàn
@@ -5868,7 +5917,6 @@
 板上钉钉: bǎn shàng dìng dīng
 极性分子: jí xìng fēn zǐ
 极深研几: jí shēn yán jī
-极深研幾: jí shēn yán jī
 枉曲直凑: wǎng qǔ zhí còu
 枉费工夫: wǎng fèi gōng fū
 枕席还师: zhěn xí huán shī
@@ -5900,6 +5948,7 @@
 棋输先着: qí shū xiān zhāo
 棋输先著: qí shū xiān zhuó
 棋高一着: qí gāo yī zhāo
+棋高一著: qí gāo yī zhāo
 植发冲冠: zhí fà chōng guàn
 植发穿冠: zhí fà chuān guàn
 椎髻布衣: zhuī jì bù yī
@@ -5908,7 +5957,6 @@
 楚得楚弓: chǔ dé chǔ gōng
 楛耘伤岁: kǔ yún shāng suì
 楞眉横眼: lèng méi héng yǎn
-極性分子: jí xìng fēn zǐ
 榱崩栋折: cuī bēng dòng shé
 榱栋崩折: cuī dòng bēng shé
 槛花笼鹤: jiàn huā lóng hè
@@ -5945,6 +5993,7 @@
 步罡踏斗: bù gāng tà dǒu
 武断专横: wǔ duàn zhuān héng
 歪打正着: wāi dǎ zhèng zháo
+歪打正著: wāi dǎ zhèng zháo
 歪歪倒倒: wāi wāi dǎo dǎo
 死得其所: sǐ dé qí suǒ
 殊功劲节: shū gōng jìng jié
@@ -6225,12 +6274,14 @@
 痛深恶绝: tòng shēn wù jué
 痛自创艾: tòng zì chuāng yì
 白云亲舍: bái yún qīn shè
+白夹蓝衫: bái jiá lán shān
 白眼儿狼: bái yǎn er láng
 白衣卿相: bái yī qīng xiàng
 白首为郎: bái shǒu wéi láng
 白首相庄: bái shǒu xiāng zhuāng
 白首相知: bái shǒu xiāng zhī
 百下百着: bǎi xià bǎi zháo
+百下百著: bǎi xià bǎi zháo
 百不当一: bǎi bù dāng yī
 百中百发: bǎi zhòng bǎi fā
 百了千当: bǎi liǎo qiān dāng
@@ -6274,10 +6325,13 @@
 着人先鞭: zhuó rén xiān biān
 着人办理: zhuó rén bàn lǐ
 睡不着觉: shuì bù zháo jiào
+睡不著觉: shuì bù zháo jiào
 睹微知著: dǔ wēi zhī zhù
 睹著知微: dǔ zhù zhī wēi
 知疼着热: zhī téng zháo rè
 知疼着痒: zhī téng zháo yǎng
+知疼著热: zhī téng zháo rè
+知疼著痒: zhī téng zháo yǎng
 矫国更俗: jiǎo guó gēng sú
 矫情干誉: jiǎo qíng gān yù
 矫枉过当: jiǎo wǎng guò dāng
@@ -6364,6 +6418,8 @@
 穿井得人: chuān jǐng dé rén
 穿着打扮: chuān zhuó dǎ bàn
 穿红着绿: chuān hóng zhuó lǜ
+穿红著绿: chuān hóng zhuó lǜ
+穿著打扮: chuān zhuó dǎ bàn
 窗明几净: chuāng míng jī jìng
 窥间伺隙: kuī jiàn sì xì
 立地成佛: lì dì chéng fó
@@ -6434,7 +6490,6 @@
 翻箱倒柜: fān xiāng dǎo guì
 翻箱倒笼: fān xiāng dǎo lóng
 翻肠倒肚: fān cháng dǎo dù
-翻黄倒皁: fān huáng dǎo zào
 翻黄倒皂: fān huáng dǎo zào
 老师宿儒: lǎo shī xiǔ rú
 老老少少: lǎo lǎo shào shào
@@ -6513,6 +6568,8 @@
 落落难合: luò luò nán hé
 著书立说: zhù shū lì shuō
 著于竹帛: zhù yú zhú bó
+著人先鞭: zhuó rén xiān biān
+著人办理: zhuó rén bàn lǐ
 著作权法: zhù zuò quán fǎ
 著作等身: zhù zuò děng shēn
 著述等身: zhù shù děng shēn
@@ -6520,6 +6577,7 @@
 蒙古大夫: měng gǔ dài fū
 蒙头转向: mēng tóu zhuàn xiàng
 蒙着锅儿: mēng zhe guō er
+蒙著锅儿: mēng zhe guō er
 蒸沙为饭: zhēng shā wéi fàn
 蔚为壮观: wèi wéi zhuàng guān
 蔚为大观: wèi wéi dà guān
@@ -6549,7 +6607,6 @@
 蝉喘雷干: chán chuǎn léi gān
 蝎蝎螫螫: xiē xiē zhē zhē
 融为一体: róng wéi yī tǐ
-蠹居棊处: dù jū qí chǔ
 蠹居棋处: dù jū qí chǔ
 行侠好义: xíng xiá hào yì
 行号卧泣: xíng háo wò qì
@@ -6596,7 +6653,6 @@
 见义必为: jiàn yì bì wéi
 见义敢为: jiàn yì gǎn wéi
 见几而作: jiàn jī ér zuò
-见幾而作: jiàn jī ér zuò
 见弹求鸮: jiàn dàn qiú xiāo
 见弹求鹗: jiàn dàn qiú è
 见微知著: jiàn wēi zhī zhù
@@ -6706,6 +6762,7 @@
 赭衣塞路: zhě yī sè lù
 走为上着: zǒu wéi shàng zhāo
 走为上策: zǒu wéi shàng cè
+走为上著: zǒu wéi shàng zhāo
 走为上计: zǒu wéi shàng jì
 起偃为竖: qǐ yǎn wéi shù
 趁哄打劫: chèn hōng dǎ jié
@@ -6713,14 +6770,16 @@
 超今冠古: chāo jīn guàn gǔ
 超超玄著: chāo chāo xuán zhù
 趿拉着鞋: tā la zhe xié
+趿拉著鞋: tā la zhe xié
 跌宕不羁: dié dàng bù jī
 跌弹斑鸠: diē dàn bān jiū
 跐着门槛: cǐ zhe mén kǎn
+跐著门槛: cǐ zhe mén kǎn
 跑马卖解: pǎo mǎ mài xiè
 跗萼载韡: fū è zǎi wěi
 跳皮筋儿: tiào pí jīn er
 踉踉跄跄: liàng liàng qiàng qiàng
-蹄閒三寻: tí jiàn sān xún
+蹄闲三寻: tí jiàn sān xún
 蹑蹻担簦: niè jué dān dēng
 身体发肤: shēn tǐ fà fū
 身单力薄: shēn dān lì bó
@@ -6773,7 +6832,6 @@
 还元返本: huán yuán fǎn běn
 还君明珠: huán jūn míng zhū
 还年却老: huán nián què lǎo
-还年卻老: huán nián què lǎo
 还年驻色: huán nián zhù sè
 还我河山: huán wǒ hé shān
 还朴反古: huán pǔ fǎn gǔ
@@ -6857,10 +6915,10 @@
 重岩叠嶂: chóng yán dié zhàng
 重岩迭障: chóng yán dié zhàng
 重峦叠嶂: chóng luán dié zhàng
-重峦叠巘: chóng luán dié yǎn
+重峦叠𪩘: chóng luán dié yǎn
 重峦复嶂: chóng luán fù zhàng
 重峦迭嶂: chóng luán dié zhàng
-重峦迭巘: chóng luán dié yǎn
+重峦迭𪩘: chóng luán dié yǎn
 重床叠屋: chóng chuáng dié wū
 重床叠架: chóng chuáng dié jià
 重床迭屋: chóng chuáng dié wū
@@ -7031,6 +7089,7 @@
 鞫为茂草: jū wéi mào cǎo
 鞭辟向里: biān bì xiàng lǐ
 鞭辟着里: biān bì zhuó lǐ
+鞭辟著里: biān bì zhuó lǐ
 韬光俟奋: tāo guāng sì fèn
 顺人应天: shùn rén yìng tiān
 顺天应人: shùn tiān yìng rén
@@ -7043,9 +7102,9 @@
 预防接种: yù fáng jiē zhòng
 额手相庆: é shǒu xiāng qìng
 颠三倒四: diān sān dǎo sì
-颠乾倒坤: diān qián dǎo kūn
 颠倒衣裳: diān dǎo yī cháng
 颠唇簸嘴: diān chún bò zuǐ
+颠干倒坤: diān qián dǎo kūn
 颠来倒去: diān lái dǎo qù
 颠衣到裳: diān yī dào cháng
 颠颠倒倒: diān diān dǎo dǎo
@@ -7090,7 +7149,6 @@
 高高兴兴: gāo gāo xìng xìng
 鬻鸡为凤: yù jī wéi fèng
 鬼使神差: guǐ shǐ shén chāi
-鬼吒狼嚎: guǐ zhà láng háo
 鬼哭神号: guǐ kū shén háo
 魂不守舍: hún bù shǒu shè
 魂不着体: hún bù zhuó tǐ
@@ -7143,13 +7201,14 @@
 黄干黑廋: huáng gān hēi sōu
 黄雀伺蝉: huáng què sì chán
 黏皮着骨: nián pí zhuó gǔ
+黏皮著骨: nián pí zhuó gǔ
 黑咕隆咚: hēi gū lōng dōng
 黑更半夜: hēi gēng bàn yè
 黑白相间: hēi bái xiāng jiàn
 黾穴鸲巢: měng xué qú cháo
 鼋鸣鳖应: yuán míng biē yìng
-鼎折覆餗: dǐng shé fù sù
-鼎折餗覆: dǐng shé sù fù
+鼎折覆𫗧: dǐng shé fù sù
+鼎折𫗧覆: dǐng shé sù fù
 鼎铛有耳: dǐng chēng yǒu ěr
 鼎铛玉石: dǐng chēng yù shí
 鼓唇咋舌: gǔ chún zǎ shé
@@ -7179,7 +7238,6 @@
 分子和分母: fēn zǐ hé fēn mǔ
 分子物理学: fēn zǐ wù lǐ xué
 分子生物学: fēn zǐ shēng wù xué
-分子生物學: fēn zǐ shēng wù xué
 分子运动论: fēn zǐ yùn dòng lùn
 努瓦克肖特: nǔ wǎ kè xiāo tè
 华氏温度计: huà shì wēn dù jì
@@ -7227,6 +7285,7 @@
 竹筒倒豆子: zhú tǒng dǎo dòu zi
 脚踏两只船: jiǎo tà liǎng zhī chuán
 自以为得计: zì yǐ wéi dé jì
+著三不著两: zháo sān bù zháo liǎng
 蚂蚁啃骨头: mǎ yǐ kěn gú tou
 行行出状元: háng háng chū zhuàng yuán
 贪多嚼不烂: tān duō jiáo bù làn
@@ -7249,6 +7308,7 @@
 以天下为己任: yǐ tiān xià wéi jǐ rèn
 八字没见一撇: bā zì méi jiàn yī piě
 八竿子打不着: bā gān zǐ dǎ bù zháo
+八竿子打不著: bā gān zǐ dǎ bù zháo
 化干戈为玉帛: huà gān gē wéi yù bó
 化腐朽为神奇: huà fǔ xiǔ wéi shén qí
 吃人不吐骨头: chī rén bù tǔ gú tou
@@ -7274,7 +7334,9 @@
 二万五千里长征: èr wàn wǔ qiān lǐ cháng zhēng
 八字还没有一撇: bā zì hái méi yǒu yī piě
 占着茅坑不拉屎: zhān zhe máo kēng bù lā shǐ
+占著茅坑不拉屎: zhān zhe máo kēng bù lā shǐ
 含着骨头露着肉: hán zhe gǔ tóu lù zhe ròu
+含著骨头露著肉: hán zhe gǔ tóu lù zhe ròu
 咬人狗儿不露齿: yǎo rén gǒu ér bù lòu chǐ
 失败为成功之母: shī bài wéi chéng gōng zhī mǔ
 得饶人处且饶人: dé ráo rén chù qiě ráo rén
