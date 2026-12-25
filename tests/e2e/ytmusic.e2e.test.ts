@@ -247,11 +247,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await large();
     expect(await until(async () => (await page<string>("document.getElementById('movie_player').getPlaybackQuality()")).value === "large")).toBe(true);
     // From a song to its clip.
-    await add("lineaplong1", "song", "lineaplay01");
+    await add("lineasonglg", "lineaplay01");
     await ctlOk("player", "play", "3");
     expect(await playerIs("playing")).toBe(true);
     if ((await state()).nowPlaying?.videoId === "lineaplay01") await ctlOk("click", "[data-view=music]");
-    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
     await ctlOk("click", "[data-view=video]");
     await loaded("lineaplay01");
     expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
