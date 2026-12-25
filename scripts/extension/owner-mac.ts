@@ -26,7 +26,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { commitOf, giveModel, isTheModel, pinned } from "./owner-mac-app";
-import { inTheWay, screenNow } from "./owner-mac-screen";
+import { inTheWay, playingBy, screenNow } from "./owner-mac-screen";
 import { Run } from "./leftovers";
 
 const USAGE = "usage, on a Mac: [LINEA_ALLOW_WINDOWS=1] bun scripts/extension/owner-mac.ts <gate run | .tgz> [--check] [--app <player run | .tgz>] [--screen-only] [--model <.gguf>] [--runtime <dir>] [--out <dir>], or --undo";
@@ -69,8 +69,8 @@ for (const [name, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] 
   });
 }
 
-async function must(argv: string[], quiet = false): Promise<string> {
-  const { code, said } = await mine.run(argv, { cwd: root, quiet });
+async function must(argv: string[], quiet = false, open = false): Promise<string> {
+  const { code, said } = await mine.run(argv, { cwd: root, quiet, open });
   if (code !== 0) throw new Error(`${argv.slice(0, 4).join(" ")} … ended with ${code}`);
   return said;
 }
@@ -82,12 +82,8 @@ async function binaries(source: string, name: string): Promise<string> {
   return join(mine.work, `${name}.tgz`);
 }
 
-/** Whether something plays, by the reader the app has. */
-async function playing(): Promise<string | null> {
-  const said = await must([join(bin, "probe"), "watch", "2"], true);
-  const last = JSON.parse(said.trim().split("\n").at(-1)!) as { nowPlaying: { source: string; playing: boolean } | null };
-  return last.nowPlaying?.playing ? last.nowPlaying.source : null;
-}
+/** Whether something plays, by the reader the app has, which stops as soon as its stdin ends. */
+const playing = async () => playingBy(await must([join(bin, "probe"), "watch", "5"], true, true));
 
 const parts: { name: string; code: number }[] = [];
 async function part(name: string, note: string, argv: string[], env: Record<string, string>): Promise<void> {
