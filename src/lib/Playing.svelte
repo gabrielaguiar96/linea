@@ -277,11 +277,20 @@
     slide = listShown ? (lyricLines?.slid() ?? 0) : 0;
   }
   /** The current line's first row, in em: the bar's line is over it as they turn into each other. */
-  let firstRowEm = $state(0);
+  let firstRow = $state.raw({ em: 0, fromRight: false });
   function cutRows() {
     if (lyricLines === null || lay === null) return;
     lyricLines.cutRows();
-    firstRowEm = lyricLines.firstRow() / lay.fontPx;
+    const { width, fromRight } = lyricLines.firstRow();
+    firstRow = { em: width / lay.fontPx, fromRight };
+  }
+  /** The page off the clip's place, or the ad's, before the way there: `leave` says the window is no longer still. By the
+   *  place itself (`PagePlace`), or the page put away would read as the ad's end, and its box would go for a moment. */
+  export async function uncover(leave: () => void) {
+    const covers = clip || page.ad;
+    leave();
+    flushSync();
+    if (covers) await page.sent;
   }
   /** The content's own size now, which is not the window's on the way. */
   export const content = () => ({ width: at.w, height: at.h });
@@ -404,8 +413,8 @@
   /** The instrumental's dots on the way, as drawn; and in what is drawn `scale` times as big. */
   const dots = $derived(dotsBetween(at.bar ?? 0, DOCK.linePx * BAR_LINE.line));
   const dotsIn = (scale: number) => ({ size: dots.size / scale, gap: dots.gap / scale, down: dots.down / scale });
-  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRowEm * at.textPx);
-  const barTextX = $derived(at.textX + (flight === null ? 0 : (at.centre * (at.textW - firstRowW)) / 2));
+  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRow.em * at.textPx);
+  const barTextX = $derived(at.textX + (flight === null ? 0 : rowShare(at.centre, at.bar ?? 0, firstRow.fromRight) * (at.textW - firstRowW)));
 
   const px = (value: number) => `${value}px`;
   const boxOf = (x: number, y: number, width: number, height: number) => `left:${x}px;top:${y}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`;
@@ -523,7 +532,7 @@
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--centre:${at.centre};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
+        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
