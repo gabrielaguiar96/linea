@@ -41,6 +41,8 @@ export interface Browser {
 export interface Session {
   send: <T>(method: string, params?: object, limitMs?: number) => Promise<T>;
   evaluate: Browser["evaluate"];
+  /** What the target said by itself, by the method's name, since the connection (`Runtime.enable` and the like first). */
+  said: <T>(method: string) => T[];
   close: () => void;
 }
 
@@ -157,8 +159,10 @@ export async function connect(webSocketDebuggerUrl: string): Promise<Session> {
   type Answer = { result?: unknown; error?: { message: string } };
   let nextId = 1;
   const pending = new Map<number, (answer: Answer) => void>();
+  const events: { method: string; params: unknown }[] = [];
   ws.addEventListener("message", (event) => {
     const msg = JSON.parse(String(event.data));
+    if (msg.method) events.push(msg);
     pending.get(msg.id)?.(msg);
     pending.delete(msg.id);
   });
@@ -185,7 +189,8 @@ export async function connect(webSocketDebuggerUrl: string): Promise<Session> {
     });
     return answer?.result?.value ?? null;
   };
-  return { send, evaluate, close: () => ws.close() };
+  const said = <T>(method: string) => events.filter((event) => event.method === method).map((event) => event.params as T);
+  return { send, evaluate, said, close: () => ws.close() };
 }
 
 async function driven(address: string, url: string, script: string | undefined, quit: () => Promise<void>): Promise<Browser> {

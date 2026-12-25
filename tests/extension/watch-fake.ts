@@ -15,6 +15,8 @@ export interface WatchOptions {
   height?: number;
   /** An ad comes first, this long (15 s at most). */
   adMs?: number;
+  /** The video plays with no sound, as a tab the system's player does not show. */
+  muted?: boolean;
 }
 
 export interface WatchFake {
@@ -58,6 +60,7 @@ function player(): void {
   const read = () => {
     const query = new URLSearchParams(location.search);
     Object.assign(state, { id: query.get("v") ?? "", title: query.get("title") ?? "", artist: query.get("artist") ?? "" });
+    video.muted = query.has("muted");
     resize(Number(query.get("w") ?? 640), Number(query.get("h") ?? 360));
     return Number(query.get("ad") ?? 0);
   };
@@ -106,7 +109,7 @@ function player(): void {
   void video.play();
 }
 
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>YouTube</title><style>
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>YouTube</title><link rel="icon" href="data:,"><style>
 body { margin: 0; background: #fff; }
 #movie_player { position: absolute; left: 24px; top: 56px; }
 video { display: block; background: #f0f; }
@@ -132,8 +135,8 @@ export function startWatchFake(): WatchFake {
   return {
     port: server.port!,
     spki: createHash("sha256").update(key).digest("base64"),
-    url: (id, { title = "the cure", artist = "Olivia Rodrigo", width = 640, height = 360, adMs = 0 } = {}, host = "www") =>
-      `https://${host}.youtube.com/watch?${new URLSearchParams({ v: id, title, artist, w: `${width}`, h: `${height}`, ad: `${adMs}` })}`,
+    url: (id, { title = "the cure", artist = "Olivia Rodrigo", width = 640, height = 360, adMs = 0, muted = false } = {}, host = "www") =>
+      `https://${host}.youtube.com/watch?${new URLSearchParams({ v: id, title, artist, w: `${width}`, h: `${height}`, ad: `${adMs}`, ...(muted ? { muted: "" } : {}) })}`,
     stop: () => void server.stop(true),
   };
 }

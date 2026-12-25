@@ -40,8 +40,9 @@ LOCALES=
 SEARCH=
 LYRICS=
 PAGE=
+TAB=
 # The app goes first, then the fakes, then the app's fresh cache and config.
-trap 'status=$?; [ "$status" = 0 ] || echo "capture-modes.sh: exit $status, after \"$LAST\" was captured" >&2; [ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; [ -z "$PAGE" ] || kill "$PAGE" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
+trap 'status=$?; [ "$status" = 0 ] || echo "capture-modes.sh: exit $status, after \"$LAST\" was captured" >&2; [ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; [ -z "$PAGE" ] || kill "$PAGE" 2>/dev/null || true; [ -z "$TAB" ] || kill "$TAB" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
 # The Linux run shows the real window in Brazilian Portuguese: the app and its webview read the system language,
 # which a machine without the pt_BR locale (a CI box) would not give. The locale is made for this run only,
 # in a directory of its own (LOCPATH), so nothing is installed.
@@ -248,3 +249,17 @@ ctl click "[data-action=dock]" >/dev/null
 waitSurface bar
 shoot player-bar
 ctl player clear >/dev/null
+
+# The strip, on the video of a tab that reports as the browser's extension does, with no browser there: a report is old in
+# 1.5 s, so one goes every 500 ms for as long as the shot takes.
+ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null
+ctl wait --state found --timeout 10000 >/dev/null
+bun scripts/macos/report-tab.ts "the cure" "Olivia Rodrigo" 60000 &
+TAB=$!
+ctl wait --attached true --timeout 10000 >/dev/null
+waitSize 320 72
+waitSurface attached
+shoot strip 1
+kill "$TAB"; wait "$TAB" 2>/dev/null || true
+TAB=
+ctl wait --attached false --timeout 10000 >/dev/null

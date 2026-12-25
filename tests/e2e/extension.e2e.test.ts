@@ -3,18 +3,19 @@
 // Its own app instance, with the lyrics from a local fake; LINEA_E2E_EXTENSION=1 selects it, and then a missing piece of the
 // setup fails it:
 //   LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
-//     LINEA_INNERTUBE_URL=http://127.0.0.1:17914 CHROME=<path> sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
+//     LINEA_INNERTUBE_URL=http://127.0.0.1:17914 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 CHROME=<path> sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
-import { idOf, launchWithExtension, type ExtBrowser } from "../extension/harness";
+import { idOf, launchWithExtension, launchWithout, targetsOf, type ExtBrowser } from "../extension/harness";
 import { boxOf, capture, magenta } from "../extension/screen";
 import { startWatchFake, type WatchFake } from "../extension/watch-fake";
 import { connect } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
+import { startYtmusicFake } from "../media/ytmusic-fake";
 import { okWith } from "./ctl-ok";
 
 const EXTENSION = join(import.meta.dir, "../../extension");
@@ -26,12 +27,12 @@ interface State {
   nowPlaying: { source: string; title: string; artist: string; videoId?: string | null; playing: boolean; durationMs?: number | null } | null;
   positionMs: number | null;
   activeLine: number | null;
-  lyrics: { status: string; origin: string | null; document: { synced: boolean; lines: { text: string; timestampMs?: number }[] } | null };
+  lyrics: { status: string; origin: string | null; document: { synced: boolean; lines: { text: string; timestampMs?: number }[] } | null; sync: { status: string; reason?: string } | null };
   browser: { bridge: string; tabs: number; matchedTab: number | null; attached: boolean; attachBlocked: string | null } | null;
 }
 const state = async () => (await ctlOk("state")) as State;
 
-const [ONE, TWO, THREE, FOUR, FIVE, SIX] = [
+const [ONE, TWO, THREE, FOUR, FIVE, SIX, SEVEN, EIGHT] = [
   { id: "lineaext001", title: "Linea extension one", artist: "Linea E2E" },
   { id: "lineaext002", title: "Linea extension two", artist: "Linea E2E" },
   // Only YouTube Music has its lyrics.
@@ -41,6 +42,10 @@ const [ONE, TWO, THREE, FOUR, FIVE, SIX] = [
   // Only YouTube Music has their lyrics, the same; somebody wrote captions for the first one's video.
   { id: "lineaextcc1", title: "Linea extension five", artist: "Linea E2E" },
   { id: "lineaextcc2", title: "Linea extension six", artist: "Linea E2E" },
+  // The audio sync has heard both, by their videos' ids. LRCLIB has the lyrics of the first, 3 s late; only YouTube Music
+  // those of the second, with no times.
+  { id: "lineaext007", title: "Linea extension seven", artist: "Linea E2E" },
+  { id: "lineaext008", title: "Linea extension eight", artist: "Linea E2E" },
 ];
 const SUNG = ["The morning came over the water", "And nobody said a word to me", "We carried the boats to the shore", "Until the evening took them away", "The lights went out one by one", "And I went home with the tide"];
 /** Those lines as somebody wrote them in the captions: one every 4 s, from the video's start. */
@@ -51,6 +56,21 @@ const CAPTIONS = {
     { tStartMs: 500 + SUNG.length * 4_000, dDurationMs: 30_000, segs: [{ utf8: "[applause]" }] },
   ],
 };
+const SONG_MS = 240_000;
+/** Where the audio of the videos the sync has heard says each of those lines. */
+const heardAt = (line: number) => 2_000 + line * 5_000;
+/** What was heard of a video, all of it, as a session of before left it (`crates/linea-sync/src/session/cache.rs`): the next
+ *  one needs no audio and no model. */
+function heard(id: string): void {
+  const words = SUNG.flatMap((line, i) => line.split(" ").map((text, n) => ({ text, start_ms: heardAt(i) + n * 300, end_ms: heardAt(i) + n * 300 + 250 })));
+  const dir = join(process.env.LINEA_CACHE_DIR!, "sync", "words");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${id}.json`), JSON.stringify({ duration_ms: SONG_MS, covered: [[0, SONG_MS]], words, quiet: [] }));
+}
+const stamp = (ms: number) => `[${String(Math.floor(ms / 60_000)).padStart(2, "0")}:${(ms / 1000 % 60).toFixed(2).padStart(5, "0")}]`;
+const LATE_LRC = SUNG.map((line, i) => `${stamp(heardAt(i) + 3_000)}${line}`).join("\n");
+/** Each line's time against the voice's, the worst of them. */
+const offTheVoice = (s: State) => Math.max(...s.lyrics.document!.lines.map((line, i) => Math.abs((line.timestampMs ?? Number.POSITIVE_INFINITY) - heardAt(i))));
 const LRC = Array.from({ length: 200 }, (_, i) => `[${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.00] line ${i + 1}`).join("\n");
 
 /** The app's state once it is `wanted`, looked at every 50 ms; what it was last, if it never is. */
@@ -69,6 +89,8 @@ interface Place {
   outerWidth: number;
   outerHeight: number;
 }
+/** Of the app's window: what the screen's pixels are to the desktop's units. */
+const scaleOf = async () => ((await ctlOk("window")) as { scaleFactor: number }).scaleFactor;
 const place = async (): Promise<Place> => {
   const { x, y, outerWidth, outerHeight } = (await ctlOk("window")) as Place;
   return { x, y, outerWidth, outerHeight };
@@ -108,12 +130,16 @@ async function during(ms: number): Promise<State[]> {
   return seen;
 }
 
+// The CI's Mac has 1024 x 768 for the two windows, one over the other: the browser's is as the gate's.
+const OPENS = [900, 640] as const;
+const HOME = { width: 380, height: 600, top: 40 };
+
 describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, in the background", () => {
   let watch: WatchFake;
   let lyrics: ReturnType<typeof startLrclibFake>;
   let music: YouTubeFake;
   let browser: ExtBrowser | undefined;
-  const open = async (url: string) => (browser = await launchWithExtension(EXTENSION, url, { fake: watch }));
+  const open = async (url: string) => (browser = await launchWithExtension(EXTENSION, url, { fake: watch, size: [...OPENS] }));
 
   beforeAll(async () => {
     // Selected: a missing piece of the setup is a failure, not a skip.
@@ -121,12 +147,13 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(process.env.LINEA_LRCLIB_URL).toBeTruthy();
     expect(process.env.LINEA_NETEASE_URL).toBe(process.env.LINEA_LRCLIB_URL!);
     expect(process.env.LINEA_INNERTUBE_URL).toBeTruthy();
+    expect(process.env.LINEA_YTMUSIC_URL).toBeTruthy();
     await ctlOk("fake", "--clear");
-    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [ONE, TWO, FOUR].map((track) => ({ title: track.title, artist: track.artist, durationMs: 240_000, lrc: LRC, down: track === FOUR })));
+    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [ONE, TWO, FOUR, SEVEN].map((track) => ({ title: track.title, artist: track.artist, durationMs: SONG_MS, lrc: track === SEVEN ? LATE_LRC : LRC, down: track === FOUR })));
     watch = startWatchFake();
     music = startYouTubeFake(Number(new URL(process.env.LINEA_INNERTUBE_URL!).port), {
       ...Object.fromEntries([THREE, FOUR].map(({ id }) => [id, "invented line one\ninvented line two\ninvented line three"])),
-      ...Object.fromEntries([FIVE, SIX].map(({ id }) => [id, SUNG.join("\n")])),
+      ...Object.fromEntries([FIVE, SIX, EIGHT].map(({ id }) => [id, SUNG.join("\n")])),
     });
   }, 60_000);
   afterEach(async () => {
@@ -209,6 +236,77 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     }
   }, 90_000);
 
+  /** The audio of one video, given to the sync as the page's or yt-dlp's would be. What it is does not matter: all of it was heard. */
+  const audioOf = (id: string) => ctlOk("player", "audio", id, join(import.meta.dir, "../media/fixtures/sync-fixture.m4a"));
+
+  test("the_sync_takes_the_video_by_its_id", async () => {
+    heard(SEVEN.id);
+    await audioOf(SEVEN.id);
+    // Without the extension nobody says which video it is: that audio is nobody's.
+    const plain = await launchWithout(watch.url(SEVEN.id, SEVEN), { fake: watch });
+    try {
+      const alone = await until("the sync has no audio", (s) => s.nowPlaying?.title === SEVEN.title && s.lyrics.sync?.status === "unavailable", 15_000);
+      expect([alone.nowPlaying!.videoId ?? null, alone.lyrics.sync, offTheVoice(alone)]).toEqual([null, { status: "unavailable", reason: "no-equivalent" }, 3_000]);
+    } finally {
+      await plain.close();
+    }
+    await until("the track is gone with its browser", (s) => s.nowPlaying === null);
+    await open(watch.url(SEVEN.id, SEVEN));
+    const known = await until("the video is known", (s) => s.nowPlaying?.videoId === SEVEN.id);
+    const synced = known.lyrics.sync?.status === "corrected" ? known : await until("the sync has the video's audio", (s) => s.lyrics.sync?.status === "corrected", 5_000);
+    expect(synced.lyrics.origin).toBe("lrclib");
+    expect(offTheVoice(synced)).toBeLessThanOrEqual(300);
+  }, 90_000);
+
+  test("the_audio_times_lyrics_that_had_no_times_and_they_go_on_the_video_then", async () => {
+    heard(EIGHT.id);
+    await audioOf(EIGHT.id);
+    await open(watch.url(EIGHT.id, EIGHT));
+    await until("the tab reports", (s) => s.browser?.tabs === 1);
+    await prefers(true);
+    const seen: State[] = [];
+    const timed = await until("the audio gives the times", (s) => (seen.push(s), s.nowPlaying?.videoId === EIGHT.id && s.lyrics.sync?.status === "corrected"));
+    expect([timed.lyrics.origin, timed.lyrics.document!.synced]).toEqual(["ytm", true]);
+    expect(timed.lyrics.document!.lines.map((line) => line.text)).toEqual(SUNG);
+    expect(offTheVoice(timed)).toBeLessThanOrEqual(300);
+    // Never before they had times.
+    expect(seen.filter((s) => s.browser?.attached && !s.lyrics.document?.synced)).toEqual([]);
+    await until_attached(true, 3_000);
+  }, 60_000);
+
+  test("two_tabs_only_the_matching_one_enriches", async () => {
+    const { page } = await open(watch.url(ONE.id, ONE));
+    await until("the first", (s) => s.nowPlaying?.videoId === ONE.id);
+    // The other one is in front, plays with no sound, and is not what the system shows.
+    await page.send("Target.createTarget", { url: watch.url(TWO.id, { ...TWO, muted: true }) });
+    const both = await until("the two report", (s) => s.browser?.tabs === 2);
+    const seen = [both, ...(await during(4_000))];
+    expect(seen.filter((s) => s.nowPlaying?.videoId !== ONE.id || s.nowPlaying.title !== ONE.title || s.browser?.matchedTab !== both.browser!.matchedTab)).toEqual([]);
+    expect(seen.at(-1)!.browser!.tabs).toBe(2);
+  }, 60_000);
+
+  test("the_player_owns_the_clock_and_the_extension_is_ignored", async () => {
+    const page = startYtmusicFake(Number(new URL(process.env.LINEA_YTMUSIC_URL!).port), {}, process.env.LINEA_INNERTUBE_URL!);
+    try {
+      await open(watch.url(ONE.id, ONE));
+      await until("the tab's track", (s) => s.nowPlaying?.videoId === ONE.id);
+      await prefers(true);
+      await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+      await ctlOk("player", "play", "0");
+      const ours = await until("Linea's own player plays", (s) => s.nowPlaying?.source.startsWith("linea:") === true && s.nowPlaying.videoId === "lineaplay01" && s.nowPlaying.playing, 40_000);
+      expect(ours.browser!.tabs).toBe(1);
+      // The tab goes on, and says so: it is not what plays.
+      const seen = await during(3_000);
+      expect(seen.filter((s) => s.nowPlaying?.videoId !== "lineaplay01" || s.browser?.matchedTab !== null || s.browser.attached)).toEqual([]);
+      const positions = seen.map((s) => s.positionMs!);
+      expect(positions.filter((at, i) => i > 0 && at < positions[i - 1])).toEqual([]);
+    } finally {
+      await ctlOk("player", "clear");
+      await ctlOk("player", "leave");
+      page.stop();
+    }
+  }, 90_000);
+
   test("a_short_seek_made_in_linea_is_never_undone", async () => {
     const { page } = await open(watch.url(ONE.id, ONE));
     await until("it plays", (s) => s.nowPlaying?.videoId === ONE.id && (s.positionMs ?? 0) > 1_500);
@@ -273,16 +371,20 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await prefers(false);
     await until("its lyrics are there", (s) => s.nowPlaying?.videoId === ONE.id && s.lyrics.status === "found" && s.browser?.attached === false);
     await rests();
-    await ctlOk("window", "--size", "380x600");
-    await ctlOk("window", "--at", "860,40");
+    await ctlOk("window", "--size", `${HOME.width}x${HOME.height}`);
+    const right = (await browser!.page.evaluate<number>("screen.availLeft + screen.availWidth"))!;
+    await ctlOk("window", "--at", `${Math.min(860, right - HOME.width)},${HOME.top}`);
     const home = await rests();
-    expect([home.outerWidth, home.outerHeight]).toEqual([380, 600]);
+    const scale = await scaleOf();
+    expect([home.outerWidth, home.outerHeight]).toEqual([HOME.width * scale, HOME.height * scale]);
     return { page: browser!.page, home };
   };
   /** How far the window is from the left and the foot of the video, as the screen shows it. */
   const off = async () => {
-    const [seen, at] = [capture(), await place()];
-    const video = boxOf(seen, magenta, 150);
+    const { bounds } = await browser!.page.send<{ bounds: { left: number; top: number; width: number; height: number } }>("Browser.getWindowForTarget");
+    const [seen, at, scale] = [capture(), await place(), await scaleOf()];
+    // In the browser's window: the Mac's Dock has icons of any color.
+    const video = boxOf(seen, magenta, 150, { x: bounds.left * scale, y: bounds.top * scale, width: bounds.width * scale, height: bounds.height * scale });
     expect(video).not.toBeNull();
     return { px: Math.max(Math.abs(at.x - video!.x), Math.abs(at.y + at.outerHeight - video!.y - video!.height)), at, video: video! };
   };
@@ -294,7 +396,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await Bun.sleep(400);
     expect(await surface()).toBe("attached");
     const first = await off();
-    expect([first.at.outerWidth, first.at.outerHeight]).toEqual([320, 72]);
+    const scale = await scaleOf();
+    expect([first.at.outerWidth, first.at.outerHeight]).toEqual([320 * scale, 72 * scale]);
     expect(first.px).toBeLessThanOrEqual(8);
     const active = (await state()).activeLine!;
     expect(((await ctlOk("eval", "document.querySelector('#linea [data-content]').textContent.trim()")) as { value: string }).value).toMatch(new RegExp(`^line (${active + 1}|${active + 2})$`));
@@ -304,11 +407,12 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     // It follows its video, and never takes the browser's focus.
     const { windowId, bounds } = await page.send<{ windowId: number; bounds: { left: number; top: number } }>("Browser.getWindowForTarget");
     await page.send("Browser.setWindowBounds", { windowId, bounds: { left: bounds.left + 90, top: bounds.top + 30 } });
-    await Bun.sleep(1_000);
+    const kept: [boolean | null, boolean][] = [];
+    for (const since = Date.now(); Date.now() - since < 3_000; await Bun.sleep(100)) kept.push([await page.evaluate<boolean>("document.hasFocus()"), (await state()).browser!.attached]);
+    expect(kept.filter(([focused, attached]) => !focused || !attached)).toEqual([]);
     const moved = await off();
-    expect([moved.video.x - first.video.x, moved.video.y - first.video.y]).toEqual([90, 30]);
+    expect([moved.video.x - first.video.x, moved.video.y - first.video.y]).toEqual([90 * scale, 30 * scale]);
     expect(moved.px).toBeLessThanOrEqual(8);
-    expect(await page.evaluate<boolean>("document.hasFocus()")).toBe(true);
     // The person turns it off.
     await prefers(false);
     expect(await until_attached(false, 1_000)).toBeLessThanOrEqual(1_000);
@@ -407,7 +511,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
       await Bun.sleep(1_200);
       const { px, at, video } = await off();
       console.log(`${what}: ${px} px off a video of ${video.width} x ${video.height}`);
-      expect([at.outerWidth, at.outerHeight]).toEqual([320, 72]);
+      const scale = await scaleOf();
+      expect([at.outerWidth, at.outerHeight]).toEqual([320 * scale, 72 * scale]);
       expect(px).toBeLessThanOrEqual(8);
     }
   }, 60_000);
@@ -472,8 +577,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     // The page as the toolbar's button opens it, new each time: what it shows is what the app keeps.
     const optionsPage = async (press: boolean) => {
       const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: `chrome-extension://${idOf(EXTENSION)}/options.html` });
-      const targets = (await (await fetch(`http://${page.address}/json/list`)).json()) as { id: string; webSocketDebuggerUrl: string }[];
-      const session = await connect(targets.find((target) => target.id === targetId)!.webSocketDebuggerUrl);
+      const session = await connect((await targetsOf(page.address)).find((target) => target.id === targetId)!.webSocketDebuggerUrl);
       // Asked again until the app's word is there: a page that is still opening answers nothing, and on a busy machine a
       // browser takes its time (cdp.ts). What it shows instead is what the failure says.
       const reads = async () => {

@@ -136,8 +136,10 @@ fn a_robot_refusal_pauses_the_downloads_for_half_an_hour() {
 
 #[test]
 fn only_captions_somebody_wrote_in_the_lyrics_language_are_asked_for() {
-    let args = subtitles_args("OA2YUsJyQI0", "en", Path::new("/tmp/x")).join(" ");
-    assert_eq!(args, "--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs en,en-.* --no-js-runtimes --no-warnings -o /tmp/x/OA2YUsJyQI0 https://www.youtube.com/watch?v=OA2YUsJyQI0");
+    let dir = Path::new("/tmp/x");
+    let args = subtitles_args("OA2YUsJyQI0", "en", dir).join(" ");
+    let out = dir.join("OA2YUsJyQI0");
+    assert_eq!(args, format!("--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs en,en-.* --no-js-runtimes --no-warnings -o {} https://www.youtube.com/watch?v=OA2YUsJyQI0", out.display()));
 }
 
 #[test]

@@ -1,6 +1,7 @@
 name: extension
 # The browser's extension, the one that ships, with the app (tests/e2e/extension.e2e.test.ts): a Chrome for Testing plays a
-# local YouTube, and the app tells its track by the system's own player and by the extension. Nothing reaches YouTube.
+# local YouTube, and the app tells its track by the system's own player and by the extension, on the three systems. Nothing
+# reaches YouTube.
 on:
   pull_request:
     paths:
@@ -16,6 +17,8 @@ on:
       - tools/**
       - scripts/extension/**
       - scripts/headless/**
+      - scripts/run-app.ts
+      - scripts/macos/**
       - Cargo.lock
       - .github/workflows/extension.yml
   workflow_dispatch:
@@ -23,6 +26,14 @@ on:
 concurrency:
   group: extension-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  LINEA_E2E: "1"
+  LINEA_E2E_EXTENSION: "1"
+  LINEA_LRCLIB_URL: http://127.0.0.1:17910
+  LINEA_NETEASE_URL: http://127.0.0.1:17910
+  LINEA_INNERTUBE_URL: http://127.0.0.1:17914
+  LINEA_YTMUSIC_URL: http://127.0.0.1:17915
 
 jobs:
   extension-linux:
@@ -43,17 +54,55 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: The extension with the app, in the background (Xvfb, no audio, local YouTube and LRCLIB)
         env:
-          LINEA_E2E: "1"
-          LINEA_E2E_EXTENSION: "1"
           LINEA_HEADLESS_WM: "1"
-          LINEA_LRCLIB_URL: http://127.0.0.1:17910
-          LINEA_NETEASE_URL: http://127.0.0.1:17910
-          LINEA_INNERTUBE_URL: http://127.0.0.1:17914
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: extension-linux-app-logs
+          path: target/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # A CI machine: the app's and the browser's windows may open here (never on a developer's desktop).
+  extension-window:
+    name: extension-${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos, os: macos-15 }
+          - { name: windows, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol
+      # Without it there is no system source on the Mac, and the extension has no track to add to.
+      - if: runner.os == 'macOS'
+        run: echo "LINEA_MEDIAREMOTE_DIR=$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")" >> "$GITHUB_ENV"
+      - run: echo "CHROME=$(sh scripts/extension/chrome-for-testing.sh "$RUNNER_TEMP/chrome" | tail -1)" >> "$GITHUB_ENV"
+      # Its own 1024 x 768 has no room for the browser beside the window.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: The extension with the app (their windows on the CI machine, local YouTube and LRCLIB)
+        timeout-minutes: 20
+        env:
+          LINEA_ALLOW_WINDOWS: "1"
+        run: bun scripts/run-app.ts bun test tests/e2e/extension.e2e.test.ts
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: extension-${{ matrix.name }}-app-logs
           path: target/e2e-logs
           if-no-files-found: ignore
           retention-days: 14
