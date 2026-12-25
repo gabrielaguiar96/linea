@@ -2,9 +2,10 @@
 //! it is told over a browser's video, let the clicks through and leave the browser's focus alone?
 //!
 //! It is driven by its stdin, one order per line, and answers each with one JSON line on stdout. Sizes and places are
-//! physical pixels. tests/extension/gate.e2e.test.ts gives the orders and looks at the screen.
+//! physical pixels. tests/extension/attach.e2e.test.ts gives the orders and looks at the screen.
 //!
 //!   place <x> <y> <width> <height>    -> {"kind":"placed","x","y","width","height","scale","clickThrough"}
+//!   foreground                        -> {"kind":"foreground","window":{"class","title","pid"}} (Windows: who has the focus)
 //!   over-fullscreen                   -> {"kind":"over-fullscreen","asked"} (macOS: joins other apps' full screen spaces)
 //!
 //! `clickThrough` is the system's own word where Rust reaches it (`ignoresMouseEvents`, `WS_EX_TRANSPARENT`), `null` on
@@ -69,6 +70,7 @@ fn obey(window: &WebviewWindow, line: &str) -> Result<serde_json::Value, Box<dyn
                 "scale": window.scale_factor()?, "clickThrough": on_main(window, click_through)?,
             }))
         }
+        ["foreground"] => Ok(json!({ "kind": "foreground", "window": foreground() })),
         ["over-fullscreen"] => Ok(json!({ "kind": "over-fullscreen", "asked": on_main(window, over_fullscreen)? })),
         _ => Err("no such order".into()),
     }
@@ -109,6 +111,29 @@ fn click_through(window: &WebviewWindow) -> Option<bool> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TRANSPARENT};
     // SAFETY: the handle is the live window's own.
     window.hwnd().ok().map(|hwnd| unsafe { GetWindowLongPtrW(hwnd.0, GWL_EXSTYLE) } as u32 & WS_EX_TRANSPARENT != 0)
+}
+
+/// The window the person's keys go to, whoever's it is.
+#[cfg(windows)]
+fn foreground() -> Option<serde_json::Value> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId};
+    let (mut class, mut title, mut pid) = ([0u16; 256], [0u16; 256], 0u32);
+    // SAFETY: a window that is gone meanwhile answers nothing, and each buffer goes with its own length.
+    let (class_len, title_len) = unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        (GetClassNameW(hwnd, class.as_mut_ptr(), 256), GetWindowTextW(hwnd, title.as_mut_ptr(), 256))
+    };
+    let said = |text: &[u16], len: i32| String::from_utf16_lossy(&text[..len.max(0) as usize]);
+    Some(json!({ "class": said(&class, class_len), "title": said(&title, title_len), "pid": pid }))
+}
+
+#[cfg(not(windows))]
+fn foreground() -> Option<serde_json::Value> {
+    None
 }
 
 #[cfg(target_os = "linux")]

@@ -9,7 +9,15 @@ export interface Placed extends Rect {
   clickThrough: boolean | null;
 }
 
+/** Who has the focus, by the system's word: on Windows alone. */
+export interface Foreground {
+  class: string;
+  title: string;
+  pid: number;
+}
+
 export interface AttachGate {
+  foreground: () => Promise<Foreground | null>;
   place: (at: Rect) => Promise<Placed>;
   overFullscreen: () => Promise<boolean>;
   close: () => Promise<void>;
@@ -50,6 +58,7 @@ export function startAttachGate(): AttachGate {
       const placed = await ask<Placed>(`place ${x} ${y} ${width} ${height}`);
       return process.platform === "linux" ? { ...placed, clickThrough: noInput("linea-attach-gate") } : placed;
     },
+    foreground: async () => (await ask<{ window: Foreground | null }>("foreground")).window,
     overFullscreen: async () => (await ask<{ asked: boolean }>("over-fullscreen")).asked,
     close: async () => {
       void gate.stdin.end();
