@@ -97,11 +97,11 @@ export const ROWS_SONG: FakeLyrics = {
 /** A song without lyrics whose lookup is slow (1.5 s, past the mini-player's 600 ms debounce): ui.e2e. */
 export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", artist: "Olivia Rodrigo", durationMs: 214_000, lrc: "", delayMs: 1_500, absent: true };
 
-/** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
-export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
+/** A test video of the YouTube player's fakes: a line every 2 s. */
+export function lineaE2ELyrics(title: string, durationS: number, artist = "Linea E2E"): FakeLyrics {
   const lines = [];
   for (let s = 1; s < durationS; s += 2) lines.push(`[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] ${title.toLowerCase()} line ${(s + 1) / 2}`);
-  return { title, artist: "Linea E2E", durationMs: durationS * 1000, lrc: lines.join("\n") };
+  return { title, artist, durationMs: durationS * 1000, lrc: lines.join("\n") };
 }
 
 /** The sync fixture's lyrics without timing (`tests/media/fixtures/`): the sync times them from its audio. */
