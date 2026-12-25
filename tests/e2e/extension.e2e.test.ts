@@ -723,8 +723,11 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
 
       const since = Date.now();
       await asking.evaluate("(document.getElementById('withdraw').click(), true)", true);
-      await until("the app has nothing of the tab's", (s) => s.browser?.tabs === 0 && !s.browser.attached, 3_000);
-      console.log(`taken back: off the video in ${Date.now() - since} ms`);
+      await until_attached(false, 3_000);
+      const took = Date.now() - since;
+      console.log(`taken back: off the video in ${took} ms`);
+      expect(took).toBeLessThanOrEqual(1_000);
+      await until("the app has nothing of the tab's", (s) => s.browser?.tabs === 0, 3_000);
       const last = sent();
       expect((await during(3_000)).filter((s) => s.browser?.tabs !== 0)).toEqual([]);
       expect(sent()).toBe(last);

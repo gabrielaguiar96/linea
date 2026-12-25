@@ -1,4 +1,4 @@
-// One of what store-shots.sh captures, once the compositor and the app are there: <dir> <which> <the screen's density>.
+// One of what store-shots.sh captures, once the compositor and the app are there: <dir> <which>.
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launchWithExtension } from "../../tests/extension/harness";
@@ -8,14 +8,16 @@ import { startYouTubeFake } from "../../tests/media/youtube-fake";
 import { run } from "../../tools/linea-ctl";
 
 const root = join(import.meta.dir, "../..");
-const [out, which, scale] = [resolve(process.argv[2]), process.argv[3] as keyof typeof PLACES, Number(process.argv[4])];
+const [out, which] = [resolve(process.argv[2]), process.argv[3] as keyof typeof PLACES];
+/** The screen's density. */
+const SCALE = 2;
 const [WIDTH, HEIGHT] = [1280, 800];
-/** Of the video on its page, and of Linea's window beside it, when it is not on it. */
+/** Of the video on its page, and of Linea's window over it, when it is not the strip; and the line that is lit. */
 const PLACES = {
-  "on-the-video": { video: { x: 24, y: 16, width: 592, height: 333 }, beside: null },
-  "in-its-own-window": { video: { x: 24, y: 144, width: 832, height: 468 }, beside: { width: 376, height: 512 } },
+  "on-the-video": { video: { x: 24, y: 16, width: 592, height: 333 }, own: null, line: 7 },
+  "in-its-own-window": { video: { x: 0, y: 0, width: 640, height: 360 }, own: { x: 304, y: 16, width: 320, height: 368 }, line: 5 },
 };
-const { video: VIDEO, beside } = PLACES[which];
+const { video: VIDEO, own, line: LINE } = PLACES[which];
 /** The browser's own line above the page. */
 const EDGE = 4;
 /** Josh Woodward's, words and picture: CC BY 4.0 (tests/fixtures/covers/ATTRIBUTION.md). */
@@ -51,20 +53,20 @@ for (const deadline = Date.now() + 30_000; ; await Bun.sleep(100)) {
   if (window?.visible) break;
   if (Date.now() > deadline) throw new Error("the app never showed its window");
 }
-const browser = await launchWithExtension(join(root, "extension"), watch.url("lineashot01", { ...SONG, width: VIDEO.width, height: VIDEO.height }), { fake: watch, size: [Math.floor(1580 / scale), Math.floor(1280 / scale)], args: [`--force-device-scale-factor=${scale}`] });
+const browser = await launchWithExtension(join(root, "extension"), watch.url("lineashot01", { ...SONG, width: VIDEO.width, height: VIDEO.height }), { fake: watch, size: [Math.floor(1580 / SCALE), Math.floor(1280 / SCALE)], args: [`--force-device-scale-factor=${SCALE}`] });
 try {
   const { page, worker } = browser;
   const cover = `data:image/jpeg;base64,${readFileSync(join(root, COVER)).toString("base64")}`;
-  /** A page of nobody's: the picture of the song, its name and its credit, and room for the window beside it. */
+  /** A page of nobody's: the picture of the song, its name and its credit, and room for the window over it. */
   await page.evaluate(`(() => {
     const [player, video, about, style] = [document.getElementById("movie_player"), document.querySelector("video"), document.createElement("div"), document.createElement("style")];
     style.textContent = \`
       body { background: #14151b; color: #f4f4f6; font-family: system-ui, sans-serif; }
-      #movie_player { left: ${VIDEO.x}px; top: ${VIDEO.y + EDGE}px; overflow: hidden; border-radius: 12px; background: #000; }
+      #movie_player { left: ${VIDEO.x}px; top: ${VIDEO.y + EDGE}px; overflow: hidden; border-radius: ${own ? 0 : 12}px; background: #000; }
       #movie_player::before { content: ""; position: absolute; inset: -80px; background: url(${cover}) 0 60%/240%; filter: blur(50px) brightness(0.55); }
-      #movie_player::after { content: ""; position: absolute; top: ${beside ? "13%" : "9%"}; right: ${beside ? "29.2%" : "6%"}; height: 74%; aspect-ratio: 1; border-radius: 8px; background: url(${cover}) center/cover; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
+      #movie_player::after { content: ""; position: absolute; top: ${own ? "15%" : "9%"}; ${own ? "left: 4.1%" : "right: 6%"}; height: ${own ? 70 : 74}%; aspect-ratio: 1; border-radius: 8px; background: url(${cover}) center/cover; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
       video { opacity: 0; }
-      #about { position: absolute; left: ${VIDEO.x}px; top: ${VIDEO.y + VIDEO.height + EDGE + 12}px; display: flex; align-items: baseline; gap: 10px; }
+      #about { position: absolute; left: 24px; top: ${VIDEO.y + VIDEO.height + EDGE + (own ? 9 : 12)}px; display: flex; align-items: baseline; gap: 10px; }
       #about b { font-size: 17px; } #about p { margin: 0; color: #a5a6b0; font-size: 13px; }
     \`;
     about.id = "about";
@@ -76,25 +78,25 @@ try {
   const start = (await page.evaluate<{ x: number; y: number; width: number; height: number }>(
     `(() => { const border = (outerWidth - innerWidth) / 2; return { x: screenX + border, y: screenY + outerHeight - innerHeight - border + ${EDGE}, width: innerWidth, height: innerHeight - ${EDGE} }; })()`,
   ))!;
-  if (start.width * scale < WIDTH || start.height * scale < HEIGHT) throw new Error(`the page has no ${WIDTH} x ${HEIGHT}: ${JSON.stringify(start)}`);
+  if (start.width * SCALE < WIDTH || start.height * SCALE < HEIGHT) throw new Error(`the page has no ${WIDTH} x ${HEIGHT}: ${JSON.stringify(start)}`);
   /** The page alone, a moment into the line. */
-  const shoot = async (line: number) => {
-    await page.evaluate(`(document.querySelector("video").currentTime = ${line * LINE_S + 1}, true)`);
+  const shoot = async () => {
+    await page.evaluate(`(document.querySelector("video").currentTime = ${LINE * LINE_S + 1}, true)`);
     await Bun.sleep(1_600);
-    const taken = Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-video_size", `${WIDTH}x${HEIGHT}`, "-i", `${process.env.DISPLAY}+${start.x * scale},${start.y * scale}`, "-frames:v", "1", join(out, `${which}.png`)]);
+    const taken = Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-video_size", `${WIDTH}x${HEIGHT}`, "-i", `${process.env.DISPLAY}+${start.x * SCALE},${start.y * SCALE}`, "-frames:v", "1", join(out, `${which}.png`)]);
     if (taken.exitCode !== 0) throw new Error(taken.stderr.toString());
   };
   await until("the lyrics are on the video", (s) => s.lyrics.status === "found" && s.browser?.attached === true);
-  if (beside) {
+  if (own) {
     await worker.evaluate("ask('preferences', { attachToVideo: false })");
     await until("the window is back", (s) => s.browser?.attached === false);
     await Bun.sleep(1_000);
-    await ctl("window", "--size", `${beside.width}x${beside.height}`);
+    await ctl("window", "--size", `${own.width}x${own.height}`);
     // What it says of the lyrics' times, for a moment, is not of this picture.
     await Bun.sleep(8_000);
-    await ctl("window", "--at", `${start.x + VIDEO.x + VIDEO.width + 24},${start.y + VIDEO.y}`);
+    await ctl("window", "--at", `${start.x + own.x},${start.y + own.y}`);
   }
-  await shoot(7);
+  await shoot();
 } finally {
   await browser.close();
   watch.stop();

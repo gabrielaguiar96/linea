@@ -23,29 +23,32 @@
   "hideCaptionsHint": {
     "message": "Só enquanto a letra está no vídeo."
   },
+  "sample": {
+    "message": "A letra, no tempo da música"
+  },
   "askTitle": {
     "message": "Letra no vídeo do YouTube"
   },
   "askLead": {
-    "message": "Para a letra acompanhar o vídeo, a extensão lê o que toca no YouTube e no YouTube Music. Só começa se você concordar."
+    "message": "Para a letra acompanhar o vídeo, a extensão precisa da sua permissão."
   },
   "reads": {
     "message": "O que ela lê"
   },
   "readsWhat": {
-    "message": "O vídeo: código, título, canal, duração, posição, velocidade e se é um anúncio. O lugar dele na tela: medidas da janela, da tela e do zoom, se a aba está à frente e o último movimento do mouse na página."
+    "message": "O vídeo aberto no YouTube e no YouTube Music: qual é, título, canal, em que ponto está e se é anúncio. E onde ele está na tela, com ajuda do mouse."
   },
   "goes": {
     "message": "Para onde vai"
   },
   "goesWhere": {
-    "message": "Só para o app Linea, neste computador. A posição do mouse nem sai do navegador. O app usa o título, o artista e o código para procurar a letra, as legendas e o áudio na internet."
+    "message": "Só para o app Linea, neste computador. O app usa isso para buscar a letra, as legendas e o áudio na internet."
   },
-  "use": {
-    "message": "Para quê"
+  "apart": {
+    "message": "O que fica de fora"
   },
-  "useWhat": {
-    "message": "Mostrar a letra no vídeo, na hora certa. Nada é vendido nem usado em anúncios. Sua conta, suas senhas e outros sites ficam de fora."
+  "apartWhat": {
+    "message": "Sua conta, suas senhas e os outros sites. Nada é vendido nem usado em anúncios."
   },
   "agree": {
     "message": "Concordo"

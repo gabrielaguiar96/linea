@@ -132,6 +132,26 @@ describe("the person's consent", () => {
     expect(it.requests).toEqual([]);
   });
 
+  test("taken_back_the_app_hears_that_the_page_goes_and_nothing_more", async () => {
+    const answers = [];
+    const it = worker({ tabs, answer: () => new Promise((resolve) => answers.push(() => resolve(Response.json({ ok: true })))) });
+    const now = Date.now();
+    const report = { v: 1, videoId: "lineaext001", positionMs: 9_000, positionAtMs: now, pageVisible: true, windowFocused: true, geometry: { innerWidth: 800 } };
+    void it.send({ type: "LINEA_REPORT", report }, TAB);
+    // One the app has let go of by itself.
+    void it.send({ type: "LINEA_REPORT", report: { ...report, positionAtMs: now - 2_000 } }, { ...TAB, tab: { id: 8 } });
+    await Bun.sleep(1);
+    expect(it.requests).toHaveLength(2);
+    await it.storage.local.remove("consent");
+    void it.send({ type: "LINEA_REPORT", report: { ...report, positionMs: 9_500 } }, TAB);
+    await Bun.sleep(1);
+    // The last one is on its way still.
+    expect(it.requests).toHaveLength(2);
+    answers.forEach((run) => run());
+    await Bun.sleep(1);
+    expect(it.requests.slice(2).map(({ url, body }) => [url, body])).toEqual([["http://127.0.0.1:17931/v1/report", { ...report, tabId: 7, pageVisible: false, windowFocused: false, geometry: null }]]);
+  });
+
   test("the_last_word_counts_however_fast", async () => {
     const it = worker({ kept: {} });
     for (const agreed of [true, false, true, false, true]) void (agreed ? it.storage.local.set(AGREED) : it.storage.local.remove("consent"));

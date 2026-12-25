@@ -7,14 +7,16 @@
     <title>Linea</title>
     <link rel="icon" href="icons/icon-32.png" />
     <style>
-      /* The look is the app's with nothing playing (`IDLE` in src/lib/look.ts): the same ink, note, white and pill. */
+      /* The look is the app's with nothing playing (`IDLE` in src/lib/look.ts): the same ink, white and pill. */
       @font-face { font-family: Inter; src: url("fonts/inter-variable-latin.woff2") format("woff2"); font-weight: 100 900; }
       * { box-sizing: border-box; }
       [hidden] { display: none !important; }
       body { margin: 0; background: #1b1c26; color: #fff; font: 14px/1.4 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
       main { width: 400px; max-width: 100%; padding: 14px 24px; background: radial-gradient(330px 260px at 64px 0, #334598, #1b1c26) #1b1c26; }
       section { display: flex; flex-direction: column; align-items: center; text-align: center; }
-      .note { width: 36px; height: 36px; margin-bottom: 4px; opacity: 0.5; }
+      .video { position: relative; width: 100%; height: 116px; margin: 6px 0 14px; overflow: hidden; border-radius: 12px; }
+      .video svg { display: block; width: 100%; height: 100%; }
+      .video b { position: absolute; left: 0; bottom: 0; padding: 10px 16px; border-radius: 12px; background: rgba(22, 20, 44, 0.72); font-size: 15px; font-weight: 700; }
       h1 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.25; }
       p { margin: 6px 0 0; text-wrap: balance; color: rgba(255, 255, 255, 0.72); }
       dl { width: 100%; margin: 12px 0 0; text-align: left; font-size: 13px; }
@@ -48,11 +50,12 @@
       @media (prefers-reduced-motion: reduce) { input, input::after { transition: none; } }
       /* In a tab of its own, the same sheet on the browser's light or dark. */
       @media (min-width: 600px) {
+        .video { height: 150px; margin: 0 0 18px; }
         .actions { gap: 4px; margin-top: 18px; }
         dl { margin-top: 16px; }
         dl div + div { margin-top: 12px; }
         body { display: grid; place-items: center; min-height: 100vh; padding: 12px; background: #e9ebf3; }
-        main { width: 460px; padding: 28px 36px 22px; border-radius: 22px; box-shadow: 0 18px 50px rgba(20, 24, 50, 0.28); }
+        main { width: 460px; padding: 36px 36px 22px; border-radius: 22px; box-shadow: 0 18px 50px rgba(20, 24, 50, 0.28); }
       }
       @media (min-width: 600px) and (prefers-color-scheme: dark) {
         body { background: #101117; }
@@ -63,15 +66,26 @@
   <body>
     <main>
       <section id="ask" hidden>
-        <svg class="note" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M6 11.5V3.5L12 2.5V10.5M6 11.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM12 10.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z" />
-        </svg>
+        <!-- What the person gets, drawn: a scene of nobody's, and the strip where it goes on a video. -->
+        <div class="video" aria-hidden="true">
+          <svg viewBox="0 0 388 150" preserveAspectRatio="xMidYMax slice">
+            <defs>
+              <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#2b2f6b" /><stop offset="0.55" stop-color="#8a5a9c" /><stop offset="1" stop-color="#f0a58a" /></linearGradient>
+            </defs>
+            <path fill="url(#sky)" d="M0 0h388v150H0z" />
+            <circle cx="282" cy="74" r="25" fill="#ffe3c4" />
+            <path fill="#6d4a8c" d="M0 104 62 78l54 22 60-34 66 38 52-20 94 30v36H0z" />
+            <path fill="#453572" d="M0 122q70-26 146-8t136-6 106 6v36H0z" />
+            <path fill="#262350" d="M0 140q96-20 196-6t192-12v28H0z" />
+          </svg>
+          <b data-message="sample"></b>
+        </div>
         <h1 data-message="askTitle" tabindex="-1"></h1>
         <p data-message="askLead"></p>
         <dl>
           <div><dt data-message="reads"></dt><dd data-message="readsWhat"></dd></div>
           <div><dt data-message="goes"></dt><dd data-message="goesWhere"></dd></div>
-          <div><dt data-message="use"></dt><dd data-message="useWhat"></dd></div>
+          <div><dt data-message="apart"></dt><dd data-message="apartWhat"></dd></div>
         </dl>
         <div class="actions">
           <button id="agree" class="pill" type="button" data-message="agree"></button>

@@ -8,7 +8,7 @@ Vale para a extensão "Linea: letras no YouTube", no Chrome e no Edge. [English 
 
 Ao ser instalada, a extensão abre uma página que diz o que ela lê, para onde isso vai e para quê. Enquanto você não apertar "Concordo", nenhum código dela entra nas páginas do YouTube e nada é lido nem mandado, nem ao app. Fechar a página ou escolher "Agora não" vale como não.
 
-Você pode mudar de ideia quando quiser: clique no ícone do Linea na barra do navegador e depois em "Desligar a extensão". Ela para na hora de ler e de mandar, também nas abas abertas.
+Você pode mudar de ideia quando quiser: clique no ícone do Linea na barra do navegador e depois em "Desligar a extensão". Ela para na hora de ler, também nas abas abertas, e a última coisa que o app recebe é o aviso de que o vídeo saiu, para a letra sair dele.
 
 ## O que ela lê
 
@@ -54,7 +54,7 @@ This covers the "Linea: lyrics on YouTube" extension, in Chrome and Edge.
 
 When it is installed, the extension opens a page that says what it reads, where that goes and what for. Until you press "I agree", none of its code goes into YouTube's pages and nothing is read or sent, not even to the app. Closing the page or choosing "Not now" counts as a no.
 
-You can change your mind at any time: click Linea's icon in the browser's toolbar and then "Turn the extension off". It stops reading and sending at once, in the open tabs too.
+You can change your mind at any time: click Linea's icon in the browser's toolbar and then "Turn the extension off". It stops reading at once, in the open tabs too, and the last thing the app gets is that the video is gone, for the lyrics to leave it.
 
 ## What it reads
 
