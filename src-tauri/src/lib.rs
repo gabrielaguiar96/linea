@@ -16,6 +16,7 @@ mod control;
 use app_state::{start_ticker, AppContext};
 use attached::{strip_enter, strip_home, strip_leave};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
+use bridge::invite::{extension_invited, open_extension_page};
 use opening::{first_state, window_ready};
 use player::commands::{hide_main, music_open, player_add, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
@@ -65,6 +66,8 @@ pub fn run() {
         strip_enter,
         strip_leave,
         strip_home,
+        extension_invited,
+        open_extension_page,
         player_prepare,
         player_search,
         player_queue,
@@ -100,6 +103,8 @@ pub fn run() {
         strip_enter,
         strip_leave,
         strip_home,
+        extension_invited,
+        open_extension_page,
         player_prepare,
         player_search,
         player_queue,

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use linea_core::browser::{extension_id_from_key, BridgeStatus, BrowserCell};
 use serde_json::{json, Value};
 
+use super::invite::invited;
 use super::preference::PreferenceStore;
 use super::security::{EXTENSION_ORIGINS, MAX_BODY_BYTES};
 use super::server::{start, BridgeServer, Served};
@@ -187,6 +188,20 @@ fn the_preference_is_the_apps() {
     assert!(!PreferenceStore::open(bridge.dir.path()).get().attach_to_video, "the next run has it");
     assert_eq!((ask(r#"{"attachToVideo":true,"x":1}"#).status, ask(r#"{"attachToVideo":"yes"}"#).status), (422, 422));
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": false }));
+}
+
+/// Who has the extension is never told to get it, nor is anybody while the store does not have it.
+#[test]
+fn only_who_never_had_the_extension_is_invited_to_its_page() {
+    let bridge = bridge();
+    let met = || PreferenceStore::open(bridge.dir.path()).met();
+    assert!(!met());
+    assert_eq!(bridge.post("/v1/report", "{}").status, 422);
+    assert!(!met(), "that was not the extension's word");
+    bridge.post("/v1/report", &report().to_string());
+    assert!(met(), "and the next run knows it");
+    assert!(PreferenceStore::open(bridge.dir.path()).get().attach_to_video, "nobody chose anything");
+    assert_eq!([(Some("https://store"), false), (Some("https://store"), true), (None, false)].map(|(page, met)| invited(page, met)), [true, false, false]);
 }
 
 #[test]
