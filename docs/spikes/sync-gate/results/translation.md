@@ -62,7 +62,8 @@ EN→PT e ES→PT saem em pt-BR.
 ## Qwen3 4B no `llama-server`, só CPU
 
 Linux e Windows do GitHub, 4 CPUs virtuais. O tempo é do pedido até o primeiro lote e até a letra inteira (32 linhas), com o servidor já
-de pé; a partida dele leva 19 a 27 s no Linux e 16 s no Windows. Todas as respostas vieram com o número de linhas pedido, em lotes de 1, 4, 8 e 16.
+de pé; do processo aberto até o modelo pronto são 1,4 a 2,9 s no Linux e 2,3 s no Windows, com o arquivo recém-baixado ainda na memória do
+sistema (com o disco frio, não medido). Todas as respostas vieram com o número de linhas pedido, em lotes de 1, 4, 8 e 16.
 
 Para o inglês, no Linux, por tamanho de lote (primeiro lote / letra inteira, em segundos):
 
@@ -100,4 +101,5 @@ As outras oito línguas (8 linhas) deram 3,9 a 4,9 s até a primeira para o port
 | ko (Qwen, com a partida do servidor) | 0,2 s | 5,5 s | 54,9 s |
 
 **A sincronia** da letra falada em espanhol acerta os tempos 1,6 s depois da letra sem tradução, e 3,5 s com o Qwen traduzindo a mesma
-faixa para o inglês, que terminou aos 14,5 s. A diferença, 1,8 s, cabe em um lote.
+faixa para o inglês, que terminou aos 14,5 s. A diferença, 1,8 s, cabe em um lote. O modelo já estava carregado: a sincronia
+durante a primeira carga do Qwen não foi medida. Os 5,5 s do ko também são com o arquivo do modelo provavelmente já na memória do sistema.

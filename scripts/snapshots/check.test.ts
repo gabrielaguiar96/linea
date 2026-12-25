@@ -511,6 +511,14 @@ describe("a linha de cima e a primeira linha", () => {
     // The song's first lines, all of them inside: nothing more to show.
     expect(topGapFailures({ top: 118, scroller: open, lines: song(118 + 100 + 4 * step) })).toEqual([]);
     expect(topGapFailures(null)).toEqual([]);
+    // The line above's own text over the pill's band (spec 5.1): its aux rows show alone, and fill the place. Without
+    // them, or with the line hidden, the hole is there.
+    const auxRows = [0, 1].map((i) => ({ y: 160 + 20 + i * 31.3, height: 27.2 }));
+    const under = (over: Partial<Parameters<typeof line>[3]>) =>
+      topGapFailures({ top: 160, scroller: { ...scroller, fadeTop: 9 }, lines: [line("l1", 80, 1), line("l2", 180 - 5 - ROW, 1, { auxRows, ...over }), line("l3", 260, 2, { active: true })] });
+    expect(under({})).toEqual([]);
+    expect(under({ auxRows: [] })).toHaveLength(1);
+    expect(under({ drawn: false })).toHaveLength(1);
   });
 
   test("no_hole_under_the_lyrics_where_a_line_does_not_fit_whole", () => {

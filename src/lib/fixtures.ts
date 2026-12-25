@@ -474,7 +474,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-first": { ...BASE, ...FIRST, name: "playing-first", cover: COVERS.dark },
   /** O começo com a primeira linha em quatro fileiras: começa no fim do esmaecimento, a segunda abaixo da âncora. */
   "playing-first-long": { ...BASE, ...FIRST, name: "playing-first-long", cover: COVERS.dark, lines: FIRST_LONG_LINES },
-  /** A sincronia e a tradução trabalhando ao mesmo tempo: os dois selos na mesma faixa, na janela mais estreita. */
+  /** A sincronia e a tradução trabalhando ao mesmo tempo: os dois selos na mesma faixa, na coluna. */
   "playing-two-pills": {
     ...BASE,
     name: "playing-two-pills",
