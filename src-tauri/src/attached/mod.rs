@@ -13,7 +13,7 @@ mod tests;
 use std::sync::{Mutex, MutexGuard};
 
 use linea_core::browser::{BrowserCell, BrowserReport};
-use linea_core::playback::now_ms;
+use linea_core::playback::{now_ms, AppState};
 use tauri::{AppHandle, Emitter, Manager, Window};
 
 use crate::app_state::AppContext;
@@ -143,24 +143,31 @@ fn places_windows() -> bool {
     true
 }
 
-/// Reads everything again: at each report and change of preference, and at the ticker's pace for a report that got old.
+/// Reads everything again, at each report and change of preference.
 pub fn refresh(app: &AppHandle) {
+    let Some(context) = app.try_state::<AppContext>() else { return };
+    // Reading the track is what says which report is its own.
+    refresh_with(app, &context.hub.state(now_ms()));
+}
+
+/// As [`refresh`], at the ticker's pace, for a report that got old: with the state it has just read.
+pub fn refresh_with(app: &AppHandle, state: &AppState) {
     let (Some(context), Some(window)) = (app.try_state::<AppContext>(), app.get_window("main")) else { return };
     let now_ms = now_ms();
-    // Reading the track is what says which report is its own.
-    let state = context.hub.state(now_ms);
     let cell: &BrowserCell = &context.bridge.cell;
     let matched = cell.matched().filter(|_| state.now_playing.is_some());
     let wanted = context.bridge.preferences.get().attach_to_video;
     let timed = state.lyrics.document.as_ref().is_some_and(|document| document.synced);
     let window_hidden = !crate::player::window::is_open() || !context.window_watch.on_screen();
-    // Asked of the main thread, which may be waiting for the strip: before it is held.
-    let own_scale = window.scale_factor().unwrap_or(1.0);
-    let screens = if cfg!(windows) { window_size::screens(&window) } else { vec![] };
-    let mut held = context.strip.held();
-    let own = held.tab.and_then(|tab| cell.tab(tab, now_ms));
+    let tab = context.strip.held().tab;
+    let own = tab.and_then(|tab| cell.tab(tab, now_ms));
     let report = matched.as_ref().or(own.as_ref());
-    let frame = report.and_then(|report| report.geometry.as_ref()).and_then(|g| {
+    let place = report.and_then(|report| report.geometry.as_ref());
+    // Asked of the main thread, which may be waiting for the strip: before it is held, and only for a video with a place.
+    let own_scale = place.map_or(1.0, |_| window.scale_factor().unwrap_or(1.0));
+    let screens = if cfg!(windows) && place.is_some() { window_size::screens(&window) } else { vec![] };
+    let mut held = context.strip.held();
+    let frame = place.and_then(|g| {
         let scale = geometry::screen_scale(g);
         let (x, y) = if cfg!(windows) { screens::shift(g.screen.as_ref(), scale, &screens)? } else { (0.0, 0.0) };
         geometry::strip_frame(g, unit(own_scale, scale)).map(|frame| Frame { x: frame.x + x, y: frame.y + y, ..frame })
