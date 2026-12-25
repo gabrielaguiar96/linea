@@ -1,6 +1,4 @@
-// Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/types.rs (+ timestamp_types.rs, document_wire.rs),
-//         360b4df9:src-tauri/src/sync_pipeline/calibration/types.rs, 360b4df9:src-tauri/src/audio/audio_types.rs
-// Shared types: kept in their own module to break the old lyrics <-> calibration <-> audio cycle.
+// Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/types.rs (+ timestamp_types.rs, document_wire.rs)
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -107,28 +105,6 @@ pub struct WordTimestamp {
     pub end_ms: u64,
 }
 
-/// One ASR/caption match between a lyric line and a position in the audio.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncCalibrationAnchor {
-    pub video_position_ms: u64,
-    pub lyric_position_ms: u64,
-    pub offset_ms: i64,
-    pub score: f64,
-    pub sample_id: String,
-    pub lyric_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpeechTranscriptionSegment {
-    pub start_ms: u64,
-    pub end_ms: u64,
-    pub text: String,
-    #[serde(default)]
-    pub words: Vec<WordTimestamp>,
-}
-
 /// Derive identity at the wire boundary, including old cache replays: clients compare
 /// `trackIdentity` instead of duplicating title-normalization rules.
 impl Serialize for LyricDocument {
@@ -181,42 +157,6 @@ pub fn normalize_youtube_artist(artist: &str) -> Option<String> {
     // The channel suffixes and the words run together, by the one rule `track_normalization` keeps for them.
     let name = crate::track_normalization::strip_channel_suffix(artist.trim()).trim();
     (!name.is_empty()).then(|| crate::track_normalization::split_camel_case_artist(name))
-}
-
-/// Sanitize YouTube title for lookup/search to avoid matching wrong uploads
-/// and reduce cache mismatches from noisy extension metadata.
-/// Strips common suffixes and normalizes "feat." etc.
-pub fn sanitize_youtube_title(title: &str) -> String {
-    // Strip reaction / live-stream PREFIXES some uploads prepend (do not strip
-    // core title words like "symphony" that are part of the actual song).
-    let mut t = title.trim().to_string();
-    let prefixes = [
-        "músicos reagem a ",
-        "react to ",
-        "reage a ",
-        "l i v e on ",
-        "live on ",
-        "músicos reagem ",
-        "react ",
-        "reage ",
-    ];
-    for p in prefixes {
-        if t.to_lowercase().starts_with(p) {
-            t = t[p.len()..].to_string();
-            break;
-        }
-    }
-    // Canonical noise / video-suffix / live-session removal — single source of
-    // truth shared with relevance scoring and the artwork lookup. Replaces the
-    // old hand-maintained suffix list (which was weaker than this cleaner and
-    // carried per-track debug residue).
-    let cleaned = crate::track_normalization::clean_youtube_title(&t);
-    // Normalize feature credits and strip stray quotes for the lookup key.
-    let cleaned = cleaned
-        .replace(" feat. ", " ")
-        .replace(" ft. ", " ")
-        .replace(" featuring ", " ");
-    cleaned.replace(['\'', '"'], "").trim().to_string()
 }
 
 pub fn looks_like_ttml_url(url: &str) -> bool {
@@ -520,38 +460,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sanitize_strips_live_lounge_session_suffix() {
-        // Real log case (videoId LJTZXZWxEAY vs BBCRadio1): the studio "the cure"
-        // resolves on LRCLIB, but "the cure in the Live Lounge" returned none because
-        // the session suffix polluted the search title.
-        assert_eq!(
-            sanitize_youtube_title("Olivia Rodrigo - the cure in the Live Lounge"),
-            "Olivia Rodrigo - the cure"
-        );
-    }
-
-    #[test]
-    fn sanitize_strips_live_on_show_session_suffix() {
-        // Real log case class (e.g. "RAYE LIVE on The Late Show"): a live-TV session
-        // suffix must not pollute the LRCLIB/Netease search title.
-        assert_eq!(
-            sanitize_youtube_title("RAYE - Genesis LIVE on The Late Show"),
-            "RAYE - Genesis"
-        );
-    }
-
-    #[test]
-    fn sanitize_strips_official_lyric_video_suffix() {
-        // Real log case (videoId OuxKGJA5HAM): sanitize_youtube_title previously lacked
-        // the "(Official Lyric Video)" suffix that the canonical clean_youtube_title
-        // already strips — the live search path used the weaker cleaner.
-        assert_eq!(
-            sanitize_youtube_title("Reneé Rapp - Poison Poison (Official Lyric Video)"),
-            "Reneé Rapp - Poison Poison"
-        );
-    }
-
     fn doc_with_lines(track_title: &str, lines: &[&str]) -> LyricDocument {
         LyricDocument {
             timing_quality: Default::default(),
@@ -743,7 +651,7 @@ mod youtube_noise_tests {
 
     #[test]
     fn normalization_strips_youtube_noise() {
-        let title = sanitize_youtube_title("Olivia Rodrigo - the cure (Official Video)").to_lowercase();
+        let title = crate::track_normalization::clean_youtube_title("Olivia Rodrigo - the cure (Official Video)").to_lowercase();
         assert!(title.contains("the cure"), "{title}");
         assert!(!title.contains("official"), "{title}");
         assert_eq!(normalize_youtube_artist("OliviaRodrigoVEVO"), Some("Olivia Rodrigo".into()));

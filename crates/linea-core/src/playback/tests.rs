@@ -190,7 +190,7 @@ fn hub(delays_ms: Vec<(&'static str, u64)>) -> (PlaybackHub, Arc<FakeSource>, te
     let dir = tempfile::tempdir().unwrap();
     let resolver = Resolver::new(Arc::new(ScriptedProvider { delays_ms }), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
     let fake = Arc::new(FakeSource::default());
-    (PlaybackHub::new(fake.clone(), Arc::new(resolver)), fake, dir)
+    (PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions::default()), fake, dir)
 }
 
 #[tokio::test(start_paused = true)]
@@ -312,7 +312,7 @@ fn flaky_hub(title: &'static str, failures: usize) -> (PlaybackHub, Arc<FakeSour
     let lrclib = FlakyProvider { title, failures, calls: calls.clone() };
     let resolver = Resolver::new(Arc::new(lrclib), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
     let fake = Arc::new(FakeSource::default());
-    (PlaybackHub::new(fake.clone(), Arc::new(resolver)), fake, calls, dir)
+    (PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions::default()), fake, calls, dir)
 }
 
 #[tokio::test(start_paused = true)]
@@ -430,7 +430,7 @@ async fn lyrics_are_foreseen_before_they_come_and_only_for_their_track() {
     let lrclib = ScriptedProvider { delays_ms: vec![("the cure", 100)] };
     let resolver = Resolver::new(Arc::new(lrclib), Arc::new(NeverAnswers), LyricsCache::open(dir.path().to_path_buf()));
     let fake = Arc::new(FakeSource::default());
-    let hub = PlaybackHub::new(fake.clone(), Arc::new(resolver));
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions::default());
     assert!(hub.tick(0).await.lyrics.foreseen(), "nothing playing has no lyrics to wait for");
     fake.set(Some(now_playing("the cure", 0, 0, true)));
     assert!(!hub.tick(0).await.lyrics.foreseen());
@@ -623,7 +623,7 @@ fn hub_with_art(failures: usize) -> (PlaybackHub, Arc<FakeSource>, tempfile::Tem
     let resolver = Resolver::new(Arc::new(ScriptedProvider { delays_ms: vec![("the cure", 10), ("vampire", 10)] }), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
     let fake = Arc::new(FakeSource::default());
     let art = Arc::new(FakeArtwork { failures, calls: Default::default() });
-    (PlaybackHub::with_artwork(fake.clone(), Arc::new(resolver), art), fake, dir)
+    (PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { artwork: Some(art), ..Default::default() }), fake, dir)
 }
 
 #[tokio::test(start_paused = true)]
@@ -834,7 +834,7 @@ fn sync_hub(times: &[u64], synced: bool) -> (PlaybackHub, Arc<FakeSource>, Arc<F
     let resolver = Resolver::new(Arc::new(lrclib), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
     let fake = Arc::new(FakeSource::default());
     let sync = Arc::new(FakeSync::default());
-    (PlaybackHub::with_sync(fake.clone(), Arc::new(resolver), None, sync.clone()), fake, sync, dir)
+    (PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { sync: Some(sync.clone()), ..Default::default() }), fake, sync, dir)
 }
 
 const LRC: [u64; 3] = [60_000, 66_000, 72_000];
@@ -1362,7 +1362,7 @@ fn player_state_is_in_the_state_json() {
     let wire = serde_json::to_value(with_player.state(0)).unwrap();
     assert_eq!(wire["player"]["status"]["status"], "loading");
     assert_eq!(wire["player"]["loadingPlays"], true);
-    let without = PlaybackHub::new(fake, resolver);
+    let without = PlaybackHub::with_options(fake, resolver, HubOptions::default());
     assert!(serde_json::to_value(without.state(0)).unwrap()["player"].is_null());
 }
 

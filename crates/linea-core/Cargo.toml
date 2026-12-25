@@ -3,7 +3,7 @@ name = "linea-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Linea core: lyrics, calibration and playback clock, without Tauri."
+description = "Linea core: lyrics and playback clock, without Tauri."
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

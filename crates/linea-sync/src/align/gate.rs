@@ -41,7 +41,7 @@ fn normalize_text(text: &str) -> String {
 }
 
 /// How many lines share each line's normalised text.
-fn occurrences(lines: &[LyricLine]) -> Vec<usize> {
+pub(super) fn occurrences(lines: &[LyricLine]) -> Vec<usize> {
     let keys: Vec<String> = lines.iter().map(|l| normalize_text(&l.text)).collect();
     let mut count: HashMap<&str, usize> = HashMap::new();
     for key in &keys {
@@ -66,7 +66,7 @@ fn offset_of(anchor: &Anchor) -> f64 {
 
 /// One anchor per line: the best score wins, order of first appearance is kept. An anchor of a line
 /// the lyrics do not have is ignored.
-fn best_per_line(anchors: &[Anchor], line_count: usize) -> Vec<&Anchor> {
+pub(super) fn best_per_line(anchors: &[Anchor], line_count: usize) -> Vec<&Anchor> {
     let mut points: Vec<&Anchor> = Vec::new();
     let mut slot_of_line: HashMap<usize, usize> = HashMap::new();
     for anchor in anchors.iter().filter(|a| a.line < line_count) {
@@ -85,8 +85,10 @@ fn best_per_line(anchors: &[Anchor], line_count: usize) -> Vec<&Anchor> {
     points
 }
 
+/// Offset-only gate, for anchors too few for a global fit: at least 3 within 500 ms of the median offset, 60% of all of them,
+/// from at least 2 lines that occur once in the lyrics. Any offset that passes is applied, however small.
 /// `points` has at most one anchor per line; `occurrences[i]` is how many lines share line `i`'s text.
-fn gate_of(points: &[&Anchor], occurrences: &[usize]) -> Gate {
+pub(super) fn gate_of(points: &[&Anchor], occurrences: &[usize]) -> Gate {
     let offsets: Vec<f64> = points.iter().map(|a| offset_of(a)).collect();
     let Some(offset) = median(&offsets) else {
         return Gate { trusted: false, offset_ms: None, inliers: 0, reason: "no-anchors" };
@@ -107,14 +109,6 @@ fn gate_of(points: &[&Anchor], occurrences: &[usize]) -> Gate {
         return verdict(false, "repeated-lines-only");
     }
     verdict(true, "trusted")
-}
-
-/// Offset-only gate for the first chunks, when there are too few anchors for a global fit: at
-/// least 3 anchors within 500 ms of the median offset, 60% of all anchors, from at least 2 lines
-/// that occur once in the lyrics. Any offset that passes is applied, however small. Anchors of
-/// lines `lines` does not have are ignored.
-pub fn early_offset_gate(anchors: &[Anchor], lines: &[LyricLine]) -> Gate {
-    gate_of(&best_per_line(anchors, lines.len()), &occurrences(lines))
 }
 
 /// Two anchors with audio between them that was not all transcribed yet: whatever offset changes
