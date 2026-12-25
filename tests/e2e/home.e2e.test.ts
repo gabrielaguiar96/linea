@@ -119,9 +119,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
     await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = 'half a thought'; field.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-home]').scrollTo(0, 60); return ''; })()");
-    await ctlOk("player", "clear");
+    // Over what is there: a player emptied and played is one that opens, and leads to its song.
     await ctlOk("player", "add", "--id", "lineaadlong", "--title", "Linea long ad", "--channel", "Linea E2E", "--duration", "20000");
-    await ctlOk("player", "play", "0");
+    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadlong")));
     const adAt = async () => {
       const ad = JSON.parse(await evaluate("JSON.stringify((() => { const r = document.querySelector('[data-ad-place]')?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; })())")) as Box | null;
       const { at } = (await ctlOk("player", "page", "1")) as { at: Box };
@@ -145,9 +145,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
     await ctlOk("player", "play", "0");
     await plays("lineaplay01");
-    await until("the song under Home", async () => (await evaluate("String(!!document.querySelector('[data-action=backToSong]'))")) === "true");
-    await ctlOk("click", "[data-action=backToSong]");
-    await until("the song's screen", async () => (await surface()) !== "home");
+    // By itself when a state found the player closed in between, 4 a second; by its button otherwise.
+    await until("the song's screen", async () => {
+      await evaluate("(document.querySelector('[data-action=backToSong]')?.click(), '')");
+      return (await surface()) !== "home";
+    });
   }, 120_000);
 
   test("the_next_shelves_come_and_a_list_plays_whole", async () => {

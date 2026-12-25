@@ -854,6 +854,17 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await until(async () => (await evaluate("(() => { const s = document.querySelector('[data-lyrics-scroller]'); return String(s?.tabIndex === 0 && !!s.getAttribute('aria-label') && s.querySelectorAll('[tabindex]').length === 0); })()")) === "true", 5_000)).toBe(true);
   }, TEST_LIMIT);
 
+  test("the_interludes_dots_take_the_song_there", async () => {
+    await ctlOk("fake", "--title", "interlude song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "46000", "--paused");
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
+    expect(await windowAt(COLUMN)).toBe(true);
+    const active = () => evaluate("(() => { const l = document.querySelector('[data-line][data-active=true]'); return l === null ? 'none' : l.querySelector('.instr') ? 'dots' : l.textContent.trim(); })()");
+    expect(await until(async () => (await active()).startsWith("interlude song line"), 5_000)).toBe(true);
+    // The whole of it takes the click: nothing in it drags the window instead.
+    expect(await evaluate("(() => { const dots = [...document.querySelectorAll('[data-line] .instr')].at(-1); const line = dots.closest('[data-line]'); const drags = [line, ...line.querySelectorAll('*')].filter((el) => el.hasAttribute('data-tauri-drag-region') && el.getAttribute('data-tauri-drag-region') !== 'false').length; dots.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return line.getAttribute('role') + ' ' + drags; })()")).toBe("button 0");
+    expect(await until(async () => (await active()) === "dots", 10_000)).toBe(true);
+  }, TEST_LIMIT);
+
   test("a_bar_asked_for_as_a_song_with_no_lyrics_comes_stays_a_bar", async () => {
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);

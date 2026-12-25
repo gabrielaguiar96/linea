@@ -109,6 +109,8 @@ export const MARKED_BOXES = `(() => {
   const out = [];
   document.querySelectorAll("[data-contrast]").forEach((el, i) => {
     if (getComputedStyle(el).visibility !== "visible") return;
+    // Nor is what \`display: none\` takes out (the icons of "Music | Video" where the words fit).
+    if (el.getClientRects().length === 0) return;
     // What is under a modal sheet is dimmed on purpose, and partly covered: nobody reads it there.
     if (el.closest("[inert]")) return;
     const rect = rectOf(el);
