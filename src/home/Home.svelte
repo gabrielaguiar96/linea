@@ -18,7 +18,7 @@
   import Card from "./Card.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf, rowsOf } from "./home";
+  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, invitation, isSearch, keyOf, rowsOf, type UpdateNotice } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
@@ -49,7 +49,7 @@
     /** Google's sheet is over it: the page would be over that. */
     covered?: boolean;
     /** The gallery's, which asks for nothing. */
-    given?: (HomeState & { search?: Partial<SearchView> }) | null;
+    given?: (HomeState & { search?: Partial<SearchView>; update?: UpdateNotice }) | null;
     /** What plays, or waits, in any player. */
     song: { title: string; artist: string; cover: string | null; isPlaying: boolean; positionMs: number; durationMs: number } | null;
     /** The song that plays now, or is about to. */
@@ -142,6 +142,16 @@
   }
   const add = (result: SearchResult): Promise<unknown> => (offline ? Promise.resolve() : invoke("player_add", { result, next: false, play: false }));
 
+  let update = $state<UpdateNotice | null>(untrack(() => given?.update ?? null));
+  onMount(() => {
+    if (offline) return;
+    const look = async () => (update = await invoke<UpdateNotice | null>("update_notice").catch(() => null));
+    const heard = listen("linea://update", look);
+    void heard.then(look);
+    return () => void heard.then((unlisten) => unlisten());
+  });
+  const invites = $derived(invitation(home, update, failed !== null || page.ad || searched));
+
   const onSignOut = () => void (offline || invoke("music_sign_out"));
 
   function onKey(event: KeyboardEvent) {
@@ -227,8 +237,12 @@
   {/if}
 </div>
 
-{#if home?.fresh && !home.signedIn && !failed && !page.ad && !searched}
-  <Invite bottom={above} {onSignIn} />
+{#if invites === "signIn"}
+  <Invite bottom={above} name="signIn" text={t("signInInvite")} button={t("signIn")} action="signIn" onPress={onSignIn} />
+{:else if invites === "available"}
+  <Invite bottom={above} name="update" text={t("updateAvailable").replace("{version}", update!.version)} button={t("updateNews")} action="updateNews" onPress={() => void (offline || invoke("update_open_release"))} />
+{:else if invites === "ready"}
+  <Invite bottom={above} name="update" text={t("updateReady").replace("{version}", update!.version)} button={t("updateRestart")} action="updateRestart" onPress={() => void (offline || invoke("update_restart"))} />
 {/if}
 
 {#if home?.stillIn && !failed}

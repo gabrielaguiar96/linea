@@ -21,7 +21,8 @@ From the [latest release](https://github.com/gabrielaguiar96/linea/releases/late
 **Updates.** Linea asks GitHub for the last version 30 seconds after it opens and every 6 hours, downloads a new one by itself,
 and puts it in place when you quit; "Restart now", in the tray, does it at once. Nothing interrupts what is playing.
 On Linux and Windows only the tray's "Quit Linea" installs it, never the end of the session. Installed from the `.deb`,
-or in a folder you cannot write to, it only says that there is a new version. "Check for updates automatically", in the
+or in a folder you cannot write to, it only says that there is a new version. On a Linux desktop with no tray, Linea's Home
+has the "Restart now". "Check for updates automatically", in the
 tray, turns all of it off.
 
 ## Development

@@ -21,7 +21,7 @@ use opening::{first_state, window_ready};
 use player::commands::{hide_main, music_open, player_add, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
-use update::{update_open_release, update_state};
+use update::{update_notice, update_open_release, update_restart};
 use window_size::{place_window, resize_window, stretch_window, window_now};
 use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
@@ -81,7 +81,8 @@ pub fn run() {
         music_sign_in_place,
         music_sign_out,
         player_video_seen,
-        update_state,
+        update_notice,
+        update_restart,
         update_open_release,
         control::server::control_dom_reply
     ]);
@@ -115,7 +116,8 @@ pub fn run() {
         music_sign_in_place,
         music_sign_out,
         player_video_seen,
-        update_state,
+        update_notice,
+        update_restart,
         update_open_release
     ]);
     let app = builder

@@ -1,6 +1,7 @@
 //! New versions: found and downloaded by themselves, installed as the app ends. Never while the person uses it, and with
 //! no window of any kind. `rules` says what may be done, `agenda` does it, `plugin` is where versions come from.
 mod agenda;
+mod notice;
 mod plugin;
 mod rules;
 
@@ -10,6 +11,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use agenda::Updates;
 pub use agenda::{Status, UpdateState};
+use notice::Notice;
 pub use rules::ExitReason;
 use rules::{policy, replaceable, Os, UpdatePolicy};
 
@@ -95,9 +97,31 @@ pub fn end(app: &AppHandle, reason: ExitReason) {
     }
 }
 
-#[tauri::command]
+/// `GET update`.
+#[cfg(feature = "control")]
 pub fn update_state(app: AppHandle) -> Option<UpdateState> {
     updates(&app).map(|updates| updates.state())
+}
+
+/// What the page's Home says of a new version, asked again at each [`EVENT`].
+#[tauri::command]
+pub async fn update_notice(app: AppHandle) -> Option<Notice> {
+    let status = updates(&app)?.state().status;
+    // (The desktop is asked, and may take its time.)
+    tauri::async_runtime::spawn_blocking(move || notice::notice(Os::current(), status, tray_shown)).await.ok().flatten()
+}
+
+#[cfg(target_os = "linux")]
+use linea_media::tray_shown;
+#[cfg(not(target_os = "linux"))]
+fn tray_shown() -> bool {
+    true
+}
+
+/// The notice's "Restart now", as the tray's.
+#[tauri::command]
+pub fn update_restart(app: AppHandle) {
+    crate::app_exit::quit(&app, ExitReason::RestartNow);
 }
 
 /// The page of the version that is only told: the notice's button and the tray's item.

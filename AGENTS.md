@@ -270,7 +270,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - **Icons**: the two drawings are `src-tauri/icons/app-icon.svg` and `menu-bar.svg` (macOS's menu bar never has the app's icon);
   `sh scripts/release/make-icons.sh` writes all the others from them.
 - **Updates** (`src-tauri/src/update/`, `app_exit.rs`): found and downloaded by themselves, installed only as the app ends, by
-  the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. Every way out of the app goes
+  the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. The window says it on the Home of
+  Linux alone (`notice.rs`): what is only told, and what waits where no tray can end the app. Every way out of the app goes
   through `app_exit`. A config with no `plugins.updater` looks for nothing. Control builds look only at
   `LINEA_UPDATER_URL`, with `LINEA_UPDATER_POLICY=self|notify`; both are needed. `linea-ctl update [check | restart |
   open]`, `quit [--as-system]` and `wait --update STATUS` drive it. End to end, with two real packages:

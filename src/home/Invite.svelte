@@ -1,13 +1,11 @@
 <script lang="ts">
-  import { t } from "../lib/i18n";
-
-  /** What the Home says to who is not signed in: that their own music can be here, and the button for it. */
-  let { bottom, onSignIn }: { bottom: number; onSignIn: () => void } = $props();
+  /** What the Home has to say at its bottom, and the button for it: the person's own music, or a new version. */
+  let { bottom, name, text, button, action, onPress }: { bottom: number; name: string; text: string; button: string; action: string; onPress: () => void } = $props();
 </script>
 
-<div class="invite" style:bottom="{bottom}px" data-home-invite>
-  <span data-contrast="meta">{t("signInInvite")}</span>
-  <button type="button" data-action="signIn" onclick={onSignIn}>{t("signIn")}</button>
+<div class="invite" style:bottom="{bottom}px" data-home-invite={name}>
+  <span data-contrast="meta">{text}</span>
+  <button type="button" data-action={action} onclick={onPress}>{button}</button>
 </div>
 
 <style>

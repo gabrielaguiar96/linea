@@ -10,6 +10,8 @@ mod mediaremote;
 mod mpris;
 pub mod own;
 mod presence;
+#[cfg(target_os = "linux")]
+mod tray;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +19,8 @@ pub use choose::choose;
 pub use latest::{spawn_poller, Latest, PollerHandle, EMPTY_GRACE_MS};
 pub use mediaremote::AdapterPaths;
 pub use presence::QUIET_LIMIT_MS;
+#[cfg(target_os = "linux")]
+pub use tray::tray_shown;
 
 use linea_core::playback::NowPlayingSource;
 use own::OwnIdentity;

@@ -13,6 +13,8 @@ mod tests;
 
 #[cfg(target_os = "linux")]
 pub use dbus_io::MprisSource;
+#[cfg(target_os = "linux")]
+pub(crate) use dbus_io::connect;
 
 use linea_core::playback::NowPlaying;
 

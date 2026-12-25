@@ -741,6 +741,7 @@ Esta task só começa quando o dono tiver a conta Apple Developer e os segredos 
   - uma versão **retirada** (o `latest.json` volta a uma que não é mais nova) descarta o `Pending`: ela não entra na saída;
   - o que já foi achado continua dito enquanto uma checagem nova corre ou falha;
   - `failed` tem mais uma razão, `disk`;
+  - **o aviso na janela** (o dono aprovou em 2026-12-24) é a pílula do convite de entrar na conta, só no Linux e só no Início, nunca com a letra ou o clipe na tela, e o convite tem a vez. Diz a versão que só é avisada (`.deb`, ou AppImage numa pasta sem permissão de escrita), com "Ver novidades"; e, num desktop sem bandeja, a que já foi baixada, com "Reiniciar agora": ali fechar a janela só a esconde e nada encerra o app. A regra é `src-tauri/src/update/notice.rs`, quem diz se há bandeja é `crates/linea-media/src/tray.rs`, e a vez de cada um é `invitation` (`src/home/home.ts`). Não existem `src/lib/update.ts` nem `UpdateNotice.svelte`;
   - `deb_learns_the_new_version` virou o e2e `notify_only_never_downloads`, com o plugin de verdade.
 - **Tasks 6 e 7:**
   - `packages.yml` e `update-e2e.yml` são os reutilizáveis; `package.yml` (PR) e `release.yml` (tag) os chamam. `scripts/release/assemble.sh` junta a release e escreve o `latest.json`: o ensaio do PR e o rascunho usam o mesmo;

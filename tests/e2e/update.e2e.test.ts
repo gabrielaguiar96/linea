@@ -13,6 +13,12 @@ type Update = { current: string; policy: string; status: string; version?: strin
 type State = { positionMs: number | null; control: { pid: number; windows: number; openedUrls: string[] } };
 const update = async () => (await ctl("update")) as Update;
 const state = async () => (await ctl("state")) as State;
+/** The pill of the Home (src/home/Invite.svelte), pressed once it says this. On Linux alone: a run there has no tray. */
+const press = async (action: string, text: RegExp) => {
+  const said = await until(`the Home's ${action}`, async () => ((await ctl("eval", "document.querySelector('[data-home-invite=update]')?.innerText ?? ''")) as { value: string }).value, 20_000);
+  expect(said.replace(/\s+/g, " ")).toMatch(text);
+  await ctl("click", `[data-action=${action}]`);
+};
 const becomes = (status: string) => until(status, async () => { const now = await update(); return now.status === status && now; }, 60_000);
 
 const LIMIT = 240_000;
@@ -101,6 +107,14 @@ describe.if(process.env.LINEA_E2E_UPDATE === "1")("a new version", () => {
     expect((await update()).current).toBe("0.0.2");
   }, LIMIT);
 
+  test.if(process.platform === "linux")("with_no_tray_the_home_restarts_on_the_new_version", async () => {
+    const own = await ready();
+    const { pid } = (await state()).control;
+    await press("updateRestart", /0\.0\.2/);
+    await own.answers(pid);
+    expect((await update()).current).toBe("0.0.2");
+  }, LIMIT);
+
   test("a_bad_signature_installs_nothing_and_retries", async () => {
     const own = await installed("bad");
     const before = own.sha256();
@@ -128,7 +142,9 @@ describe.if(process.env.LINEA_E2E_UPDATE === "1")("a new version", () => {
     const [asked, before] = [server.packages(), own.sha256()];
     await ctl("update", "check");
     expect(await becomes("available")).toMatchObject({ policy: "notifyOnly", version: "0.0.2" });
-    await ctl("update", "open");
+    if (process.platform === "linux") await press("updateNews", /0\.0\.2/);
+    else await ctl("update", "open");
+    await until("the version's page", async () => (await state()).control.openedUrls.length > 0, 5_000);
     expect((await state()).control.openedUrls).toEqual(["https://github.com/gabrielaguiar96/linea/releases/tag/v0.0.2"]);
     await ctl("quit");
     await own.gone();
