@@ -16,7 +16,7 @@ use linea_core::playback::now_ms;
 use tauri::{AppHandle, Emitter, Manager, Window};
 
 use crate::app_state::AppContext;
-use crate::window_size::{self, Frame};
+use crate::window_size::{self, Frame, Size};
 use policy::{decide, Attach, Input};
 
 /// To the page: whether the strip is wanted.
@@ -188,7 +188,7 @@ pub fn refresh(app: &AppHandle) {
             let frame = held.frame.filter(|_| held.is_on());
             drop(held);
             if let Some(frame) = frame {
-                put(window, frame);
+                say(window_size::keep(window, frame));
             }
         }),
         Some(Act::TakeBack) => {
@@ -218,8 +218,8 @@ fn on_main(app: &AppHandle, act: impl FnOnce(&Window) + Send + 'static) {
     }
 }
 
-fn put(window: &Window, frame: Frame) {
-    if let Err(error) = window_size::put(window, frame) {
+fn say(put: tauri::Result<()>) {
+    if let Err(error) = put {
         tracing::warn!(%error, "the window was not put in its place");
     }
 }
@@ -236,26 +236,27 @@ fn passive(window: &Window, on: bool) {
 
 fn take_back(window: &Window) {
     let Some(back) = window.state::<AppContext>().strip.held().leave() else { return };
-    put(window, window_size::in_reach(window, back));
+    say(window_size::put(window, window_size::in_reach(window, back)));
     passive(window, false);
 }
 
-/// The page hands the window over, at rest and with nothing drawn in it: `false` when it is not wanted on the video any more,
-/// and it stays the page's. On the main thread, as every command that is not async.
+/// The page hands the window over, at rest and with nothing drawn in it. It answers with the size the page has there; with
+/// `None` when it is not wanted on the video any more, and the window stays the page's.
 #[tauri::command]
-pub fn strip_enter(window: Window) -> bool {
-    let Ok(back) = window_size::window_frame(&window) else { return false };
-    let context = window.state::<AppContext>();
-    let Some(frame) = context.strip.held().enter(back) else { return false };
+pub async fn strip_enter(window: Window) -> Option<Size> {
+    let back = window_size::window_frame(&window).ok()?;
+    let frame = window.state::<AppContext>().strip.held().enter(back)?;
     passive(&window, true);
-    put(&window, frame);
-    true
+    window_size::put_there(&window, frame).await.inspect_err(|error| tracing::warn!(%error, "the window did not go to the video")).ok()
 }
 
-/// The page takes the window back, where it was and as it was.
+/// The page takes the window back, where it was and as it was, and has its size; `None` when it has it already.
 #[tauri::command]
-pub fn strip_leave(window: Window) {
-    take_back(&window);
+pub async fn strip_leave(window: Window) -> Option<Size> {
+    let back = window.state::<AppContext>().strip.held().leave()?;
+    passive(&window, false);
+    let back = window_size::in_reach(&window, back);
+    window_size::put_there(&window, back).await.inspect_err(|error| tracing::warn!(%error, "the window did not come back")).ok()
 }
 
 /// The person is at Linea's Home, or left it: there the window stays theirs. The page's first one says that it hears from

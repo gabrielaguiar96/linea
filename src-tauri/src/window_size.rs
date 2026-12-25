@@ -43,6 +43,13 @@ pub struct Frame {
     pub height: f64,
 }
 
+impl Frame {
+    /// The same place: a fractional scale rounds by a pixel.
+    fn is(self, other: Frame) -> bool {
+        [(self.x, other.x), (self.y, other.y), (self.width, other.width), (self.height, other.height)].iter().all(|(a, b)| (a - b).abs() <= 1.0)
+    }
+}
+
 /// What divides a value tao calls "physical", of something at `scale`, into the desktop's one space. Windows
 /// lays its screens out in real pixels, so nothing. macOS and GTK lay them out in points, and tao multiplies
 /// each value by the scale of what it was read from (a window's by the window's, a screen's by the screen's):
@@ -217,16 +224,26 @@ pub fn place_window(window: Window, x: f64, y: f64) -> Result<(), String> {
 }
 
 /// The window at `frame` at once, where nothing pulls it back: the strip on the browser's video, and its way home
-/// (`attached`). What is there already is not asked for again. On another screen it may take that one's scale only after, and
-/// the next word of the browser's puts it right.
+/// (`attached`). It is asked for whatever the window says of itself: a size asked for a moment ago may still be on its way.
 pub fn put(window: &Window, frame: Frame) -> tauri::Result<()> {
-    let now = window_frame(window)?;
-    if (now.x - frame.x).abs() >= 1.0 || (now.y - frame.y).abs() >= 1.0 {
-        window.set_position(desktop_position(frame.x, frame.y))?;
-    }
+    window.set_position(desktop_position(frame.x, frame.y))?;
     let page = if cfg!(windows) { window.scale_factor()? } else { 1.0 };
-    let size = Size { width: frame.width / page, height: frame.height / page };
-    if inner(window)?.near(size) { Ok(()) } else { give(window, size) }
+    give(window, Size { width: frame.width / page, height: frame.height / page })
+}
+
+/// As [`put`], for a window that is to stay there: nothing is asked of one that is there already.
+pub fn keep(window: &Window, frame: Frame) -> tauri::Result<()> {
+    if window_frame(window)?.is(frame) { Ok(()) } else { put(window, frame) }
+}
+
+/// [`put`], and the page's size once the window has it.
+pub async fn put_there(window: &Window, frame: Frame) -> tauri::Result<Size> {
+    put(window, frame)?;
+    let asked = Instant::now();
+    while !window_frame(window)?.is(frame) && asked.elapsed() < LANDS_WITHIN {
+        tokio::time::sleep(LOOK_EVERY).await;
+    }
+    inner(window)
 }
 
 /// `frame`, or the same size in the middle of the window's screen, when the one it was on is gone.

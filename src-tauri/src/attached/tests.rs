@@ -217,6 +217,16 @@ fn the_next_video_never_sends_the_window_away_and_back() {
 }
 
 #[test]
+fn a_page_that_goes_takes_the_strip_with_it() {
+    let on = Attach { on: true, ..Attach::default() };
+    let gone = BrowserReport { page_visible: false, window_focused: false, geometry: None, ..report() };
+    let first = decide(input(&gone), on, 1_000);
+    assert!(first.on);
+    let then = decide(input(&gone), first, 1_300);
+    assert_eq!((then.on, then.blocked), (false, Some(AttachBlocked::Hidden)));
+}
+
+#[test]
 fn a_tab_that_fell_silent_holds_nothing() {
     let report = report();
     let silent = Input { matched: None, own: None, ..input(&report) };

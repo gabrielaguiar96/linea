@@ -643,18 +643,6 @@
     if (on && !hidden && !calm()) await new Promise((resolve) => setTimeout(resolve, STRIP_FADE_MS));
   }
 
-  /** The page has the window's new size, whatever it is. */
-  const resized = () =>
-    new Promise<void>((resolve) => {
-      const done = () => {
-        clearTimeout(late);
-        window.removeEventListener("resize", done);
-        resolve();
-      };
-      const late = setTimeout(done, 300);
-      window.addEventListener("resize", done);
-    });
-
   /** The window goes to the video, stays while it is wanted there, and comes back as it was. Every other change of the window
    *  waits for all of it (`inWindow`). */
   async function strip() {
@@ -672,21 +660,20 @@
       if (!stripWanted) return;
       attached = true;
       flushSync();
-      const there = resized();
-      if (!(await invoke<boolean>("strip_enter"))) return;
-      await there;
+      const there = await invoke<Size | null>("strip_enter");
+      if (there === null) return;
+      await pageIs(there);
       await veil(false);
       if (stripWanted) await new Promise<void>((resolve) => (stripOver = resolve));
     } finally {
       stripOver = null;
       await veil(true);
-      const back = attached ? resized() : null;
-      const was = { width: window.innerWidth, height: window.innerHeight };
-      await invoke("strip_leave").catch(() => {});
-      const now = await windowNow().catch(() => null);
+      // `null`: Rust took it back by itself, or it never went.
+      const back = await invoke<Size | null>("strip_leave").catch(() => null);
+      const now = back ?? (await windowNow().then(placeOf, () => null));
       if (now !== null) {
-        size = placeOf(now);
-        if (!near(size, was, 1)) await back;
+        await pageIs(now);
+        size = now;
       }
       attached = false;
       lent = false;

@@ -69,7 +69,10 @@ fn reason(input: Input, on: bool) -> Option<Reason> {
         return Some((Some(blocked), 0));
     }
     let Some(report) = input.matched.or(input.own.filter(|_| on)) else { return Some((None, GLITCH_MS)) };
-    let Some(geometry) = &report.geometry else { return Some((Some(AttachBlocked::Small), GLITCH_MS)) };
+    let Some(geometry) = &report.geometry else {
+        // A page's last word as it goes has none either.
+        return Some((Some(if report.page_visible { AttachBlocked::Small } else { AttachBlocked::Hidden }), GLITCH_MS));
+    };
     if geometry.fullscreen {
         return Some((Some(AttachBlocked::Fullscreen), 0));
     }

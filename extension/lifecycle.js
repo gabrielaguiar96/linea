@@ -47,9 +47,16 @@
     linea.captions.hideCaptions(false);
   }
 
+  /** The page goes, with its tab or to another: the app hears it now, and not by the silence after it. */
+  function goodbye() {
+    const report = intervals.size > 0 && chrome.runtime?.id && linea.report.makeReport({ hideCaptionsPref });
+    if (report) chrome.runtime.sendMessage({ type: "LINEA_REPORT", report: { ...report, pageVisible: false, windowFocused: false, geometry: null } }).catch(() => {});
+    stop();
+  }
+
   function leave() {
     stop();
-    window.removeEventListener("pagehide", stop);
+    window.removeEventListener("pagehide", goodbye);
     window.removeEventListener("pageshow", start);
     chrome.storage?.onChanged.removeListener(preferred);
   }
@@ -58,7 +65,7 @@
     if (area === "sync" && changes.hideCaptions) hideCaptionsPref = changes.hideCaptions.newValue !== false;
   }
 
-  window.addEventListener("pagehide", stop);
+  window.addEventListener("pagehide", goodbye);
   // A page the browser kept whole, and gives back.
   window.addEventListener("pageshow", start);
   chrome.storage.onChanged.addListener(preferred);

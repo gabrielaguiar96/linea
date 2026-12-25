@@ -666,6 +666,7 @@ Nada disso grava configuração, e a janela escondida nunca é mostrada por caus
 - **`ad`:** no anúncio a faixa sai. O lugar dela é onde o YouTube põe o texto e o link do anunciante, e a extensão nunca cobre anúncio.
 - **`place`:** com um painel ao lado da página (ou as ferramentas embaixo) o navegador não diz onde ela começa. Borda acima de 16 px ou topo acima de 220 px: a faixa não aparece, em vez de aparecer no lugar errado.
 - **Zoom da página:** o `devicePixelRatio` mistura o zoom com a escala da tela, e a página não sabe separá-los. O `background.js` acrescenta `zoom` (`chrome.tabs.getZoom`, que não pede permissão).
+- **A página que vai embora** (aba fechada, outro site) diz isso no `pagehide`, num último relatório sem geometria: a faixa sai em cerca de 0,5 s. Um navegador encerrado de uma vez não diz nada, e ela sai quando o relatório envelhece (1,7 s medidos).
 - **Entre dois vídeos** a letra em `loading` segura a faixa (com três pontos), mas não a faz entrar.
 
 **O desenho:** a capa desfocada das outras telas e uma linha só, no maior corpo (22 a 14 px) em que ela cabe inteira, em até três fileiras. Sem próxima linha, linha auxiliar, capa nítida nem botão. O instrumental são as bolinhas; antes da primeira linha e com letra sem tempo, o título.

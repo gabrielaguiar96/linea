@@ -113,7 +113,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
   afterEach(async () => {
     await browser?.close();
     browser = undefined;
-    await until("the track is gone with its browser", (s) => s.nowPlaying === null && s.browser?.tabs === 0);
+    await until("the track is gone with its browser", (s) => s.nowPlaying === null && s.browser?.tabs === 0 && !s.browser.attached);
   }, 30_000);
   afterAll(() => {
     watch?.stop();
@@ -170,6 +170,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
   }, 60_000);
 
   test("the_window_says_where_it_is_on_the_screen", async () => {
+    // Past the way back from the last test's video.
+    await rests();
     await ctlOk("window", "--at", "140,90");
     await Bun.sleep(500);
     const at = (await ctlOk("window")) as { x: number; y: number; width: number; height: number; outerWidth: number; outerHeight: number; scaleFactor: number };
@@ -204,10 +206,13 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
   }, 60_000);
 
   // --- The lyrics on the video ---
-  const prefers = (attachToVideo: boolean) => browser!.worker.evaluate(`ask("preferences", { attachToVideo: ${attachToVideo} })`);
+  const prefers = async (attachToVideo: boolean) =>
+    expect(await browser!.worker.evaluate(`ask("preferences", { attachToVideo: ${attachToVideo} })`)).toEqual({ attachToVideo });
   /** The song in its tab, its lyrics found and the window at rest away from the video. */
   const openAtHome = async (options: Parameters<WatchFake["url"]>[1] = {}) => {
     await open(watch.url(ONE.id, { ...ONE, ...options }));
+    // Its first word is heard: the extension is all there.
+    await until("the tab reports", (s) => s.browser?.tabs === 1);
     await prefers(false);
     await until("its lyrics are there", (s) => s.nowPlaying?.videoId === ONE.id && s.lyrics.status === "found" && s.browser?.attached === false);
     await rests();
@@ -258,6 +263,20 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await prefers(true);
   }, 90_000);
 
+  test("sent_back_as_soon_as_it_is_there_the_window_has_its_size_again", async () => {
+    const { home } = await openAtHome();
+    for (const pause of [0, 40, 90, 140, 200, 300]) {
+      await prefers(true);
+      await until_attached(true, 5_000);
+      await Bun.sleep(pause);
+      await prefers(false);
+      await until_attached(false, 2_000);
+      await is_back(home);
+      expect(await rests(600)).toEqual(home);
+    }
+    await prefers(true);
+  }, 90_000);
+
   test("another_window_or_tab_in_front_sends_the_window_back", async () => {
     const { page, home } = await openAtHome();
     await prefers(true);
@@ -290,6 +309,29 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await until_attached(true, 5_000);
     await Bun.sleep(400);
     expect((await off()).px).toBeLessThanOrEqual(8);
+  }, 90_000);
+
+  test("with_its_tab_closed_or_the_browser_gone_the_lyrics_do_not_stay_behind", async () => {
+    const { page, home } = await openAtHome();
+    await prefers(true);
+    await until_attached(true, 5_000);
+    const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: watch.url(ONE.id, ONE) });
+    await Bun.sleep(3_000);
+    await until_attached(true, 5_000);
+    const closed = page.send("Target.closeTarget", { targetId });
+    const silent = await until_attached(false, 2_000);
+    console.log(`the tab closed: off the video in ${silent} ms`);
+    expect(silent).toBeLessThanOrEqual(1_000);
+    await closed;
+    await until_attached(true, 10_000);
+    await Bun.sleep(400);
+    const gone = browser!.close();
+    browser = undefined;
+    const took = await until_attached(false, 4_000);
+    console.log(`the browser gone: off the video in ${took} ms`);
+    expect(took).toBeLessThanOrEqual(2_500);
+    await gone;
+    await is_back(home);
   }, 90_000);
 
   test("with_the_page_zoomed_or_the_browser_maximized_it_is_on_the_video_too", async () => {
