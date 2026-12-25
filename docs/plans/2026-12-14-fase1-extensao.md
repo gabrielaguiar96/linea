@@ -231,7 +231,7 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
     - a janela do Linea visível: a pessoa não a escondeu (bandeja ou fechar). Colar nunca mostra uma janela escondida;
     - a superfície `youtube` do plano 5 fechada (`PlayerState.shown == false`), mesmo com o player pausado;
     - a plataforma pode posicionar janelas (abaixo);
-    - fora de tela cheia, salvo se a Task 1 medir que a faixa aparece por cima da tela cheia naquele SO.
+    - fora de tela cheia, nos três sistemas (decidido em 2026-12-25).
   - **Colar nunca tira o foco do navegador:** a janela colada não é ativada (`set_focusable(false)` enquanto colada, conforme a Task 1 medir por SO). Senão o navegador perderia o `windowFocused`, a faixa descolaria e o ciclo recomeçaria.
   - **Saída:** com debounce de 2 leituras (`AttachedExitDebounce`).
   - **Plataforma** (`attach_supported`, regra fixa por plataforma, regra 1 do `AGENTS.md`):
@@ -662,20 +662,20 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `attached::policy`:
     - `fn attach_supported(os: Os, xdg_session_type: Option<&str>, wayland_display: Option<&str>, display: Option<&str>) -> bool`: o `x11_session_from_env` antigo no Linux; Mac e Windows conforme a Task 1;
     - `fn decide(input: AttachInput, prev: AttachState) -> AttachState`, pura:
-      - `AttachInput { report: Option<BrowserReport>, lyrics_found: bool, player_owns_clock: bool, player_shown: bool, window_hidden_by_user: bool, supported: bool, fullscreen_ok: bool }`;
+      - `AttachInput { report: Option<BrowserReport>, lyrics_found: bool, player_owns_clock: bool, player_shown: bool, window_hidden_by_user: bool, supported: bool }`;
       - `AttachState { attached: bool, blocked: Option<AttachBlocked>, debounce: AttachedExitDebounce }`, com o `AttachBlocked` da Task 2;
       - as regras de colar das Global Constraints;
       - `window_hidden_by_user` vem da última leitura da janela `main` que o plano 5 (Task 5) mantém para o ticker de 4 Hz: `true` quando ela não é `(visível, não minimizada)`. Esses pontos a escrevem na hora: o `hide_main` (botão de fechar da UI, o "esconder" da `YouTubeSurface` e o `ctl window --hide`) e o caminho da bandeja põem `(false, false)`; o `show_main` e a bandeja ao mostrar põem `(true, false)`; o `window::hide_on_close` (`window.rs:50-56`), que o plano 5 deixa só com o ticker, passa a pô-la também, para o fechar pelo SO não esperar 250 ms. O ticker cobre o que o SO fizer por fora (minimizar). Colar nunca esconde nem minimiza a janela, então essa leitura só muda pela pessoa ou pelo SO.
   - `attached::window`:
     - `fn reconcile(window: &WebviewWindow, state: &AttachState, frame: Option<Frame>, saved: &mut Option<SavedFrame>)`;
-    - `SavedFrame { position, size, fullscreen_auxiliary: bool }`: guarda só o que dá para ler de volta. O Tauri 2.13 não tem leitor do mínimo nem do máximo da janela (só `set_min_size` e `set_max_size`, `tauri-2.13.0/src/webview/webview_window.rs:2409-2415`), e o mínimo e o máximo do compacto não devem voltar;
+    - `SavedFrame { position, size }`: guarda só o que dá para ler de volta. O Tauri 2.13 não tem leitor do mínimo nem do máximo da janela (só `set_min_size` e `set_max_size`, `tauri-2.13.0/src/webview/webview_window.rs:2409-2415`), e o mínimo e o máximo do compacto não devem voltar;
     - **ao colar:**
       - guarda o `SavedFrame`. Se a janela está no tamanho compacto do `nolyrics` (`COMPACT_SIZE`, o que o `App.svelte` fixa com mínimo e máximo), guarda o tamanho de antes do compacto (o `sizeBeforeCompact` de `App.svelte:167-184`), nunca o `COMPACT_SIZE` passageiro. O `App.svelte` o informa ao Rust pelo comando novo `compact_frame(before: Option<Size>)`, chamado quando aplica e quando solta o compacto;
       - tira o mínimo e o máximo (`set_min_size(None)` e `set_max_size(None)`);
       - `set_ignore_cursor_events(true)`;
       - faz a janela não receber foco (o que a Task 1 mediu por SO) e põe a moldura sem ativá-la;
-      - no Mac, liga `NSWindowCollectionBehaviorFullScreenAuxiliary` se a Task 1 aprovou a tela cheia. O `visibleOnAllWorkspaces` já é da janela (`tauri.conf.json:24`) e não é tocado;
-    - **ao descolar:** desfaz, na ordem inversa, só o que o colar mudou: cliques, foco e, no Mac, o `FullScreenAuxiliary` voltam ao de antes; o mínimo e o máximo voltam sempre aos da janela flutuante (`set_max_size(None)` e `set_min_size(FLOATING_MIN_SIZE)`, com `FLOATING_MIN_SIZE = 320 × 54`, o `minWidth`/`minHeight` de `tauri.conf.json:19-20` e o `MIN_SIZE` de `App.svelte:123`), e só então `set_size(saved.size)` e `set_position(saved.position)`. Se a letra não estiver mais `found`, o efeito do compacto do `App.svelte` volta a valer sozinho. O `visibleOnAllWorkspaces` fica ligado.
+      - o `visibleOnAllWorkspaces` já é da janela (`tauri.conf.json:24`) e não é tocado;
+    - **ao descolar:** desfaz, na ordem inversa, só o que o colar mudou: cliques e foco voltam ao de antes; o mínimo e o máximo voltam sempre aos da janela flutuante (`set_max_size(None)` e `set_min_size(FLOATING_MIN_SIZE)`, com `FLOATING_MIN_SIZE = 320 × 54`, o `minWidth`/`minHeight` de `tauri.conf.json:19-20` e o `MIN_SIZE` de `App.svelte:123`), e só então `set_size(saved.size)` e `set_position(saved.position)`. Se a letra não estiver mais `found`, o efeito do compacto do `App.svelte` volta a valer sozinho. O `visibleOnAllWorkspaces` fica ligado.
   - **Quem chama:** a cada relatório aceito pela ponte ou pela rota `extension/report` (a faixa segue a janela do navegador sem esperar o ticker) e no ticker de 250 ms (o relatório que envelheceu descola). Nos dois:
     - primeiro `enriched.current()` (uma leitura em memória da fonte), que atualiza o `cell.matched()` com o relatório que acabou de chegar; senão o `matched()` ficaria velho até o próximo tick, a rajada de geometria não serviria e a primeira resposta diria `attached: false`;
     - depois o `decide`, pura, na própria thread; a resposta da ponte sai desse `AttachState`, sem esperar a janela;
@@ -704,7 +704,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `the_youtube_surface_blocks_the_strip`: `player_shown` com o player pausado dá `blocked: player`;
     - `a_hidden_window_never_attaches`: `window_hidden_by_user` dá `blocked: window-hidden`, e o `reconcile` não chama `show`;
     - `every_hide_path_blocks_the_strip_at_once`: depois de `hide_main`, do esconder da bandeja e do `hide_on_close`, a leitura dá `window_hidden_by_user` sem esperar o ticker; depois de `show_main`, não;
-    - `fullscreen_follows_the_gate`;
+    - `fullscreen_is_never_attached`;
     - `detaching_restores_the_frame_and_minimum` (com uma `Surface` falsa que grava as chamadas, no molde do `Morph` antigo): posição e tamanho voltam aos de antes, o mínimo vira `FLOATING_MIN_SIZE` e o máximo `None`, antes do `set_size`;
     - `detaching_from_compact_never_clamps_to_compact`: colar com o mínimo e o máximo do compacto fixados e descolar dá o `set_size(before)` sem nenhum `set_max_size(Some(COMPACT_SIZE))` depois;
     - `the_floating_minimum_matches_the_config`: `FLOATING_MIN_SIZE` é igual ao `minWidth`/`minHeight` de `tauri.conf.json`;
@@ -931,7 +931,7 @@ As nove foram decididas pelo dono em 2026-12-14, como recomendadas.
    - **Automática, com o interruptor na bandeja e na página da extensão, sem botão na janela.** Decidida pelo dono em 2026-12-24 (Emenda, ponto 3): a preferência é do app, lembrada, e a página da extensão a lê e muda pelo app.
    - **A faixa só com o navegador em foco** (`pageVisible` e `windowFocused`). Quem assiste num segundo monitor enquanto digita em outro app vê a letra na janela flutuante, não no vídeo. Colar sem foco faria a faixa, que fica sempre por cima, boiar sobre o app da pessoa quando ele cobre o navegador, e a extensão não tem como saber disso.
    - **No Wayland não há faixa** (o compositor não deixa posicionar janela). A janela flutuante segue normal, com `attach_blocked: "platform"` e uma linha no README.
-   - Na tela cheia do Mac, vale o que o portão medir.
+   - **Em tela cheia não há faixa, igual nos três sistemas** (decidido em 2026-12-25, com os números do portão: ela só aparecia no Windows). A janela flutuante segue como sempre.
    - **Gatilho:** o portão (Task 1, Steps 3 e 4) decide se a faixa colada aguenta. Se reprovar, o plano para e o ponto volta ao dono com os números.
 2. **Navegadores no beta.** Decidida pelo dono em 2026-12-14.
    - Chrome e Edge: o mesmo pacote MV3, e só o id da loja do Edge entra na lista.

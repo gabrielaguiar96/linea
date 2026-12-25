@@ -26,9 +26,8 @@ e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem núm
 
 ¹ No X11 o tao deixa a região de toque da janela com 1 × 1 px, não vazia. O teste aceita as duas.
 
-² Sob o openbox, uma janela em tela cheia fica acima das "sempre no topo". Pela regra do plano (Global Constraints: fora de
-tela cheia, salvo onde o portão medir que a faixa aparece), a faixa caberia em tela cheia só no Windows. A decisão do dono fala
-apenas do Mac: o Windows é pergunta aberta.
+² Sob o openbox, uma janela em tela cheia fica acima das "sempre no topo". Só no Windows a faixa apareceria: decidido em
+2026-12-25 que em tela cheia não há faixa em nenhum dos três.
 
 ³ Mesmo com `CanJoinAllSpaces` e `FullScreenAuxiliary` ligados na janela. A causa provável, não isolada aqui: o Linea é um app
 comum, com ícone no Dock, e a janela dele não entra no espaço de tela cheia de outro app.
@@ -37,9 +36,7 @@ comum, com ícone no Dock, e a janela dele não entra no espaço de tela cheia d
 
 ⁵ Com a escala pedida ao navegador por uma opção, não pelo sistema. Os 150 % do Windows de verdade faltam medir.
 
-⁶ Menos no Edge em tela cheia: a página disse que não tinha o foco, com a faixa à vista por cima dela (uma medida; no Chrome, em
-tela cheia, disse que tinha). Como o app só mostra a faixa com a janela do navegador na frente, no Edge ela sumiria em tela
-cheia: conta na pergunta aberta da nota 2.
+⁶ Menos no Edge em tela cheia: a página disse que não tinha o foco (uma medida; no Chrome, em tela cheia, disse que tinha).
 
 ## Onde a página começa na janela
 
