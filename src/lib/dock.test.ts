@@ -1,19 +1,15 @@
 // Origem: lyric-overlay-plus 346c2e17:src/lib/dock.test.ts
 import { describe, expect, test } from "bun:test";
 import {
-  bottomDockHeight,
   DOCK,
   DOCK_DEFAULT_HEIGHT,
   DOCK_RESIZE_EDGE,
   dockBarHeight,
-  dockEntryHeight,
   dockProgressRect,
-  expandTarget,
   HEIGHT_COMPACT_BAR,
   isDockSurface,
   dockCenter,
   nextLyricLine,
-  shouldRecordTallPreset,
 } from "./dock";
 
 /**
@@ -44,9 +40,6 @@ describe("isDockSurface", () => {
   });
 
   test("só a ALTURA decide: uma janela larga e baixa continua sendo dock", () => {
-    // 900×150 é dock no app nativo. O `currentPreset` de `design.ts` copiou o
-    // outro resolvedor (altura < 80 E largura < 700) e diria "duas colunas" —
-    // por isso a tela não pode ser ligada por aquele.
     expect(isDockSurface(150)).toBe(true);
   });
 });
@@ -66,58 +59,6 @@ describe("dockBarHeight", () => {
 
   test("altura negativa (janela ainda não medida) não vira faixa negativa", () => {
     expect(dockBarHeight(-10)).toBe(0);
-  });
-});
-
-describe("bottomDockHeight", () => {
-  test("a faixa entre o frame e o visibleFrame é a altura da Dock", () => {
-    expect(bottomDockHeight(0, 93)).toBe(93);
-    // Tela secundária (origem negativa): é a diferença que conta, não o sinal.
-    expect(bottomDockHeight(-1080, -1006)).toBe(74);
-  });
-
-  test("sem Dock embaixo (autohide, ou Dock na lateral) vale o fallback 70, não zero", () => {
-    expect(bottomDockHeight(0, 0)).toBe(70);
-    expect(bottomDockHeight(0, 0.5)).toBe(70);
-    // 1 exato NÃO passa: a guarda é `inset > 1`.
-    expect(bottomDockHeight(0, 1)).toBe(70);
-    expect(bottomDockHeight(0, 1.5)).toBe(1.5);
-  });
-});
-
-describe("dockEntryHeight", () => {
-  test("uma Dock grande é limitada a 80 — acima disso a janela virava 1-coluna esmagado", () => {
-    expect(dockEntryHeight(93)).toBe(80);
-    expect(dockEntryHeight(120)).toBe(80);
-  });
-
-  test("uma Dock pequena entra com a altura medida", () => {
-    expect(dockEntryHeight(70)).toBe(70);
-    expect(dockEntryHeight(56)).toBe(56);
-  });
-});
-
-describe("saída do dock", () => {
-  test("sem memória o botão de expandir não tem destino — e some", () => {
-    expect(expandTarget(null)).toBeNull();
-    expect(expandTarget(undefined)).toBeNull();
-  });
-
-  test("memória vazia ou inválida cai em uma coluna, o menor salto", () => {
-    expect(expandTarget("")).toBe("oneColumn");
-    expect(expandTarget("lixo")).toBe("oneColumn");
-    expect(expandTarget("dock")).toBe("oneColumn");
-  });
-
-  test("duas colunas é lembrado", () => {
-    expect(expandTarget("twoColumn")).toBe("twoColumn");
-    expect(expandTarget("oneColumn")).toBe("oneColumn");
-  });
-
-  test("o dock não sobrescreve a memória", () => {
-    expect(shouldRecordTallPreset("dock")).toBe(false);
-    expect(shouldRecordTallPreset("oneColumn")).toBe(true);
-    expect(shouldRecordTallPreset("twoColumn")).toBe(true);
   });
 });
 

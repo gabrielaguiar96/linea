@@ -42,39 +42,6 @@ export function interpolatedPositionMs(input: PlayheadInput, now: number): numbe
 }
 
 /**
- * Precisa perguntar ao backend qual é a linha ativa?
- *
- * Só quando a posição efetiva cruzou o começo da PRÓXIMA linha (ou voltou para
- * antes da atual, num seek para trás). Chamar a cada quadro seria IPC a 60 Hz;
- * não chamar nunca deixaria a letra parada. `calibrationOffsetMs` positivo =
- * letra adiantada, então sai da posição — a mesma conta de `active_line_id`.
- */
-export function needsActiveLineCheck(
-  lines: readonly { id: string; timestampMs?: number | null }[],
-  currentLineId: string | null,
-  positionMs: number,
-  calibrationOffsetMs: number,
-): boolean {
-  if (lines.length === 0) return false;
-  if (currentLineId === null) {
-    // ANTES da primeira linha não HÁ linha ativa, e a política devolveria
-    // `null` — perguntar de novo no quadro seguinte manda um IPC com o
-    // documento inteiro 60 vezes por segundo durante toda a introdução (o
-    // primeiro verso de "Self Control" só entra aos 17,3s).
-    const first = lines[0].timestampMs ?? 0;
-    return positionMs - calibrationOffsetMs >= first;
-  }
-  const index = lines.findIndex((line) => line.id === currentLineId);
-  if (index < 0) return true;
-
-  const effective = positionMs - calibrationOffsetMs;
-  const current = lines[index].timestampMs ?? 0;
-  if (effective < current) return true;
-  const next = lines[index + 1];
-  return next !== undefined && effective >= (next.timestampMs ?? 0);
-}
-
-/**
  * A janela em que a rolagem MANUAL do dono cala o auto-follow.
  *
  * GÊMEO: `FloatingLyricsPanel.autoFollowSuppressWindow` (4 s) e
