@@ -36,7 +36,7 @@ pub use storage::Storage;
 
 /// What runs at the start of every document of the page, after `window.__LINEA_ORIGIN` is set: the song's rules, the
 /// page's script and its audio's, in one function, so that nothing but `window.__linea` is left in the page.
-const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), include_str!("audio.js"), "})();\n");
+const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("picture.js"), include_str!("page.js"), include_str!("audio.js"), "})();\n");
 
 /// The page's own webview, which no capability names: this and its number (`Worker::pages`). One that goes may still have
 /// something to say as the next one comes, and is told apart.

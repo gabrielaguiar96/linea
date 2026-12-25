@@ -36,6 +36,10 @@
 // - it asks for the Home's next shelves by itself when its mark (`yt-next-continuation`) comes into sight, never
 //   with the page out of sight (`document.hidden`; measured), and what it
 //   sends YouTube Music is a `Request` with a compressed body;
+// - it chooses the picture by the size it has as a song is loaded, and keeps to it as it grows. Asked for another
+//   (`setPlaybackQualityRange`) it fetches that one `RAISED_MS` later, if it is still asked for by then, and goes on with it
+//   back in "auto". What was asked for is kept in its store (`yt-player-quality`), and one found there as it opens may hold
+//   every song to it;
 // - it asks the browser to ask the person before its document goes (`beforeunload`).
 (() => {
   "use strict";
@@ -53,6 +57,8 @@
   const THERE_MS = 560;
   const TICK_MS = 50;
   const FPS = 30;
+  const RAISED_MS = 600;
+  const LINES = { tiny: 144, medium: 360, large: 480, hd720: 720, hd1080: 1080 };
   /** The mark of the Home's next shelves is drawn after them. */
   const MARKED_MS = 100;
   /** For how long a place is asked for once. That it is, was measured; for how long, not: 3 s later it is asked again. */
@@ -66,6 +72,13 @@
   fake.calls ??= [];
   fake.sounds ??= [];
   fake.adsHeld ??= []; // whether each of the next ads is there and does not start, as media the browser refuses to play
+  const QUALITY = "yt-player-quality";
+  const held = JSON.parse(JSON.parse(window.localStorage.getItem(QUALITY) ?? "null")?.data ?? "null")?.quality === LINES.tiny;
+  /** The one for the page's size: up to 1.2 times its lines, and from 360 on, as measured. */
+  const fitting = () => ["medium", "large", "hd720"].find((name) => LINES[name] * 1.2 >= window.innerHeight * window.devicePixelRatio) ?? "hd1080";
+  const sizeOf = (name) => `${Math.round((LINES[name] * 16) / 9)}x${LINES[name]}@30`;
+  let quality = "medium";
+  let chosen = held ? "tiny" : "auto";
   const videos = new Map(fake.catalog.videos.map((video) => [video.videoId, video]));
   const make = (tag, className, text) => {
     const el = document.createElement(tag);
@@ -285,6 +298,7 @@
     const { videoId, startSeconds = 0 } = typeof args === "string" ? { videoId: args } : args;
     const allowed = fake.gesture() || playsOnce;
     fake.calls.push({ name: play ? "loadVideoById" : "cueVideoById", videoId, startSeconds, gesture: fake.gesture(), size: [window.innerWidth, window.innerHeight] });
+    quality = held ? "tiny" : fitting();
     if (play) void tone?.play();
     turn += 1;
     if (!fake.signedIn) pageTurn += 1;
@@ -431,6 +445,15 @@
       set(S.UNSTARTED);
       base = 0;
       set(S.CUED);
+    },
+    getPlaybackQuality: () => quality,
+    getPreferredQuality: () => chosen,
+    getStatsForNerds: () => ({ resolution: `${sizeOf(quality)} / ${sizeOf(fitting())}` }),
+    setPlaybackQualityRange(least, most) {
+      fake.calls.push({ name: "setPlaybackQualityRange", range: [least, most], gesture: fake.gesture() });
+      chosen = most;
+      window.localStorage.setItem(QUALITY, JSON.stringify({ data: JSON.stringify({ quality: LINES[most] ?? 0, previousQuality: LINES[quality] }) }));
+      setTimeout(() => chosen === most && most in LINES && (quality = most), RAISED_MS);
     },
     unMute: () => fake.calls.push({ name: "unMute", gesture: fake.gesture() }),
     getPlayerState: () => state,
