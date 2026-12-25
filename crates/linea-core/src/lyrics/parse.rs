@@ -1,6 +1,7 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/parse.rs
 // LRC and plain-text lyrics parsing.
 
+use crate::text::main_script;
 use crate::types::{LyricLine, PlainLyricLine, TimedLyricLine};
 
 /// The timed lines in the order they are sung, whatever the file's: a line sung more than once may
@@ -8,7 +9,7 @@ use crate::types::{LyricLine, PlainLyricLine, TimedLyricLine};
 pub fn parse_lrc_lines(input: &str) -> Vec<LyricLine> {
     let mut lines: Vec<TimedLyricLine> = input.lines().flat_map(parse_lrc_line).collect();
     lines.sort_by_key(|line| line.timestamp_ms);
-    lines
+    without_translation(lines)
         .into_iter()
         .enumerate()
         .map(|(index, mut line)| {
@@ -16,6 +17,23 @@ pub fn parse_lrc_lines(input: &str) -> Vec<LyricLine> {
             timed_to_wire_line(line)
         })
         .collect()
+}
+
+/// Some files have each line followed by its translation, or by how it is read, at the same time. When most of the times have
+/// a second line, and those are in another script, only the first lines are what is sung.
+fn without_translation(lines: Vec<TimedLyricLine>) -> Vec<TimedLyricLine> {
+    let same_time = |a: &TimedLyricLine, b: &TimedLyricLine| a.timestamp_ms == b.timestamp_ms;
+    let text = |lines: &mut dyn Iterator<Item = &TimedLyricLine>| lines.map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n");
+    let times = lines.chunk_by(same_time);
+    let doubled = times.clone().filter(|at| at.len() > 1).count();
+    let first = text(&mut times.clone().map(|at| &at[0]));
+    let second = text(&mut times.clone().flat_map(|at| &at[1..]));
+    if doubled * 2 <= times.count() || main_script(&first) == main_script(&second) {
+        return lines;
+    }
+    let mut lines = lines;
+    lines.dedup_by_key(|line| line.timestamp_ms);
+    lines
 }
 
 fn parse_lrc_line(line: &str) -> Vec<TimedLyricLine> {
@@ -141,6 +159,16 @@ mod tests {
         // Two lines at 14 s: the file's order.
         assert_eq!(sung, [(2_000, "intro"), (10_000, "chorus"), (14_000, "answer"), (14_000, "echo"), (80_000, "chorus"), (84_000, "answer")]);
         assert_eq!(result[4].id, "80000-4-chorus", "the id counts the lines as they are sung");
+    }
+
+    #[test]
+    fn a_translation_between_the_lines_is_not_sung() {
+        let texts = |lrc: &str| parse_lrc_lines(lrc).into_iter().map(|line| line.text).collect::<Vec<_>>();
+        let translated = "[00:01.00]青い海\n[00:01.00] The blue sea\n[00:05.00]遠い空\n[00:05.00] The far sky\n[00:09.00]la la";
+        assert_eq!(texts(translated), ["青い海", "遠い空", "la la"]);
+        // Two voices at once, and one line with an answer in another language, are both sung.
+        assert_eq!(texts("[00:01.00]one voice\n[00:01.00]another voice\n[00:05.00]together").len(), 3);
+        assert_eq!(texts("[00:01.00]青い海\n[00:01.00]blue sea\n[00:05.00]遠い空\n[00:09.00]白い雲").len(), 4);
     }
 
     #[test]
