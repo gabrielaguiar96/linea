@@ -8,7 +8,7 @@ Para o painel da Chrome Web Store e o do Edge Add-ons. O pacote é o artefato `l
 - **Categoria:** Entretenimento.
 - **Idiomas:** português (Brasil) e inglês.
 - **Página inicial e suporte:** https://github.com/gabrielaguiar96/linea e https://github.com/gabrielaguiar96/linea/issues.
-- **Imagens:** ícone de 128 × 128 (`extension/icons/icon-128.png`) e de uma a cinco capturas de 1280 × 800.
+- **Imagens:** ícone de 128 × 128 (`extension/icons/icon-128.png`) e as capturas de 1280 × 800 de `extension/store/screenshots/`, refeitas por `scripts/extension/store-shots.sh`. A música e a capa são de Josh Woodward, CC BY 4.0, com o crédito na imagem.
 
 **Descrição:**
 
