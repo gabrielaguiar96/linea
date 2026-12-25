@@ -7,6 +7,7 @@ pub mod disk;
 mod guests;
 mod http;
 pub mod identity;
+pub mod lang;
 pub mod lyrics;
 pub mod playback;
 pub mod player;
