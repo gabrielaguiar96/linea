@@ -661,14 +661,14 @@ Nada disso grava configuração, e a janela escondida nunca é mostrada por caus
 
 - **Por tempo, não por leituras** (o plano dizia 2): a extensão manda de 1 a 16 relatórios por segundo, e duas leituras podiam ser 30 ms.
 - **`ad`:** no anúncio a faixa sai. O lugar dela é onde o YouTube põe o texto e o link do anunciante, e a extensão nunca cobre anúncio.
-- **`place`:** com um painel ao lado da página (ou as ferramentas embaixo) o navegador não diz onde ela começa. Borda acima de 16 px ou topo acima de 220 px: a faixa não aparece, em vez de aparecer no lugar errado.
+- **`place`:** com um painel ao lado da página (ou as ferramentas embaixo) os tamanhos não dizem onde ela começa (borda acima de 16 px ou topo acima de 220 px). Vale então o último movimento do ponteiro sobre a página; até ele, a faixa não aparece, em vez de aparecer no lugar errado.
 - **Zoom da página:** o `devicePixelRatio` mistura o zoom com a escala da tela, e a página não sabe separá-los. O `background.js` acrescenta `zoom` (`chrome.tabs.getZoom`, que não pede permissão).
 - **A página que vai embora** (aba fechada, outro site) diz isso no `pagehide`, num último relatório sem geometria: a faixa sai em cerca de 0,5 s. Um navegador encerrado de uma vez não diz nada, e ela sai quando o relatório envelhece (1,7 s medidos).
 - **Entre dois vídeos** a letra em `loading` segura a faixa (com três pontos), mas não a faz entrar.
 
 **O desenho:** a capa desfocada das outras telas e uma linha só, no maior corpo (22 a 14 px) em que ela cabe inteira, em até três fileiras. Sem próxima linha, linha auxiliar, capa nítida nem botão. O instrumental são as bolinhas; antes da primeira linha, o título. A letra sem tempo não vai para o vídeo: fica na janela, e a faixa entra quando os tempos chegarem, do áudio, da legenda ou de outra fonte (decisão de 25/12).
 
-**Fora desta fatia, e não medido:** no Windows com duas telas de escalas diferentes, as coordenadas do navegador não têm uma conversão única.
+**No Windows com telas de escalas diferentes**, cada tela tem a sua conversão (`attached/screens.rs`). A conta está provada com testes; num computador com dois monitores, falta medir (`docs/spikes/extension-gate.md`).
 
 - [x] Testes de Rust, página e extensão.
 - [x] Casos no `extension.e2e.test.ts`: vai ao vídeo (≤ 8 px, medidos na tela), segue a janela, não tira o foco, volta ao quadro exato; outra janela, outra aba, anúncio, tela cheia, preferência e esconder; o vídeo seguinte não a move; do mini-player volta ao tamanho da pessoa.
