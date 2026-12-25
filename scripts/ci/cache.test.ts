@@ -9,7 +9,7 @@ const WORKFLOWS = join(import.meta.dir, "../../.github/workflows");
 test("each_cache_of_dependencies_is_kept_by_one_job_and_taken_by_the_others", () => {
   type Step = { uses?: string; with?: Record<string, unknown> };
   type Env = Record<string, string>;
-  type Job = { env?: Env; steps?: Step[]; strategy?: { matrix?: { include?: Record<string, string>[] } } };
+  type Job = { "runs-on"?: string; env?: Env; steps?: Step[]; strategy?: { matrix?: { include?: Record<string, string>[] } } };
   const [kept, taken]: string[][] = [[], []];
   // rust-cache tells caches apart by these of the environment too: a job with another value would never find the one it names.
   const told: Record<string, Set<string>> = {};
@@ -21,7 +21,11 @@ test("each_cache_of_dependencies_is_kept_by_one_job_and_taken_by_the_others", ()
         const { "shared-key": key, "save-if": saves } = step.with ?? {};
         expect([file, name, typeof key]).toEqual([file, name, "string"]);
         const machines = job.strategy?.matrix?.include ?? [{}];
-        const keys = machines.map((machine) => (key as string).replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_, word) => machine[word]));
+        const on = (text: string) => machines.map((machine) => text.replace(/\$\{\{ matrix\.([\w-]+) \}\}/g, (_, word) => machine[word]));
+        const keys = on(key as string);
+        // One system's is of no use to another: its name is the last word of the key.
+        const systems = on(job["runs-on"]!).map((runner) => (runner.startsWith("ubuntu") ? "linux" : runner.split("-")[0]));
+        expect([file, name, keys.map((one) => one.split("-").at(-1)!)]).toEqual([file, name, systems]);
         const cargos = Object.entries({ ...env, ...job.env }).filter(([word]) => /^(CARGO|CC|CFLAGS|CXX|CMAKE|RUST)/.test(word));
         for (const one of keys) (told[one] ??= new Set()).add(JSON.stringify(cargos.sort()));
         (saves === false ? taken : kept).push(...keys);

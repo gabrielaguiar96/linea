@@ -24,12 +24,9 @@ describe.skipIf(process.platform === "win32")("mac-signing.sh", () => {
     for (const name of Object.keys(SECRETS)) expect(sign("adhoc", { [name]: "x" })).toEqual({ code: 1, said: `mac-signing: adhoc, and ${name} is set\n` });
   });
 
-  test("mac_signing_refuses_developer_id_without_its_secrets", () => {
-    for (const name of Object.keys(SECRETS)) expect(sign("developer-id", { ...SECRETS, [name]: "" })).toEqual({ code: 1, said: `mac-signing: developer-id needs ${name}\n` });
-    expect(sign("developer-id", SECRETS)).toEqual({ code: 0, said: "" });
-    const key = join(dir, "AuthKey.p8");
-    expect(readFileSync(join(dir, "env"), "utf8")).toBe(`APPLE_API_KEY_PATH=${key}\n`);
-    expect([readFileSync(key, "utf8"), statSync(key).mode & 0o777]).toEqual([`${SECRETS.APPLE_API_KEY_P8}\n`, 0o600]);
+  // Signed and not notarized, a release would look finished and not open.
+  test("mac_signing_refuses_developer_id_until_there_is_a_notarization", () => {
+    for (const env of [{}, SECRETS]) expect(sign("developer-id", env)).toEqual({ code: 1, said: "mac-signing: developer-id waits for the notarization (Task 8 of the packaging plan)\n" });
   });
 
   test("mac_signing_refuses_an_unknown_mode", () => {
