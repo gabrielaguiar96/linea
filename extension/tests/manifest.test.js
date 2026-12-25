@@ -46,3 +46,14 @@ test("both_locales_have_every_message", () => {
   // The stores' own limits.
   for (const { name, description } of [en, pt]) expect([name.message.length <= 75, description.message.length <= 132]).toEqual([true, true]);
 });
+
+test("the_store_texts_justify_every_permission_and_name_no_other", () => {
+  const asked = [...manifest.permissions, ...manifest.host_permissions].sort();
+  for (const locale of ["pt-BR", "en"]) {
+    const text = read(`store/listing.${locale}.md`);
+    expect([...text.matchAll(/^\| `([^`]+)` \|/gm)].map((match) => match[1]).sort()).toEqual(asked);
+    const { name, description } = JSON.parse(read(`_locales/${locale.replace("-", "_")}/messages.json`));
+    for (const { message } of [name, description]) expect(text).toContain(`"${message}"`);
+  }
+  expect(read("PRIVACY.md")).toContain("http://127.0.0.1:17931");
+});
