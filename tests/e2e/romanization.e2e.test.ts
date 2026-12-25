@@ -62,10 +62,15 @@ const LIT = `JSON.stringify((() => {
 })())`;
 const lit = async () => JSON.parse((await evaluate(LIT)) || "null") as Lit | null;
 
-const play = (song: FakeLyrics, positionMs: number, ...more: string[]) =>
-  ctlOk("fake", "--title", song.title, "--artist", song.artist, "--duration", String(song.durationMs), "--position", String(positionMs), ...more);
+/** The song plays from 33.1 s, on the line that lasts to 37 s: only one that plays takes the window from Home. */
+const play = (song: FakeLyrics) => ctlOk("fake", "--title", song.title, "--artist", song.artist, "--duration", String(song.durationMs), "--position", "33100");
+/** And stops there once `ready`. */
+async function stopOnce(ready: () => Promise<boolean>) {
+  expect(await until(ready, 3_500)).toBe(true);
+  await ctlOk("action", "pause");
+}
 
-/** The song, stopped at 34 s, on its second line again; and how that line reads. */
+/** Each song, its line there, and how that line reads. */
 const SONGS: [string, FakeLyrics, string, string][] = [
   ["japanese", JAPANESE_SONG, "君の声が聞こえるまで", "kimi no koe ga kikoeru made"],
   ["chinese", CHINESE_SONG, "我们都已经长大了", "wǒ men dōu yǐ jīng zhǎng dà le"],
@@ -87,15 +92,17 @@ describe.if(process.env.LINEA_E2E === "1")("how the lines read, in the backgroun
       await ctlOk("fake", "--clear");
       expect(await until(async () => (await lyricsNow()).status === "idle")).toBe(true);
       const asked = Date.now();
-      await play(song, 34_000, "--paused");
+      await play(song);
       // The first state that has the lyrics has how they read, and both are on the screen in under 3 s.
       let first: Lyrics | null = null;
       expect(await until(async () => (first = await lyricsNow()).status === "found", 3_000)).toBe(true);
       const { document, romanization } = first!;
       expect(document?.trackTitle).toBe(song.title);
       expect(document?.lines.filter((line) => !romanization?.[line.id])).toEqual([]);
-      expect(await until(async () => (await lit())?.aux.length === 1, 3_000 - (Date.now() - asked))).toBe(true);
-      console.log(`MEASURE ${language}: lyrics and reading on the screen in ${Date.now() - asked} ms`);
+      await stopOnce(async () => (await lit())?.aux.length === 1);
+      const ms = Date.now() - asked;
+      console.log(`MEASURE ${language}: lyrics and reading on the screen in ${ms} ms`);
+      expect(ms).toBeLessThan(3_000);
       for (const [surface, width, height] of FORMS) {
         await windowAt(surface, width, height);
         const shown = await lit();
@@ -107,21 +114,21 @@ describe.if(process.env.LINEA_E2E === "1")("how the lines read, in the backgroun
   }
 
   test("the_bar_has_none_and_the_way_back_brings_it", async () => {
-    await play(KOREAN_SONG, 34_000, "--paused");
-    expect(await until(async () => (await lyricsNow()).status === "found")).toBe(true);
+    await play(KOREAN_SONG);
+    await stopOnce(async () => (await lit())?.text === SONGS[2][2]);
     await windowAt("column", 600, 600);
     await ctlOk("click", "[data-action=dock]");
     expect(await until(async () => (await evaluate("String(document.getElementById('linea').dataset.surface === 'bar' && !document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
     expect(await until(async () => (await evaluate("String([...document.querySelectorAll('[data-aux]')].filter((one) => one.checkVisibility({ visibilityProperty: true, opacityProperty: true })).length)")) === "0")).toBe(true);
     expect(await evaluate("document.body.innerText")).not.toContain("gachi");
-    await ctlOk("click", "[data-action=oneColumn]");
+    await ctlOk("click", "[data-action=expand]");
     expect(await until(async () => (await evaluate("String(document.getElementById('linea').dataset.surface === 'column' && !document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
     expect((await lit())?.aux).toEqual(["uri gachi georeulkka"]);
   }, 4 * HANG);
 
   test("turned_off_and_on_it_goes_and_comes_and_is_kept", async () => {
-    await play(JAPANESE_SONG, 34_000, "--paused");
-    expect(await until(async () => (await lit())?.aux.length === 1)).toBe(true);
+    await play(JAPANESE_SONG);
+    await stopOnce(async () => (await lit())?.aux[0] === SONGS[0][3]);
     /** How far the middle of the lit line is from where the window rests it. */
     const settled = () => until(async () => (await evaluate("(() => { const s = document.querySelector('[data-lyrics-scroller]'); const l = s.querySelector('[data-active=\"true\"]'); return String(Math.abs(l.offsetTop + l.offsetHeight / 2 - s.scrollTop - Number(s.dataset.anchorAt)) < 2); })()")) === "true", 5_000);
     expect(await settled()).toBe(true);
@@ -133,8 +140,8 @@ describe.if(process.env.LINEA_E2E === "1")("how the lines read, in the backgroun
     expect(await settled()).toBe(true);
     expect(kept()).toEqual({ romanize: false });
     // Another song meanwhile, never read: it is once it is asked for.
-    await play(CHINESE_SONG, 34_000, "--paused");
-    expect(await until(async () => (await lit())?.text === SONGS[1][2])).toBe(true);
+    await play(CHINESE_SONG);
+    await stopOnce(async () => (await lit())?.text === SONGS[1][2]);
     expect((await lit())?.auxShown).toBe(0);
     await ctlOk("aux", "--romanize", "on");
     expect(await until(async () => (await lit())?.aux[0] === SONGS[1][3])).toBe(true);
@@ -143,9 +150,9 @@ describe.if(process.env.LINEA_E2E === "1")("how the lines read, in the backgroun
   }, 4 * HANG);
 
   test("a_song_in_latin_letters_has_none_right_after_one_that_does", async () => {
-    await play(JAPANESE_SONG, 34_000, "--paused");
-    expect(await until(async () => (await lit())?.aux.length === 1)).toBe(true);
-    await play(THE_CURE, 34_000, "--paused");
+    await play(JAPANESE_SONG);
+    await stopOnce(async () => (await lit())?.aux[0] === SONGS[0][3]);
+    await play(THE_CURE);
     expect(await until(async () => ((await lit())?.text ?? "").startsWith("the cure line"))).toBe(true);
     expect((await lit())?.auxShown).toBe(0);
     expect((await lyricsNow()).romanization ?? null).toBeNull();
