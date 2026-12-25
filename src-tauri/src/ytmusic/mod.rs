@@ -85,6 +85,8 @@ enum Order {
     /// The account's things go, with the page closed and nothing else done meanwhile (`account::music_sign_out`).
     SignOut,
     Event(Event),
+    /// Somebody waits for the page itself (`Engine::up`), until they drop the other end. Dropped here, the page closed.
+    Wait(oneshot::Sender<()>),
     /// Of the page's webview `n`: of one that is gone it says nothing.
     Of(u64, Event),
     Ask(String, oneshot::Sender<String>),
@@ -99,7 +101,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), sheet: account::Sheet::default(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -226,6 +228,8 @@ struct Worker {
     scale: f64,
     audio: Audio,
     sheet: account::Sheet,
+    /// Who waits for the page itself ([`Order::Wait`]).
+    waiting: Vec<oneshot::Sender<()>>,
     /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
     #[cfg(target_os = "linux")]
     apart: bool,
@@ -279,6 +283,10 @@ impl Worker {
                 order = inbox.recv() => match order {
                     Some(Order::Event(event)) => event,
                     Some(Order::SignOut) => Event::Leaves,
+                    Some(Order::Wait(who)) => {
+                        self.waiting.push(who);
+                        Event::Prepare
+                    }
                     Some(Order::Of(page, event)) if page == self.pages => event,
                     Some(Order::Of(..)) => continue,
                     Some(Order::Sheet(of, happens)) => {
@@ -311,7 +319,8 @@ impl Worker {
             if matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
-            let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), scale: self.scale };
+            self.waiting.retain(|who| !who.is_closed());
+            let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
             self.times.event(&event);
             if event == Event::Tick {
                 radio::keep(&app, &self.engine);
@@ -374,6 +383,7 @@ impl Worker {
             }
             Effect::Close => {
                 tracing::info!("the YouTube Music page closes");
+                self.waiting.clear();
                 self.close();
             }
             Effect::Read(turn) => {

@@ -49,9 +49,10 @@ pub enum Event {
     Renewed,
     /// What the page keeps is about to go: it goes first, whoever wants it, and comes back when it is needed.
     Leaves,
-    /// Somebody is about to ask for a song: the page opens now, with nobody waiting for it yet.
+    /// The page is needed with no song to ask for: one is about to be, or somebody waits for the page itself
+    /// ([`Now::waited`]). Said once for each need: what becomes of the page from there on is only decided here.
     Prepare,
-    /// Who asked for the page, with no song, waits for it no more: it goes, unless it came up or somebody else wants it.
+    /// Who waited for the page itself waits for it no more: it goes, unless it came up or somebody else wants it.
     GivenUp,
     /// The player started to wait for the page (`Wants::awaits`).
     Awaited,
@@ -71,6 +72,9 @@ pub struct Now {
     /// The computer's clock, which goes on while it sleeps: `ms` may not.
     pub wall_ms: u64,
     pub wants: Wants,
+    /// Somebody waits for the page itself, whatever the player wants: the Home, a list, the account (`Engine::up`). The
+    /// page closed is their answer: it did not come up.
+    pub waited: bool,
     /// The scale of the window's monitor.
     pub scale: f64,
 }
@@ -165,7 +169,7 @@ enum Do {
     Leaves,
     /// It is gone, or as good as gone ([`Driver::lost`]).
     Lose(&'static str),
-    /// The same, but it had worked: with music wanted, another one opens in its place, once.
+    /// The same, but it had worked, or may by now: with somebody waiting, another one opens in its place, once.
     Replace(&'static str),
 }
 
@@ -271,6 +275,11 @@ pub struct Driver {
 /// silence is a failure then, and a failure is told.
 fn due(now: Now) -> bool {
     now.wants.plays || now.wants.loading || now.wants.awaits.is_some()
+}
+
+/// Somebody waits for the page now, the player or who wants the page itself.
+fn awaited(now: Now) -> bool {
+    due(now) || now.waited
 }
 
 impl Driver {
@@ -397,10 +406,10 @@ impl Driver {
         fx
     }
 
-    /// Somebody wants the page now: something is due of it, or the mode is open on the song it has, or had until there was
+    /// Somebody wants the page now: it is waited for, or the mode is open on the song it has, or had until there was
     /// no network.
     fn wanted(&self, now: Now) -> bool {
-        due(now) || (now.wants.shown && (self.load.is_some() || self.adrift))
+        awaited(now) || (now.wants.shown && (self.load.is_some() || self.adrift))
     }
 
     /// The page's place is in view. Out of the mode nothing of it shows, and nothing opens.
@@ -470,7 +479,7 @@ impl Driver {
                 self.restart(page);
             }
             Do::Lose(reason) => self.lost(reason, now, fx),
-            Do::Replace(reason) if self.retried || !due(now) => self.lost(reason, now, fx),
+            Do::Replace(reason) if self.retried || !awaited(now) => self.lost(reason, now, fx),
             Do::Replace(reason) => {
                 tracing::warn!(reason, "the YouTube Music page is replaced");
                 self.retried = true;
@@ -541,7 +550,7 @@ impl Driver {
         self.silent = self.silent.saturating_add(1);
         if self.page == Page::Ready && self.may_sleep && self.silent >= QUIET {
             self.page = Page::Asleep;
-            if due(now) {
+            if awaited(now) {
                 self.happens(Happens::Needed, None, now, fx);
             }
         }
@@ -662,7 +671,7 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            Rig { driver: Driver::new(ORIGIN, 10), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, scale: 1.0 } }
+            Rig { driver: Driver::new(ORIGIN, 10), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, scale: 1.0 } }
         }
         /// The page open and ready, with nothing asked of it.
         fn ready() -> Self {
@@ -1041,6 +1050,44 @@ mod tests {
         let mut rig = Rig::new();
         rig.on(Event::Prepare);
         assert_eq!(comes(&mut rig), [Effect::Close]);
+    }
+
+    /// The Home, a list and the account want the page itself, and no song: two pages at each ask, as the player has, and
+    /// the last one closed is what they are told.
+    #[test]
+    fn who_waits_for_the_page_itself_has_two_tries_and_only_another_ask_opens_more() {
+        let strange = |rig: &mut Rig| {
+            rig.document("https://music.youtube.com/");
+            (0..NOT_OURS).flat_map(|_| rig.reads(None)).collect::<Vec<_>>()
+        };
+        let mut rig = Rig::new();
+        rig.now.wants.shown = false;
+        for _ in 0..2 {
+            rig.now.waited = true;
+            assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
+            assert_eq!(strange(&mut rig), [Effect::Open]);
+            assert_eq!(strange(&mut rig), [Effect::Close]);
+            rig.now.waited = false; // told
+            assert!(!rig.driver.listens(), "nothing opens by itself from here on");
+        }
+        // Back by the second one.
+        rig.now.waited = true;
+        assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
+        assert_eq!(strange(&mut rig), [Effect::Open]);
+        rig.document("https://music.youtube.com/");
+        assert_eq!(rig.reads(Some(idle())), []);
+        // One of two waits no more: the page stays for the other. And an account that changed is no end of the wait.
+        let mut rig = Rig::new();
+        rig.now.waited = true;
+        rig.on(Event::Prepare);
+        assert_eq!(rig.on(Event::GivenUp), []);
+        assert_eq!(rig.on(Event::Renewed), [Effect::Open]);
+        // The song it had, paused, is not a failure of the player's.
+        let mut rig = Rig::asleep();
+        rig.now.waited = true;
+        assert_eq!(rig.on(Event::Prepare), []);
+        let after: Vec<_> = (0..WAKES + 2 * NOT_OPEN).flat_map(|_| rig.tick()).filter(|e| !matches!(e, Effect::Read(_) | Effect::Move(_))).collect();
+        assert_eq!(after, [Effect::Open, Effect::Close]);
     }
 
     /// WKWebView has no page of its own for "no network": the load fails, and nothing is there.
@@ -1442,7 +1489,7 @@ mod tests {
     #[test]
     fn nobody_is_left_waiting_and_no_page_opens_for_nobody() {
         use Page::{Asleep, Away, Called, Opening, Ready, Rising};
-        let flags = |bits: usize| -> [bool; 8] { std::array::from_fn(|n| bits >> n & 1 == 1) };
+        let flags = |bits: usize| -> [bool; 9] { std::array::from_fn(|n| bits >> n & 1 == 1) };
         let url = |url: &str| url.parse::<Url>().unwrap();
         let events = [
             Event::Command(load(8)),
@@ -1469,10 +1516,11 @@ mod tests {
             Event::Answer { turn: 0, page: Some(snapshot()) },
         ];
         let mut tried = 0;
-        for (page, event, bits) in [Page::None, Opening, Away, Rising, Ready, Asleep, Called].into_iter().flat_map(|page| events.iter().flat_map(move |event| (0..256).map(move |bits| (page, event, bits)))) {
-            let [plays, loading, awaits, shown, has_song, retried, adrift, may_sleep] = flags(bits);
+        for (page, event, bits) in [Page::None, Opening, Away, Rising, Ready, Asleep, Called].into_iter().flat_map(|page| events.iter().flat_map(move |event| (0..512).map(move |bits| (page, event, bits)))) {
+            let [plays, loading, awaits, shown, has_song, retried, adrift, may_sleep, waited] = flags(bits);
             let mut rig = Rig::new();
             rig.now.wants = Wants { plays, loading, awaits: awaits.then_some(1), shown, orders: 0 };
+            rig.now.waited = waited;
             let is_due = plays || loading || awaits;
             let is_order = matches!(event, Event::Command(PlayerCommand::Load { .. } | PlayerCommand::Play | PlayerCommand::Seek { .. }));
             // The player wants nothing with its mode closed. It is due something of no page, or of one that sleeps, only as
@@ -1486,6 +1534,8 @@ mod tests {
                 || matches!(event, Event::Command(PlayerCommand::Play | PlayerCommand::Seek { .. })) && !has_song
                 || matches!(event, Event::Command(PlayerCommand::Stop)) && is_due
                 || matches!((page, &event), (Page::None, Event::Answer { .. })) // of a turn long gone
+                // Who waits for the page itself says so first, and is told as it closes.
+                || waited && matches!(page, Page::None | Asleep) && *event != Event::Prepare
                 || is_due && may_sleep && matches!(page, Opening | Away | Rising)
             {
                 continue;
@@ -1494,7 +1544,7 @@ mod tests {
             let driver = &mut rig.driver;
             (driver.page, driver.load, driver.retried, driver.adrift, driver.may_sleep) = (page, has_song.then_some(7), retried, adrift, may_sleep);
             (driver.listens, driver.asked) = (true, matches!(event, Event::Answer { .. }).then_some(driver.load));
-            let case = format!("{event:?} to {page:?}, wanting {:?}; song: {has_song}, retried: {retried}, adrift: {adrift}, may sleep: {may_sleep}", rig.now.wants);
+            let case = format!("{event:?} to {page:?}, wanting {:?}; waited for: {waited}; song: {has_song}, retried: {retried}, adrift: {adrift}, may sleep: {may_sleep}", rig.now.wants);
             let mut fx = rig.on(event.clone());
             // From here on the page says nothing: no longer than two pages that do not open, and what comes before them.
             let (mut heard, mut load_id) = (0, 8);
@@ -1509,14 +1559,17 @@ mod tests {
                 if fx.iter().any(|e| matches!(e, Effect::Fail(..))) {
                     break;
                 }
+                rig.now.waited &= !fx.contains(&Effect::Close);
                 fx.extend(rig.tick());
             }
             let told = fx.iter().any(|e| matches!(e, Effect::Fail(..)));
             assert_eq!(told, is_due, "{case}: {fx:?}");
+            assert!(!waited || told || fx.contains(&Effect::Close), "{case}: {fx:?}");
+            assert!(fx.iter().filter(|e| matches!(e, Effect::Open)).count() <= 3, "{case}: {fx:?}");
             if !is_due {
                 assert!(!rig.driver.listens(), "{case}: for ever");
             }
-            let wanted = is_due || shown && (has_song || adrift) || matches!(event, Event::Prepare);
+            let wanted = is_due || waited || shown && (has_song || adrift) || matches!(event, Event::Prepare);
             assert!(wanted || !fx.iter().any(|e| matches!(e, Effect::Open | Effect::Browse(_))), "{case}: {fx:?}");
         }
         assert!(tried > 5_000, "{tried}");
