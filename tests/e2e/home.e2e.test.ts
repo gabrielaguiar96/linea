@@ -67,7 +67,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await plays("lineaplay01");
     // In the form the window had, which for the first time is one column.
     await until("the song's screen", async () => (await surface()) === "column");
-    expect(await ctlOk("window")).toMatchObject({ width: 600, height: 600 });
+    // The window comes to its size a little after the screen is there (`straight`, App.svelte).
+    const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
+    await until("one column's own size", async () => (await sized()) === "600x600", 10_000);
   }, 120_000);
 
   test("the_house_leads_back_with_the_music_going_on", async () => {
