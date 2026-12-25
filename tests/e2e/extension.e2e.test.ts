@@ -3,7 +3,7 @@
 // Its own app instance, with the lyrics from a local fake; LINEA_E2E_EXTENSION=1 selects it, and then a missing piece of the
 // setup fails it:
 //   LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
-//     CHROME=<path> sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
+//     LINEA_INNERTUBE_URL=http://127.0.0.1:17914 CHROME=<path> sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
@@ -11,6 +11,7 @@ import { idOf, launchWithExtension, type ExtBrowser } from "../extension/harness
 import { startWatchFake, type WatchFake } from "../extension/watch-fake";
 import { connect } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
+import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { okWith } from "./ctl-ok";
 
 const EXTENSION = join(import.meta.dir, "../../extension");
@@ -22,14 +23,16 @@ interface State {
   nowPlaying: { source: string; title: string; artist: string; videoId?: string | null; playing: boolean; durationMs?: number | null } | null;
   positionMs: number | null;
   activeLine: number | null;
-  lyrics: { status: string };
+  lyrics: { status: string; origin: string | null; document: { synced: boolean; lines: { text: string; timestampMs?: number }[] } | null };
   browser: { bridge: string; tabs: number; matchedTab: number | null; attached: boolean } | null;
 }
 const state = async () => (await ctlOk("state")) as State;
 
-const [ONE, TWO] = [
+const [ONE, TWO, THREE] = [
   { id: "lineaext001", title: "Linea extension one", artist: "Linea E2E" },
   { id: "lineaext002", title: "Linea extension two", artist: "Linea E2E" },
+  // Only YouTube Music has its lyrics.
+  { id: "lineaext003", title: "Linea extension three", artist: "Linea E2E" },
 ];
 const LRC = Array.from({ length: 200 }, (_, i) => `[${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.00] line ${i + 1}`).join("\n");
 
@@ -56,6 +59,7 @@ async function during(ms: number): Promise<State[]> {
 describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, in the background", () => {
   let watch: WatchFake;
   let lyrics: ReturnType<typeof startLrclibFake>;
+  let music: YouTubeFake;
   let browser: ExtBrowser | undefined;
   const open = async (url: string) => (browser = await launchWithExtension(EXTENSION, url, { fake: watch }));
 
@@ -64,9 +68,11 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(process.env.LINEA_E2E).toBe("1");
     expect(process.env.LINEA_LRCLIB_URL).toBeTruthy();
     expect(process.env.LINEA_NETEASE_URL).toBe(process.env.LINEA_LRCLIB_URL!);
+    expect(process.env.LINEA_INNERTUBE_URL).toBeTruthy();
     await ctlOk("fake", "--clear");
     lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [ONE, TWO].map(({ title, artist }) => ({ title, artist, durationMs: 240_000, lrc: LRC })));
     watch = startWatchFake();
+    music = startYouTubeFake(Number(new URL(process.env.LINEA_INNERTUBE_URL!).port), { [THREE.id]: "invented line one\ninvented line two\ninvented line three" });
   }, 60_000);
   afterEach(async () => {
     await browser?.close();
@@ -76,6 +82,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
   afterAll(() => {
     watch?.stop();
     lyrics?.stop();
+    music?.stop();
   });
 
   test("the_extension_enriches_the_browser_track", async () => {
@@ -100,6 +107,13 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(off[10]).toBeLessThanOrEqual(150);
     // Found once, for good: the id and each report after it start nothing again.
     expect((await during(2_000)).filter((s) => s.lyrics.status !== "found" || s.nowPlaying?.videoId !== ONE.id)).toEqual([]);
+  }, 60_000);
+
+  test("a_video_only_youtube_music_has_the_lyrics_of_shows_them", async () => {
+    await open(watch.url(THREE.id, THREE));
+    const { lyrics: found } = await until("the video's lyrics are there", (s) => s.nowPlaying?.videoId === THREE.id && s.lyrics.status === "found");
+    expect([found.origin, found.document!.synced]).toEqual(["ytm", false]);
+    expect(found.document!.lines.map((line) => line.text)).toEqual(["invented line one", "invented line two", "invented line three"]);
   }, 60_000);
 
   test("a_short_seek_made_in_linea_is_never_undone", async () => {

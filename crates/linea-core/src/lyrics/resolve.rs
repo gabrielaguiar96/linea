@@ -1,7 +1,8 @@
 // Origem: regra do caminho principal de lyric-overlay-plus f31057fe:src-tauri/src/lyrics/mod.rs
-// (resolve_lyrics_for_track, linhas 265-698), sem TTML, CC, QQ, YTM, emissão nem upgrades em background.
+// (resolve_lyrics_for_track, linhas 265-698), sem TTML, CC, QQ, emissão nem upgrades em background.
 //! The one lyric resolution rule: cache, then LRCLIB and NetEase in parallel under a budget,
-//! relevance, artist and title-recall guards on each one's lyrics, then the choice between them. Only LRCLIB results are cached.
+//! relevance, artist and title-recall guards on each one's lyrics, then the choice between them. When neither has any and the
+//! track's video is known, YouTube Music's own for that video, asked at the same time. Only LRCLIB results are cached.
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +22,8 @@ pub enum ResolutionOrigin {
     Cache,
     Lrclib,
     NetEase,
+    /// YouTube Music's, by the video's id.
+    Ytm,
     NotFound,
 }
 
@@ -37,21 +40,27 @@ pub struct Resolution {
 pub struct Resolver {
     lrclib: Arc<dyn LyricsProvider>,
     netease: Arc<dyn LyricsProvider>,
+    ytm: Option<Arc<dyn LyricsProvider>>,
     cache: LyricsCache,
     budget: Duration,
 }
 
 impl Resolver {
     pub fn new(lrclib: Arc<dyn LyricsProvider>, netease: Arc<dyn LyricsProvider>, cache: LyricsCache) -> Self {
-        Self { lrclib, netease, cache, budget: PROVIDER_BUDGET }
+        Self::with_ytm(lrclib, netease, cache, None)
+    }
+
+    /// With `ytm`, the last layer for a track whose video is known.
+    pub fn with_ytm(lrclib: Arc<dyn LyricsProvider>, netease: Arc<dyn LyricsProvider>, cache: LyricsCache, ytm: Option<Arc<dyn LyricsProvider>>) -> Self {
+        Self { lrclib, netease, ytm, cache, budget: PROVIDER_BUDGET }
     }
 
     pub async fn resolve(&self, track: &LyricsTrackRequest) -> Resolution {
         self.resolve_foreseen(track, || {}).await
     }
 
-    /// [`Self::resolve`], which calls `foreseen` as soon as LRCLIB has lyrics that stand: they, or NetEase's in their
-    /// place, are the result, so that there are lyrics is known before both answers are.
+    /// [`Self::resolve`], which calls `foreseen` as soon as LRCLIB or YouTube Music has lyrics that
+    /// stand: they, or another's in their place, are the result, so that there are lyrics is known before all answers are.
     pub async fn resolve_foreseen(&self, track: &LyricsTrackRequest, foreseen: impl Fn() + Send + Sync) -> Resolution {
         let start = Instant::now();
         let done = |document: Option<LyricDocument>, origin| Resolution {
@@ -112,7 +121,24 @@ impl Resolver {
             }
             (document, failed)
         };
-        let ((lrclib_doc, lrclib_failed), (netease_hit, netease_failed)) = tokio::join!(lrclib, fetch(&self.netease));
+        // By the video's own id, so there is no wrong song to guard against. Asked from the start, within the same budget, but
+        // never waited for by lyrics the others have.
+        let ytm = async {
+            let provider = self.ytm.as_ref().filter(|_| track.video_id.is_some())?;
+            let (hit, _) = fetch(provider).await; // its failure is no reason to try again: it is the last layer
+            hit.is_some().then(&foreseen);
+            hit.map(|hit| hit.document)
+        };
+        let others = async { tokio::join!(lrclib, fetch(&self.netease)) };
+        tokio::pin!(ytm, others);
+        let mut last = None;
+        let ((lrclib_doc, lrclib_failed), (netease_hit, netease_failed)) = tokio::select! {
+            answers = &mut others => answers,
+            document = &mut ytm => {
+                last = Some(document);
+                others.await
+            }
+        };
 
         let selected = match (netease_hit.and_then(stands), lrclib_doc) {
             (Some(netease), Some(lrclib)) => {
@@ -132,7 +158,10 @@ impl Resolver {
                 done(Some(doc), ResolutionOrigin::Lrclib)
             }
             Some(doc) => done(Some(doc), ResolutionOrigin::NetEase),
-            None => Resolution { provider_failed: lrclib_failed || netease_failed, ..done(None, ResolutionOrigin::NotFound) },
+            None => match if let Some(document) = last { document } else { ytm.await } {
+                Some(doc) => done(Some(doc), ResolutionOrigin::Ytm),
+                None => Resolution { provider_failed: lrclib_failed || netease_failed, ..done(None, ResolutionOrigin::NotFound) },
+            },
         }
     }
 }

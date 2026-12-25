@@ -61,7 +61,7 @@ impl YouTubeMusic {
     }
 
     /// One call to `youtubei/v1/<endpoint>`, as JSON.
-    async fn call(&self, endpoint: &str, fields: Value) -> Result<Value, SearchError> {
+    pub(crate) async fn call(&self, endpoint: &str, fields: Value) -> Result<Value, SearchError> {
         let url = format!("{}/youtubei/v1/{endpoint}?prettyPrint=false", self.base_url.trim_end_matches('/'));
         let response = self.client.post(url).header("origin", ORIGIN).json(&self.body(fields)).send().await.map_err(network)?;
         let status = response.status();

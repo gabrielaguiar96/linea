@@ -117,7 +117,16 @@ export interface YouTubeFake {
   stop: () => void;
 }
 
-export function startYouTubeFake(port: number): YouTubeFake {
+/** `next`'s tabs as YouTube Music gives them for a video: the one of the lyrics leads nowhere when it has none. */
+function tabsOf(videoId: string, lyrics: boolean): unknown {
+  const pageType = "MUSIC_PAGE_TYPE_TRACK_LYRICS";
+  const endpoint = { browseEndpoint: { browseId: `MPLYt_${videoId}`, browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType } } } };
+  const tabs = [{ tabRenderer: { title: "Up next" } }, { tabRenderer: { title: "Lyrics", endpoint, ...(lyrics ? {} : { unselectable: true }) } }];
+  return { contents: { singleColumnMusicWatchNextResultsRenderer: { tabbedRenderer: { watchNextTabbedResultsRenderer: { tabs } } } } };
+}
+
+/** `lyrics`: YouTube Music's own, by the video's id; a video that is not there has none. */
+export function startYouTubeFake(port: number, lyrics: Record<string, string> = {}): YouTubeFake {
   let searches = 0;
   const pictures: string[] = [];
   const made = new Map<string, Uint8Array<ArrayBuffer>>();
@@ -138,7 +147,7 @@ export function startYouTubeFake(port: number): YouTubeFake {
         return new Response(made.get(key), { headers: { "Content-Type": "image/png" } });
       }
       if (req.method !== "POST") return new Response("not found", { status: 404 });
-      const body = (await req.json().catch(() => null)) as { query?: unknown; videoIds?: unknown } | null;
+      const body = (await req.json().catch(() => null)) as { query?: unknown; videoIds?: unknown; videoId?: unknown; browseId?: unknown } | null;
       if (url.pathname === "/youtubei/v1/search") {
         searches += 1;
         return Response.json(searchAnswer(typeof body?.query === "string" ? body.query : ""));
@@ -146,6 +155,12 @@ export function startYouTubeFake(port: number): YouTubeFake {
       if (url.pathname === "/youtubei/v1/music/get_queue") {
         const ids = Array.isArray(body?.videoIds) ? body.videoIds.filter((id): id is string => typeof id === "string") : [];
         return Response.json(queueAnswer(ids, url.origin));
+      }
+      if (url.pathname === "/youtubei/v1/next") return Response.json(tabsOf(String(body?.videoId), String(body?.videoId) in lyrics));
+      const text = lyrics[String(body?.browseId).replace(/^MPLYt_/, "")];
+      if (url.pathname === "/youtubei/v1/browse" && text) {
+        const shelf = { musicDescriptionShelfRenderer: { description: { runs: [{ text }] }, footer: { runs: [{ text: "Source: nobody" }] } } };
+        return Response.json({ contents: { sectionListRenderer: { contents: [shelf] } } });
       }
       return new Response("not found", { status: 404 });
     },
