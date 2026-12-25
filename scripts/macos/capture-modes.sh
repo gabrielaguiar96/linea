@@ -34,6 +34,8 @@ export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC
 export LINEA_YTMUSIC_URL=http://127.0.0.1:17916
 export LINEA_INNERTUBE_URL=http://127.0.0.1:17914
 export LINEA_LRCLIB_URL=http://127.0.0.1:17915 LINEA_NETEASE_URL=http://127.0.0.1:17915 LINEA_ITUNES_URL=http://127.0.0.1:17915
+# What the lyrics of the captures say in Portuguese: no model is downloaded here.
+export LINEA_TRANSLATE_FAKE=tests/media/fixtures/translations-pt.json
 LAST=nothing
 APP=
 LOCALES=
@@ -184,7 +186,27 @@ for track in "夜の海|リネア|ja" "城市的雨|林内亚|zh" "밤바람|리
   ctl window --size 380x600 >/dev/null; shoot "column-$lang"
   ctl window --size 820x560 >/dev/null; shoot "wide-$lang"
   ctl window --size 600x600 >/dev/null
+  # What they say too, under how they read; then only what they say.
+  ctl aux --translate on --target pt >/dev/null
+  waitFor "[data-lyrics-scroller] [data-active=true] [data-aux] + [data-aux]"
+  ctl window --size 380x600 >/dev/null; shoot "column-$lang-translated"
+  ctl window --size 820x560 >/dev/null; shoot "wide-$lang-translated"
+  ctl aux --romanize off >/dev/null
+  waitFor "[data-lyrics-scroller] [data-active=true] [data-aux]:only-of-type"
+  ctl window --size 380x600 >/dev/null; shoot "column-$lang-translation"
+  ctl window --size 820x560 >/dev/null; shoot "wide-$lang-translation"
+  ctl window --size 600x600 >/dev/null
+  ctl aux --romanize on --translate off >/dev/null
 done
+# While the translator is downloaded: the lyrics are there, and the pill says how far it is.
+ctl translate-fake --hold on >/dev/null
+ctl aux --translate on --target en >/dev/null
+waitFor "[data-translation-status] [data-pill-percent]"
+ctl window --size 380x600 >/dev/null; shoot column-translation-preparing 0.5
+ctl window --size 820x560 >/dev/null; shoot wide-translation-preparing 0.5
+ctl window --size 600x600 >/dev/null
+ctl translate-fake --hold off >/dev/null
+ctl aux --translate off --target system >/dev/null
 # The regular window's bar (✕, —, the dock; 🔍): its search, as a person types it, in the lyrics'
 # place, in one column and in two (where it owns the glass column and the cover darkens).
 ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null

@@ -747,7 +747,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   }, TEST_LIMIT);
 
   test("timed lyrics whose sync ended show its word as a cue, then the lyrics alone", async () => {
-    // The same rule as the YouTube mode (`syncPill`, App's `cuedSyncPill`): with no audio
+    // The same rule as the YouTube mode (`syncPill`, App's `cued`): with no audio
     // (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`, and the pill says the
     // timing was not adjusted for 4 s, as the old "approximate timing" pill did; then it goes,
     // the lines are drawn over its band, and none moves when the pill comes or goes: the clock is stopped here.

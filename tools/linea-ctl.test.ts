@@ -56,6 +56,16 @@ describe("buildRequest", () => {
     expect(buildRequest(["aux", "--romanize", "on"]).body).toEqual({ romanize: true });
     expect(() => buildRequest(["aux"])).toThrow();
     expect(() => buildRequest(["aux", "--romanize", "maybe"])).toThrow();
+    expect(buildRequest(["aux", "--translate", "on", "--target", "pt"]).body).toEqual({ translate: true, target: "pt" });
+    expect(buildRequest(["aux", "--target", "system"]).body).toEqual({ target: "system" });
+    expect(() => buildRequest(["aux", "--target", "fr"])).toThrow();
+    expect(() => buildRequest(["aux", "--translation", "on"])).toThrow();
+  });
+
+  test("translate-fake holds the download and lets it go", () => {
+    expect(buildRequest(["translate-fake", "--hold", "on"])).toEqual({ method: "POST", path: "/__linea_control/translate-fake", body: { hold: true } });
+    expect(buildRequest(["translate-fake", "--hold", "off"]).body).toEqual({ hold: false });
+    expect(() => buildRequest(["translate-fake"])).toThrow();
   });
 
   test("extension report sends the file as it is", async () => {
