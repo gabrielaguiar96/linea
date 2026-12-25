@@ -8,8 +8,8 @@
 //   cargo build -p linea --features control,tauri/custom-protocol && cargo build -p linea-sync --example transcribe
 //   LINEA_E2E=1 LINEA_E2E_YOUTUBE=1 LINEA_SYNC_OFFLINE=0 LINEA_E2E_RUNTIME_DIR=<dir> LINEA_HEADLESS_WM=1 CHROME=<path> \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/extension-youtube.e2e.test.ts"
-// On macOS and Windows, from the CI's binaries: scripts/LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id> --extension. LINEA_E2E_SHOTS=<dir> keeps what the
-// screen showed. Lines that start with `MEASURE` are the numbers the plan records.
+// On macOS and Windows, from the CI's binaries: LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id> --extension.
+// LINEA_E2E_SHOTS=<dir> keeps what the screen showed. Lines that start with `MEASURE` are the numbers the plan records.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";

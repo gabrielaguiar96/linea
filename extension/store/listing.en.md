@@ -46,10 +46,13 @@ For the Chrome Web Store's dashboard and Edge Add-ons'. The package is the `line
 
 - **Website content:** the video's code, title, artist and position.
 - **User activity:** the mouse's last move over the page, used only to work out where the page starts in the window. The mouse's place never leaves the browser.
+- **Web history** (recommended; check the definition the dashboard shows): the extension does not read the browser's history, but each video's code and title say which YouTube page is open, and the store's policy counts that as browsing activity.
 
-Leave the others unchecked: the extension handles no identification, health, financial, authentication, message, location or web history data.
+Leave the others unchecked: the extension handles no identification, health, financial, authentication, message or location data.
 
 **Certify** the three statements, which are true: the data is not sold or transferred, not used for anything outside the single purpose, and not used to determine creditworthiness.
+
+**To decide before submitting.** The store's policy also asks that the person be told of the data handled, and agree, inside the product itself; the store's description and the privacy policy do not count for that. The extension has no such screen yet ([Disclosure Requirements](https://developer.chrome.com/docs/webstore/program-policies/disclosure-requirements), [User Data FAQ, 10](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq)).
 
 ## Note to the reviewer
 
