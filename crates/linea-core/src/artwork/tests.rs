@@ -108,6 +108,39 @@ async fn ytimg_thumbnails_are_not_kept_on_disk() {
 }
 
 #[tokio::test]
+async fn the_covers_unread_for_longest_leave_when_there_are_too_many() {
+    use crate::disk::{tests::{names, old_file}, MAX_COVERS_BYTES};
+    let dir = tempfile::tempdir().unwrap();
+    let days = |n: u64| std::time::Duration::from_secs(n * 86_400);
+    let cover = format!("{}/cover.png", serve(&[0x89, b'P', b'N', b'G', 1]).await);
+    fetch_data_url(&cover, dir.path(), ImageKind::Cover).await.unwrap();
+    let kept = names(dir.path()).remove(0);
+    old_file(&dir.path().join("oldest.bin"), MAX_COVERS_BYTES / 2, days(9));
+    old_file(&dir.path().join("recent.bin"), MAX_COVERS_BYTES / 2, days(1));
+    // This one is the oldest, until it is shown again.
+    std::fs::File::options().write(true).open(dir.path().join(&kept)).unwrap().set_modified(std::time::SystemTime::now() - days(30)).unwrap();
+    fetch_data_url(&cover, dir.path(), ImageKind::Cover).await.unwrap();
+    let other = format!("{}/other.png", serve(&[0x89, b'P', b'N', b'G', 2]).await);
+    fetch_data_url(&other, dir.path(), ImageKind::Cover).await.unwrap();
+    let left = names(dir.path());
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert!(left.contains(&kept) && left.contains(&"recent.bin".to_string()), "{left:?}");
+}
+
+#[tokio::test]
+async fn an_error_never_says_the_pictures_address() {
+    let dir = tempfile::tempdir().unwrap();
+    // Nobody listens there any more; and an answer cut short.
+    let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+    let cut = serve_raw("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n".into(), vec![1]).await;
+    for url in [format!("http://{gone}/a.jpg?token=secret"), format!("{cut}/a.jpg?token=secret")] {
+        let error = fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap_err();
+        assert!(matches!(error, ArtworkFetchError::Http(_)), "{error}");
+        assert!(!format!("{error} {error:?}").contains("secret"), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn data_url_refuses_before_any_download() {
     let dir = tempfile::tempdir().unwrap();
     let refused = artwork_data_url("https://evil.example/somebody.jpg?token=1", dir.path()).await.unwrap_err();

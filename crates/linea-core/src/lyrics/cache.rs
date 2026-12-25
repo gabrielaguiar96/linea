@@ -2,6 +2,7 @@
 use sha2::{Digest, Sha256};
 use std::{fs, io, path::PathBuf};
 
+use crate::disk;
 use crate::types::{looks_like_ttml_url, LyricDocument, LyricTimingQuality, LyricsTrackRequest};
 
 /// Normalize one cache-key part with the shared title/artist normalization.
@@ -11,8 +12,9 @@ pub fn normalize_cache_part(value: &str) -> String {
 
 /// Bump when the cached content contract or the key scheme changes, so stale entries miss.
 /// v4 persists trusted timing provenance (`timingQuality`); v5 has the lines in the order they are sung;
-/// v6 drops the lyrics of the version for one voice kept for a duet (`crate::guests`).
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 6;
+/// v6 drops the lyrics of the version for one voice kept for a duet (`crate::guests`); v7 drops
+/// what was chosen before names were compared in every script (`crate::text`): a song may have another's.
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 7;
 
 pub fn cache_key_for_track(track: &LyricsTrackRequest) -> String {
     let featured_artists = track
@@ -74,7 +76,7 @@ pub fn cache_key_for_track(track: &LyricsTrackRequest) -> String {
     format!("v{CACHE_SCHEMA_VERSION}::{}", parts.join("::"))
 }
 
-/// On-disk lyric cache: one JSON document per track key.
+/// On-disk lyric cache: one JSON document per track key, at most [`disk::MAX_LYRICS_BYTES`] of them. Blocking.
 #[derive(Debug, Clone)]
 pub struct LyricsCache {
     dir: PathBuf,
@@ -95,8 +97,8 @@ impl LyricsCache {
     }
 
     pub fn get(&self, track: &LyricsTrackRequest) -> Option<LyricDocument> {
-        let contents = fs::read_to_string(self.path_for_key(&cache_key_for_track(track))).ok()?;
-        serde_json::from_str(&contents).ok()
+        let contents = disk::read_kept(&self.path_for_key(&cache_key_for_track(track))).ok()?;
+        serde_json::from_slice(&contents).ok()
     }
 
     /// Store a document. A calibrated document is never replaced by provider timing: a raw
@@ -109,10 +111,9 @@ impl LyricsCache {
             return Ok(());
         }
         let path = self.path_for_key(&cache_key_for_track(track));
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, serde_json::to_string_pretty(document)?)
+        disk::write_whole(&path, &serde_json::to_vec_pretty(document)?)?;
+        disk::keep_under(&self.dir, disk::MAX_LYRICS_BYTES);
+        Ok(())
     }
 
     pub fn remove(&self, track: &LyricsTrackRequest) -> io::Result<()> {
@@ -341,6 +342,21 @@ mod tests {
         let d = doc("lrclib", LyricTimingQuality::Provider);
         cache.put(&track(), &d).unwrap();
         assert_eq!(cache.get(&track()), Some(d));
+    }
+
+    #[test]
+    fn the_lyrics_unread_for_longest_leave_when_there_are_too_many() {
+        use crate::disk::{tests::{names, old_file}, MAX_LYRICS_BYTES};
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LyricsCache::open(dir.path().to_path_buf());
+        let days = |n: u64| std::time::Duration::from_secs(n * 86_400);
+        old_file(&dir.path().join("oldest.json"), MAX_LYRICS_BYTES / 2, days(9));
+        old_file(&dir.path().join("recent.json"), MAX_LYRICS_BYTES / 2, days(1));
+        cache.put(&track(), &doc("lrclib", LyricTimingQuality::Provider)).unwrap();
+        let kept = cache.path_for_key(&cache_key_for_track(&track())).file_name().unwrap().to_str().unwrap().to_string();
+        let mut expected = [kept, "recent.json".into()];
+        expected.sort();
+        assert_eq!(names(dir.path()), expected);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 pub mod artwork;
 pub mod calibration;
 mod diag;
+pub mod disk;
 mod guests;
 mod http;
 pub mod identity;

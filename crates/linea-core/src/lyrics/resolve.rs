@@ -10,6 +10,7 @@ use tokio::time::{timeout, Instant};
 use super::cache::LyricsCache;
 use super::guards::*;
 use super::provider::{LyricsProvider, ProviderHit};
+use crate::disk;
 use crate::track_normalization::{clean_youtube_title, split_artist_title_parts};
 use crate::types::{doc_relevance_score, song_title_recall, LyricDocument, LyricsTrackRequest};
 
@@ -66,12 +67,17 @@ impl Resolver {
             return done(None, ResolutionOrigin::NotFound);
         }
 
-        if let Some(cached) = self.cache.get(track) {
+        let cached = {
+            let (cache, track) = (self.cache.clone(), track.clone());
+            disk::off_thread(move || cache.get(&track)).await.flatten()
+        };
+        if let Some(cached) = cached {
             let key = super::cache::cache_key_for_track(track);
             match cache_serve_decision(track, &key, &cached) {
                 CacheServeDecision::Serve { .. } => return done(Some(cached), ResolutionOrigin::Cache),
                 CacheServeDecision::Evict { .. } => {
-                    let _ = self.cache.remove(track);
+                    let (cache, track) = (self.cache.clone(), track.clone());
+                    disk::off_thread(move || cache.remove(&track)).await;
                 }
             }
         }
@@ -134,7 +140,10 @@ impl Resolver {
 
         match selected {
             Some(doc) if doc.source == "lrclib" => {
-                let _ = self.cache.put(track, &doc);
+                let (cache, track, kept) = (self.cache.clone(), track.clone(), doc.clone());
+                if let Some(Err(error)) = disk::off_thread(move || cache.put(&track, &kept)).await {
+                    tracing::warn!(%error, "cannot keep the lyrics");
+                }
                 done(Some(doc), ResolutionOrigin::Lrclib)
             }
             Some(doc) => done(Some(doc), ResolutionOrigin::NetEase),
