@@ -6,13 +6,13 @@ use std::time::Duration;
 use linea_runtime::Backend;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::cache::TranslationCache;
 use crate::prompt::{parse_answer, qwen_request};
 use crate::provision::{ensure_llama, ensure_model, llama_asset, model_asset, Asset, Pins};
 use crate::route::{batch_size, LANGUAGES};
-use crate::session::{ending_as, run, TranslationEvent, TranslationRequest, TranslationStatus};
+use crate::session::{self, ending_as, TranslationEvent, TranslationRequest, TranslationStatus};
 use crate::{route, Done, Engine, Progress, Target, TranslateError, Translator};
 
 fn texts(lines: &[&str]) -> Vec<String> {
@@ -284,7 +284,7 @@ mod server {
         let this = std::env::current_exe().unwrap();
         format!(
             "#!/bin/sh\nif [ \"$1\" = --list-devices ]; then echo 'Available devices:'; echo '  Vulkan0: AMD Radeon RX 6750 XT (12272 MiB, 11900 MiB free)'; exit 0; fi\n\
-             while [ \"$1\" != --port ]; do shift; done\n{FAKE_PORT}=\"$2\" exec '{}' tests::server::fake_llama_server --exact --ignored --nocapture\n",
+             echo $$ >> \"$0.pids\"\nwhile [ \"$1\" != --port ]; do shift; done\n{FAKE_PORT}=\"$2\" exec '{}' tests::server::fake_llama_server --exact --ignored --nocapture\n",
             this.display()
         )
     }
@@ -326,7 +326,7 @@ mod server {
         let dir = tempfile::tempdir().unwrap();
         let accelerator: &'static Accelerator = Box::leak(Box::default());
         let server = start(dir.path(), accelerator).await;
-        let chunk = accelerator.asr().await;
+        let chunk = accelerator.asr();
         let lines = texts(&["a"]);
         let batch = server.translate("ko", Target::Pt, &lines, &[]);
         tokio::pin!(batch);
@@ -363,6 +363,49 @@ mod server {
         assert_eq!(said, [Some("‹a›".to_string()), Some("‹b›".to_string())]);
     }
 
+    /// The servers started so far that still run, and how many were.
+    fn servers(cache: &Path) -> (usize, usize) {
+        let pids = std::fs::read_to_string(cache.join("bin/llama-test/llama-server.pids")).unwrap();
+        let runs = |pid: &&str| {
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+            out.status.success() && !String::from_utf8_lossy(&out.stdout).trim_start().starts_with('Z')
+        };
+        (pids.lines().filter(runs).count(), pids.lines().count())
+    }
+
+    async fn until_none_runs(cache: &Path) {
+        let gone = async {
+            while servers(cache).0 > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), gone).await.expect("the server ends");
+    }
+
+    /// GB of memory, given back: at once for who turns the translation off, and after a while for who only needs it no more.
+    #[tokio::test]
+    async fn the_server_ends_as_the_translation_is_turned_off_or_after_a_while_with_nothing_to_say() {
+        let cache = tempfile::tempdir().unwrap();
+        let pins = pins_of(vec![], b"gguf".to_vec(), tar_gz(&[("llama-b13368/llama-server", script().as_bytes())]));
+        let asks = |translator: Arc<Local>| async move { translator.translate(Engine::Qwen, "ko", Target::Pt, &texts(&["a"]), &[]).await.unwrap() };
+        let translator = Arc::new(Local::new(cache.path(), pins.clone()));
+        asks(translator.clone()).await;
+        asks(translator.clone()).await;
+        assert_eq!(servers(cache.path()), (1, 1), "one for both");
+        translator.release();
+        until_none_runs(cache.path()).await;
+        assert_eq!(asks(translator.clone()).await, [Some("‹a›".to_string())], "turned on again");
+        assert_eq!(servers(cache.path()), (1, 2));
+        drop(translator);
+        until_none_runs(cache.path()).await;
+
+        let translator = Arc::new(Local::idle_for(Duration::from_millis(300), cache.path(), pins));
+        asks(translator.clone()).await;
+        assert_eq!(servers(cache.path()).1, 3);
+        until_none_runs(cache.path()).await;
+        assert_eq!(asks(translator).await, [Some("‹a›".to_string())]);
+    }
+
     /// The speech server chose the CPU before: the translator keeps to it.
     #[cfg(not(target_os = "macos"))]
     #[tokio::test]
@@ -385,6 +428,8 @@ struct Fake {
     prepare_error: Mutex<Option<TranslateError>>,
     /// The batch (from 0) that is lost.
     lost: Option<usize>,
+    /// The batch (from 0) as which the person takes the song to a line.
+    skips: Option<(usize, usize, watch::Sender<Option<usize>>)>,
     prepared: AtomicUsize,
     /// The lines of each batch, and how many batches came before it.
     asked: Mutex<Vec<(Vec<String>, usize)>>,
@@ -407,16 +452,27 @@ impl Translator for Fake {
     async fn translate(&self, _: Engine, _: &str, _: Target, lines: &[String], before: &[Done]) -> Result<Vec<Option<String>>, TranslateError> {
         let mut asked = self.asked.lock().unwrap();
         asked.push((lines.to_vec(), before.len()));
+        if let Some((_, line, playhead)) = self.skips.as_ref().filter(|(batch, ..)| *batch == asked.len() - 1) {
+            playhead.send_replace(Some(*line));
+        }
         if self.lost == Some(asked.len() - 1) {
             return Err(TranslateError::Batch("gone".into()));
         }
         Ok(lines.iter().map(|line| Some(if line.starts_with("same") { format!(" {}! ", line.to_uppercase()) } else { format!("[{line}]x") })).collect())
     }
+
+    fn release(&self) {}
 }
 
-fn request(language: Option<&'static str>, lines: usize, playhead_line: Option<usize>) -> TranslationRequest {
+type Request = (TranslationRequest, watch::Receiver<Option<usize>>);
+
+fn request(language: Option<&'static str>, lines: usize, playhead: Option<usize>) -> Request {
     let lines = (0..lines).map(|i| (format!("id{i}"), format!("l{i}"))).collect();
-    TranslationRequest { language, target: Target::Pt, lines, playhead_line }
+    (TranslationRequest { language, target: Target::Pt, lines }, watch::channel(playhead).1)
+}
+
+fn run((request, playhead): Request, translator: Arc<dyn Translator>, cache: TranslationCache) -> mpsc::Receiver<TranslationEvent> {
+    session::run(request, playhead, translator, cache)
 }
 
 async fn all(mut events: mpsc::Receiver<TranslationEvent>) -> Vec<TranslationEvent> {
@@ -470,6 +526,20 @@ async fn batches_start_at_the_current_line() {
     assert_eq!((first.len(), last_lines(&events).len()), (4, 12), "each event has all so far");
 }
 
+/// To the end of the song and back: the very next lines are the ones there, and none is left out or asked twice.
+#[tokio::test]
+async fn after_a_skip_the_lines_there_come_next() {
+    let (_, cache, _dir) = four();
+    let (playhead, sung) = watch::channel(Some(0));
+    let translator = Arc::new(Fake { size: 4, skips: Some((1, 17, playhead)), ..Fake::default() });
+    let (request, _) = request(Some("ko"), 20, None);
+    let events = all(run((request, sung), translator.clone(), cache)).await;
+    let firsts: Vec<String> = translator.asked.lock().unwrap().iter().map(|(lines, _)| lines[0].clone()).collect();
+    assert_eq!(firsts, ["l0", "l4", "l17", "l8", "l12", "l16"]);
+    assert_eq!(translator.asked.lock().unwrap().iter().map(|(lines, _)| lines.len()).sum::<usize>(), 20);
+    assert_eq!(last_lines(&events).len(), 20);
+}
+
 #[tokio::test]
 async fn unsynced_lyrics_start_at_the_top() {
     for playhead in [None, Some(6)] {
@@ -483,7 +553,7 @@ async fn unsynced_lyrics_start_at_the_top() {
 async fn a_translation_equal_to_the_line_is_dropped() {
     let (translator, cache, _dir) = four();
     let mut request = request(Some("ko"), 2, None);
-    request.lines[1].1 = "same, words".into();
+    request.0.lines[1].1 = "same, words".into();
     let shown = last_lines(&all(run(request, translator, cache)).await);
     assert_eq!(shown, HashMap::from([("id0".to_string(), "[l0]x".to_string())]));
 }

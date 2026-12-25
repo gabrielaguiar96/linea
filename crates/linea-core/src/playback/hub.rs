@@ -3,13 +3,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::active_line::active_line_index;
 use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
-use super::translation::{to_translate, Target, TranslationEvent, TranslationProvider, TranslationRequest, TranslationState};
+use super::translation::{line_from, to_translate, Target, TranslationEvent, TranslationProvider, TranslationRequest, TranslationState};
 use crate::artwork::{song_art, ArtworkProvider};
 use crate::browser::{BrowserCell, BrowserState};
 use crate::lang::language_of;
@@ -350,6 +350,8 @@ impl Current {
 /// One session of the translation, by its number (`Current::translations`).
 struct Translation {
     number: u64,
+    /// The line being sung, told to the session as it goes on.
+    playhead: watch::Sender<Option<usize>>,
     /// Held for its `Drop`, which stops the session.
     _task: SyncTask,
 }
@@ -529,7 +531,7 @@ impl PlaybackHub {
                 start_pending_sync(&self.shared, &mut current, np.as_ref(), Some(now_ms));
                 start_background_sync(&self.shared, &mut current, np.as_ref());
                 start_reading(&self.shared, &mut current);
-                start_translation(&self.shared, &mut current, np.as_ref().map(|np| np.position_now(now_ms)));
+                follow_the_song(&self.shared, &mut current, np.as_ref().map(|np| np.position_now(now_ms)));
                 // YouTube Music's own recording of a song has a picture for a video, and nobody writes captions for it. Its clip,
                 // which has the same cover, is told by the song it is of.
                 let is_clip = current.pair.as_ref().is_some_and(|pair| pair.kind == ResultKind::Song);
@@ -627,6 +629,10 @@ impl PlaybackHub {
         }
         current.aux = prefs;
         current.lyrics.romanization = current.romanization();
+        drop(current);
+        if let (Some(provider), None) = (&self.shared.translation, prefs.translate) {
+            provider.release();
+        }
     }
 
     /// "Try again": while the current track's lyrics wait for a retry (`Retrying`), resolve them once,
@@ -796,22 +802,28 @@ fn start_reading(shared: &Arc<Shared>, current: &mut Current) {
     });
 }
 
-/// Starts the translation of the lyrics on the screen, if the person wants one and it has not started: from the line sung at
-/// `position_ms` on. Only a tick does it, so the lyrics are shown first, and whoever changes the preference needs no runtime.
-fn start_translation(shared: &Arc<Shared>, current: &mut Current, position_ms: Option<u64>) {
-    let (Some(provider), Some(target), None) = (&shared.translation, current.aux.translate, &current.translation) else { return };
+/// The translation of the lyrics on the screen, from the line sung at `position_ms` on: starts it, if the person wants one and
+/// it has not started, and tells the one under way where the song is. Only a tick does it, so the lyrics are shown first, and
+/// whoever changes the preference needs no runtime.
+fn follow_the_song(shared: &Arc<Shared>, current: &mut Current, position_ms: Option<u64>) {
+    let (Some(provider), Some(target)) = (&shared.translation, current.aux.translate) else { return };
     let Some(document) = current.lyrics.document.as_ref() else { return };
-    let (lines, playhead_line) = to_translate(&document.lines, position_ms.and_then(|at| active_line_index(document, at)));
+    let playhead_line = line_from(&document.lines, position_ms.and_then(|at| active_line_index(document, at)));
+    if let Some(translation) = &current.translation {
+        translation.playhead.send_if_modified(|line| std::mem::replace(line, playhead_line) != playhead_line);
+        return;
+    }
+    let lines = to_translate(&document.lines);
     current.translations += 1;
     let number = current.translations;
     tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), ?target, lines = lines.len(), ?playhead_line, "translation started");
-    let (weak, provider) = (Arc::downgrade(shared), provider.clone());
+    let (weak, provider, (playhead, sung)) = (Arc::downgrade(shared), provider.clone(), watch::channel(playhead_line));
     let task = tokio::spawn(async move {
         let language = language_of(&lines.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>());
-        let updates = provider.start(TranslationRequest { language, target, lines, playhead_line });
+        let updates = provider.start(TranslationRequest { language, target, lines }, sung);
         follow_translation(weak, number, target, updates).await;
     });
-    current.translation = Some(Translation { number, _task: SyncTask(task.abort_handle()) });
+    current.translation = Some(Translation { number, playhead, _task: SyncTask(task.abort_handle()) });
 }
 
 /// Applies what the translation `number` says while it is the current one. The hub aborts this task as the track, the lyrics

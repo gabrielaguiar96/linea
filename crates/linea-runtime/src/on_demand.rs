@@ -1,6 +1,6 @@
 //! A resource the app starts on its first use and keeps for its whole life. The speech server and
-//! yt-dlp are never started with the app, nor is the translator: a model is a first-use download, and a
-//! server holds GB of RAM.
+//! yt-dlp are never started with the app: a model is a first-use download. (The translator is let go when
+//! nothing needs it: `while_used`.)
 
 use std::future::Future;
 use std::pin::Pin;

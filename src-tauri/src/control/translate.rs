@@ -47,6 +47,8 @@ impl Translator for FakeTranslator {
         let say = |line: &String| self.known.get(line).cloned().unwrap_or_else(|| format!("[{}] {line}", target.code()));
         Ok(lines.iter().map(say).map(Some).collect())
     }
+
+    fn release(&self) {}
 }
 
 #[cfg(test)]

@@ -1,34 +1,48 @@
 //! The translation comes after the lyrics, of the track it was made for and no other, as the person turns it on and off.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::Mutex;
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::romanization::{read_of, stage, Lrclib, Stage, JA, OTHER};
 use super::*;
-use crate::playback::translation::to_translate;
+use crate::playback::translation::{line_from, to_translate};
 use TranslationStatus::{Done, Preparing, Translating};
+
+/// What one was asked, where it says what comes of it, and the line it is told is being sung.
+type Session = (TranslationRequest, mpsc::Sender<TranslationEvent>, watch::Receiver<Option<usize>>);
 
 #[derive(Default)]
 pub(super) struct FakeTranslation {
-    sessions: Mutex<Vec<(TranslationRequest, mpsc::Sender<TranslationEvent>)>>,
+    sessions: Mutex<Vec<Session>>,
+    released: AtomicUsize,
 }
 
 impl TranslationProvider for FakeTranslation {
-    fn start(&self, request: TranslationRequest) -> mpsc::Receiver<TranslationEvent> {
+    fn start(&self, request: TranslationRequest, playhead: watch::Receiver<Option<usize>>) -> mpsc::Receiver<TranslationEvent> {
         let (tx, rx) = mpsc::channel(8);
-        self.sessions.lock().unwrap().push((request, tx));
+        self.sessions.lock().unwrap().push((request, tx, playhead));
         rx
+    }
+
+    fn release(&self) {
+        self.released.fetch_add(1, SeqCst);
     }
 }
 
 impl FakeTranslation {
     fn requests(&self) -> Vec<TranslationRequest> {
-        self.sessions.lock().unwrap().iter().map(|(request, _)| request.clone()).collect()
+        self.sessions.lock().unwrap().iter().map(|(request, ..)| request.clone()).collect()
     }
 
     fn session(&self, index: usize) -> mpsc::Sender<TranslationEvent> {
         self.sessions.lock().unwrap()[index].1.clone()
+    }
+
+    /// The line that a session is told is being sung.
+    fn playhead(&self, index: usize) -> Option<usize> {
+        *self.sessions.lock().unwrap()[index].2.borrow()
     }
 }
 
@@ -86,7 +100,18 @@ async fn the_lyrics_never_wait_for_the_translation() {
     assert_eq!(requests.len(), 1, "one session, however many ticks");
     let lines = JA.iter().enumerate().map(|(i, text)| (format!("l{i}"), text.to_string())).collect();
     // The track is paused at 15 s: on its second line, which starts at 14 s.
-    assert_eq!(requests[0], TranslationRequest { language: Some("ja"), target: Target::Pt, lines, playhead_line: Some(1) });
+    assert_eq!((&requests[0], stage.translation.playhead(0)), (&TranslationRequest { language: Some("ja"), target: Target::Pt, lines }, Some(1)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_session_is_told_where_the_person_takes_the_song() {
+    let stage = translating().await;
+    for (position_ms, line) in [(18_500, Some(2)), (10_500, Some(0)), (14_500, Some(1))] {
+        stage.fake.set(Some(now_playing("umi", position_ms, 0, false)));
+        stage.hub.tick(0).await;
+        assert_eq!(stage.translation.playhead(0), line, "at {position_ms} ms");
+    }
+    assert_eq!(stage.translation.requests().len(), 1, "the same session");
 }
 
 #[tokio::test(start_paused = true)]
@@ -175,7 +200,7 @@ async fn turned_on_in_the_middle_it_starts_at_the_line_being_sung() {
     stage.hub.tick(0).await;
     settle().await;
     let requests = stage.translation.requests();
-    assert_eq!((requests.len(), requests[0].target, requests[0].playhead_line), (1, Target::En, Some(2)));
+    assert_eq!((requests.len(), requests[0].target, stage.translation.playhead(0)), (1, Target::En, Some(2)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -188,6 +213,7 @@ async fn turning_it_off_clears_it_and_stops_the_work() {
     let state = stage.hub.state(0);
     assert_eq!(state.lyrics.translation, None, "at once, with no tick");
     assert_eq!(read_of(&state).len(), 3, "the romanization is another choice");
+    assert_eq!(stage.translation.released.load(SeqCst), 1, "and what it holds in memory");
     settle().await;
     assert!(session.is_closed());
 }
@@ -208,18 +234,18 @@ async fn another_language_starts_it_over() {
     say(&stage.translation.session(1), Done, &[("l0", "the sea")]).await;
     let state = stage.hub.state(0).lyrics.translation.unwrap();
     assert_eq!((state.target, state.lines), (Target::En, said(&[("l0", "the sea")])));
+    assert_eq!(stage.translation.released.load(SeqCst), 0, "the engine may be the same");
 }
 
 #[test]
 fn instrumental_and_empty_lines_are_not_sent_and_the_playhead_counts_without_them() {
     let mut lines: Vec<LyricLine> = (0..8).map(|i| line(i, Some(1_000 * i as u64))).collect();
     (lines[3].is_instrumental, lines[4].text) = (true, "  ".into());
-    let (kept, playhead) = to_translate(&lines, Some(5));
-    assert_eq!(kept.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["l0", "l1", "l2", "l5", "l6", "l7"]);
-    assert_eq!(playhead, Some(3));
-    assert_eq!(to_translate(&lines, Some(3)).1, Some(3), "on one that is not sent: the next one");
-    assert_eq!(to_translate(&lines, None).1, None);
-    assert_eq!(to_translate(&lines[..5], Some(4)).1, None, "after the last one sent");
+    assert_eq!(to_translate(&lines).iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["l0", "l1", "l2", "l5", "l6", "l7"]);
+    assert_eq!(line_from(&lines, Some(5)), Some(3));
+    assert_eq!(line_from(&lines, Some(3)), Some(3), "on one that is not sent: the next one");
+    assert_eq!(line_from(&lines, None), None);
+    assert_eq!(line_from(&lines[..5], Some(4)), None, "after the last one sent");
 }
 
 #[test]

@@ -41,6 +41,10 @@ impl Translator for Tuned {
         eprintln!("  batch of {} in {} ms, {empty} empty", lines.len(), started.elapsed().as_millis());
         said
     }
+
+    fn release(&self) {
+        self.local.release();
+    }
 }
 
 /// The most memory that this process and the server have held, as the system tells it.
@@ -116,9 +120,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 let text = std::fs::read_to_string(file)?;
                 let lines: Vec<(String, String)> =
                     text.lines().filter(|line| !line.trim().is_empty()).enumerate().map(|(i, line)| (i.to_string(), line.to_string())).collect();
-                let request = TranslationRequest { language: Some(language), target, lines: lines.clone(), playhead_line: None };
+                let request = TranslationRequest { language: Some(language), target, lines: lines.clone() };
                 round += 1;
-                let mut events = run(request, translator.clone(), TranslationCache::new(kept.path().join(round.to_string())));
+                let mut events = run(request, tokio::sync::watch::channel(None).1, translator.clone(), TranslationCache::new(kept.path().join(round.to_string())));
                 let (started, mut first, mut said) = (Instant::now(), None, Default::default());
                 while let Some(event) = events.recv().await {
                     match event {

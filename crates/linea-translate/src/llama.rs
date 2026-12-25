@@ -43,9 +43,27 @@ impl From<ServerError> for TranslateError {
     }
 }
 
+/// The libraries that llama.cpp's Linux builds load, do not ship and a desktop may not have (OpenMP's and OpenSSL's), where
+/// the AppImage has them: beside the app at `exe`, in a folder with nothing else, so that the graphics driver, which the server
+/// loads too, is given none of the AppImage's. The `.deb` asks for their packages, and has no such folder.
+fn bundled_libraries(exe: &Path) -> Option<PathBuf> {
+    let folder = exe.parent()?.parent()?.join("lib/Linea/translator");
+    folder.is_dir().then_some(folder)
+}
+
+/// The program at `bin`, with the libraries it needs.
+fn llama(bin: &Path) -> Command {
+    let mut command = Command::new(bin);
+    let bundled = std::env::current_exe().ok().filter(|_| cfg!(target_os = "linux")).and_then(|exe| bundled_libraries(&exe));
+    if let Some(folder) = bundled {
+        command.env("LD_LIBRARY_PATH", folder);
+    }
+    command
+}
+
 fn server_command(bin: &Path, model: &Path, port: u16) -> Command {
     let threads = std::thread::available_parallelism().map_or(MAX_THREADS, |n| n.get().min(MAX_THREADS));
-    let mut command = Command::new(bin);
+    let mut command = llama(bin);
     command.args(["--host", "127.0.0.1", "--port", &port.to_string(), "-m"]).arg(model);
     command.args(["-c", CONTEXT, "--parallel", "1", "-t", &threads.to_string()]);
     // No copies of past conversations in memory (8 GB of them by default), no web page, nothing from the network.
@@ -72,7 +90,7 @@ impl LlamaServer {
             Backend::Cpu // Not looked at: there is one build.
         } else {
             load_or_choose(&cache.join("models"), vulkan_loader_present(), || async {
-                let mut devices = Command::new(ensure_llama(cache, pins, Backend::Vulkan).await?);
+                let mut devices = llama(&ensure_llama(cache, pins, Backend::Vulkan).await?);
                 devices.arg("--list-devices");
                 Ok::<_, TranslateError>(startup_log(NAME, devices, Said::Stdout, DEVICES_WITHIN, |_| false).await?)
             })

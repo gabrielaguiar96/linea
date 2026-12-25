@@ -21,7 +21,9 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+
+use crate::Priority;
 
 pub(crate) type Tie = OwnedHandle;
 
@@ -66,11 +68,15 @@ fn silence_loader_errors() {
     });
 }
 
-pub(crate) fn spawn(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<(Child, Tie)> {
+pub(crate) fn spawn(priority: Priority, cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<(Child, Tie)> {
     silence_loader_errors();
     let job = kill_on_close_job()?;
+    let class = match priority {
+        Priority::Normal => 0,
+        Priority::Low => BELOW_NORMAL_PRIORITY_CLASS,
+    };
     // No console window: Linea is a GUI app and its children are console programs.
-    let mut child = cmd.stdin(Stdio::null()).stdout(stdout).stderr(stderr).creation_flags(CREATE_NO_WINDOW).spawn()?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(stdout).stderr(stderr).creation_flags(CREATE_NO_WINDOW | class).spawn()?;
     // SAFETY: both handles are valid for the duration of the call.
     if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
         let error = io::Error::last_os_error();

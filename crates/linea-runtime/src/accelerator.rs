@@ -1,5 +1,6 @@
 //! Whose turn it is on the machine's GPU (or CPU): the sync corrects lyrics already on the screen, so a chunk of its
-//! audio goes before the next batch of the translation. It waits at most for the batch that is already running.
+//! audio never waits for the translation, and no batch starts while one runs. A batch already under way goes on beside it,
+//! with what it leaves of the processor (`linea_proc::Priority::Low`).
 
 use std::sync::{Arc, OnceLock};
 
@@ -7,7 +8,7 @@ use tokio::sync::watch;
 
 #[derive(Default)]
 struct Turns {
-    /// Chunks of the sync that run or wait to.
+    /// Chunks of the sync that run.
     chunks: usize,
     /// A batch of the translation runs.
     batch: bool,
@@ -17,7 +18,7 @@ struct Turns {
 #[derive(Clone, Default)]
 pub struct Accelerator(Arc<watch::Sender<Turns>>);
 
-/// A chunk's turn, asked for or running: given back when dropped, while it still waits too.
+/// A chunk's turn, until it is dropped.
 pub struct AsrTurn(Accelerator);
 
 /// A batch's turn, until it is dropped. It owns what it holds, so it can go to the thread that does the work.
@@ -30,16 +31,13 @@ impl Accelerator {
         GLOBAL.get_or_init(Self::default)
     }
 
-    /// The sync's turn: after the batch that runs, if one does, and before any other.
-    pub async fn asr(&self) -> AsrTurn {
+    /// The sync's turn, at once: before any batch that has not started.
+    pub fn asr(&self) -> AsrTurn {
         self.0.send_modify(|turns| turns.chunks += 1);
-        let turn = AsrTurn(self.clone());
-        // Never closed: this turn holds the sender.
-        let _ = self.0.subscribe().wait_for(|turns| !turns.batch).await;
-        turn
+        AsrTurn(self.clone())
     }
 
-    /// The translation's turn: when no chunk runs or waits, and no other batch runs.
+    /// The translation's turn: when no chunk runs, and no other batch runs.
     pub async fn batch(&self) -> BatchTurn {
         let mut changes = self.0.subscribe();
         loop {

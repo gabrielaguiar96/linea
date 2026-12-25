@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use linea_proc::{restart_delay, spawn_guarded, Guarded};
+use linea_proc::{restart_delay, spawn_guarded, spawn_guarded_at, Guarded, Priority};
 use tokio::time::Instant;
 
 use crate::accelerator::Accelerator;
@@ -49,7 +49,7 @@ pub struct Program {
 pub enum Turn {
     /// The sync's: the restart of a server that is down is part of its turn.
     Asr,
-    /// The translation's: only the request is. A restart loads GB, longer than a chunk may wait.
+    /// The translation's: only the request is, since a restart loads GB; and its server has the processor that others leave.
     Batch,
 }
 
@@ -143,7 +143,11 @@ struct Running {
 impl Running {
     fn spawn(program: &Program) -> Result<Self, ServerError> {
         let port = free_port()?;
-        let mut process = spawn_guarded(&mut (program.command)(port), Stdio::null(), Stdio::piped())?;
+        let priority = match program.turn {
+            Turn::Asr => Priority::Normal,
+            Turn::Batch => Priority::Low,
+        };
+        let mut process = spawn_guarded_at(priority, &mut (program.command)(port), Stdio::null(), Stdio::piped())?;
         let tail = Tail::default();
         if let Some(stderr) = process.take_stderr() {
             let (lines, ended) = (tail.clone(), tail.ended.clone());
@@ -267,7 +271,7 @@ impl Resident {
         }
         let accelerator = self.program.accelerator;
         let _asr = match self.program.turn {
-            Turn::Asr => Some(accelerator.asr().await),
+            Turn::Asr => Some(accelerator.asr()),
             Turn::Batch => None,
         };
         let port = match state.running.as_ref() {

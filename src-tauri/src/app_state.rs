@@ -28,7 +28,7 @@ use linea_translate::cache::TranslationCache;
 use linea_translate::provision::Pins;
 use linea_translate::{Local, Translator};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::attached::Strip;
 use crate::aux_settings::AuxStore;
@@ -398,8 +398,12 @@ impl AuxTranslation {
 }
 
 impl TranslationProvider for AuxTranslation {
-    fn start(&self, request: TranslationRequest) -> mpsc::Receiver<TranslationEvent> {
-        linea_translate::session::run(request, self.translator.clone(), self.cache.clone())
+    fn start(&self, request: TranslationRequest, playhead: watch::Receiver<Option<usize>>) -> mpsc::Receiver<TranslationEvent> {
+        linea_translate::session::run(request, playhead, self.translator.clone(), self.cache.clone())
+    }
+
+    fn release(&self) {
+        self.translator.release();
     }
 }
 

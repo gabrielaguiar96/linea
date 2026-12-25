@@ -1,11 +1,11 @@
-//! One track's translation: from the line being sung to the end, then from the top to it, in batches, each shown as it
-//! comes.
+//! One track's translation, in batches, each shown as it comes: always the lines from the one being sung on, wherever the
+//! person takes the song meanwhile, and then the ones left before it.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 pub use linea_core::playback::{TranslationEvent, TranslationRequest, TranslationStatus};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::cache::{Lines, TranslationCache};
 use crate::route::LANGUAGES;
@@ -14,14 +14,15 @@ use crate::{route, Done, Engine, Target, Translator};
 /// Events that wait to be read; a session goes on only as they are.
 const EVENTS: usize = 32;
 
-/// Starts the session and returns at once. It ends when the receiver is dropped, a batch in hand included. A `Status` is
+/// Starts the session and returns at once. `playhead` is the line being sung, by its place in the request's; `None` (nothing is
+/// being sung, or the lyrics have no times): from the top. It ends when the receiver is dropped, a batch in hand included. A `Status` is
 /// always the first event, and `Done` or `Unavailable` the last one, but for a translation made before: that is `Done` and
 /// then its `Lines`.
-pub fn run(request: TranslationRequest, translator: Arc<dyn Translator>, cache: TranslationCache) -> mpsc::Receiver<TranslationEvent> {
+pub fn run(request: TranslationRequest, playhead: Playhead, translator: Arc<dyn Translator>, cache: TranslationCache) -> mpsc::Receiver<TranslationEvent> {
     let (events, received) = mpsc::channel(EVENTS);
     tokio::spawn(async move {
         tokio::select! {
-            () = translate(request, translator, cache, &events) => {}
+            () = translate(request, playhead, translator, cache, &events) => {}
             () = events.closed() => {}
         }
     });
@@ -29,13 +30,14 @@ pub fn run(request: TranslationRequest, translator: Arc<dyn Translator>, cache: 
 }
 
 type Events = mpsc::Sender<TranslationEvent>;
+type Playhead = watch::Receiver<Option<usize>>;
 
 async fn status(events: &Events, status: TranslationStatus) {
     let _ = events.send(TranslationEvent::Status(status)).await;
 }
 
-async fn translate(request: TranslationRequest, translator: Arc<dyn Translator>, cache: TranslationCache, events: &Events) {
-    let TranslationRequest { language, target, lines, playhead_line } = request;
+async fn translate(request: TranslationRequest, playhead: Playhead, translator: Arc<dyn Translator>, cache: TranslationCache, events: &Events) {
+    let TranslationRequest { language, target, lines } = request;
     let unavailable = |reason: &str| status(events, TranslationStatus::Unavailable { reason: reason.into() });
     let Some(source) = language.filter(|language| LANGUAGES.contains(language)) else { return unavailable("language").await };
     let Some(engine) = route(source, target) else { return unavailable("same-language").await };
@@ -62,9 +64,12 @@ async fn translate(request: TranslationRequest, translator: Arc<dyn Translator>,
     let total = texts.len();
     status(events, TranslationStatus::Translating { done: 0, total }).await;
     let mut said: Lines = vec![None; total];
-    let (mut before, mut done, mut lost) = (Vec::new(), 0, false);
-    for batch in batches(total, playhead_line, size) {
-        done += batch.len();
+    let (mut before, mut lost, mut asked) = (Vec::new(), false, vec![false; total]);
+    loop {
+        let now = *playhead.borrow();
+        let Some(batch) = next_batch(&asked, now, size) else { break };
+        asked[batch.clone()].fill(true);
+        let done = asked.iter().filter(|asked| **asked).count();
         match batch_of(&*translator, engine, source, target, &texts[batch.clone()], &before).await {
             Some(answer) => {
                 for (at, line) in batch.zip(&answer.said) {
@@ -107,12 +112,13 @@ fn percents(events: &Events) -> crate::Progress {
     })
 }
 
-/// The batches of at most `size` lines, in the order they are translated: from the line being sung to the end, then from
-/// the top to it.
-fn batches(total: usize, playhead_line: Option<usize>, size: usize) -> Vec<Range<usize>> {
-    let from = playhead_line.filter(|line| *line < total).unwrap_or(0);
-    let cut = |lines: Range<usize>| lines.clone().step_by(size.max(1)).map(move |at| at..(at + size.max(1)).min(lines.end));
-    cut(from..total).chain(cut(0..from)).collect()
+/// The lines that go next, `size` in a row at most: from the first one not `asked` yet of those from the line being sung to the
+/// end, or, with none left there, of those from the top. `None`: they all went.
+fn next_batch(asked: &[bool], playhead: Option<usize>, size: usize) -> Option<Range<usize>> {
+    let from = playhead.filter(|line| *line < asked.len()).unwrap_or(0);
+    let first = (from..asked.len()).chain(0..from).find(|line| !asked[*line])?;
+    let row = asked[first..].iter().take(size.max(1)).take_while(|asked| !**asked).count();
+    Some(first..first + row)
 }
 
 /// `said` without the full stop that the engines, taught on prose, give to a line that has none.

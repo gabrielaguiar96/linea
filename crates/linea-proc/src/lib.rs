@@ -61,7 +61,20 @@ impl Drop for Guarded {
 /// Windows: the first spawn makes this whole process stop showing loader error dialogs (see
 /// `windows.rs`); the children inherit that.
 pub fn spawn_guarded(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<Guarded> {
-    let (child, tie) = platform::spawn(cmd, stdout, stderr)?;
+    spawn_guarded_at(Priority::Normal, cmd, stdout, stderr)
+}
+
+/// What the child gets of the processor while others want it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    Normal,
+    /// What the others leave: `nice` 19 on Unix, below normal on Windows. Alone on the machine, all of it.
+    Low,
+}
+
+/// [`spawn_guarded`], for a child of that priority.
+pub fn spawn_guarded_at(priority: Priority, cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<Guarded> {
+    let (child, tie) = platform::spawn(priority, cmd, stdout, stderr)?;
     Ok(Guarded { child, tie: Some(tie) })
 }
 

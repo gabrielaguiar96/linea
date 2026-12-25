@@ -1,8 +1,9 @@
-//! The translator of this machine: each engine started by the first lyrics that need it, and kept while the app runs.
+//! The translator of this machine: each engine started by the first lyrics that need it, and in memory only while some do.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use linea_runtime::OnDemand;
+use linea_runtime::WhileUsed;
 
 use crate::llama::{check_windows_runtime, LlamaServer};
 use crate::opus::Opus;
@@ -10,20 +11,30 @@ use crate::provision::{ensure_model, Pins};
 use crate::route::batch_size;
 use crate::{Done, Engine, Progress, Target, TranslateError, Translator};
 
+/// How long after its last lines an engine is let go. Qwen's server holds some 3 GB and takes 2 to 10 s to come back; a song is
+/// translated in its first minute at most, and the next one that needs it comes at the end of this one. So this is longer than
+/// what is left of almost any song: one after the other they start it once, and who stops, or goes on to lyrics that need no
+/// translation, has the memory back in five minutes.
+const IDLE: Duration = Duration::from_secs(300);
+
 pub struct Local {
     cache: PathBuf,
     pins: Pins,
-    en: OnDemand<Opus, TranslateError>,
-    itc: OnDemand<Opus, TranslateError>,
-    qwen: OnDemand<LlamaServer, TranslateError>,
+    en: WhileUsed<Opus, TranslateError>,
+    itc: WhileUsed<Opus, TranslateError>,
+    qwen: WhileUsed<LlamaServer, TranslateError>,
 }
 
 impl Local {
     /// Starts nothing and downloads nothing. `cache` is where the models and the server go (`<cache>/models`, `<cache>/bin`).
     pub fn new(cache: &Path, pins: Pins) -> Self {
+        Self::idle_for(IDLE, cache, pins)
+    }
+
+    pub(crate) fn idle_for(idle: Duration, cache: &Path, pins: Pins) -> Self {
         let opus = |engine: Engine| {
             let (cache, pins) = (cache.to_path_buf(), pins.clone());
-            OnDemand::new(move || {
+            WhileUsed::new(idle, move || {
                 let (cache, pins) = (cache.clone(), pins.clone());
                 Box::pin(async move {
                     let folder = ensure_model(&cache, &pins, engine, |_| {}).await?;
@@ -32,7 +43,7 @@ impl Local {
             })
         };
         let (at, from) = (cache.to_path_buf(), pins.clone());
-        let qwen = OnDemand::new(move || {
+        let qwen = WhileUsed::new(idle, move || {
             let (cache, pins) = (at.clone(), from.clone());
             Box::pin(async move {
                 let model = ensure_model(&cache, &pins, Engine::Qwen, |_| {}).await?;
@@ -44,8 +55,7 @@ impl Local {
 
     /// The last lines of the server's log, when it runs.
     pub async fn server_log(&self) -> Option<String> {
-        self.qwen.started()?;
-        Some(self.qwen.get().await.ok()?.log_tail().await)
+        Some(self.qwen.current()?.log_tail().await)
     }
 }
 
@@ -71,5 +81,11 @@ impl Translator for Local {
             Engine::OpusItcPt => self.itc.get().await?.translate(lines).await,
             Engine::Qwen => self.qwen.get().await?.translate(source, target, lines, before).await,
         }
+    }
+
+    fn release(&self) {
+        self.en.release();
+        self.itc.release();
+        self.qwen.release();
     }
 }

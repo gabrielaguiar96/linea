@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::lang::is_portuguese;
 use crate::types::LyricLine;
@@ -40,8 +40,6 @@ pub struct TranslationRequest {
     pub target: Target,
     /// The id and the text of each line with something to translate: no instrumental ones, no empty ones.
     pub lines: Vec<(String, String)>,
-    /// The line being sung, by its place in `lines`. `None` (nothing is being sung, or the lyrics have no times): from the top.
-    pub playhead_line: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,8 +67,12 @@ pub enum TranslationEvent {
 /// Starts the translation of a track's lyrics.
 pub trait TranslationProvider: Send + Sync {
     /// Starts the session for `request` and returns at once. It stops when the receiver is dropped. A `Status` is always its
-    /// first event.
-    fn start(&self, request: TranslationRequest) -> mpsc::Receiver<TranslationEvent>;
+    /// first event. `playhead` is the line being sung, by its place in `request.lines`, for as long as the session goes: those
+    /// from it on come first. `None` (nothing is being sung, or the lyrics have no times): from the top.
+    fn start(&self, request: TranslationRequest, playhead: watch::Receiver<Option<usize>>) -> mpsc::Receiver<TranslationEvent>;
+
+    /// The person wants no translation any more: what it holds in memory goes now. Never waits, on any thread.
+    fn release(&self);
 }
 
 /// What the UI and the control CLI read of it.
@@ -82,10 +84,16 @@ pub struct TranslationState {
     pub lines: HashMap<String, String>,
 }
 
-/// The lines of the lyrics with something to translate, and the place among them of the one being sung: `active`, by its
-/// place in the lyrics, or the next one kept.
-pub(super) fn to_translate(lines: &[LyricLine], active: Option<usize>) -> (Vec<(String, String)>, Option<usize>) {
-    let kept = || lines.iter().enumerate().filter(|(_, line)| !line.is_instrumental && !line.text.trim().is_empty());
-    let playhead = active.and_then(|active| kept().position(|(at, _)| at >= active));
-    (kept().map(|(_, line)| (line.id.clone(), line.text.clone())).collect(), playhead)
+/// The lines of the lyrics with something to translate, with their places in them.
+fn kept(lines: &[LyricLine]) -> impl Iterator<Item = (usize, &LyricLine)> {
+    lines.iter().enumerate().filter(|(_, line)| !line.is_instrumental && !line.text.trim().is_empty())
+}
+
+pub(super) fn to_translate(lines: &[LyricLine]) -> Vec<(String, String)> {
+    kept(lines).map(|(_, line)| (line.id.clone(), line.text.clone())).collect()
+}
+
+/// The place among those of the line being sung: `active`, by its place in the lyrics, or the next one kept.
+pub(super) fn line_from(lines: &[LyricLine], active: Option<usize>) -> Option<usize> {
+    kept(lines).position(|(at, _)| Some(at) >= active).filter(|_| active.is_some())
 }

@@ -42,6 +42,9 @@ pub trait Translator: Send + Sync {
     /// said nothing for. An error is of the whole batch, and only of it. `before` are the batches of the same song so far, in
     /// the order they were done: an engine that reads context (Qwen) keeps to them.
     async fn translate(&self, engine: Engine, source: &str, target: Target, lines: &[String], before: &[Done]) -> Result<Vec<Option<String>>, TranslateError>;
+
+    /// No translation is wanted any more: what the engines hold in memory goes now. Never waits, on any thread.
+    fn release(&self);
 }
 
 #[derive(Debug, thiserror::Error)]

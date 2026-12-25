@@ -150,17 +150,21 @@ async fn settle() {
 }
 
 #[tokio::test]
-async fn a_waiting_asr_chunk_goes_before_the_next_batch() {
+async fn a_chunk_waits_for_no_batch_and_the_next_batch_waits_for_every_chunk() {
     let accelerator = Accelerator::default();
     let order = Arc::new(Mutex::new(Vec::new()));
     let running = accelerator.batch().await;
-    let (chunk, batch) = (accelerator.clone(), accelerator.clone());
-    asks("chunk", &order, async move { chunk.asr().await }).await;
+    let (first, second) = (accelerator.asr(), accelerator.asr()); // at once, beside the batch
+    let batch = accelerator.clone();
     asks("batch", &order, async move { batch.batch().await }).await;
-    assert!(order.lock().unwrap().is_empty(), "both wait for the batch that runs");
     drop(running);
     settle().await;
-    assert_eq!(*order.lock().unwrap(), ["chunk", "batch"]);
+    drop(first);
+    settle().await;
+    assert!(order.lock().unwrap().is_empty(), "one chunk is left");
+    drop(second);
+    settle().await;
+    assert_eq!(*order.lock().unwrap(), ["batch"]);
 }
 
 #[tokio::test]
@@ -177,16 +181,6 @@ async fn batches_run_freely_without_asr() {
     drop(first);
     settle().await;
     assert_eq!(*order.lock().unwrap(), ["next"]);
-}
-
-#[tokio::test]
-async fn a_chunk_that_stops_waiting_lets_the_batches_go_on() {
-    let accelerator = Accelerator::default();
-    let running = accelerator.batch().await;
-    let waiting = tokio::time::timeout(Duration::from_millis(10), accelerator.asr()).await;
-    assert!(waiting.is_err(), "the chunk waited for the batch, and its track changed");
-    drop(running);
-    drop(tokio::time::timeout(Duration::from_secs(60), accelerator.batch()).await.expect("no chunk waits any more"));
 }
 
 // --- what Windows must have ---

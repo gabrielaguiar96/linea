@@ -5,6 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
+use crate::Priority;
+
 /// Runs `"$0" "$@"` and ends with it, either way round:
 /// - the owner's end of stdin closes (it dropped the guard, or died: crash, `exit`) → SIGTERM, and
 ///   SIGKILL 2 s later if it is still there (a process stuck in a driver must not hang the owner);
@@ -42,10 +44,14 @@ fn check_program(cmd: &Command) -> io::Result<()> {
 }
 
 /// The watchdog runs `cmd`'s program with its arguments, environment and directory.
-pub(crate) fn spawn(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<(Child, Tie)> {
+pub(crate) fn spawn(priority: Priority, cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<(Child, Tie)> {
     check_program(cmd)?;
     let mut watchdog = Command::new("/bin/sh");
-    watchdog.arg("-c").arg(WATCHDOG).arg(cmd.get_program()).args(cmd.get_args());
+    watchdog.arg("-c").arg(WATCHDOG);
+    if priority == Priority::Low {
+        watchdog.args(["nice", "-n", "19"]); // it becomes the program: the same process
+    }
+    watchdog.arg(cmd.get_program()).args(cmd.get_args());
     for (key, value) in cmd.get_envs() {
         match value {
             Some(value) => watchdog.env(key, value),

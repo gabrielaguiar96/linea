@@ -39,7 +39,11 @@ fn sleeper() -> Command {
 
 /// Start the sleeper behind the guard and read its pid.
 fn guarded_sleeper() -> (Guarded, u32) {
-    let mut guard = spawn_guarded(&mut sleeper(), Stdio::piped(), Stdio::null()).unwrap();
+    guarded_sleeper_at(Priority::Normal)
+}
+
+fn guarded_sleeper_at(priority: Priority) -> (Guarded, u32) {
+    let mut guard = spawn_guarded_at(priority, &mut sleeper(), Stdio::piped(), Stdio::null()).unwrap();
     let mut line = String::new();
     BufReader::new(guard.take_stdout().unwrap()).read_line(&mut line).unwrap();
     (guard, line.trim().parse().unwrap())
@@ -74,6 +78,43 @@ fn alive(pid: u32) -> bool {
         CloseHandle(handle);
         running
     }
+}
+
+/// What the system says of a process's share of the processor.
+#[cfg(unix)]
+fn nice(pid: u32) -> i32 {
+    let out = std::process::Command::new("ps").args(["-o", "nice=", "-p", &pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+}
+
+#[cfg(windows)]
+fn class(pid: u32) -> u32 {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{GetPriorityClass, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: plain Win32 calls on a handle this function opens and closes.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let class = GetPriorityClass(handle);
+        CloseHandle(handle);
+        class
+    }
+}
+
+/// The same guard, with the processor that others leave.
+#[test]
+fn a_low_child_gives_way_and_dies_with_its_guard_too() {
+    let (guard, pid) = guarded_sleeper_at(Priority::Low);
+    let (normal, other) = guarded_sleeper();
+    #[cfg(unix)]
+    assert_eq!((nice(pid), nice(other)), (19, nice(std::process::id())));
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
+        assert_eq!(class(pid), BELOW_NORMAL_PRIORITY_CLASS);
+        assert_ne!(class(other), BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    drop((guard, normal));
+    assert!(wait_until(|| !alive(pid), Duration::from_secs(2)));
 }
 
 #[test]
