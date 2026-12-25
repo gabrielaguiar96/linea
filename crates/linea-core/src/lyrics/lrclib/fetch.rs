@@ -36,7 +36,7 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
                 Box::pin(answer) as Pin<Box<dyn Future<Output = _> + Send>>
             });
             match first_found(asked.collect(), &mut failure).await {
-                Some(found) => return Ok(hit(found, true, false)),
+                Some(found) => return Ok(hit(found, true, failure.is_some())),
                 None => continue,
             }
         }
@@ -86,28 +86,29 @@ fn questions(track: &LyricsTrackRequest, title: &str, artist: &str, duration_ms:
 type Asked<'a> = Pin<Box<dyn Future<Output = Result<Option<LrcLibLyricsResponse>, LrcLibError>> + Send + 'a>>;
 
 /// Asks everything at once, and gives the first answer in the order of the questions that has lyrics, as soon as those before
-/// it have none; an error is kept in `failure`.
+/// it have none. The error of one before it, or of any when none has lyrics, is kept in `failure`: a better answer may exist.
 async fn first_found(mut asked: Vec<Asked<'_>>, failure: &mut Option<LrcLibError>) -> Option<LrcLibLyricsResponse> {
-    let mut answers: Vec<Option<Option<LrcLibLyricsResponse>>> = asked.iter().map(|_| None).collect();
+    let mut answers: Vec<Option<Result<Option<LrcLibLyricsResponse>, LrcLibError>>> = asked.iter().map(|_| None).collect();
     poll_fn(|cx| {
         for (question, answer) in asked.iter_mut().zip(&mut answers).filter(|(_, answer)| answer.is_none()) {
             if let Poll::Ready(answered) = question.as_mut().poll(cx) {
-                *answer = Some(answered.unwrap_or_else(|error| {
-                    *failure = Some(error);
-                    None
-                }).filter(has_lyrics));
+                *answer = Some(answered.map(|song| song.filter(has_lyrics)));
             }
         }
-        for answer in &mut answers {
-            match answer {
-                None => return Poll::Pending,
-                Some(Some(_)) => return Poll::Ready(answer.take().flatten()),
-                Some(None) => {}
-            }
+        match answers.iter().find(|answer| !matches!(answer, Some(Ok(None) | Err(_)))) {
+            Some(None) => Poll::Pending,
+            _ => Poll::Ready(()),
         }
-        Poll::Ready(None)
     })
-    .await
+    .await;
+    for answer in answers.into_iter().flatten() {
+        match answer {
+            Ok(Some(song)) => return Some(song),
+            Ok(None) => {}
+            Err(error) => *failure = Some(error),
+        }
+    }
+    None
 }
 
 fn has_lyrics(song: &LrcLibLyricsResponse) -> bool {

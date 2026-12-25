@@ -122,9 +122,9 @@ impl Resolver {
             if document.is_some() {
                 foreseen();
             }
-            (document, failed)
+            (document, failed, unanswered)
         };
-        let ((lrclib_doc, lrclib_failed), (netease_hit, netease_failed)) = tokio::join!(lrclib, fetch(&self.netease));
+        let ((lrclib_doc, lrclib_failed, lrclib_unanswered), (netease_hit, netease_failed)) = tokio::join!(lrclib, fetch(&self.netease));
 
         let selected = match (netease_hit.and_then(stands), lrclib_doc) {
             (Some(netease), Some(lrclib)) => {
@@ -140,9 +140,12 @@ impl Resolver {
 
         match selected {
             Some(doc) if doc.source == "lrclib" => {
-                let (cache, track, kept) = (self.cache.clone(), track.clone(), doc.clone());
-                if let Some(Err(error)) = disk::off_thread(move || cache.put(&track, &kept)).await {
-                    tracing::warn!(%error, "cannot keep the lyrics");
+                // Shown, and asked for again the next time, when better ones may exist: what is kept is never asked for again.
+                if !lrclib_unanswered {
+                    let (cache, track, kept) = (self.cache.clone(), track.clone(), doc.clone());
+                    if let Some(Err(error)) = disk::off_thread(move || cache.put(&track, &kept)).await {
+                        tracing::warn!(%error, "cannot keep the lyrics");
+                    }
                 }
                 done(Some(doc), ResolutionOrigin::Lrclib)
             }
