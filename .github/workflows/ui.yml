@@ -27,6 +27,12 @@ permissions:
 jobs:
   ui-macos:
     runs-on: macos-15
+    env:
+      # A pull request's release build is not the one a person downloads, and goes without the slow whole-program optimization.
+      # On main and in a release, the profile is Cargo.toml's. (Of these jobs alone: a cache is told apart by what of cargo's
+      # is in the environment.)
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
@@ -34,6 +40,9 @@ jobs:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos
+          cache-on-failure: true
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
       # Both builds: the release one (no `control`) has code of its own on this OS.
@@ -56,6 +65,9 @@ jobs:
 
   app-windows:
     runs-on: windows-2025
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
@@ -63,6 +75,9 @@ jobs:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows
+          cache-on-failure: true
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run build

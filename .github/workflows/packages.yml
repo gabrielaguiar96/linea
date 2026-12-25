@@ -20,6 +20,12 @@ permissions:
 jobs:
   package-macos:
     runs-on: macos-15
+    env:
+      # A pull request's release build is not the one a person downloads, and goes without the slow whole-program optimization.
+      # On main and in a release, the profile is Cargo.toml's. (Of these jobs alone: a cache is told apart by what of cargo's
+      # is in the environment.)
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
     timeout-minutes: 75
     defaults:
       run:
@@ -31,6 +37,9 @@ jobs:
           toolchain: 1.100.1
           targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: package-macos
+          cache-on-failure: true
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       # The same key as asr.yml's: one build of the pinned commit serves both.
@@ -126,6 +135,9 @@ jobs:
 
   package-windows:
     runs-on: windows-2025
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -133,6 +145,9 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - name: What signs the new versions the app installs
@@ -160,6 +175,9 @@ jobs:
 
   package-linux:
     runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -167,6 +185,9 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-linux
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       # The AppImage takes every GStreamer plugin this machine has: these, and no other.
       - run: >-
@@ -196,9 +217,54 @@ jobs:
             target/release/bundle/appimage/*.AppImage*
           compression-level: 0
           retention-days: 7
-      - name: The same AppImage with the control CLI
-        run: bunx tauri build --debug --features control --bundles appimage
+
+  # The same packages with the control CLI, for the clean system below: nobody downloads these.
+  package-linux-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      - run: >-
+          bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+          patchelf file desktop-file-utils xdg-utils
+          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile
+      - run: bunx tauri build --debug --features control --bundles appimage
+      # (tar keeps what may run as such, which the artifact's zip does not.)
+      - run: tar -czf control.tgz target/debug/bundle/appimage/*.AppImage target/debug/linea
+      - uses: actions/upload-artifact@v6
+        with:
+          name: control-linux
+          path: control.tgz
+          compression-level: 0
+          retention-days: 7
+
+  package-linux-clean:
+    needs: [package-linux, package-linux-control]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v6
+        with:
+          name: linea-linux
+          path: linea-linux
+      - uses: actions/download-artifact@v6
+        with:
+          name: control-linux
+      - run: tar -xzf control.tgz
       - name: On a clean system, they open and play
         run: >-
-          sh scripts/release/verify-linux-clean.sh target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage
+          sh scripts/release/verify-linux-clean.sh linea-linux/deb/*.deb linea-linux/appimage/*.AppImage
           target/debug/bundle/appimage/*.AppImage target/debug/linea

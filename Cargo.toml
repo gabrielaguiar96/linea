@@ -9,6 +9,9 @@ opt-level = 3
 panic = "abort"
 strip = true
 
+# Where each line is, for a backtrace, and no more: the rest of it is most of what a build writes, on a disk and in the CI's cache.
+[profile.dev]
+debug = "line-tables-only"
 # Unoptimized, decoding is most of the time of the sync's tests: the resampler is compiled in this crate.
 [profile.dev.package.linea-sync]
 opt-level = 1

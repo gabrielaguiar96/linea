@@ -26,6 +26,9 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: >-
           bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
@@ -48,6 +51,9 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - name: The two versions, with what the installer carries
@@ -64,6 +70,9 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bash scripts/release/build-update-fixture.sh "$RUNNER_TEMP/fixture"

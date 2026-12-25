@@ -24,6 +24,9 @@ person wrote for the video, only correct their timing.
 
 - Rust: `rust-toolchain.toml` pins the toolchain (1.100.1, with clippy); the workflows install the same
   version. Lint with `cargo clippy --workspace --all-targets -- -D warnings`.
+- The CI compiles little: `player.yml` builds the app once on each system and the jobs that run it take it from there; each
+  cache of dependencies is kept by one job and taken by the others (`scripts/ci/cache.test.ts`), so that they fit in the
+  10 GB GitHub keeps; and a pull request's release builds go without LTO, which `main` and a release have.
 - A workflow installs Ubuntu's packages by `bash scripts/ci/apt.sh PACKAGE...` alone: it leaves out Azure's mirror where that one is slow.
 - Core: `cargo test -p linea-core`
 - Web and scripts: `bun test`
@@ -92,6 +95,8 @@ person wrote for the video, only correct their timing.
   the page (needs `cargo build -p linea-media --example probe`, and `LINEA_MEDIAREMOTE_DIR` on macOS): the fake page then
   really plays a tone, so it is for the CI machines only. On macOS it also needs `LINEA_YTMUSIC_STORED=1`: WebKit tells
   the system nothing of what a page that keeps nothing plays, and that is what the page of a run is there without it.
+  `LINEA_E2E_PART=2/4` runs the second of four parts of it (`tests/e2e/parts.ts`), which is how the CI divides it among
+  machines: a test of this suite starts from `reset()` and counts on nothing of the one before it.
 - The network gone and back, as the system says it (Linux; its own app instance, in a network of its own by a user namespace,
   whose only route the test takes away: nothing of the machine's changes. Run by hand, not in CI):
   ```sh

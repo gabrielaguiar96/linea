@@ -49,6 +49,9 @@ jobs:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: bash scripts/ci/apt.sh libdbus-1-dev xvfb dbus dbus-x11
         timeout-minutes: 15
@@ -68,6 +71,9 @@ jobs:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-windows
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: cargo clippy -p linea-media --all-targets -- -D warnings
       - run: cargo test -p linea-media
@@ -85,6 +91,9 @@ jobs:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-macos
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - name: Build mediaremote-adapter
         run: echo "LINEA_MEDIAREMOTE_DIR=$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")" >> "$GITHUB_ENV"
