@@ -1,14 +1,13 @@
 //! The floating window's life: closing hides it (the tray brings it back or quits), so a lyric
 //! window never vanishes for good without a way back. Hiding and showing go through the player's
 //! window paths (`player::window`), so the player always knows.
-use linea_core::playback::AuxPrefs;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WindowEvent, Wry};
 
 use crate::app_state::AppContext;
 use crate::app_exit::quit;
-use crate::aux_settings;
+use crate::aux_settings::{set_aux, AuxChange};
 use crate::bridge::preference::Preferences;
 use crate::player::window::{hide_main, toggle_main};
 use crate::update::{self, ExitReason, Status, UpdateState};
@@ -122,8 +121,7 @@ pub fn tray_romanize(app: &AppHandle, wanted: bool) {
 /// Pressed there, as [`turn_strip`].
 fn turn_romanize(app: &AppHandle) {
     let Some(context) = app.try_state::<AppContext>() else { return };
-    let now = context.aux.get();
-    aux_settings::prefer(app, AuxPrefs { romanize: !now.romanize });
+    set_aux(app, AuxChange { romanize: Some(!context.aux.get().romanize) });
 }
 
 /// The tray's lines of a new version, in the menu only while there is something to say.

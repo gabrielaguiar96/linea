@@ -78,7 +78,7 @@ describe.if(process.env.LINEA_E2E === "1")("how the lines read, in the backgroun
     lyrics = startLyricsFake();
   });
   afterAll(async () => {
-    await ctl("romanize", "on");
+    await ctl("aux", "--romanize", "on");
     lyrics?.stop();
   });
 
@@ -125,8 +125,8 @@ describe.if(process.env.LINEA_E2E === "1")("how the lines read, in the backgroun
     /** How far the middle of the lit line is from where the window rests it. */
     const settled = () => until(async () => (await evaluate("(() => { const s = document.querySelector('[data-lyrics-scroller]'); const l = s.querySelector('[data-active=\"true\"]'); return String(Math.abs(l.offsetTop + l.offsetHeight / 2 - s.scrollTop - Number(s.dataset.anchorAt)) < 2); })()")) === "true", 5_000);
     expect(await settled()).toBe(true);
-    const kept = () => JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR ?? "", "lyrics.json"), "utf8")) as unknown;
-    await ctlOk("romanize", "off");
+    const kept = () => JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR ?? "", "aux-lines.json"), "utf8")) as unknown;
+    await ctlOk("aux", "--romanize", "off");
     expect((await lyricsNow()).romanization ?? null).toBeNull();
     expect(await until(async () => (await lit())?.auxShown === 0)).toBe(true);
     // The lines above lost a row each: the lit one is where it rests all the same.
@@ -136,7 +136,7 @@ describe.if(process.env.LINEA_E2E === "1")("how the lines read, in the backgroun
     await play(CHINESE_SONG, 34_000, "--paused");
     expect(await until(async () => (await lit())?.text === SONGS[1][2])).toBe(true);
     expect((await lit())?.auxShown).toBe(0);
-    await ctlOk("romanize", "on");
+    await ctlOk("aux", "--romanize", "on");
     expect(await until(async () => (await lit())?.aux[0] === SONGS[1][3])).toBe(true);
     expect(await settled()).toBe(true);
     expect(kept()).toEqual({ romanize: true });
