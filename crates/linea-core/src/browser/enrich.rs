@@ -17,15 +17,21 @@ pub struct Enriched {
     pub matched: Option<BrowserReport>,
 }
 
-/// `source`'s track with what the tab that plays it says, at `now_ms`. Of several that match, the newest report; of two as
-/// new, the lower tab.
-pub fn enrich(source: Option<NowPlaying>, seen: &[Seen], now_ms: u64) -> Enriched {
+/// `source`'s track with what the tab that plays it says, at `now_ms`. Of several that match, the nearest to the system's clock,
+/// where the one it was already (`followed`) has the doubt (`JUMP_MS`): two tabs with the same video both speak twice a second,
+/// and by the last word the song would go from one's place to the other's and back. Of two as near, the lower tab.
+pub fn enrich(source: Option<NowPlaying>, seen: &[Seen], followed: Option<u32>, now_ms: u64) -> Enriched {
     let Some(np) = source else { return Enriched { now_playing: None, matched: None } };
     if np.is_lineas() {
         return Enriched { now_playing: Some(np), matched: None };
     }
     let matching = seen.iter().filter(|seen| matches(&np, seen, now_ms));
-    let Some(best) = matching.max_by_key(|seen| (seen.report.position_at_ms, std::cmp::Reverse(seen.report.tab_id))) else {
+    let far = |report: &BrowserReport| if report.ad { 0 } else { apart_ms(&np, report, now_ms) };
+    let nearest = matching.min_by_key(|Seen { report, .. }| {
+        let is_followed = followed == Some(report.tab_id);
+        (far(report).saturating_sub(if is_followed { JUMP_MS } else { 0 }), !is_followed, report.tab_id)
+    });
+    let Some(best) = nearest else {
         return Enriched { now_playing: Some(np), matched: None };
     };
     Enriched { now_playing: Some(told(np, best)), matched: Some(best.report.clone()) }
@@ -38,8 +44,12 @@ fn matches(np: &NowPlaying, seen: &Seen, now_ms: u64) -> bool {
         return true;
     }
     // An ad has a clock and a state of its own: neither says which video it interrupts.
-    let together = || report.playing == np.playing && position_now(report, now_ms).abs_diff(np.position_now(now_ms)) <= BROWSER_MAX_SKEW_MS;
+    let together = || report.playing == np.playing && apart_ms(np, report, now_ms) <= BROWSER_MAX_SKEW_MS;
     names == *video && (report.ad || together())
+}
+
+fn apart_ms(np: &NowPlaying, report: &BrowserReport, now_ms: u64) -> u64 {
+    position_now(report, now_ms).abs_diff(np.position_now(now_ms))
 }
 
 pub(super) fn position_now(report: &BrowserReport, now_ms: u64) -> u64 {
@@ -88,7 +98,8 @@ pub(super) struct Ahead {
 
 impl Ahead {
     pub(super) fn settle(&mut self, source: Option<NowPlaying>, seen: &[Seen], now_ms: u64) -> Enriched {
-        let (now, last) = (enrich(source.clone(), seen, now_ms), std::mem::replace(&mut self.last, source.clone()));
+        let followed = self.agreed.as_ref().and_then(|(_, agreed)| agreed.matched.as_ref()).map(|report| report.tab_id);
+        let (now, last) = (enrich(source.clone(), seen, followed, now_ms), std::mem::replace(&mut self.last, source.clone()));
         let (Some(np), Some(last)) = (source, last.filter(|last| source_of(&self.last) == Some(&last.source))) else {
             return self.agree(now);
         };
