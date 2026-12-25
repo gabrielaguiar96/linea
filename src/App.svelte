@@ -480,12 +480,12 @@
     if (!goesOn || homeFrom === null) return;
     const { form, width } = homeFrom;
     const now = await windowNow();
-    sheetWindow = null; // the window takes the form's size, not Home's again
     await unfix();
     if (form === "bar") return change({ width, height: DOCK_DEFAULT_HEIGHT }, leftHome);
     await take(form, two, now.room);
   }
   function leftHome() {
+    sheetWindow = null; // the window has another screen's size, never again Home's from before the sheet
     [atHome, homeFrom, going, wentHome] = [false, null, null, false];
   }
 
@@ -939,7 +939,7 @@
       <RegularWindow
         {panels}
         width={size.width}
-        idle={surface === "idle" || surface === "home"}
+        idle={surface === "idle"}
         searches={surface !== "home"}
         onHome={surface !== "home" ? onHome : undefined}
         onHide={hideWindow}
@@ -963,6 +963,7 @@
               ad={player?.shown === true && player.ad}
               covered={sheetShown}
               given={fixture?.home ?? null}
+              {panel}
               song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}

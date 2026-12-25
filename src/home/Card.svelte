@@ -131,7 +131,7 @@
       transition: none;
     }
     .card__wait {
-      animation-duration: 2.4s;
+      animation: none;
     }
   }
 </style>
