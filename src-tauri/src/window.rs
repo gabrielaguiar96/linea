@@ -1,12 +1,14 @@
 //! The floating window's life: closing hides it (the tray brings it back or quits), so a lyric
 //! window never vanishes for good without a way back. Hiding and showing go through the player's
 //! window paths (`player::window`), so the player always knows.
+use linea_core::playback::AuxPrefs;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WindowEvent, Wry};
 
 use crate::app_state::AppContext;
 use crate::app_exit::quit;
+use crate::aux_settings;
 use crate::bridge::preference::Preferences;
 use crate::player::window::{hide_main, toggle_main};
 use crate::update::{self, ExitReason, Status, UpdateState};
@@ -26,6 +28,7 @@ pub struct TrayLabels {
     pub toggle: &'static str,
     pub youtube: &'static str,
     pub strip: &'static str,
+    pub romanize: &'static str,
     pub sign_out: &'static str,
     pub quit: &'static str,
     pub check_updates: &'static str,
@@ -55,14 +58,14 @@ fn update_line(labels: &TrayLabels, status: &Status) -> Option<UpdateLine> {
 
 pub fn tray_labels(locale: Option<&str>) -> TrayLabels {
     if locale.is_some_and(|l| l.to_lowercase().starts_with("pt")) {
-        TrayLabels { toggle: "Mostrar/Esconder letra", youtube: "YouTube", strip: "Letra no vídeo do navegador", sign_out: "Sair do YouTube Music", quit: "Sair do Linea",
+        TrayLabels { toggle: "Mostrar/Esconder letra", youtube: "YouTube", strip: "Letra no vídeo do navegador", romanize: "Romanização", sign_out: "Sair do YouTube Music", quit: "Sair do Linea",
             check_updates: "Procurar atualizações automaticamente",
             restart: "Reiniciar agora",
             ready: ("Linea ", " pronto: entra quando você sair"),
             available: ("Linea ", " disponível: ver novidades"),
         }
     } else {
-        TrayLabels { toggle: "Show/Hide lyrics", youtube: "YouTube", strip: "Lyrics on the browser's video", sign_out: "Sign out of YouTube Music", quit: "Quit Linea",
+        TrayLabels { toggle: "Show/Hide lyrics", youtube: "YouTube", strip: "Lyrics on the browser's video", romanize: "Romanization", sign_out: "Sign out of YouTube Music", quit: "Quit Linea",
             check_updates: "Check for updates automatically",
             restart: "Restart now",
             ready: ("Linea ", " is ready: it goes in when you quit"),
@@ -105,6 +108,22 @@ fn turn_strip(app: &AppHandle) {
     let attach_to_video = !context.bridge.preferences.get().attach_to_video;
     context.bridge.prefer(Preferences { attach_to_video });
     tray_strip(app, attach_to_video);
+}
+
+/// The tray's switch for how the lyrics read, under them.
+struct Romanize(CheckMenuItem<Wry>);
+
+pub fn tray_romanize(app: &AppHandle, wanted: bool) {
+    if let Some(item) = app.try_state::<Romanize>() {
+        let _ = item.0.set_checked(wanted);
+    }
+}
+
+/// Pressed there, as [`turn_strip`].
+fn turn_romanize(app: &AppHandle) {
+    let Some(context) = app.try_state::<AppContext>() else { return };
+    let now = context.aux.get();
+    aux_settings::prefer(app, AuxPrefs { romanize: !now.romanize });
 }
 
 /// The tray's lines of a new version, in the menu only while there is something to say.
@@ -157,13 +176,16 @@ pub fn install_tray(app: &AppHandle) {
         let sign_out_item = MenuItem::with_id(app, "sign-out", labels.sign_out, signed_in, None::<&str>)?;
         let wanted = app.try_state::<AppContext>().is_none_or(|context| context.bridge.preferences.get().attach_to_video);
         let strip_item = CheckMenuItem::with_id(app, "strip", labels.strip, true, wanted, None::<&str>)?;
+        let romanize = app.try_state::<AppContext>().is_none_or(|context| context.aux.get().romanize);
+        let romanize_item = CheckMenuItem::with_id(app, "romanize", labels.romanize, true, romanize, None::<&str>)?;
         let quit_item = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&toggle_item, &youtube_item, &strip_item, &sign_out_item, &quit_item])?;
+        let menu = Menu::with_items(app, &[&toggle_item, &youtube_item, &romanize_item, &strip_item, &sign_out_item, &quit_item])?;
         app.manage(SignOut(sign_out_item));
         app.manage(OnVideo(strip_item));
+        app.manage(Romanize(romanize_item));
         let checks_item = CheckMenuItem::with_id(app, "check-updates", labels.check_updates, true, crate::settings::get_settings().check_updates, None::<&str>)?;
         if update::looks(app) {
-            menu.insert(&checks_item, 4)?;
+            menu.insert(&checks_item, menu.items()?.len() - 1)?; // over "Quit"
             let line = |id: &str, text: &str, enabled| MenuItem::with_id(app, id, text, enabled, None::<&str>);
             app.manage(UpdateItems {
                 menu: menu.clone(),
@@ -178,6 +200,7 @@ pub fn install_tray(app: &AppHandle) {
             "toggle" => toggle_main(app),
             "youtube" => open_youtube(app),
             "strip" => turn_strip(app),
+            "romanize" => turn_romanize(app),
             "sign-out" => crate::ytmusic::account::music_sign_out(app.clone()),
             "check-updates" => update::set_wanted(app, checks_item.is_checked().unwrap_or(true)),
             "update-restart" => quit(app, ExitReason::RestartNow),
@@ -229,6 +252,7 @@ mod tests {
         assert_eq!(tray_labels(None).quit, "Quit Linea");
         assert_eq!((tray_labels(Some("pt-BR")).sign_out, tray_labels(None).sign_out), ("Sair do YouTube Music", "Sign out of YouTube Music"));
         assert_eq!((tray_labels(Some("pt-BR")).strip, tray_labels(None).strip), ("Letra no vídeo do navegador", "Lyrics on the browser's video"));
+        assert_eq!((tray_labels(Some("pt-BR")).romanize, tray_labels(None).romanize), ("Romanização", "Romanization"));
         assert_eq!((tray_labels(Some("pt-BR")).youtube, tray_labels(Some("en-US")).youtube), ("YouTube", "YouTube"));
         assert_eq!((tray_labels(Some("pt-BR")).check_updates, tray_labels(None).check_updates), ("Procurar atualizações automaticamente", "Check for updates automatically"));
         assert_eq!((tray_labels(Some("pt-BR")).restart, tray_labels(None).restart), ("Reiniciar agora", "Restart now"));

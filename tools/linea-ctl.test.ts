@@ -51,6 +51,13 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["captions", "lineaextcc1", "en"])).toThrow();
   });
 
+  test("romanize turns the lines under the lyrics on and off", () => {
+    expect(buildRequest(["romanize", "off"])).toEqual({ method: "POST", path: "/__linea_control/lyrics-under", body: { romanize: false } });
+    expect(buildRequest(["romanize", "on"]).body).toEqual({ romanize: true });
+    expect(() => buildRequest(["romanize"])).toThrow();
+    expect(() => buildRequest(["romanize", "off", "now"])).toThrow();
+  });
+
   test("extension report sends the file as it is", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "linea-ctl-")), "report.json");
     await Bun.write(file, JSON.stringify({ v: 1, tabId: 7 }));
