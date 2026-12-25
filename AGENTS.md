@@ -89,6 +89,14 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   the page (needs `cargo build -p linea-media --example probe`, and `LINEA_MEDIAREMOTE_DIR` on macOS): the fake page then
   really plays a tone, so it is for the CI machines only. On macOS it also needs `LINEA_YTMUSIC_STORED=1`: WebKit tells
   the system nothing of what a page that keeps nothing plays, and that is what the page of a run is there without it.
+- The network gone and back, as the system says it (Linux; its own app instance, in a network of its own by a user namespace,
+  whose only route the test takes away: nothing of the machine's changes. Run by hand, not in CI):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_NETWORK=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    sh scripts/headless/own-network.sh "bun test tests/e2e/network.e2e.test.ts"
+  ```
 - Linea's own player around that page, end to end (its own app instance, with the same local fakes: the search, the
   queue, the clip's place, the errors, links and window; `LINEA_E2E_PLAYER=1` selects it):
   ```sh
