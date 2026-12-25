@@ -6,7 +6,7 @@
   import { LIST, type LitRole, REASON_COLOR, disabledInk as disabledInkIn } from "../lib/look";
   import { nearView } from "../lib/nearView";
   import { fitText } from "./ellipsize";
-  import { THUMB, THUMB_COLUMN, pictureKind, rowPicture } from "./thumb";
+  import { THUMB, THUMB_COLUMN, pictureAt, pictureKind } from "./thumb";
 
   /**
    * One row of Linea's local queue, loose on the window's background: no card, no glass, no pill. A
@@ -81,7 +81,7 @@
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
     if (!near) return;
-    const url = rowPicture(thumbnailUrl);
+    const url = pictureAt(thumbnailUrl, THUMB_COLUMN);
     let cancelled = false;
     thumb = null;
     void artworkDataUrl(url).then((dataUrl) => {

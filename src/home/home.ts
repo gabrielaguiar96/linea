@@ -110,6 +110,9 @@ export function coversIn(width: number): number {
   return width < 440 ? 2 : width < 600 ? 3 : 4;
 }
 
+/** How wide each of them is. */
+export const coverSide = (width: number): number => (width - 2 * HOME.sideX - (coversIn(width) - 1) * HOME.gap) / coversIn(width);
+
 /** Which of `short` fill `room` columns best, in their order. */
 function fill(room: number, short: readonly number[], size: (shelf: number) => number): number[] {
   const width = (of: number[]) => of.reduce((sum, shelf) => sum + size(shelf), 0);

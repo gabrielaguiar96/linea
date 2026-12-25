@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adBox, arrowTo, begins, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
+import { adBox, arrowTo, begins, coverSide, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
 
 test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   const at = (hour: number) => homeTitle(true, hour);
@@ -20,6 +20,7 @@ test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
 
 test("how_many_covers_a_row_has", () => {
   expect([360, 439, 440, 599, 600, 712, 1280].map(coversIn)).toEqual([2, 2, 3, 3, 4, 4, 4]);
+  expect([360, 440, 600, 712, 772, 1280].map(coverSide)).toEqual([148, 120, 126, 154, 169, 296]);
 });
 
 test("the_search_is_in_the_middle_and_never_under_the_bars_buttons", () => {

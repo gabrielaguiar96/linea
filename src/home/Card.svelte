@@ -4,21 +4,23 @@
   import { EMPTY_COVER } from "../lib/look";
   import { nearView } from "../lib/nearView";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
+  import { pictureAt } from "../player/thumb";
   import { HOME, type HomeItem } from "./home";
 
   /**
    * One cover of the Home, with its title and its second line: pressing it plays it. While a list's songs are on their
-   * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, and with none it is the
+   * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, for the `side` it is drawn at, and with none it is the
    * empty cover's note.
    */
-  let { item, opening, onPlay, onLit }: { item: HomeItem; opening: boolean; onPlay: () => void; onLit: (cover: string | null) => void } = $props();
+  let { item, side, opening, onPlay, onLit }: { item: HomeItem; side: number; opening: boolean; onPlay: () => void; onLit: (cover: string | null) => void } = $props();
 
   let cover = $state<string | null>(null);
   let near = $state(false);
+  const picture = $derived(pictureAt(item.thumbnailUrl, side));
   $effect(() => {
     if (!near) return;
     let cancelled = false;
-    void artworkDataUrl(item.thumbnailUrl).then((dataUrl) => {
+    void artworkDataUrl(picture).then((dataUrl) => {
       if (!cancelled) cover = dataUrl;
     });
     return () => {

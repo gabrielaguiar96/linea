@@ -28,6 +28,8 @@
   import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
   import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, chromeAlpha, listAlpha, placesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
+  import { rowShare } from "./rows";
+  import { pictureAt } from "../player/thumb";
   import { type Stamp, stamped } from "./stamp";
   import StrokeIcon from "./StrokeIcon.svelte";
   import SyncPill from "./SyncPill.svelte";
@@ -381,7 +383,7 @@
 
   // The playing video's thumbnail, as a `data:` URL (the page's images are `'self' data:` only), stamped with the
   // thumbnail it came from so a new video never wears the last one's.
-  const thumbnailUrl = $derived(item?.thumbnailUrl ?? null);
+  const thumbnailUrl = $derived(pictureAt(item?.thumbnailUrl));
   let thumbnailLoad = $state<Stamp<string>>(null);
   const thumbnail = $derived(stamped(thumbnailLoad, thumbnailUrl));
   $effect(() => {
