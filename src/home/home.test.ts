@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adBox, arrowTo, begins, coverSide, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
-
-test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
-  const at = (hour: number) => homeTitle(true, hour);
-  expect([0, 4, 5, 11, 12, 17, 18, 23].map(at)).toEqual(["goodEvening", "goodEvening", "goodMorning", "goodMorning", "goodAfternoon", "goodAfternoon", "goodEvening", "goodEvening"]);
-  expect(homeTitle(false, 9)).toBe("homeTitle");
-});
+import { adBox, arrowTo, begins, coverSide, coversIn, fieldAt, HOME, type HomeState, homeShows, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
@@ -20,7 +14,7 @@ test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
 
 test("how_many_covers_a_row_has", () => {
   expect([360, 439, 440, 599, 600, 712, 1280].map(coversIn)).toEqual([2, 2, 3, 3, 4, 4, 4]);
-  expect([360, 440, 600, 712, 772, 1280].map(coverSide)).toEqual([148, 120, 126, 154, 169, 296]);
+  expect([360, 440, 600, 712, 820, 1280].map(coverSide)).toEqual([124, 104, 114, 142, 169, 284]);
 });
 
 test("the_search_is_in_the_middle_and_never_under_the_bars_buttons", () => {

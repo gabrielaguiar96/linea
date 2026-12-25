@@ -545,6 +545,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** O Início: as prateleiras, com uma música tocando, entrando, falhou e ainda sem nada. */
   home: { ...HOME_BASE, name: "home" },
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
+  "home-song-account": { ...HOME_BASE, name: "home-song-account", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true } },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
   "home-grid": { ...HOME_BASE, name: "home-grid", home: { ...HOME_SHELVES, signedIn: true, shelves: [HOME_GRID, ...HOME_SHELVES.shelves] } },
   "home-found": { ...HOME_BASE, name: "home-found", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, search: { query: "josh woodward", results: YT_RESULTS } } },
