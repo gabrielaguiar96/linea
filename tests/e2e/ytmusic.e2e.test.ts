@@ -31,6 +31,11 @@ const ctl = (...argv: string[]) => run(argv, { port });
 const ctlOk = okWith(ctl);
 
 type Box = { x: number; y: number; width: number; height: number };
+
+/** The most the spring between two forms goes in one frame, of a way of `way` px: 3.2 ways a second at its fastest. A frame
+ *  held up counts as the longest the spring takes for one (`LATE_FRAME_MS`, Playing.svelte), as the page's own clock, read at
+ *  another moment of the frame, may have it longer than this does: 86 px of 535 in 38 ms on GitHub's Windows. */
+const fastest = (way: number, seconds: number) => way * 4 * (seconds > 0.025 ? 0.05 : 0.02) + 6;
 type State = {
   nowPlaying: { source: string; title: string; videoId?: string | null; playing?: boolean } | null;
   positionMs: number | null;
@@ -451,11 +456,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           for (let i = 1; i < frames.length; i++) {
             // Another line is another place, and the list goes there by its own step.
             if (piece === "line" && (frames[i].line !== frames[i - 1].line || frames[i].stepping || frames[i - 1].stepping)) continue;
-            // What the spring goes at its fastest (3.2 ways a second) in that time; this reads a frame before or after it moves.
+            // This reads a frame before or after the piece moves.
             const seconds = Math.max(frames[i].t - frames[i - 1].t, i > 1 ? frames[i - 1].t - frames[i - 2].t : 0) / 1000;
             const step = Math.abs(values[i] - values[i - 1]);
             most = Math.max(most, step);
-            if (step > way * 4 * Math.max(seconds, 0.02) + 6) jumps.push(`${piece} ${"xywh"[side]} ${Math.round(values[i - 1])} -> ${Math.round(values[i])} in ${Math.round(seconds * 1000)} ms, frame ${i}`);
+            if (step > fastest(way, seconds)) jumps.push(`${piece} ${"xywh"[side]} ${Math.round(values[i - 1])} -> ${Math.round(values[i])} in ${Math.round(seconds * 1000)} ms, frame ${i}`);
           }
           if (side < 2) seen.push(`${piece} ${"xy"[side]} ${Math.round(most)}/${Math.round(way)}`);
         }
@@ -513,6 +518,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         expect(Math.abs(centred ? row.x + row.width / 2 - now.window / 2 : Math.min(left, right))).toBeLessThanOrEqual(1.5);
       }
     };
+    /** How far each row goes from one form to the other: turned back early it covers little of that, at the speed of the whole. */
+    const ways: Record<string, number> = {};
     const recorded = async (name: string, ...clicks: string[]) => {
       const [dir, display] = [process.env.LINEA_FORMS_SHOTS, process.env.DISPLAY];
       const film = dir && display ? Bun.spawn(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-framerate", "12", "-video_size", "1280x800", "-i", display, "-t", "2.5", join(dir, `centre-${name}-%02d.png`)]) : null;
@@ -526,8 +533,14 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       const frames = JSON.parse(await evaluate("(() => { window.__recording = false; return JSON.stringify(window.__seen); })()")) as Seen[];
       await film?.exited;
       const jumps: string[] = [];
-      let most = 0;
+      let [most, furthest] = [0, 0];
+      const middle = (row: Row) => row.x + row.width / 2;
       for (const id of new Set(frames.flatMap((frame) => Object.keys(frame.lines)))) {
+        for (const row of Array(Math.max(...frames.map((frame) => frame.lines[id]?.length ?? 0))).keys()) {
+          const middles = frames.flatMap((frame) => (frame.lines[id]?.[row] ? [middle(frame.lines[id][row])] : []));
+          ways[id + row] = Math.max(ways[id + row] ?? 0, Math.max(...middles) - Math.min(...middles));
+          furthest = Math.max(furthest, ways[id + row]);
+        }
         for (let i = 1; i < frames.length; i++) {
           const [before, now] = [frames[i - 1].lines[id], frames[i].lines[id]];
           if (!before || !now) continue;
@@ -536,9 +549,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           else
             for (const [row, at] of now.entries()) {
               const seconds = Math.max(frames[i].t - frames[i - 1].t, i > 1 ? frames[i - 1].t - frames[i - 2].t : 0) / 1000;
-              const step = Math.abs(at.x + at.width / 2 - before[row].x - before[row].width / 2);
+              const step = Math.abs(middle(at) - middle(before[row]));
               most = Math.max(most, step);
-              if (step > 600 * 4 * Math.max(seconds, 0.02) * 0.6 + 6) jumps.push(`line ${id} row ${row}: ${Math.round(before[row].x)} -> ${Math.round(at.x)} in ${Math.round(seconds * 1000)} ms, frame ${i}`);
+              if (step > fastest(ways[id + row], seconds)) jumps.push(`line ${id} row ${row}: ${Math.round(before[row].x)} -> ${Math.round(at.x)} in ${Math.round(seconds * 1000)} ms, frame ${i}`);
             }
         }
       }
@@ -551,7 +564,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           const was = frames[landing].lines[id]?.[row];
           if (was && Math.abs(was.x - at.x) > 2) jumps.push(`line ${id} row ${row} lands ${Math.round(at.x - was.x)} px away`);
         }
-      console.log(`MEASURE rows ${process.platform} ${name}: ${frames.filter((f) => f.moving).length} frames, biggest step ${Math.round(most)} px`);
+      console.log(`MEASURE rows ${process.platform} ${name}: ${frames.filter((f) => f.moving).length} frames, biggest step ${Math.round(most)} px, furthest ${Math.round(furthest)} px`);
       expect(jumps).toEqual([]);
     };
 
@@ -965,10 +978,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 600, 600)).toBe(true);
     // The app's next answer to the page about it is a refusal, once.
-    await evaluate(`(() => { const real = window.fetch; window.__refused = 0; window.fetch = (...asked) => { if (!String(asked[0]).includes("stretch_window")) return real(...asked); window.fetch = real; window.__refused++; return Promise.resolve(new Response('"no"', { headers: { "Tauri-Response": "error", "Content-Type": "application/json" } })); }; return "on"; })()`);
+    await ctlOk("hold", "--refuse");
+    expect(await ctlOk("hold")).toMatchObject({ refuses: true });
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 820, 560)).toBe(true);
-    expect(await evaluate("String(window.__refused)")).toBe("1");
+    expect(await ctlOk("hold")).toMatchObject({ refuses: false });
     await ctlOk("window", "--size", "900x600");
     expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]').dataset.playerSize")) === "900x600")).toBe(true);
     await ctlOk("click", "[data-action=oneColumn]");
@@ -1052,35 +1066,36 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("wide", 900, 620)).toBe(true);
     expect(await keeps("lastWideSize", [900, 620])).toBe(true);
     await evaluate("String((window.__moved = 0))");
-    await ctlOk("window", "--drag", "520x700");
-    expect(await screenIs("column", 520, 700)).toBe(true);
+    // No taller than a screen of 1024 × 768 has room for, with the Mac's bar and Dock on it (684): a form's button goes by that.
+    await ctlOk("window", "--drag", "520x680");
+    expect(await screenIs("column", 520, 680)).toBe(true);
     expect(await moved()).toBe("0");
-    expect(await keeps("lastColumnSize", [520, 700])).toBe(true);
+    expect(await keeps("lastColumnSize", [520, 680])).toBe(true);
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 900, 620)).toBe(true);
     expect(await moved()).not.toBe("0");
     await evaluate("String((window.__moved = 0))");
     await preferMotion(evaluate, "reduced");
     await ctlOk("click", "[data-action=oneColumn]");
-    expect(await screenIs("column", 520, 700)).toBe(true);
+    expect(await screenIs("column", 520, 680)).toBe(true);
     await ctlOk("click", "[data-action=dock]");
     expect(await screenIs("bar", 520, 70)).toBe(true);
     await ctlOk("click", "[data-action=expand]");
-    expect(await screenIs("column", 520, 700)).toBe(true);
+    expect(await screenIs("column", 520, 680)).toBe(true);
     // Right after a drag too, let go of a moment ago or long over: it is not one taken on the way, for there is no way.
     await ctlOk("window", "--drag", "530x680");
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 900, 620)).toBe(true);
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
-    await ctlOk("window", "--drag", "540x690");
-    expect(await keeps("lastColumnSize", [540, 690])).toBe(true);
+    await ctlOk("window", "--drag", "540x670");
+    expect(await keeps("lastColumnSize", [540, 670])).toBe(true);
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 900, 620)).toBe(true);
     await ctlOk("click", "[data-action=oneColumn]");
-    expect(await screenIs("column", 540, 690)).toBe(true);
-    await ctlOk("window", "--drag", "520x700");
-    expect(await keeps("lastColumnSize", [520, 700])).toBe(true);
+    expect(await screenIs("column", 540, 670)).toBe(true);
+    await ctlOk("window", "--drag", "520x680");
+    expect(await keeps("lastColumnSize", [520, 680])).toBe(true);
     expect(await moved()).toBe("0");
     await preferMotion(evaluate, "full");
     // A border taken while the forms change is still the person's: the way does not end over it.
@@ -1100,22 +1115,32 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("column", 560, 660)).toBe(true);
     await Bun.sleep(1_000);
     expect(await screenIs("column", 560, 660)).toBe(true);
-    expect(await keeps("lastColumnSize", [520, 700])).toBe(true);
+    expect(await keeps("lastColumnSize", [520, 680])).toBe(true);
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 940, 640)).toBe(true);
     // Nor does it pull the window from the hand: near the screen's edge the way takes the window back, and stops there.
     await ctlOk("click", "[data-action=oneColumn]");
-    expect(await screenIs("column", 520, 700)).toBe(true);
+    expect(await screenIs("column", 520, 680)).toBe(true);
     const corner = async () => (({ x, y }) => [x, y])((await placedOnScreen(evaluate)).window);
     const { window, area } = await placedOnScreen(evaluate);
     const edge = cornerAt(window, area, process.platform);
-    await ctlOk("window", "--at", `${edge.x},${edge.y}`);
-    expect(await until(async () => Math.abs((await corner())[0] - (area.x + area.width - window.width)) <= 2)).toBe(true);
-    const [from] = await corner();
-    await ctlOk("click", "[data-action=twoColumns]");
-    expect(await until(async () => (await corner())[0] < from - 5)).toBe(true);
-    await ctlOk("window", "--drag", "930x640");
-    const taken = await corner();
+    // On a slow machine the border may be taken only as the way ends, and the form's size is the last one then: that tells nothing
+    // of the hand, and it is taken again. Three times over would be the way's own doing.
+    let taken: number[];
+    for (let time = 1; ; time++) {
+      await ctlOk("window", "--at", `${edge.x},${edge.y}`);
+      expect(await until(async () => Math.abs((await corner())[0] - (area.x + area.width - window.width)) <= 2)).toBe(true);
+      const [from] = await corner();
+      await ctlOk("click", "[data-action=twoColumns]");
+      expect(await until(async () => (await corner())[0] < from - 5)).toBe(true);
+      await ctlOk("window", "--drag", "930x640");
+      taken = await corner();
+      expect(await until(settled)).toBe(true);
+      if (time === 3 || ((await ctl("window")).output as { width: number }).width !== 940) break;
+      console.log(`MEASURE border taken too late ${process.platform}: time ${time}`);
+      await ctlOk("click", "[data-action=oneColumn]");
+      expect(await screenIs("column", 520, 680)).toBe(true);
+    }
     expect(await screenIs("wide", 930, 640)).toBe(true);
     console.log(`MEASURE border taken on a way back into the screen ${process.platform}: ${JSON.stringify([taken, await corner()])}`);
     expect(await corner()).toEqual(taken);
@@ -1125,7 +1150,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("wide", 820, 560)).toBe(true);
     expect(await keeps("lastWideSize", [820, 560])).toBe(true);
     await ctlOk("click", "[data-action=oneColumn]");
-    expect(await screenIs("column", 520, 700)).toBe(true);
+    expect(await screenIs("column", 520, 680)).toBe(true);
     await ctlOk("window", "--drag", "600x600");
     expect(await screenIs("column", 600, 600)).toBe(true);
     expect(await keeps("lastColumnSize", [600, 600])).toBe(true);
