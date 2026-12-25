@@ -120,6 +120,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "home-sheet-failed": HOME,
   "home-loading": HOME,
   idle: IDLE,
+  "idle-extension": IDLE,
   "idle-search": SEARCH,
   "idle-queue": YT_BELOW,
   nolyrics: NO_LYRICS,

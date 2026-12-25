@@ -520,6 +520,10 @@ export const IDLE = {
   /** The pill under the text; 48 px stay under it at 320 × 300, as drawn. */
   buttonGap: 20,
   button: 40,
+  /** The way to the browser's extension, a quiet line under the pill. */
+  linkGap: 12,
+  linkPx: 12,
+  linkAlpha: 0.6,
 } as const;
 
 /** The cross-fade between two screens' looks, in ms. */

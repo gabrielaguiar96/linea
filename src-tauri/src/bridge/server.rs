@@ -186,6 +186,7 @@ struct Told {
 /// A tab's report, from the bridge or from the control CLI. `None`: not one.
 pub fn take_report(report: BrowserReport, served: &Served) -> Option<Reply> {
     validate(&report).ok()?;
+    served.preferences.meet();
     served.cell.accept(report.clone());
     served.tell();
     Some((served.reply)(&report))

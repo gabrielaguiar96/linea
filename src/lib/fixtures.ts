@@ -243,6 +243,8 @@ export type PfbFixture = {
   coverIsImage?: boolean;
   /** As linhas auxiliares (romanização e tradução, plano 6) por id de linha. */
   aux?: Record<string, string[]>;
+  /** The line that leads to the browser's extension. */
+  invited?: boolean;
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
   lyricsPhase?: "idle" | "resolving" | "found" | "none";
   noLyricsCause?: "track" | "stalled";
@@ -567,6 +569,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },
   "home-loading": { ...HOME_BASE, name: "home-loading", home: { ...HOME_SHELVES, shelves: [] } },
   idle: { ...BASE, name: "idle", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle" },
+  "idle-extension": { ...BASE, name: "idle-extension", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle", invited: true },
   /** Sem letra (tela 6, 320×528): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */
   nolyrics: { ...BASE, name: "nolyrics", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none" },
   /** A letra não carregou: "A letra não carregou · Verifique sua conexão" e a pílula "Tentar de novo". */

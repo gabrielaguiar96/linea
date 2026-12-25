@@ -7,9 +7,10 @@
    * Nothing playing (spec 10.2), in its own 320 × 300 (`compactSize`): the note, what to do, and the white
    * pill that leads to Linea's Home, right under one another, over the brand's blue glow
    * (`IDLE.background`), which is the window's (`FloatingPanel`'s), so the bar's search keeps it. The
-   * top bar over it has ✕, –, the queue and the search (`App` gives no "dock" here).
+   * top bar over it has ✕, –, the queue and the search (`App` gives no "dock" here). Who never had the
+   * browser's extension has a line that leads to it (`onOpenExtension`).
    */
-  let { onOpenHome }: { onOpenHome: () => void } = $props();
+  let { onOpenHome, onOpenExtension }: { onOpenHome: () => void; onOpenExtension?: () => void } = $props();
 </script>
 
 <div class="idle" style:padding="{TOP_BAR.height + IDLE.top}px {IDLE.sideX}px 0" data-tauri-drag-region>
@@ -27,6 +28,11 @@
   <button type="button" class="idle__home" style:margin-top="{IDLE.buttonGap}px" style:height="{IDLE.button}px" data-action="openHome" onclick={onOpenHome}>
     <span data-contrast="control">{t("openHome")}</span>
   </button>
+  {#if onOpenExtension}
+    <button type="button" class="idle__link" style:margin-top="{IDLE.linkGap}px" style:font-size="{IDLE.linkPx}px" style:color="rgba(255,255,255,{IDLE.linkAlpha})" data-action="openExtensionPage" data-contrast="meta" onclick={onOpenExtension}>
+      {t("openExtensionPage")}
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -66,10 +72,21 @@
     font-weight: 600;
     cursor: pointer;
   }
+  .idle__link {
+    flex: none;
+    padding: 4px 8px;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    line-height: 1.3;
+    white-space: nowrap;
+    cursor: pointer;
+  }
   .idle__home:active {
     transform: scale(0.97);
   }
-  .idle__home:focus-visible {
+  .idle__home:focus-visible,
+  .idle__link:focus-visible {
     outline: 2px solid rgba(255, 255, 255, 0.85);
     outline-offset: 2px;
   }

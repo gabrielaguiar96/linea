@@ -694,6 +694,12 @@
     if (hears) void invoke("strip_home", { atHome }).catch(() => {});
   });
 
+  /** Who never had the browser's extension is told of it, where nothing plays: Rust says who. */
+  let invited = $state(fixture?.invited ?? false);
+  $effect(() => {
+    if (!fixture && surface === "idle") void invoke<boolean>("extension_invited").then((is) => (invited = is), () => {});
+  });
+
   const sheetShown = $derived(signIn !== "closed" && surface === "home");
   $effect(() => {
     if (!fixture && signIn !== "closed" && !sheetShown) void invoke("music_sign_in_cancel");
@@ -1009,7 +1015,7 @@
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
-            <IdleScreen onOpenHome={goHome} />
+            <IdleScreen onOpenHome={goHome} onOpenExtension={invited ? () => void (fixture || invoke("open_extension_page")) : undefined} />
           {:else if surface === "home"}
             <Home
               width={size.width}

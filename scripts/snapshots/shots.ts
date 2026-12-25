@@ -256,6 +256,7 @@ export const SHOTS: Shot[] = [
   { fixture: "home-sheet-failed", width: 440, height: 560, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-loading", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "idle", width: 320, height: 300, group: "idle", tones: BOTH, check: true, optics: BAR },
+  { fixture: "idle-extension", width: 320, height: 300, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-search", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-queue", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "nolyrics", width: 320, height: 488, group: "nolyrics", tones: ALL, check: true, optics: BAR_AND_BLOCK },
