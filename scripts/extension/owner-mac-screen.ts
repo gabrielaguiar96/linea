@@ -24,6 +24,13 @@ export function screenNow(): ScreenNow {
   return { records, ...(JSON.parse(said.stdout.toString()) as Omit<ScreenNow, "records">) };
 }
 
+/** The player that plays, by the last line of `probe watch`. One that ends before the system answered says nothing of it. */
+export function playingBy(said: string): string | null {
+  const last = JSON.parse(said.trim().split("\n").at(-1) || "{}") as { answered?: boolean; nowPlaying?: { source: string; playing: boolean } | null };
+  if (!last.answered) throw new Error("the system did not say what plays");
+  return last.nowPlaying?.playing ? last.nowPlaying.source : null;
+}
+
 const free = (port: number) => {
   try {
     Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }).stop(true);
