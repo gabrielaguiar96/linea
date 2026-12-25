@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { connect } from "../media/cdp";
 import { PROBE_DIR, record, startGateServer, type GateServer } from "./gate-server";
-import { idOf, launchWithExtension, type ExtBrowser } from "./harness";
+import { idOf, inFront, launchWithExtension, type ExtBrowser } from "./harness";
 import { startWatchFake, type WatchFake } from "./watch-fake";
 
 describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the extension's gate", () => {
@@ -60,7 +60,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the extension's gate", ()
   }, 30_000);
 
   test("the_page_knows_whether_its_window_is_in_front", async () => {
-    await gate.until("the page is in front", (r) => r.focused);
+    await inFront(browser.page, (ms) => gate.until("the page is in front", (r) => r.focused, ms));
     const { webSocketDebuggerUrl } = (await (await fetch(`http://${browser.page.address}/json/version`)).json()) as { webSocketDebuggerUrl: string };
     const whole = await connect(webSocketDebuggerUrl);
     const { targetId } = await whole.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", newWindow: true });

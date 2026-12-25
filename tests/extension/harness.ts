@@ -100,6 +100,19 @@ export async function openPanel({ page }: ExtBrowser): Promise<void> {
   await page.send("Page.bringToFront");
 }
 
+/** The page's window is in front, as `front` has it. A new one may open behind what the system put there (Edge's own balloon and
+ *  first screens, on GitHub's Windows), so it is asked for until it is. */
+export async function inFront<T>(page: Browser, front: (timeoutMs: number) => Promise<T>): Promise<T> {
+  for (let time = 1; ; time++) {
+    try {
+      return await front(3_000);
+    } catch (error) {
+      if (time === 5) throw error;
+      await page.send("Page.bringToFront");
+    }
+  }
+}
+
 /** Whether a window may open here: a CI machine, the Linux runners' own display, or a person who said so. */
 export function mayOpen(env: Record<string, string | undefined> = process.env, platform: string = process.platform): boolean {
   const ownDisplay = platform === "linux" && env.LINEA_HEADLESS === "1" && !!env.DISPLAY && env.XVFB_DISPLAY === env.DISPLAY;
