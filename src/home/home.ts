@@ -26,6 +26,8 @@ export interface HomeState {
   error: "network" | "changed" | null;
   /** The person signed out, and the account did not go. */
   stillIn: boolean;
+  /** What shows is half a day old, and there is a newer one, which takes its place now if nobody did anything to it. */
+  outdated: boolean;
 }
 
 /** The window as it opens, and the least it may be there. */

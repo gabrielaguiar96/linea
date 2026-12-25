@@ -46,14 +46,15 @@ const steps = (sizes: Size[]) => sizes.filter((size, i) => i === 0 || !near(size
 let ports = FIRST_PORT;
 const apps: { stop: () => Promise<void> }[] = [];
 
-/** Starts an app that opens with `playing` (or, `paused`, left there with nobody at it), over the saved `settings` and YouTube `queue`. */
-function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: object; queue?: object; port?: number } = {}) {
+/** Starts an app that opens with `playing` (or, `paused`, left there with nobody at it), over the saved `settings`, YouTube `queue` and last `home`. */
+function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: object; queue?: object; home?: object; port?: number } = {}) {
   const port = options.port ?? ports++;
   const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, `../../target/debug/linea${process.platform === "win32" ? ".exe" : ""}`);
   const config = mkdtempSync(join(tmpdir(), "linea-opening-config-"));
   const cache = mkdtempSync(join(tmpdir(), "linea-opening-cache-"));
   if (options.settings) writeFileSync(join(config, "settings.json"), JSON.stringify(options.settings));
   if (options.queue) writeFileSync(join(config, "queue.json"), JSON.stringify(options.queue));
+  if (options.home) writeFileSync(join(cache, "home.json"), JSON.stringify(options.home));
   const lyrics = `http://127.0.0.1:${LYRICS_PORT}`;
   const env: Record<string, string | undefined> = {
     ...process.env,
@@ -211,6 +212,74 @@ describe.skipIf(!chosen)("the opening", () => {
     const drawn = JSON.parse(await value("JSON.stringify([...new Set(window.__drawn)])")) as string[];
     expect(drawn.filter((words) => !words.includes("Linea player one"))).toEqual([]);
     expect(drawn.some((words) => words.includes(THE_CURE.title))).toBe(false);
+  }, 2 * HANG);
+
+  /** A Home of the last run that came `ago` ms ago: nothing of it is in the fake's but one shelf's name and one video. */
+  const lastHome = (ago: number) => {
+    const card = (title: string, detail: string, videoId = "lineasyncfx") => ({ opens: { type: "video", videoId, kind: "video" }, title, detail, thumbnailUrl: null });
+    const shelf = (title: string, detail: string) => ({ title, items: ["one", "two", "three", "four", "five", "six"].map((name) => card(`${title}, ${name}`, detail)) });
+    return { signedIn: false, cameMs: Date.now() - ago, shelves: [shelf("Kept", ""), shelf("Álbuns", "Linea Sync")] };
+  };
+  const HOUR_MS = 3_600_000;
+  type Drawn = { opacity: number; at: [string, number, number, number, number][] };
+  /** Everything the Home shows in the window at each frame, each state once in a row, from now on. */
+  const record = (app: ReturnType<typeof start>) =>
+    until(async () => {
+      const on = await app.ctl("eval", `(() => { const home = document.querySelector("[data-home=shelves]"); if (!home) return "";
+        const seen = window.__home = []; const look = () => { if (document.hidden || innerWidth < 300) return void requestAnimationFrame(look); const now = document.querySelector("[data-home]"); const end = now?.getBoundingClientRect().bottom ?? 0;
+          const at = [...(now?.querySelectorAll("h2, .card__cover, .card__title, .card__detail") ?? [])].map((e) => { const r = e.getBoundingClientRect(); return [e.textContent.trim(), r.x, r.y, r.width, r.height]; }).filter(([, x, y]) => y < end && x < innerWidth);
+          const state = { opacity: now ? Number(getComputedStyle(now).opacity) : 0, at }; if (JSON.stringify(seen.at(-1)) !== JSON.stringify(state)) seen.push(state); requestAnimationFrame(look); }; look(); return "on"; })()`);
+      return (on.output as { value?: string } | null)?.value === "on";
+    });
+  const drawn = async (app: ReturnType<typeof start>) => JSON.parse(((await app.ctl("eval", "JSON.stringify(window.__home)")).output as { value: string }).value) as Drawn[];
+  const homeOf = async (app: ReturnType<typeof start>) => (await app.ctl("home")).output as { fresh: boolean; parts: number[] } | null;
+  const titlesOf = async (app: ReturnType<typeof start>) => JSON.parse(((await app.ctl("eval", "JSON.stringify([...document.querySelectorAll('[data-home] h2')].map((h) => h.textContent))")).output as { value: string }).value) as string[];
+
+  test("what_a_person_sees_of_the_last_home_stays_and_the_new_one_is_there_the_next_time", async () => {
+    const app = start({ home: lastHome(HOUR_MS) });
+    expect(await record(app)).toBe(true);
+    expect(await homeOf(app)).toMatchObject({ fresh: false });
+    // The new one came, and the shelves after its first ones, under what is there.
+    expect(await until(async () => { const home = await homeOf(app); return home !== null && home.fresh && home.parts.length > 1; })).toBe(true);
+    expect(await until(async () => (await titlesOf(app)).includes("Mixes para você"))).toBe(true);
+    await Bun.sleep(500);
+    const states = await drawn(app);
+    console.log(`MEASURE the last Home ${process.platform}: ${states.length} state(s) of ${states[0].at.length} things in the window`);
+    expect(states).toHaveLength(1);
+    expect(states[0].at.filter(([text]) => text.startsWith("Kept, ")).length).toBeGreaterThanOrEqual(4);
+    const titles = await titlesOf(app);
+    expect(titles.slice(0, 2)).toEqual(["Kept", "Álbuns"]);
+    expect(titles.filter((title) => title === "Álbuns")).toHaveLength(1);
+    // What is in no other Home plays as ever; and by the house, the new one.
+    expect((await app.ctl("click", "[data-home] [aria-label*='Kept, two']")).code).toBe(0);
+    expect(await until(async () => ((await app.ctl("state")).output as { nowPlaying: { videoId?: string } | null } | null)?.nowPlaying?.videoId === "lineasyncfx")).toBe(true);
+    expect(await until(async () => (await surface(app)) === "column")).toBe(true);
+    expect((await app.ctl("click", "[data-action=home]")).code).toBe(0);
+    expect(await until(async () => (await surface(app)) === "home" && (await titlesOf(app))[0] === "Vídeos em alta")).toBe(true);
+    expect(await titlesOf(app)).not.toContain("Kept");
+  }, 2 * HANG);
+
+  test("a_last_home_half_a_day_old_gives_way_once_unless_a_person_is_at_it", async () => {
+    const alone = start({ home: lastHome(13 * HOUR_MS) });
+    expect(await record(alone)).toBe(true);
+    expect(await until(async () => (await titlesOf(alone))[0] === "Vídeos em alta")).toBe(true);
+    await Bun.sleep(500);
+    const states = await drawn(alone);
+    // It goes, the new one comes, and nothing is half of each: the change itself is not seen.
+    const texts = states.map(({ at }) => at.map((one) => one[0]).join());
+    const changes = texts.map((_, i) => i).filter((i) => i > 0 && texts[i] !== texts[i - 1]);
+    console.log(`MEASURE an old Home ${process.platform}: ${JSON.stringify(states.map(({ opacity }) => opacity))}, changed at ${changes}`);
+    expect(changes).toHaveLength(1);
+    expect(states[changes[0]].opacity).toBeLessThan(0.1);
+    expect(states.at(-1)!.opacity).toBe(1);
+
+    const watched = start({ home: lastHome(13 * HOUR_MS) });
+    expect(await record(watched)).toBe(true);
+    await watched.ctl("eval", "(window.dispatchEvent(new WheelEvent('wheel')), '')");
+    expect(await until(async () => (await homeOf(watched))?.fresh === true)).toBe(true);
+    await Bun.sleep(1_000);
+    expect((await drawn(watched)).length).toBe(1);
+    expect((await titlesOf(watched))[0]).toBe("Kept");
   }, 2 * HANG);
 
   test("closed_as_a_bar_nothing_playing_opens_at_home_and_a_song_leads_to_the_bar", async () => {

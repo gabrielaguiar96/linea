@@ -21,8 +21,9 @@
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
-   * plays it (`onPlayed`, once it does). The last run's are there at once, and the new ones take their place as they come;
-   * the next ones are asked for near the end. The search in the bar has their place until it is cleared.
+   * plays it (`onPlayed`, once it does). The last run's are there at once, and stay: new ones take their place the next
+   * time the screen opens, or now if those are too old and nobody did anything to them (`outdated`); the next ones are
+   * asked for near the end. The search in the bar has their place until it is cleared.
    * With a song on (`song`), it stays at hand in a bar at the bottom,
    * and an ad before it is over the shelves, in the corner above that bar. The window's queue (`panel`) has the shelves'
    * place while it is open, and the search's: both are there again as they were once it closes.
@@ -94,19 +95,38 @@
 
   /** The person asked again: it is being looked for, until there is an answer. */
   let again = $state(false);
-  async function ask() {
-    if (!offline) home = await invoke<HomeState>("music_home").catch(() => home);
+  /** `opens`: with the newest there is, whatever showed. */
+  async function ask(opens = false) {
+    if (!offline) home = await invoke<HomeState>("music_home", { opens }).catch(() => home);
   }
+  const askAgain = () => void ask();
+
+  /** The person moved the pointer, scrolled or pressed something: what is there is theirs, and stays. */
+  let touched = $state(offline);
+  const touch = () => (touched = true);
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** Half of the way from one Home to another, as the styles have it. */
+  const FADE_MS = 140;
+  let leaving = $state(false);
+  $effect(() => {
+    if (!home?.outdated || touched) return;
+    leaving = true;
+    const timer = setTimeout(() => void ask(true).finally(() => (leaving = false)), calm() ? 0 : FADE_MS);
+    return () => {
+      clearTimeout(timer);
+      leaving = false;
+    };
+  });
   /** How many asks failed in a row, with the screen here: each says how it went once (`heard`, below). */
   let failures = $state(0);
   // It goes on trying by itself, less and less often; at once when the system says there is a network again.
   $effect(() => {
     if (failures === 0) return;
-    const timer = setTimeout(ask, retryAfterMs(failures));
-    window.addEventListener("online", ask);
+    const timer = setTimeout(askAgain, retryAfterMs(failures));
+    window.addEventListener("online", askAgain);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("online", ask);
+      window.removeEventListener("online", askAgain);
     };
   });
   onMount(() => {
@@ -118,7 +138,7 @@
       failures = payload.error ? failures + 1 : 0;
     });
     let gone = false;
-    void heard.then(() => (gone ? undefined : ask()));
+    void heard.then(() => (gone ? undefined : ask(true)));
     return () => {
       gone = true;
       void heard.then((unlisten) => unlisten());
@@ -177,9 +197,11 @@
 
   const turn = (event: MouseEvent, by: number) => {
     const row = (event.currentTarget as HTMLElement).closest("section")?.querySelector(".shelf");
-    row?.scrollBy({ left: by * (row.clientWidth + HOME.gap), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    row?.scrollBy({ left: by * (row.clientWidth + HOME.gap), behavior: calm() ? "auto" : "smooth" });
   };
 </script>
+
+<svelte:window onpointermove={(event) => (event.movementX !== 0 || event.movementY !== 0) && touch()} onpointerdown={touch} onwheel={touch} onkeydown={touch} />
 
 {#if !panel}<SearchField {width} query={search.query} onQuery={session.setQuery} onRun={() => void session.run()} onClear={session.clear} />{/if}
 <Backdrop src={lit ?? song?.cover ?? null} aspect="square" />
@@ -193,6 +215,7 @@
 <div
   class="home"
   class:covered={searched || panel !== undefined}
+  class:leaving
   style:top="{TOP_BAR.height}px"
   style:bottom="{song ? HOME.bar : 0}px"
   style:padding="{HOME.top}px 0 {HOME.sideX}px"
@@ -295,8 +318,12 @@
     box-sizing: border-box;
     color: #fff;
     scrollbar-width: none;
-    -webkit-mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 40px), transparent);
-    mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 40px), transparent);
+    -webkit-mask: linear-gradient(transparent, #000 6px, #000 calc(100% - 12px), transparent);
+    mask: linear-gradient(transparent, #000 6px, #000 calc(100% - 12px), transparent);
+    transition: opacity 140ms ease-out;
+  }
+  .home.leaving {
+    opacity: 0;
   }
   .home.covered {
     visibility: hidden;
@@ -532,6 +559,9 @@
     outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
+    .home {
+      transition: none;
+    }
     .ghost {
       animation: none;
     }
