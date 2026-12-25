@@ -308,4 +308,24 @@ mod presence {
         assert!(!playing(Ok(false), 1_250 + 2 * RENEW_MS));
         assert!(playing(Ok(true), 500), "a clock put back renews it too");
     }
+
+    /// A session that ends between two managers is over at the next poll, and the next manager does not bring it back. One the
+    /// held manager never hears the end of lasts until the next manager, and no more.
+    #[test]
+    fn a_session_that_ended_between_two_managers_is_never_back() {
+        let ended_at = 1_600;
+        for (hears, over_at) in [(true, 1_750), (false, 1_000 + RENEW_MS)] {
+            let mut presence = Presence::new("gsmtc session");
+            // What a manager lists: the truth, or what it was when it came.
+            let mut held: Option<Held<bool>> = None;
+            let mut at = 1_000;
+            while at < 1_000 + 4 * RENEW_MS {
+                let there = at < ended_at;
+                let listing = |came: &bool| Ok::<_, &str>(if (hears && there) || (!hears && *came) { vec![answers("chrome", "Song", true)] } else { vec![] });
+                let read = poll(&mut held, || Ok(there), listing, &mut presence, || at).unwrap();
+                assert_eq!(read.is_empty(), at >= over_at, "hears: {hears}, at {at}");
+                at += 250;
+            }
+        }
+    }
 }
