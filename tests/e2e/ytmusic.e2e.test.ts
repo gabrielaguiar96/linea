@@ -944,7 +944,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await until(async () => (await surface()) === "nolyrics")).toBe(true);
     const line = Object.values(STRINGS).map((words) => `${words.ytmusicRefused} ${words.retry}`);
-    expect(line).toContain((await evaluate("document.querySelector('[data-no-lyrics]')?.innerText ?? ''")).trim().replace(/\s+/g, " "));
+    // The screen has the state at its next tick (4 Hz), up to 250 ms after the control server says it failed.
+    let read = "";
+    await until(async () => line.includes((read = (await evaluate("document.querySelector('[data-no-lyrics]')?.innerText ?? ''")).trim().replace(/\s+/g, " "))));
+    expect(line).toContain(read);
     await ctlOk("click", "[data-action=retryPlayer]");
     expect(await playerIs("loading")).toBe(true);
     expect(await playerIs("failed")).toBe(true);
