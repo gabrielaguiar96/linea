@@ -26,6 +26,7 @@ cat /tmp/release.txt
 kill -0 $pid || { echo "it ended by itself" >&2; exit 1; }
 timeout 15 "$1" || { echo "a second start did not leave it to the first ($?)" >&2; exit 1; }
 kill -0 $pid || { echo "a second start ended the first" >&2; exit 1; }
+grep -q "a second start" /tmp/release.txt || { echo "the first was not told of the second start" >&2; exit 1; }
 grep -q "first screen decided" /tmp/release.txt || { echo "it never decided its first screen" >&2; exit 1; }
 ! grep -E " ERROR |panicked|GStreamer element .* not found" /tmp/release.txt
 EOF

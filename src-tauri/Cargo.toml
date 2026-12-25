@@ -33,6 +33,8 @@ directories = "6"
 sys-locale = "0.3"
 tokio = { version = "1", features = ["fs", "macros", "rt", "signal", "sync", "time"] }
 # Links of the YouTube Music page (an ad's, the sign-in's help) open in the system browser.
+# One Linea at a time (instance.rs).
+tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-opener = "2"
 # New versions (update). The version its behaviour was read in: what it installs, how, and what it checks.
 tauri-plugin-updater = "2.14.1"
@@ -40,10 +42,6 @@ tauri-plugin-updater = "2.14.1"
 tempfile = "3"
 # Control builds only: the control endpoint (control::server).
 tiny_http = { version = "0.12", optional = true }
-
-# One Linea at a time (instance.rs); on the Mac the system sees to it.
-[target.'cfg(any(target_os = "linux", windows))'.dependencies]
-tauri-plugin-single-instance = "2.5.5"
 
 # How the YouTube Music page is drawn over Linea's (ytmusic::native), and in control builds the test's `window.open`
 # from that page, which comes from no gesture and must reach `on_new_window` (WebKitGTK blocks it by default,

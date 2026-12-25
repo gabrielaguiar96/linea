@@ -84,22 +84,10 @@ jobs:
       # The only place where the release's own tests run on a Mac (ui.yml has the control build's).
       - run: cargo test -p linea
       # A release has no seam to send its Home to a fake page: this machine reaches neither YouTube Music nor Google's sign-in.
-      - name: The release opens, and finds its helpers inside the .app
+      - name: The release opens, finds its helpers inside the .app, and is one alone
         run: |
           echo "127.0.0.1 music.youtube.com accounts.google.com" | sudo tee -a /etc/hosts >/dev/null
-          app="$PWD/target/aarch64-apple-darwin/release/bundle/macos/Linea.app"
-          LINEA_CONFIG_DIR="$RUNNER_TEMP/release-config" LINEA_CACHE_DIR="$RUNNER_TEMP/release-cache" \
-            "$app/Contents/MacOS/linea" 2> release.txt &
-          pid=$!
-          sleep 15
-          screencapture -x release.png
-          cat release.txt
-          kill -TERM "$pid"
-          code=0; wait "$pid" || code=$?
-          test "$code" = 143
-          grep -F "mediaremote adapter: $app/Contents/Frameworks/MediaRemoteAdapter.framework" release.txt
-          grep -F "first screen decided" release.txt
-          ! grep -E "no system source| ERROR |panicked" release.txt
+          sh scripts/release/opens-macos.sh target/aarch64-apple-darwin/release/bundle/macos/Linea.app "$PWD"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
