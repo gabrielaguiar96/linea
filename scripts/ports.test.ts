@@ -1,6 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+
+// It reads the whole repository, on a disk that others may be using.
+setDefaultTimeout(60_000);
 
 // A fixed port of ours never sits where a system takes the source ports of its outgoing connections: Linux from
 // 32768, macOS and Windows from 49152. Any connection of the machine may hold it there, alive or in TIME_WAIT, and

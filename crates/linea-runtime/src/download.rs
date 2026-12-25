@@ -139,7 +139,7 @@ async fn stream(
     progress: &(impl Fn(u8) + Send),
 ) -> Result<(), RuntimeError> {
     let mut done = from;
-    let total = response.content_length().filter(|len| *len > 0).map(|len| len + done);
+    let total = whole_size(response.content_length(), done);
     let mut shown = None;
     while let Some(chunk) = response.chunk().await.map_err(download_error)? {
         done += chunk.len() as u64;
@@ -155,6 +155,12 @@ async fn stream(
         }
     }
     Ok(())
+}
+
+/// The size of the whole file, `rest` being what the server says is still to come after `from`. `None`: it says nothing, or no
+/// size there could be.
+pub(crate) fn whole_size(rest: Option<u64>, from: u64) -> Option<u64> {
+    rest.filter(|rest| *rest > 0)?.checked_add(from)
 }
 
 /// The first byte of a 206 answer (`Content-Range: bytes <first>-<last>/<size>`).

@@ -62,12 +62,14 @@ pub enum TranslationEvent {
     Status(TranslationStatus),
     /// All the translations so far, by line id. A line whose translation says the same as it does has none.
     Lines(HashMap<String, String>),
+    /// The translation made before, whole and done: the only event of its session.
+    Kept(HashMap<String, String>),
 }
 
 /// Starts the translation of a track's lyrics.
 pub trait TranslationProvider: Send + Sync {
     /// Starts the session for `request` and returns at once. It stops when the receiver is dropped. A `Status` is always its
-    /// first event. `playhead` is the line being sung, by its place in `request.lines`, for as long as the session goes: those
+    /// first event, but for a `Kept`. `playhead` is the line being sung, by its place in `request.lines`, for as long as the session goes: those
     /// from it on come first. `None` (nothing is being sung, or the lyrics have no times): from the top.
     fn start(&self, request: TranslationRequest, playhead: watch::Receiver<Option<usize>>) -> mpsc::Receiver<TranslationEvent>;
 

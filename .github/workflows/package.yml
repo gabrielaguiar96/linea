@@ -5,10 +5,10 @@ name: package
 on:
   workflow_dispatch:
     inputs:
-      linux-only:
-        description: The Linux packages and the clean system alone
-        type: boolean
-        default: false
+      only:
+        description: The packages of one system alone, and what is checked of them
+        type: choice
+        options: ["", linux, windows]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -48,17 +48,17 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/packages.yml
     with:
-      linux-only: ${{ inputs.linux-only || false }}
+      only: ${{ inputs.only || '' }}
 
   update:
-    if: ${{ !github.event.pull_request.draft && !inputs.linux-only }}
+    if: ${{ !github.event.pull_request.draft && !inputs.only }}
     uses: ./.github/workflows/update-e2e.yml
     with:
       macos: true
 
   release-dry-run:
     needs: packages
-    if: ${{ !inputs.linux-only }}
+    if: ${{ !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

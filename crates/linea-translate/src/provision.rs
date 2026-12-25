@@ -104,10 +104,15 @@ pub async fn ensure_model(cache: &Path, pins: &Pins, engine: Engine, progress: i
     download_verified(&asset.url, &asset.sha256, &model, progress).await.map_err(TranslateError::Model)
 }
 
+/// The build of llama.cpp for `backend` on this machine.
+pub(crate) fn llama_of(pins: &Pins, backend: Backend) -> Result<Asset, TranslateError> {
+    let machine = || format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
+    (pins.llama)(backend).ok_or_else(|| TranslateError::Unsupported(machine()))
+}
+
 /// `llama-server` of the build for `backend`, with its folder in `<cache>/bin` (the libraries next to it).
 pub async fn ensure_llama(cache: &Path, pins: &Pins, backend: Backend) -> Result<PathBuf, TranslateError> {
-    let machine = || format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
-    let asset = (pins.llama)(backend).ok_or_else(|| TranslateError::Unsupported(machine()))?;
+    let asset = llama_of(pins, backend)?;
     let layout = if asset.file.ends_with(".zip") { ArchiveLayout::Flat } else { LLAMA_FOLDER };
     let folder = install_archive_with(&cache.join("bin"), &asset.url, asset.file, &asset.sha256, layout, |_| {}, || {}).await?;
     Ok(folder.join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" }))

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::accelerator::Accelerator;
 use crate::backend::{choose_backend, load_or_choose, Backend};
-use crate::download::{download_verified, install_archive, install_archive_with, lock_target, ArchiveLayout, READ_TIMEOUT};
+use crate::download::{download_verified, install_archive, install_archive_with, lock_target, whole_size, ArchiveLayout, READ_TIMEOUT};
 use crate::server::{with_causes, Backoff};
 use crate::system::{check_windows_dlls, missing_dlls, vulkan_loader_present};
 use crate::RuntimeError;
@@ -57,6 +57,12 @@ fn probe<'a>(calls: &'a AtomicUsize, log: &'static str) -> impl FnOnce() -> std:
 
 fn saved_choice(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(dir.join("backend.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn a_size_that_there_could_not_be_is_no_size() {
+    assert_eq!((whole_size(Some(30), 0), whole_size(Some(20), 10)), (Some(30), Some(30)));
+    assert_eq!((whole_size(None, 10), whole_size(Some(0), 10), whole_size(Some(u64::MAX), 10)), (None, None, None));
 }
 
 #[tokio::test]

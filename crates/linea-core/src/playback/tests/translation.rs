@@ -103,6 +103,16 @@ async fn the_lyrics_never_wait_for_the_translation() {
     assert_eq!((&requests[0], stage.translation.playhead(0)), (&TranslationRequest { language: Some("ja"), target: Target::Pt, lines }, Some(1)));
 }
 
+/// Whoever reads the state sees it done with its lines, or neither.
+#[tokio::test(start_paused = true)]
+async fn one_made_before_is_there_whole_and_done_at_once() {
+    let stage = translating().await;
+    stage.translation.session(0).send(TranslationEvent::Kept(said(&[("l0", "o mar")]))).await.unwrap();
+    settle().await;
+    let state = stage.hub.state(0).lyrics.translation.expect("the first thing the session says");
+    assert_eq!((state.status, state.target, state.lines), (Done, Target::Pt, said(&[("l0", "o mar")])));
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_session_is_told_where_the_person_takes_the_song() {
     let stage = translating().await;

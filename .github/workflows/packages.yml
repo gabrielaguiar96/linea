@@ -8,9 +8,10 @@ on:
       release:
         type: boolean
         default: false
-      linux-only:
-        type: boolean
-        default: false
+      # "linux" or "windows": the packages of that system alone.
+      only:
+        type: string
+        default: ""
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -34,7 +35,7 @@ permissions:
 
 jobs:
   package-macos:
-    if: ${{ !inputs.linux-only }}
+    if: ${{ inputs.only == '' }}
     runs-on: macos-15
     env:
       # A pull request's release build is not the one a person downloads, and goes without the slow whole-program optimization.
@@ -154,7 +155,7 @@ jobs:
           retention-days: 14
 
   package-windows:
-    if: ${{ !inputs.linux-only }}
+    if: ${{ inputs.only != 'linux' }}
     runs-on: windows-2025
     env:
       CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
@@ -192,6 +193,7 @@ jobs:
           ./scripts/release/verify-windows.ps1 (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
 
   package-linux:
+    if: ${{ inputs.only != 'windows' }}
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
@@ -237,6 +239,7 @@ jobs:
 
   # The same packages with the control CLI, for the clean system below: nobody downloads these.
   package-linux-control:
+    if: ${{ inputs.only != 'windows' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

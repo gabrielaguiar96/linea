@@ -8,6 +8,7 @@ pub use linea_core::playback::{TranslationEvent, TranslationRequest, Translation
 use tokio::sync::{mpsc, watch};
 
 use crate::cache::{Lines, TranslationCache};
+use crate::prompt::runs_on;
 use crate::route::LANGUAGES;
 use crate::{route, Done, Engine, Target, Translator};
 
@@ -16,8 +17,7 @@ const EVENTS: usize = 32;
 
 /// Starts the session and returns at once. `playhead` is the line being sung, by its place in the request's; `None` (nothing is
 /// being sung, or the lyrics have no times): from the top. It ends when the receiver is dropped, a batch in hand included. A `Status` is
-/// always the first event, and `Done` or `Unavailable` the last one, but for a translation made before: that is `Done` and
-/// then its `Lines`.
+/// always the first event, and `Done` or `Unavailable` the last one, but for a translation made before: that is one `Kept`.
 pub fn run(request: TranslationRequest, playhead: Playhead, translator: Arc<dyn Translator>, cache: TranslationCache) -> mpsc::Receiver<TranslationEvent> {
     let (events, received) = mpsc::channel(EVENTS);
     tokio::spawn(async move {
@@ -44,12 +44,11 @@ async fn translate(request: TranslationRequest, playhead: Playhead, translator: 
     let (ids, texts): (Vec<String>, Vec<String>) = lines.into_iter().unzip();
     let shown = |said: &Lines| {
         let with = ids.iter().zip(said).filter_map(|(id, said)| Some((id.clone(), said.clone()?)));
-        TranslationEvent::Lines(with.collect())
+        with.collect()
     };
     let key = TranslationCache::key(engine, source, target, &texts);
     if let Some(said) = cache.get(&key).await.filter(|said| said.len() == texts.len()) {
-        status(events, TranslationStatus::Done).await;
-        let _ = events.send(shown(&said)).await;
+        let _ = events.send(TranslationEvent::Kept(shown(&said))).await;
         return;
     }
 
@@ -72,17 +71,24 @@ async fn translate(request: TranslationRequest, playhead: Playhead, translator: 
         let done = asked.iter().filter(|asked| **asked).count();
         match batch_of(&*translator, engine, source, target, &texts[batch.clone()], &before).await {
             Some(answer) => {
+                let mut whole = true;
                 for (at, line) in batch.zip(&answer.said) {
-                    said[at] = line.as_deref().map(|line| ending_as(&texts[at], line)).filter(|line| !says_the_same(line, &texts[at]));
+                    let good = line.as_deref().filter(|line| !runs_on(&texts[at], line));
+                    whole &= good.is_some() == line.is_some();
+                    said[at] = good.map(|line| ending_as(&texts[at], line)).filter(|line| !says_the_same(line, &texts[at]));
                 }
-                before.push(answer);
-                let _ = events.send(shown(&said)).await;
+                // One that went on and on is no example for the next ones.
+                if whole {
+                    before.push(answer);
+                }
+                lost |= !whole;
+                let _ = events.send(TranslationEvent::Lines(shown(&said))).await;
             }
             None => lost = true,
         }
         status(events, TranslationStatus::Translating { done, total }).await;
     }
-    // One with lines lost to a server that failed is made again the next time.
+    // One with lines lost, to a server that failed or an answer that was none, is made again the next time.
     if !lost {
         cache.put(&key, &said).await;
     }

@@ -20,9 +20,18 @@ test("nsis_hook_lists_the_same_dlls_as_the_sync", () => {
 });
 
 test("the_translator_needs_no_dll_the_hook_does_not_look_for", () => {
-  const wanted = redistOf("crates/linea-translate/src/llama.rs");
-  expect(wanted.length).toBeGreaterThan(0);
-  for (const dll of wanted) expect(hook).toContain(`$SYSDIR\\${dll}"`);
+  for (const engine of ["llama", "opus"]) {
+    const wanted = redistOf(`crates/linea-translate/src/${engine}.rs`);
+    expect(wanted.length).toBeGreaterThan(0);
+    for (const dll of wanted) expect(hook).toContain(`$SYSDIR\\${dll}"`);
+  }
+});
+
+// Who said no to the runtime still has the lyrics: what the translator inside linea.exe needs of it is loaded as it is used.
+test("linea_opens_without_the_dlls_of_the_translator_inside_it", () => {
+  const build = read("src-tauri/build.rs");
+  for (const dll of redistOf("crates/linea-translate/src/opus.rs")) expect(build).toContain(`cargo:rustc-link-arg-bins=/DELAYLOAD:${dll}"`);
+  expect(build).toContain('cargo:rustc-link-arg-bins=delayimp.lib"');
 });
 
 test("nsis_hook_checks_the_64_bit_system_dir", () => {

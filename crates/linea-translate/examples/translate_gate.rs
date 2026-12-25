@@ -126,7 +126,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 let (started, mut first, mut said) = (Instant::now(), None, Default::default());
                 while let Some(event) = events.recv().await {
                     match event {
-                        TranslationEvent::Lines(lines) => {
+                        TranslationEvent::Lines(lines) | TranslationEvent::Kept(lines) => {
                             first.get_or_insert_with(|| started.elapsed().as_millis());
                             said = lines;
                         }

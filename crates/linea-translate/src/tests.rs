@@ -9,11 +9,11 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, watch};
 
 use crate::cache::TranslationCache;
-use crate::prompt::{parse_answer, qwen_request};
+use crate::prompt::{parse_answer, qwen_request, runs_on, CONTEXT};
 use crate::provision::{ensure_llama, ensure_model, llama_asset, model_asset, Asset, Pins};
 use crate::route::{batch_size, LANGUAGES};
 use crate::session::{self, ending_as, TranslationEvent, TranslationRequest, TranslationStatus};
-use crate::{route, Done, Engine, Progress, Target, TranslateError, Translator};
+use crate::{route, Done, Engine, Local, Progress, Target, TranslateError, Translator};
 
 fn texts(lines: &[&str]) -> Vec<String> {
     lines.iter().map(|line| line.to_string()).collect()
@@ -121,24 +121,50 @@ fn the_conversation_starts_the_same_for_many_batches_and_never_outgrows_the_cont
     assert_eq!(conversation(&[done(0, 1), long]).0, "now", "none of it fits");
 }
 
+/// An answer that has no place left in the context is cut in the middle, with a 200.
+#[test]
+fn the_answer_has_its_place_in_the_context_whatever_was_said_before() {
+    for (line, said) in [("비가 내리는 밤이면", "Nas noites em que a chuva cai"), ("Το φως της πόλης", "A luz da cidade"), ("ضوء المدينة البعيد", "A luz da cidade distante"), ("ok", "ok")] {
+        // Long lines, as those of a rap.
+        let (line, said) = (format!("{line} ").repeat(3), format!("{said} ").repeat(3));
+        for size in [1, 8, 16] {
+            let song: Vec<Done> = (0..200 / size).map(|_| Done { lines: vec![line.clone(); size], said: vec![Some(said.clone()); size] }).collect();
+            let request = qwen_request("ko", Target::Pt, &song[0].lines, &song);
+            let messages = request["messages"].as_array().unwrap();
+            let bytes: usize = messages.iter().map(|message| message["content"].as_str().unwrap().len()).sum();
+            // Two bytes to a token at the least, in any script; and five tokens around each message.
+            let most = bytes / 2 + 5 * messages.len() + request["max_tokens"].as_u64().unwrap() as usize;
+            assert!(most <= CONTEXT, "{line}, {size} at a time: up to {most} tokens");
+            assert!(messages.len() > 3 || size == 16, "{line}, {size} at a time: nothing of what was said goes along");
+        }
+    }
+}
+
 fn answer(content: &str) -> String {
-    json!({ "choices": [{ "message": { "content": content } }] }).to_string()
+    json!({ "choices": [{ "finish_reason": "stop", "message": { "content": content } }] }).to_string()
 }
 
 #[test]
 fn an_empty_answer_leaves_the_line_untranslated() {
-    assert_eq!(parse_answer(3, &answer(r#"["um", " ", "três"]"#)), [Some("um".into()), None, Some("três".into())]);
+    assert_eq!(parse_answer(3, &answer(r#"["um", " ", "três"]"#)).unwrap(), [Some("um".into()), None, Some("três".into())]);
+    assert_eq!(parse_answer(1, &answer(r#"["um\n dois "]"#)).unwrap(), [Some("um dois".into())], "one line on the screen");
+}
+
+/// Which line each string is for is not known.
+#[test]
+fn an_answer_cut_short_or_of_another_length_is_none() {
+    let cut = json!({ "choices": [{ "finish_reason": "length", "message": { "content": r#"["um", "dois"]"# } }] }).to_string();
+    for broken in [answer(r#"["um"]"#), answer(r#"["um", "dois", "três"]"#), cut, answer(r#"["um", "do"#), answer("um"), answer(r#"["um", 2]"#), "not json".into(), "{}".into()] {
+        assert!(parse_answer(2, &broken).is_err(), "{broken}");
+    }
 }
 
 #[test]
-fn a_short_answer_never_shifts_lines() {
-    let said = |line: &str| Some(line.to_string());
-    assert_eq!(parse_answer(4, &answer(r#"["um", "dois", "três"]"#)), [said("um"), said("dois"), said("três"), None]);
-    assert_eq!(parse_answer(1, &answer(r#"["um", "dois"]"#)), [said("um")], "nor does a long one");
-    for broken in [answer(r#"["um", "do"#), answer("um"), "not json".into(), "{}".into()] {
-        assert_eq!(parse_answer(2, &broken), [None, None], "{broken}");
+fn a_line_that_goes_on_and_on_is_told_from_a_long_one() {
+    for (line, said) in [("Oh", "Ah, meu amor, meu amor, meu amor"), ("人生如夢", "A vida é como um sonho do qual a gente só acorda quando já é tarde demais"), ("Und dann und wann ein weißer Elefant", "E de quando em quando um elefante branco")] {
+        assert!(!runs_on(line, said), "{line}");
+        assert!(runs_on(line, &format!("{said} ").repeat(12)), "{line}");
     }
-    assert_eq!(parse_answer(1, &answer(r#"["um\n dois "]"#)), [said("um dois")], "one line on the screen");
 }
 
 // --- what is downloaded ---
@@ -273,7 +299,6 @@ async fn prepare_errors_carry_their_reason() {
 mod server {
     use super::*;
     use crate::llama::LlamaServer;
-    use crate::Local;
     use linea_runtime::Accelerator;
     use std::path::{Path, PathBuf};
 
@@ -289,7 +314,7 @@ mod server {
         )
     }
 
-    /// Not a test: the server that the script runs. It says each line back between ‹ ›, and refuses a line "refuse".
+    /// Not a test: the server that the script runs. It says "said" before each line, and refuses a line "refuse".
     #[test]
     #[ignore = "the fake llama-server, started through the script"]
     fn fake_llama_server() {
@@ -304,10 +329,13 @@ mod server {
             let asked: serde_json::Value = serde_json::from_reader(request.as_reader()).unwrap();
             let lines = asked["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
             let lines: Vec<String> = serde_json::from_str(&lines).unwrap();
-            let (code, body) = if lines[0] == "refuse" {
+            let cut = json!({ "choices": [{ "finish_reason": "length", "message": { "content": "[\"cu" } }] }).to_string();
+            let (code, body) = if lines[0] == "cut" {
+                (200, cut)
+            } else if lines[0] == "refuse" {
                 (400, "too long".to_string())
             } else {
-                (200, answer(&json!(lines.iter().map(|line| format!("‹{line}›")).collect::<Vec<_>>()).to_string()))
+                (200, answer(&json!(lines.iter().map(|line| format!("said {line}")).collect::<Vec<_>>()).to_string()))
             };
             let _ = request.respond(tiny_http::Response::from_string(body).with_status_code(code));
         }
@@ -332,7 +360,7 @@ mod server {
         tokio::pin!(batch);
         assert!(tokio::time::timeout(Duration::from_millis(500), &mut batch).await.is_err(), "it went before the chunk");
         drop(chunk);
-        assert_eq!(batch.await.unwrap(), [Some("‹a›".to_string())]);
+        assert_eq!(batch.await.unwrap(), [Some("said a".to_string())]);
     }
 
     #[tokio::test]
@@ -344,7 +372,7 @@ mod server {
         // No restart: it would wait 1 s.
         let lines = texts(&["b"]);
         let next = tokio::time::timeout(Duration::from_millis(900), server.translate("ko", Target::Pt, &lines, &[]));
-        assert_eq!(next.await.expect("at once").unwrap(), [Some("‹b›".to_string())]);
+        assert_eq!(next.await.expect("at once").unwrap(), [Some("said b".to_string())]);
     }
 
     /// From nothing to a translation: the model, the build that the devices ask for, and the size of its batches.
@@ -360,7 +388,25 @@ mod server {
             assert_eq!(std::fs::read_to_string(cache.path().join("models/backend.json")).unwrap(), r#"{"backend":"vulkan"}"#);
         }
         let said = translator.translate(Engine::Qwen, "ko", Target::Pt, &texts(&["a", "b"]), &[]).await.unwrap();
-        assert_eq!(said, [Some("‹a›".to_string()), Some("‹b›".to_string())]);
+        assert_eq!(said, [Some("said a".to_string()), Some("said b".to_string())]);
+    }
+
+    /// A 200 with half an answer: the song goes on without those lines, and is translated again the next time.
+    #[tokio::test]
+    async fn an_answer_cut_short_is_neither_shown_nor_kept() {
+        let cache = tempfile::tempdir().unwrap();
+        let kept = TranslationCache::new(cache.path().join("translations"));
+        let pins = pins_of(vec![], b"gguf".to_vec(), tar_gz(&[("llama-b13368/llama-server", script().as_bytes())]));
+        let translator = Arc::new(Local::new(cache.path(), pins));
+        let mut request = request(Some("ko"), 24, None);
+        request.0.lines[8].1 = "cut".into();
+        let texts: Vec<String> = request.0.lines.iter().map(|(_, text)| text.clone()).collect();
+        let events = all(run(request, translator, kept.clone())).await;
+        assert_eq!(statuses(&events).last(), Some(&TranslationStatus::Done));
+        let shown = last_lines(&events);
+        // (A GPU's batches of 8, or the CPU's of 1.)
+        assert!(shown.contains_key("id0") && !shown.contains_key("id8") && shown.contains_key("id23"), "{shown:?}");
+        assert_eq!(kept.get(&TranslationCache::key(Engine::Qwen, "ko", Target::Pt, &texts)).await, None);
     }
 
     /// The servers started so far that still run, and how many were.
@@ -394,16 +440,16 @@ mod server {
         assert_eq!(servers(cache.path()), (1, 1), "one for both");
         translator.release();
         until_none_runs(cache.path()).await;
-        assert_eq!(asks(translator.clone()).await, [Some("‹a›".to_string())], "turned on again");
+        assert_eq!(asks(translator.clone()).await, [Some("said a".to_string())], "turned on again");
         assert_eq!(servers(cache.path()), (1, 2));
         drop(translator);
         until_none_runs(cache.path()).await;
 
-        let translator = Arc::new(Local::idle_for(Duration::from_millis(300), cache.path(), pins));
+        let translator = Arc::new(Local::with(Duration::from_millis(300), |_| Ok(()), cache.path(), pins));
         asks(translator.clone()).await;
         assert_eq!(servers(cache.path()).1, 3);
         until_none_runs(cache.path()).await;
-        assert_eq!(asks(translator).await, [Some("‹a›".to_string())]);
+        assert_eq!(asks(translator).await, [Some("said a".to_string())]);
     }
 
     /// The speech server chose the CPU before: the translator keeps to it.
@@ -428,6 +474,8 @@ struct Fake {
     prepare_error: Mutex<Option<TranslateError>>,
     /// The batch (from 0) that is lost.
     lost: Option<usize>,
+    /// The line whose translation never ends.
+    endless: Option<&'static str>,
     /// The batch (from 0) as which the person takes the song to a line.
     skips: Option<(usize, usize, watch::Sender<Option<usize>>)>,
     prepared: AtomicUsize,
@@ -457,6 +505,9 @@ impl Translator for Fake {
         }
         if self.lost == Some(asked.len() - 1) {
             return Err(TranslateError::Batch("gone".into()));
+        }
+        if let Some(endless) = self.endless.filter(|endless| lines[0] == *endless) {
+            return Ok(lines.iter().map(|line| Some(if line == endless { "la ".repeat(200) } else { format!("[{line}]x") })).collect());
         }
         Ok(lines.iter().map(|line| Some(if line.starts_with("same") { format!(" {}! ", line.to_uppercase()) } else { format!("[{line}]x") })).collect())
     }
@@ -572,7 +623,7 @@ fn a_line_ends_as_the_one_it_translates() {
 }
 
 #[tokio::test]
-async fn every_session_starts_with_a_status() {
+async fn every_session_that_translates_starts_with_a_status() {
     let (translator, cache, _dir) = four();
     let go = |language| run(request(language, 4, None), translator.clone(), cache.clone());
     assert_eq!(all(go(None)).await, [unavailable("language")]);
@@ -580,7 +631,6 @@ async fn every_session_starts_with_a_status() {
     assert_eq!(all(go(Some("pt"))).await, [unavailable("same-language")]);
     assert_eq!(translator.prepared.load(SeqCst), 0, "nothing is downloaded for them");
     assert_eq!(all(go(Some("ko"))).await[0], TranslationEvent::Status(TranslationStatus::Preparing { percent: 0 }));
-    assert_eq!(all(go(Some("ko"))).await[0], TranslationEvent::Status(TranslationStatus::Done), "made before");
 }
 
 #[tokio::test]
@@ -590,7 +640,7 @@ async fn a_cached_lyric_never_touches_the_model() {
     let other = Arc::new(Fake::default());
     // From another line, too.
     let again = all(run(request(Some("ko"), 6, Some(3)), other.clone(), cache)).await;
-    assert_eq!(again, [TranslationEvent::Status(TranslationStatus::Done), TranslationEvent::Lines(last_lines(&first))]);
+    assert_eq!(again, [TranslationEvent::Kept(last_lines(&first))], "whole and done at once");
     assert_eq!((other.prepared.load(SeqCst), other.asked.lock().unwrap().len()), (0, 0));
 }
 
@@ -629,6 +679,40 @@ async fn a_lost_batch_leaves_its_lines_out_and_is_made_again_the_next_time() {
     let (translator, ..) = four();
     all(run(request(Some("ko"), 6, None), translator.clone(), cache)).await;
     assert_eq!(translator.prepared.load(SeqCst), 1);
+}
+
+/// It is not shown, is no example for the lines after it, and is not kept.
+#[tokio::test]
+async fn a_line_that_goes_on_and_on_is_left_out() {
+    let (_, cache, _dir) = four();
+    let translator = Arc::new(Fake { size: 2, endless: Some("l2"), ..Fake::default() });
+    let events = all(run(request(Some("ko"), 6, None), translator.clone(), cache.clone())).await;
+    let shown = last_lines(&events);
+    assert!(!shown.contains_key("id2") && shown.len() == 5, "{shown:?}");
+    let before: Vec<usize> = translator.asked.lock().unwrap().iter().map(|(_, before)| *before).collect();
+    assert_eq!(before, [0, 1, 1]);
+    let (translator, ..) = four();
+    all(run(request(Some("ko"), 6, None), translator.clone(), cache)).await;
+    assert_eq!(translator.prepared.load(SeqCst), 1);
+}
+
+/// Nothing is downloaded where it would be of no use.
+#[tokio::test]
+async fn what_the_machine_lacks_is_said_before_any_download() {
+    let nothing_here = |cache: &std::path::Path| cache.read_dir().unwrap().next().is_none();
+    let pins = pins_of(vec![], vec![], vec![]);
+    for (engine, dll) in [(Engine::OpusEnPt, "VCOMP140.dll"), (Engine::OpusItcPt, "VCOMP140.dll"), (Engine::Qwen, "MSVCP140.dll")] {
+        let cache = tempfile::tempdir().unwrap();
+        let lacks = |dlls: &[&str]| Err(dlls.iter().map(|dll| dll.to_string()).collect());
+        let error = Local::with(Duration::ZERO, lacks, cache.path(), pins.clone()).prepare(engine, Box::new(|_| {})).await.unwrap_err();
+        assert!(matches!(&error, TranslateError::WindowsRuntimeMissing(dlls) if dlls.contains(&dll.to_string())), "{engine:?}: {error}");
+        assert!(nothing_here(cache.path()), "{engine:?}");
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let no_build = Pins { llama: Arc::new(|_| None), ..pins };
+    let error = Local::with(Duration::ZERO, |_| Ok(()), cache.path(), no_build).prepare(Engine::Qwen, Box::new(|_| {})).await.unwrap_err();
+    assert_eq!(error.reason(), "unsupported");
+    assert!(nothing_here(cache.path()), "2.5 GB for no server");
 }
 
 #[tokio::test]

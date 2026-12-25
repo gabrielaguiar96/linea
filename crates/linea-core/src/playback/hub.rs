@@ -9,7 +9,7 @@ use super::active_line::active_line_index;
 use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
-use super::translation::{line_from, to_translate, Target, TranslationEvent, TranslationProvider, TranslationRequest, TranslationState};
+use super::translation::{line_from, to_translate, Target, TranslationEvent, TranslationProvider, TranslationRequest, TranslationState, TranslationStatus};
 use crate::artwork::{song_art, ArtworkProvider};
 use crate::browser::{BrowserCell, BrowserState};
 use crate::lang::language_of;
@@ -838,6 +838,7 @@ async fn follow_translation(shared: Weak<Shared>, number: u64, target: Target, m
         match (event, &mut current.lyrics.translation) {
             (TranslationEvent::Status(status), Some(state)) => state.status = status,
             (TranslationEvent::Status(status), none) => *none = Some(TranslationState { status, target, lines: HashMap::new() }),
+            (TranslationEvent::Kept(lines), state) => *state = Some(TranslationState { status: TranslationStatus::Done, target, lines }),
             (TranslationEvent::Lines(lines), Some(state)) => state.lines = lines,
             (TranslationEvent::Lines(_), None) => tracing::warn!("translated lines before any status; ignored"),
         }

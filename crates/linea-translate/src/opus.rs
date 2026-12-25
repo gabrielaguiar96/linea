@@ -10,6 +10,9 @@ use linea_runtime::Accelerator;
 use crate::prompt::one_line;
 use crate::TranslateError;
 
+/// What CTranslate2 loads on Windows as it is first used: Visual C++'s OpenMP. The app itself opens without it, since its
+/// program only loads it then (src-tauri/build.rs).
+pub(crate) const WINDOWS_RUNTIME_DLLS: [&str; 1] = ["VCOMP140.dll"];
 /// Threads, as many as the servers'; never more than the machine has.
 const MAX_THREADS: usize = 6;
 /// Ways of saying it that are followed at a time: what the samples were judged with.

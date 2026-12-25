@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use linea_runtime::WhileUsed;
+use linea_runtime::system::check_windows_dlls;
+use linea_runtime::{Backend, WhileUsed};
 
-use crate::llama::{check_windows_runtime, LlamaServer};
-use crate::opus::Opus;
-use crate::provision::{ensure_model, Pins};
+use crate::llama::{self, LlamaServer};
+use crate::opus::{self, Opus};
+use crate::provision::{ensure_model, llama_of, Pins};
 use crate::route::batch_size;
 use crate::{Done, Engine, Progress, Target, TranslateError, Translator};
 
@@ -17,7 +18,11 @@ use crate::{Done, Engine, Progress, Target, TranslateError, Translator};
 /// translation, has the memory back in five minutes.
 const IDLE: Duration = Duration::from_secs(300);
 
+/// The DLLs, of those given, that Windows lacks.
+type WindowsCheck = fn(&[&str]) -> Result<(), Vec<String>>;
+
 pub struct Local {
+    windows_has: WindowsCheck,
     cache: PathBuf,
     pins: Pins,
     en: WhileUsed<Opus, TranslateError>,
@@ -28,10 +33,10 @@ pub struct Local {
 impl Local {
     /// Starts nothing and downloads nothing. `cache` is where the models and the server go (`<cache>/models`, `<cache>/bin`).
     pub fn new(cache: &Path, pins: Pins) -> Self {
-        Self::idle_for(IDLE, cache, pins)
+        Self::with(IDLE, check_windows_dlls, cache, pins)
     }
 
-    pub(crate) fn idle_for(idle: Duration, cache: &Path, pins: Pins) -> Self {
+    pub(crate) fn with(idle: Duration, windows_has: WindowsCheck, cache: &Path, pins: Pins) -> Self {
         let opus = |engine: Engine| {
             let (cache, pins) = (cache.to_path_buf(), pins.clone());
             WhileUsed::new(idle, move || {
@@ -50,7 +55,7 @@ impl Local {
                 LlamaServer::start_for_machine(&cache, &pins, model).await
             })
         });
-        Self { cache: cache.to_path_buf(), en: opus(Engine::OpusEnPt), itc: opus(Engine::OpusItcPt), qwen, pins }
+        Self { windows_has, cache: cache.to_path_buf(), en: opus(Engine::OpusEnPt), itc: opus(Engine::OpusItcPt), qwen, pins }
     }
 
     /// The last lines of the server's log, when it runs.
@@ -62,9 +67,11 @@ impl Local {
 #[async_trait::async_trait]
 impl Translator for Local {
     async fn prepare(&self, engine: Engine, progress: Progress) -> Result<usize, TranslateError> {
+        // Before a download, of GB for Qwen, that would be of no use here.
+        let dlls: &[&str] = if engine == Engine::Qwen { &llama::WINDOWS_RUNTIME_DLLS } else { &opus::WINDOWS_RUNTIME_DLLS };
+        (self.windows_has)(dlls).map_err(TranslateError::WindowsRuntimeMissing)?;
         if engine == Engine::Qwen {
-            // Before a download of GB that would be of no use.
-            check_windows_runtime()?;
+            llama_of(&self.pins, Backend::Cpu)?;
         }
         ensure_model(&self.cache, &self.pins, engine, progress).await?;
         let on_gpu = match engine {

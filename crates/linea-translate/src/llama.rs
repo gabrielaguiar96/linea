@@ -6,33 +6,26 @@ use std::time::Duration;
 
 use linea_runtime::backend::load_or_choose;
 use linea_runtime::server::{startup_log, Program, Resident, Said, ServerError, Turn};
-use linea_runtime::system::{check_windows_dlls, vulkan_loader_present};
+use linea_runtime::system::vulkan_loader_present;
 use linea_runtime::{Accelerator, Backend};
 
-use crate::prompt::{parse_answer, qwen_request};
+use crate::prompt::{parse_answer, qwen_request, CONTEXT};
 use crate::provision::{ensure_llama, Pins};
 use crate::{Done, Target, TranslateError};
 
 /// What llama.cpp's Windows builds load and do not ship (their OpenMP comes with them): the Visual C++ redistributable,
 /// which the installer puts there. The Vulkan one also loads the loader, which is only started where it is.
-const WINDOWS_RUNTIME_DLLS: [&str; 3] = ["MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll"];
+pub(crate) const WINDOWS_RUNTIME_DLLS: [&str; 3] = ["MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll"];
 /// A start reads 2.4 GB, from a disk that may be slow.
 const READY_WITHIN: Duration = Duration::from_secs(180);
 /// Listing the devices loads no model.
 const DEVICES_WITHIN: Duration = Duration::from_secs(60);
 /// One line takes some 6 s on a CPU; a request this slow means the server is stuck.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
-/// The model's own context (256 K) would take GB. This holds the instructions, the batches kept and one more.
-const CONTEXT: &str = "4096";
 /// Threads for the CPU work, as many as the speech server's; never more than the machine has.
 const MAX_THREADS: usize = 6;
 /// In the names of the server's threads.
 const NAME: &str = "linea-translate";
-
-/// Windows: `WindowsRuntimeMissing` with the DLLs the server needs and the system lacks. Other systems: nothing to check.
-pub(crate) fn check_windows_runtime() -> Result<(), TranslateError> {
-    check_windows_dlls(&WINDOWS_RUNTIME_DLLS).map_err(TranslateError::WindowsRuntimeMissing)
-}
 
 impl From<ServerError> for TranslateError {
     fn from(error: ServerError) -> Self {
@@ -65,7 +58,7 @@ fn server_command(bin: &Path, model: &Path, port: u16) -> Command {
     let threads = std::thread::available_parallelism().map_or(MAX_THREADS, |n| n.get().min(MAX_THREADS));
     let mut command = llama(bin);
     command.args(["--host", "127.0.0.1", "--port", &port.to_string(), "-m"]).arg(model);
-    command.args(["-c", CONTEXT, "--parallel", "1", "-t", &threads.to_string()]);
+    command.args(["-c", &CONTEXT.to_string(), "--parallel", "1", "-t", &threads.to_string()]);
     // No copies of past conversations in memory (8 GB of them by default), no web page, nothing from the network.
     command.args(["--cache-ram", "0", "--no-ui", "--offline"]);
     // Read, and not mapped: a CPU keeps the weights in an order of its own, and a graphics card in its memory, so the file's
@@ -85,7 +78,6 @@ impl LlamaServer {
     /// The server for this machine, downloaded first when missing. Linux and Windows: the build that the speech server's
     /// rule chooses, once for both. Mac: always Metal.
     pub(crate) async fn start_for_machine(cache: &Path, pins: &Pins, model: PathBuf) -> Result<Self, TranslateError> {
-        check_windows_runtime()?;
         let backend = if cfg!(target_os = "macos") {
             Backend::Cpu // Not looked at: there is one build.
         } else {
@@ -128,6 +120,6 @@ impl LlamaServer {
         if !status.is_success() {
             return Err(TranslateError::Batch(format!("{status}: {answer}")));
         }
-        Ok(parse_answer(lines.len(), &answer))
+        parse_answer(lines.len(), &answer).map_err(TranslateError::Batch)
     }
 }

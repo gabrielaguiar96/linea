@@ -9,7 +9,8 @@
 //!   line carries `at_ms`, the ms since the track was detected.
 //! - release: never what the person listens to, since on a Linux desktop an app's stderr stays in the journal. The app
 //!   and the system player's reports at info; the hub, which says the title at info, at warn; the sync
-//!   and the captions, whose warnings repeat yt-dlp's and the speech server's own words, at error.
+//!   and the captions, whose warnings repeat yt-dlp's and the speech server's own words, at error, and so the translation,
+//!   whose ones repeat its server's and name the engine, which tells the language of the lyrics.
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -20,7 +21,7 @@ fn filter(control: bool) -> Targets {
     if control {
         targets.with_target("linea_sync", LevelFilter::INFO).with_target("linea_core::playback", LevelFilter::INFO).with_target("linea_lib::ytmusic", LevelFilter::INFO)
     } else {
-        targets.with_target("linea_lib", LevelFilter::INFO).with_target("linea_sync", LevelFilter::ERROR).with_target("linea_lib::captions", LevelFilter::ERROR)
+        targets.with_target("linea_lib", LevelFilter::INFO).with_target("linea_sync", LevelFilter::ERROR).with_target("linea_translate", LevelFilter::ERROR).with_target("linea_lib::captions", LevelFilter::ERROR)
     }
 }
 
@@ -99,12 +100,14 @@ mod tests {
             tracing::info!(target: "linea_sync::session", video_id = "a video", "sync audio download started");
             tracing::warn!(target: "linea_sync::session", error = "ERROR: [youtube] a video: Video unavailable", "sync unavailable");
             tracing::warn!(target: "linea_lib::captions", error = "yt-dlp: ERROR: [youtube] a video: Video unavailable", "no captions");
+            tracing::warn!(target: "linea_translate::llama", why = "it exited", tail = "the words of a song", "the translator failed; it will restart");
+            tracing::warn!(target: "linea_translate::session", engine = "OpusItcPt", error = "400: a song", "lines left without a translation");
             tracing::info!(target: "linea_media::mediaremote", "mediaremote adapter: here");
             tracing::info!(target: "linea_lib::opening", "first screen decided");
             tracing::warn!(target: "linea_core::playback::hub", "artwork lookup failed; trying again");
             tracing::error!(target: "linea_sync::session", "cannot align the lyrics");
         });
-        assert!(!text.contains("a song") && !text.contains("a video"), "{text}");
+        assert!(!text.contains("a song") && !text.contains("a video") && !text.contains("OpusItcPt"), "{text}");
         for line in ["mediaremote adapter: here", "first screen decided", "artwork lookup failed", "cannot align the lyrics"] {
             assert!(text.contains(line), "{line}: {text}");
         }

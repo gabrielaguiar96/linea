@@ -76,6 +76,11 @@ pub struct AuxChange {
     pub target: Option<TargetChoice>,
 }
 
+/// What the hub is told of `settings`, on this system.
+fn prefs_here(settings: AuxSettings) -> AuxPrefs {
+    settings.prefs(sys_locale::get_locale().as_deref())
+}
+
 pub struct AuxStore {
     path: PathBuf,
     now: Mutex<AuxSettings>,
@@ -100,27 +105,36 @@ impl AuxStore {
 
     /// What the hub is told of it.
     pub fn prefs(&self) -> AuxPrefs {
-        self.get().prefs(sys_locale::get_locale().as_deref())
+        prefs_here(self.get())
     }
 
-    /// Kept for the next run too, and answered as it is now. One the disk does not take still holds for this run.
-    pub fn change(&self, change: AuxChange) -> AuxSettings {
+    /// Kept for the next run too, and told to `tell` before any other change is made, so the last one told is the one that
+    /// holds. One the disk does not take still holds for this run.
+    pub fn change(&self, change: AuxChange, tell: impl FnOnce(AuxSettings)) {
         let mut now = self.now();
         *now = now.with(change);
         let saved = serde_json::to_vec(&*now).map_err(std::io::Error::other).and_then(|bytes| write_whole(&self.path, &bytes));
         if let Err(error) = saved {
             tracing::warn!(%error, "what goes under the lyrics was not saved");
         }
-        *now
+        tell(*now);
     }
 }
 
 /// The one way to change it: kept, shown and marked in the tray.
 pub fn set_aux(app: &AppHandle, change: AuxChange) {
     let Some(context) = app.try_state::<AppContext>() else { return };
-    let settings = context.aux.change(change);
-    context.hub.set_aux_prefs(context.aux.prefs());
-    crate::window::tray_aux(app, settings);
+    context.aux.change(change, |settings| context.hub.set_aux_prefs(prefs_here(settings)));
+    // The tray is the main thread's, which may be waiting to make a change: it marks what holds once it gets there.
+    let shown = app.clone();
+    let marked = app.run_on_main_thread(move || {
+        if let Some(context) = shown.try_state::<AppContext>() {
+            crate::window::tray_aux(&shown, context.aux.get());
+        }
+    });
+    if let Err(error) = marked {
+        tracing::warn!(%error, "the tray does not show what goes under the lyrics");
+    }
 }
 
 #[cfg(test)]
@@ -132,11 +146,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = AuxStore::open(dir.path());
         assert_eq!(store.get(), AuxSettings { romanize: true, translate: false, translation_target: None }, "for who never chose");
+        let change = |change| {
+            let mut told = None;
+            store.change(change, |settings| {
+                assert!(store.now.try_lock().is_err(), "another change could be told before this one");
+                told = Some(settings);
+            });
+            assert_eq!(told, Some(store.get()));
+            store.get()
+        };
         let chosen = AuxSettings { romanize: false, translate: true, translation_target: Some(Target::En) };
-        assert_eq!(store.change(AuxChange { romanize: Some(false), translate: Some(true), target: Some(TargetChoice::En) }), chosen);
-        assert_eq!(store.change(AuxChange::default()), chosen, "what is left out stays");
+        assert_eq!(change(AuxChange { romanize: Some(false), translate: Some(true), target: Some(TargetChoice::En) }), chosen);
+        assert_eq!(change(AuxChange::default()), chosen, "what is left out stays");
         assert_eq!(AuxStore::open(dir.path()).get(), chosen);
-        assert_eq!(store.change(AuxChange { romanize: Some(true), ..Default::default() }), AuxSettings { romanize: true, ..chosen });
+        assert_eq!(change(AuxChange { romanize: Some(true), ..Default::default() }), AuxSettings { romanize: true, ..chosen });
     }
 
     #[test]
