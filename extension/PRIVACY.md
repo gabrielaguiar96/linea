@@ -16,7 +16,7 @@ Só nas páginas de `www.youtube.com` e `music.youtube.com`, e só enquanto há 
 
 - o código do vídeo, o título, o artista ou canal e a duração;
 - a posição, a velocidade, se está tocando ou parado, e se o que passa é um anúncio;
-- o tamanho e o lugar da janela do navegador, da área útil da tela e do vídeo, o zoom da página se ela está à frente ou em tela cheia, se os controles do player aparecem e se a página está sendo fechada ou trocada por outra;
+- o tamanho e o lugar da janela do navegador, da área útil da tela e do vídeo, o zoom da página, se ela está à frente ou em tela cheia, se os controles do player aparecem e se a página está sendo fechada ou trocada por outra;
 - o último movimento do mouse sobre a página, só para calcular onde a página começa dentro da janela. O lugar do mouse não sai do navegador, só o resultado dessa conta.
 
 ## Para onde vai

@@ -2,13 +2,25 @@
 // leaves no process, no folder and no window behind. The part on the real YouTube is not for the CI's machines.
 //   LINEA_OWNER_MAC_GATE=<gate-bin-macos.tgz> CHROME=<path> bun test tests/extension/owner-mac.e2e.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { kept, processes, Run } from "../../scripts/extension/leftovers";
+import { processes, Run } from "../../scripts/extension/leftovers";
 
 const gate = process.env.LINEA_OWNER_MAC_GATE;
-const library = join(homedir(), "Library");
+/** What the home has, two folders deep in its Library, whoever wrote it: looked at apart from what the script itself looks at. */
+function there(): string[] {
+  const inside = (folder: string) => {
+    try {
+      return readdirSync(join(homedir(), folder)).map((name) => join(folder, name));
+    } catch {
+      // A file, or one macOS keeps to itself.
+      return [];
+    }
+  };
+  const library = inside("Library");
+  return [...inside(""), ...library, ...library.flatMap(inside), ...["Application Support", "Caches"].flatMap((name) => inside(join("Library", name, "Google"))), ...inside(join(".bun", "install", "cache"))];
+}
 const script = (...args: string[]) =>
   Bun.spawn(["bun", "scripts/extension/owner-mac.ts", ...args], { cwd: resolve(import.meta.dir, "../.."), env: { ...process.env, LINEA_ALLOW_WINDOWS: "1", LINEA_EXTENSION_GATE: "", LINEA_GATE_OUT: "" }, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
 const running = () => processes().filter(({ command }) => command.includes("/tmp/linea-mac-"));
@@ -26,11 +38,13 @@ describe.if(!!gate)("the script for a person's Mac", () => {
   const nothing = (before: string[]) => {
     expect(running()).toEqual([]);
     expect(Run.left()).toEqual([]);
-    expect(kept(library).filter((name) => !before.includes(name))).toEqual([]);
+    const fresh = there().filter((name) => !before.includes(name));
+    console.log(`new in the home, by anyone: ${JSON.stringify(fresh)}`);
+    expect(fresh.filter((name) => /chrome|linea|attach_gate|probe|puppeteer/i.test(name))).toEqual([]);
   };
 
   test("whole_it_measures_and_leaves_nothing", async () => {
-    const before = kept(library);
+    const before = there();
     const going = script(gate!, "--screen-only", "--out", out);
     const said = await new Response(going.stdout).text();
     console.log(said);
@@ -40,7 +54,7 @@ describe.if(!!gate)("the script for a person's Mac", () => {
   }, 240_000);
 
   test("stopped_halfway_it_leaves_nothing", async () => {
-    const before = kept(library);
+    const before = there();
     const going = script(gate!, "--screen-only", "--out", out);
     await halfway();
     const since = Date.now();
@@ -51,7 +65,7 @@ describe.if(!!gate)("the script for a person's Mac", () => {
   }, 120_000);
 
   test("killed_it_is_undone_later", async () => {
-    const before = kept(library);
+    const before = there();
     const going = script(gate!, "--screen-only", "--out", out);
     await halfway();
     going.kill("SIGKILL");
