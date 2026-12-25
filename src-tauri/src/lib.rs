@@ -39,10 +39,7 @@ pub fn run() {
         log::startup_failed(&error);
         std::process::exit(1)
     });
-    let builder = tauri::Builder::default();
-    #[cfg(any(target_os = "linux", windows))]
-    let builder = instance::alone(builder);
-    let builder = builder.plugin(tauri_plugin_opener::init());
+    let builder = instance::alone(tauri::Builder::default()).plugin(tauri_plugin_opener::init());
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
         if let Some(engine) = &webview.state::<AppContext>().engine {

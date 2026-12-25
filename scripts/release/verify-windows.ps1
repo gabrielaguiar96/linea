@@ -39,9 +39,24 @@ $log = Join-Path $env:TEMP "linea-first.txt"
 $first = Start-Process $Exe -PassThru -RedirectStandardError $log
 Start-Sleep 15
 if ($first.HasExited) { Fail "linea.exe ended by itself with $($first.ExitCode): $(Get-Content -Raw $log)" }
+# (Out of the way first, as a person who opens it again has it.)
+Add-Type -Namespace Win -Name User -MemberDefinition @"
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+"@
+$first.Refresh()
+$window = $first.MainWindowHandle
+if ($window -eq [IntPtr]::Zero) { Fail "the first start has no window" }
+[Win.User]::ShowWindow($window, 6) | Out-Null # SW_MINIMIZE
+Start-Sleep 1
+if (-not [Win.User]::IsIconic($window)) { Fail "the window did not minimize" }
 $second = Start-Process $Exe -PassThru
 if (-not $second.WaitForExit(15000)) { Fail "a second start stays open" }
 if (@(Get-Process linea).Count -ne 1) { Fail "not one Linea after two starts" }
+Start-Sleep 2
+if ([Win.User]::IsIconic($window)) { Fail "a second start left the first one's window minimized" }
+if ([Win.User]::GetForegroundWindow() -ne $window) { Fail "a second start did not bring the first one's window to the front" }
 $said = Get-Content -Raw $log
 Write-Output $said
 if ($said -notmatch "first screen decided") { Fail "it never decided its first screen" }
