@@ -88,7 +88,25 @@ As outras oito línguas (8 linhas) deram 3,9 a 4,9 s até a primeira para o port
 - **Lote na CPU: 1 linha.** O de 4 passa do limite de 6 s em es e pt. A letra inteira de 32 linhas sai em 40 s a 1 min 30 s.
 - **Contexto:** mandar as linhas já traduzidas custa 0,8 s no primeiro lote de ko e 11 s na letra inteira (61 s sem, 72 s com; máquinas diferentes do mesmo tipo).
 - **Ao lado da sincronia, sem a trava do app** (dois programas, 20 pedidos de fala): a mediana vai de 0,53 para 7,8 s, e o pior de 1,2 para
-  10,8 s. É o que o `Accelerator` evita dentro do app.
+  10,8 s. Dentro do app nenhum lote começa enquanto um trecho corre, e o que já corria tem prioridade baixa: ver "No app".
+
+## O Mac do GitHub, com Metal
+
+É uma VM de um M1, com a GPU virtualizada: os tempos do Qwen não valem para um Mac de verdade (a rodada no Mac do dono é a decisão 9),
+mas a memória e o funcionamento sim.
+
+| Letra (32 linhas, para o português) | Partida | Primeiras linhas | Letra inteira |
+|---|---|---|---|
+| en (Opus-MT) | 0,3 s | 1,3 s | 2,4 s |
+| es (Opus-MT) | 0,4 s | 1,3 s | 2,6 s |
+| ko (Qwen, lotes de 8) | não separada do download | 32 a 54 s | 159 a 177 s |
+| ja (Qwen, lotes de 8) | | 32 a 40 s | 131 a 152 s |
+
+- **Por tamanho de lote** (primeiro lote / letra inteira): ko 12,8 / 223 s e ja 7,7 / 215 s com 1 linha; ko 20,6 / 154 s e ja 15,8 / 139 s com 4; ko 61 / 150 s e
+  ja 73 / 168 s com 16. Nenhuma linha ficou sem tradução.
+- **Memória no pico:** `llama-server` 3,1 GB e CrispASR 0,64 GB, 3,7 GB juntos, abaixo do teto de 5 GB. O processo com os dois Opus-MT
+  chegou a 0,62 GB.
+- **Não medido no Mac:** a tradução para o inglês. O GitHub não deu máquina para esse trabalho.
 
 ## No app, com os modelos reais
 
