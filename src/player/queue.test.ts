@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import type { QueueItem } from "../lib/state";
 import { BELOW_PANEL_MIN, playerLayout } from "./layout";
-import { QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, queueLead, queueSections, upNextCount } from "./queue";
+import { QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, queueLead, queueSections, radioNote, upNextCount } from "./queue";
 
 const item = (videoId: string): QueueItem => ({ videoId, title: videoId, from: "innertube" });
 const queue = [item("aaaaaaaaaaa"), item("bbbbbbbbbbb"), item("ccccccccccc")];
@@ -30,14 +30,34 @@ describe("queueSections", () => {
   const five = ["a", "b", "c", "d", "e"].map((id) => item(id.repeat(11)));
 
   test("sections_split_played_now_and_next", () => {
-    expect(queueSections(five, 2)).toEqual({ played: [0, 1], now: 2, next: [3, 4] });
+    expect(queueSections(five, 2)).toEqual({ played: [0, 1], now: 2, next: [3, 4], automatic: [] });
   });
 
   test("with_nothing_playing_or_outside_the_queue_everything_is_next", () => {
-    const all = { played: [], now: null, next: [0, 1, 2, 3, 4] };
+    const all = { played: [], now: null, next: [0, 1, 2, 3, 4], automatic: [] };
     expect(queueSections(five, null)).toEqual(all);
     expect(queueSections(five, 7)).toEqual(all);
     expect(queueSections(five, -1)).toEqual(all);
+  });
+});
+
+describe("autoplay", () => {
+  const five = ["a", "b", "c", "d", "e"].map((id) => item(id.repeat(11)));
+
+  test("the_similar_songs_are_a_section_after_the_chosen_ones", () => {
+    expect(queueSections(five, 1, 2)).toEqual({ played: [0], now: 1, next: [2], automatic: [3, 4] });
+    expect(queueSections(five, 2, 2)).toEqual({ played: [0, 1], now: 2, next: [], automatic: [3, 4] });
+    // Only what waits is automatic, and what comes next counts them all.
+    expect(queueSections(five, 3, 4)).toEqual({ played: [0, 1, 2], now: 3, next: [], automatic: [4] });
+    expect(queueSections(five, null, 2)).toEqual({ played: [], now: null, next: [0, 1, 2], automatic: [3, 4] });
+    expect(upNextCount(five, 2)).toBe(2);
+  });
+
+  test("with_none_it_says_how_the_search_for_them_goes", () => {
+    const said = (radio: "idle" | "loading" | "empty" | "failed", rest = {}) => radioNote({ autoplay: true, automatic: 0, radio, ...rest });
+    expect([said("loading"), said("empty"), said("failed"), said("idle")]).toEqual(["radioLoading", "radioEmpty", "radioFailed", null]);
+    // There are some, or none is wanted.
+    expect([said("loading", { automatic: 3 }), said("failed", { autoplay: false })]).toEqual([null, null]);
   });
 });
 

@@ -89,10 +89,14 @@
   const lyricsPhase = $derived(lyrics.phase);
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const RIG_PLAYER: WirePlayer = { queue: [], current: null, status: { status: "idle" }, shown: true, visible: true, frameReady: true, session: 0, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false };
+  const rigQueue = fixture?.regular?.queue;
   const player = $derived<WirePlayer | null>(
-    fixture?.youtube
+    rigQueue
+      ? { ...RIG_PLAYER, ...rigQueue.radio, queue: rigQueue.items, current: rigQueue.current }
+      : fixture?.youtube
       ? {
           ...RIG_PLAYER,
+          ...fixture.youtube.radio,
           queue: fixture.youtube.queue,
           current: fixture.youtube.current,
           status: fixture.youtube.status,
@@ -725,6 +729,18 @@
     if (!fixture) void invoke<WirePlayer>("player_queue", { op }).catch(() => {});
   }
 
+  /** The queue's "Autoplay", just asked for: shown at once, and the state has it a moment later. */
+  let autoplayAsked = $state<boolean | null>(null);
+  const queued = $derived(player && { ...player, autoplay: autoplayAsked ?? player.autoplay });
+  function setAutoplay(on: boolean) {
+    if (fixture) return;
+    autoplayAsked = on;
+    void invoke<WirePlayer>("player_autoplay", { on }).catch(() => (autoplayAsked = null));
+  }
+  $effect(() => {
+    if (autoplayAsked !== null && player?.autoplay === autoplayAsked) autoplayAsked = null;
+  });
+
   /** A search result into the queue: "Play" puts it next and plays it, "Add" (the ＋ of both windows)
    *  appends it and plays nothing, with the mode open or closed. One call each: Rust adds and plays in
    *  one step, and builds the queue item from the result. Resolves once the queue has it. */
@@ -873,7 +889,7 @@
       onRetry={fixture ? noop : retryNow}
       {retrying}
       {stage}
-      player={fixture?.regular?.queue ? { ...RIG_PLAYER, queue: fixture.regular.queue.items, current: fixture.regular.queue.current } : player}
+      player={queued}
       fixture={fixture !== null}
       {forms}
       expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
@@ -885,6 +901,7 @@
       onNext={() => act({ kind: "next" })}
       onSeek={fixture ? undefined : seekToFraction}
       onQueue={queueOp}
+      onAutoplay={setAutoplay}
       onChoose={choose}
       onPlayResult={(result) => void addResult(result, true).catch(() => {})}
       onAddResult={(result) => addResult(result, false)}
@@ -908,9 +925,11 @@
         {forms}
         onChoose={choose}
         onAddResult={(result) => addResult(result, false)}
-        queue={fixture?.regular?.queue?.items ?? player?.queue ?? []}
-        current={fixture?.regular?.queue ? fixture.regular.queue.current : (player?.current ?? null)}
+        queue={player?.queue ?? []}
+        current={player?.current ?? null}
+        radio={queued}
         onQueue={queueOp}
+        onAutoplay={setAutoplay}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}

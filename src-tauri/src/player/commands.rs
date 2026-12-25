@@ -82,6 +82,12 @@ pub fn queue(context: &AppContext, op: QueueOp) -> PlayerState {
     context.player.queue(op)
 }
 
+/// The queue's "Autoplay" switch: whether it goes on with similar songs when it is about to end.
+#[tauri::command]
+pub fn player_autoplay(context: State<'_, AppContext>, on: bool) -> PlayerState {
+    context.player.set_autoplay(on)
+}
+
 /// Adds a search result to the queue (appended, or `next` right after the current item) and, with
 /// `play`, plays it, in one step (the system's player paused first, `take_over`). Only here does a
 /// result become a queue item.

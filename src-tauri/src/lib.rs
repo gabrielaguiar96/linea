@@ -13,7 +13,7 @@ mod control;
 use app_state::{start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use opening::{first_state, window_ready};
-use player::commands::{hide_main, music_open, player_add, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
+use player::commands::{hide_main, music_open, player_add, player_autoplay, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use window_size::{place_window, resize_window, stretch_window, window_now};
@@ -62,6 +62,7 @@ pub fn run() {
         player_search,
         player_queue,
         player_add,
+        player_autoplay,
         player_choose,
         player_recording,
         player_place,
@@ -94,6 +95,7 @@ pub fn run() {
         player_search,
         player_queue,
         player_add,
+        player_autoplay,
         player_choose,
         player_recording,
         player_place,
