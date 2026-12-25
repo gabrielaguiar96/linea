@@ -19,6 +19,8 @@ export interface Foreground {
 export interface AttachGate {
   foreground: () => Promise<Foreground | null>;
   place: (at: Rect) => Promise<Placed>;
+  /** No press and no focus, or as any window: changed on the way, as the app does. */
+  passive: (on: boolean) => Promise<unknown>;
   overFullscreen: () => Promise<boolean>;
   close: () => Promise<void>;
 }
@@ -59,6 +61,7 @@ export function startAttachGate(): AttachGate {
       return process.platform === "linux" ? { ...placed, clickThrough: noInput("linea-attach-gate") } : placed;
     },
     foreground: async () => (await ask<{ window: Foreground | null }>("foreground")).window,
+    passive: (on) => ask(`passive ${on}`),
     overFullscreen: async () => (await ask<{ asked: boolean }>("over-fullscreen")).asked,
     close: async () => {
       void gate.stdin.end();
