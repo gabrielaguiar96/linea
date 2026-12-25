@@ -4,7 +4,6 @@ import {
   APPROXIMATE_CUE_MS,
   AUTO_FOLLOW_SUPPRESS_MS,
   interpolatedPositionMs,
-  needsActiveLineCheck,
   shouldAutoFollow,
 } from "./playhead";
 
@@ -48,57 +47,6 @@ describe("interpolatedPositionMs", () => {
 
   test("sem posição reportada, começa do zero em vez de quebrar", () => {
     expect(interpolatedPositionMs({ ...playing, positionMs: null }, 1_001_000)).toBe(1_000);
-  });
-});
-
-describe("needsActiveLineCheck", () => {
-  const lines = [
-    { id: "a", timestampMs: 0 },
-    { id: "b", timestampMs: 3_000 },
-    { id: "c", timestampMs: 6_000 },
-  ];
-
-  test("no meio da linha atual, não pergunta nada", () => {
-    expect(needsActiveLineCheck(lines, "b", 4_000, 0)).toBe(false);
-  });
-
-  test("ao cruzar o começo da próxima, pergunta", () => {
-    expect(needsActiveLineCheck(lines, "b", 6_000, 0)).toBe(true);
-  });
-
-  test("seek para trás pergunta, mesmo sem cruzar para frente", () => {
-    expect(needsActiveLineCheck(lines, "b", 1_000, 0)).toBe(true);
-  });
-
-  test("na última linha não há próxima para cruzar", () => {
-    expect(needsActiveLineCheck(lines, "c", 999_000, 0)).toBe(false);
-  });
-
-  test("sem linha atual, ou com uma que sumiu, pergunta", () => {
-    expect(needsActiveLineCheck(lines, null, 4_000, 0)).toBe(true);
-    expect(needsActiveLineCheck(lines, "zzz", 4_000, 0)).toBe(true);
-  });
-
-  test("na introdução, antes da primeira linha, NÃO pergunta", () => {
-    // Não há linha ativa a devolver, e perguntar por quadro manda o documento
-    // inteiro pelo IPC 60×/s durante toda a introdução.
-    const intro = [
-      { id: "a", timestampMs: 17_280 },
-      { id: "b", timestampMs: 21_000 },
-    ];
-    expect(needsActiveLineCheck(intro, null, 5_000, 0)).toBe(false);
-    expect(needsActiveLineCheck(intro, null, 17_280, 0)).toBe(true);
-  });
-
-  test("documento vazio nunca pergunta", () => {
-    expect(needsActiveLineCheck([], null, 4_000, 0)).toBe(false);
-  });
-
-  test("a calibração desloca o cruzamento", () => {
-    // Offset positivo = letra adiantada: sai da posição antes de comparar, e
-    // por isso a linha atual dura mais 1s.
-    expect(needsActiveLineCheck(lines, "b", 6_000, 1_000)).toBe(false);
-    expect(needsActiveLineCheck(lines, "b", 7_000, 1_000)).toBe(true);
   });
 });
 

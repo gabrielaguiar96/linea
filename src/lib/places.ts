@@ -2,9 +2,9 @@
 // spring takes each number from one form's to the next one's (`morph.ts`). The pieces are the same in all of them
 // (`Playing.svelte`): the cover, the title, the artist, the progress, the transport and the lyrics. The sums are each
 // screen's own (`columnLayout`, `wideLayout`, `playerLayout`, `dockProgressRect`).
-import { type PlayerLayout, type Rect, VIDEO_RADIUS, WINDOW_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
+import { type PlayerLayout, type Rect, VIDEO_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
 import { DOCK, dockBarHeight, dockProgressRect } from "./dock";
-import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PILL, PROGRESS, STRIP_ALERT, TOP_BAR, TRANSPORT, WIDE_COVER, bottomBlockHeight, lyricFontPx } from "./look";
+import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PILL, PROGRESS, STRIP_ALERT, TRANSPORT, WIDE_COVER, bottomBlockHeight, lyricFontPx } from "./look";
 import type { Measures } from "./morph";
 import { type AnchorEdge, COLUMN_ANCHOR, columnLayout, columnLyricsEnd, wideLayout, wideList } from "./playingLayout";
 import type { Surface } from "./surface";
@@ -65,8 +65,6 @@ export interface Asked {
   ad: boolean;
 }
 
-/** The title's and the artist's line box, in every form. */
-export const META_LINE = 1.25;
 /** The bar's line and the one under it: their line boxes and the gap between them. */
 export const BAR_LINE = { line: 1.2, next: 1.3, gap: 2 } as const;
 /** Around a glyph, its button's hit area. */
@@ -387,5 +385,3 @@ export const chromeAlpha = (bar: number) => Math.min(1, Math.max(0, 1 - 2 * bar)
 export const listAlpha = (bar: number) => Math.min(1, Math.max(0, 2 - 2 * bar));
 export const barLineAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar));
 export const barOnlyAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar - 1));
-
-export { TOP_BAR, WINDOW_RADIUS };

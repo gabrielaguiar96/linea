@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SYNC_PILL_BAND } from "./syncPill";
-import { LYRICS, TOP_BAR, fadeAlpha, lyricFade } from "./look";
-import { WIDE_LIST_MIN, COLUMN_ANCHOR, COLUMN_END, WIDE_BAND_MAX, WIDE_META, WIDE_MIN_COVER, anchorScrollTop, columnLayout, columnLyricsEnd, leadBlank, wideLayout, wideList } from "./playingLayout";
+import { LYRICS, STACK_META, TOP_BAR, fadeAlpha, lyricFade } from "./look";
+import { WIDE_LIST_MIN, COLUMN_ANCHOR, COLUMN_END, WIDE_BAND_MAX, WIDE_MIN_COVER, anchorScrollTop, columnLayout, columnLyricsEnd, leadBlank, wideLayout, wideList } from "./playingLayout";
 
 describe("playingLayout", () => {
   test("column_layout_at_380x600", () => {
@@ -183,7 +183,7 @@ describe("playingLayout", () => {
   });
 
   test("no_empty_band_is_over_a_tenth_of_the_window", () => {
-    expect(WIDE_META).toBe(119);
+    expect(STACK_META).toBe(119);
     const drawn = new Set<string>();
     for (let width = 640; width <= 1920; width += 10) {
       for (let height = 240; height <= 1200; height += 10) {
@@ -192,7 +192,7 @@ describe("playingLayout", () => {
         drawn.add(`${width}x${height}`);
         const label = `${width}x${height}`;
         const above = wide.cover.y - TOP_BAR.height;
-        const below = height - (wide.meta.y + WIDE_META * wide.meta.scale);
+        const below = height - (wide.meta.y + STACK_META * wide.meta.scale);
         // A pixel of rounding.
         expect(above, label).toBeLessThanOrEqual(WIDE_BAND_MAX * height + 1);
         expect(below, label).toBeLessThanOrEqual(WIDE_BAND_MAX * height + 1);

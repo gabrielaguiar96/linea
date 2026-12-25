@@ -2,10 +2,10 @@
 // the info strip (title, transport, progress) right under the video, and the panel (lyrics, queue,
 // search). One rule, with no empty space left over (spec 10.1): the window hugs its content
 // (`besideHeight`, `belowMinHeight`, applied by `fit.ts`), and a window that cannot change is filled.
-// Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the video is never below
-// 480 × 270 inside the mode's 480 × 423 minimum window. The window's one background (the thumbnail,
+// Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and it is never below 480 × 270 in a window
+// the app sizes (480 × 423 and up). A drag past that, on its way to another form, shows it as big as it fits. The window's one background (the thumbnail,
 // blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
-import { BOTTOM_BLOCK, LYRICS, PILL, PROGRESS, TOP_BAR, WIDE_COVER, belowFontPx, lyricFontPx } from "../lib/look";
+import { LYRICS, PILL, STACK_META, TOP_BAR, belowFontPx, lyricFontPx } from "../lib/look";
 import type { AnchorEdge } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 
@@ -67,19 +67,6 @@ export const STRIP_HEIGHT = 72;
  */
 export const STRIP_GAP = { beside: 13, below: 8, stack: 16 } as const;
 
-/**
- * The stack under its gap, at scale 1: side by side's meta (`WIDE_COVER`), the progress with its times and the
- * transport's row. 119 px and, with the gap, 135.
- */
-export const STACK_HEIGHT =
-  (WIDE_COVER.titlePx + WIDE_COVER.artistPx) * 1.25 +
-  WIDE_COVER.artistGap +
-  WIDE_COVER.progressGap +
-  PROGRESS.height +
-  BOTTOM_BLOCK.timeGap +
-  BOTTOM_BLOCK.timeRow +
-  BOTTOM_BLOCK.transportGap +
-  BOTTOM_BLOCK.transportRow;
 /** The stack at scale 1 goes under a video this wide (960 × 600's) and grows with it, up to `STACK_SCALE_MAX`. */
 export const STACK_VIDEO_REF = 608;
 export const STACK_SCALE_MAX = 1.25;
@@ -114,11 +101,6 @@ export const WINDOW_RADIUS = 18;
 
 /** The video's own rounded corners, a clip on its box (lote 2, frames 5 and 6: 10 px). */
 export const VIDEO_RADIUS = 10;
-
-/** The box is at least 480 × 270: an ad is seen whole or not at all. */
-export function videoFits(video: Rect): boolean {
-  return video.width >= VIDEO_MIN.width && video.height >= VIDEO_MIN.height;
-}
 
 /** The panel's height below the strip: 536 − 48 − 270 − 72 = 146 at the shortest fitted window. It holds the
  *  search field (compact, `searchFit.ts`) and one whole result card, or the queue's header and one row. A
@@ -182,7 +164,7 @@ const insetBelow = (width: number) => (width - VIDEO_MIN.width >= 2 * VIDEO_INSE
 /** The stack at `scale`: its gap and its block, in whole pixels. */
 function stackAt(scale: number): { gap: number; height: number } {
   const gap = Math.round(STRIP_GAP.stack * scale);
-  return { gap, height: gap + Math.ceil(STACK_HEIGHT * scale) };
+  return { gap, height: gap + Math.ceil(STACK_META * scale) };
 }
 /** The scale of the stack under a video this wide, where the height holds it. */
 const stackScale = (videoWidth: number) => clamp(Math.floor((videoWidth / STACK_VIDEO_REF) * 100) / 100, 1, STACK_SCALE_MAX);
@@ -244,12 +226,12 @@ function besideParts(width: number, height: number, free: number): Beside {
   if (free >= at(panel).height + stackAt(1).height + BESIDE_BOTTOM) {
     const left = free - BESIDE_BOTTOM - at(panel).height;
     const wanted = stackScale(at(panel).width);
-    let scale = stackAt(wanted).height <= left ? wanted : Math.max(1, Math.floor((left / (STRIP_GAP.stack + STACK_HEIGHT)) * 100) / 100);
+    let scale = stackAt(wanted).height <= left ? wanted : Math.max(1, Math.floor((left / (STRIP_GAP.stack + STACK_META)) * 100) / 100);
     // The content's least height for the leftover, a third above and two thirds below, to stay in the limit.
     const least = Math.ceil(free - 1.5 * EMPTY_BAND_MAX * height);
     panel = yieldTo(panel, PANEL_MIN, least - stackAt(scale).height);
     if (at(panel).height + stackAt(scale).height < least) {
-      scale = clamp((least - at(panel).height) / (STRIP_GAP.stack + STACK_HEIGHT), scale, STACK_SCALE_MAX);
+      scale = clamp((least - at(panel).height) / (STRIP_GAP.stack + STACK_META), scale, STACK_SCALE_MAX);
       panel = yieldTo(panel, PANEL_FLOOR, least - stackAt(scale).height);
     }
     const stack = stackAt(scale);

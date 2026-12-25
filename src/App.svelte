@@ -175,8 +175,6 @@
     title: fixture?.title ?? view.title ?? "",
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
-    // Every fixture cover is an image (a JPEG the gallery serves): the same path as a real cover, tint included.
-    coverIsCss: false,
   });
   /** The lines' auxiliary lines (the romanization and the translation, plan 6): only the gallery's for now. */
   const aux = $derived(fixture?.aux ?? null);

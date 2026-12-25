@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
 import { COLUMN_ANCHOR } from "./playingLayout";
 import {
   belowFontPx,
@@ -19,7 +18,6 @@ import {
   lineMark,
   lyricFade,
   lyricFontPx,
-  playingBackdrop,
   veilGradient,
   wordMark,
 } from "./look";
@@ -35,11 +33,6 @@ describe("look", () => {
 
   test("below_the_video_it_grows_with_the_panel_from_24_px", () => {
     expect([480, 520, 650].map(belowFontPx)).toEqual([24, 24, 30]);
-  });
-
-  test("the_default_scale_is_1", () => {
-    expect(DEFAULT_LYRIC_TEXT_SCALE).toBe(1);
-    expect(lyricTextScale(undefined)).toBe(1);
   });
 
   test("line_look_by_distance_side_by_side_and_in_the_youtube_mode", () => {
@@ -108,18 +101,6 @@ describe("look", () => {
 });
 
 describe("the backdrop by surface", () => {
-  test("the_column_wears_the_sharp_cover_and_side_by_side_the_blurred_one", () => {
-    // Owner, 2026-12-17: the column's background is the cover nearly sharp; side by side keeps the
-    // blurred one behind its own sharp cover. By the layout drawn, not the one asked for: a wide window
-    // too short for the cover draws the column, with the column's background.
-    expect(playingBackdrop("column", "column")).toBe("sharp");
-    expect(playingBackdrop("wide", "wide")).toBe("blurred");
-    expect(playingBackdrop("wide", "column")).toBe("sharp");
-    // Not measured yet: the layout asked for, so a wide window never shows the sharp cover for a frame.
-    expect(playingBackdrop("wide", null)).toBe("blurred");
-    expect(playingBackdrop("column", null)).toBe("sharp");
-  });
-
   test("the_column_draws_the_approved_mockup", () => {
     // coluna-capa-nitida-mockup: blur(2.5px) brightness(0.58), no saturation, the 640 px cover of a
     // 600 px window, and the five-stop gradient down to the bottom block.

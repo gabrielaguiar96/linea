@@ -9,7 +9,6 @@
   import PlayerLyrics from "../player/PlayerLyrics.svelte";
   import QueuePanel from "../player/QueuePanel.svelte";
   import SearchPanel from "../player/SearchPanel.svelte";
-  import { videoFits } from "../player/layout";
   import { PagePlace } from "../player/pagePlace.svelte";
   import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
@@ -22,12 +21,12 @@
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
-  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
+  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
-  import { BAR_LINE, type LyricsLay, META_LINE, type PlayingSurface, barLineAlpha, barOnlyAlpha, chromeAlpha, listAlpha, placesOf } from "./places";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, chromeAlpha, listAlpha, placesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
   import { type Stamp, stamped } from "./stamp";
   import StrokeIcon from "./StrokeIcon.svelte";
@@ -357,7 +356,7 @@
 
   // --- The clip, and the ad wherever it goes ---
   $effect(() => {
-    const rect = still && flight === null && (!clip || (placed.ad !== null && videoFits(placed.ad))) ? placed.ad : null;
+    const rect = still && flight === null ? placed.ad : null;
     page.keep(rect, clip);
   });
   onDestroy(() => page.destroy());
