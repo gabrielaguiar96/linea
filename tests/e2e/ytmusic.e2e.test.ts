@@ -1546,10 +1546,12 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(await until(async () => ytmusic!.openings() === before + 1 && (await page<boolean | null>("window.__linea?.snapshot().ready ?? null").catch(() => null))?.value === false)).toBe(true);
       await ctlOk("action", "next");
       const seen = new Set<string>();
-      expect(await until(async () => {
+      const plays = await until(async () => {
         seen.add((await state()).player!.status.status);
         return sounds().length === 2;
-      })).toBe(true);
+      });
+      // Once, on a Mac at a load of 100, nothing came of it for 40 s (2026-12-25): whether the page answers is what tells why.
+      if (!plays) throw new Error(JSON.stringify([[...seen], sounds(), await Promise.race([page("[document.visibilityState, performance.now(), window.__linea?.snapshot()]").catch(String), Bun.sleep(5_000).then(() => "the page does not answer")])]));
       expect(seen).not.toContain("failed");
       expect(await playerIs("playing", "lineaplay02")).toBe(true);
       expect(ytmusic!.openings()).toBe(before + 1);
