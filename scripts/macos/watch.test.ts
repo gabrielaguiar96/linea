@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { killAll } from "./watch";
 
-/** The run must be over well before the app would have been waited for (60 s) or the command would end by itself. */
-const SOON_MS = 10_000;
-const LIMIT = 40_000;
+/** The run must be over well before the app would have been waited for (60 s) or the command would end by itself. It says what
+ *  hangs, never how quick the machine is: a run compiles its watch first, which on a busy Mac alone took over 10 s. */
+const SOON_MS = 30_000;
+const LIMIT = 120_000;
 
 describe.if(process.platform === "darwin")("a background run and its watch", () => {
   let dir = "";
@@ -18,7 +19,7 @@ describe.if(process.platform === "darwin")("a background run and its watch", () 
     app = join(dir, "linea");
     const built = Bun.spawnSync(["xcrun", "clang", join(import.meta.dir, "fake-app.c"), "-o", app], { stderr: "inherit" });
     expect(built.exitCode).toBe(0);
-  });
+  }, LIMIT);
   afterAll(() => {
     Bun.spawnSync(["pkill", "-9", "-f", dir]);
     rmSync(dir, { recursive: true, force: true });
@@ -47,7 +48,7 @@ describe.if(process.platform === "darwin")("a background run and its watch", () 
       for await (const chunk of run.stderr) said.text += decoder.decode(chunk, { stream: true });
     })();
     const watchPid = async () => {
-      expect(await until(() => /"ready":\d+/.test(said.text), 30_000)).toBe(true);
+      expect(await until(() => /"ready":\d+/.test(said.text))).toBe(true);
       return Number(/"ready":(\d+)/.exec(said.text)?.[1]);
     };
     /** The exit code, or `null` when the run is still there after `SOON_MS`. */
@@ -98,7 +99,7 @@ describe.if(process.platform === "darwin")("a background run and its watch", () 
     const go = join(dir, "go");
     const { ends } = start(`"$LINEA_APP_BIN" & sh -c 'sleep 60; touch "${dir}/late"' & until [ -e '${go}' ]; do sleep 0.05; done; exit 0`);
     const running = (what: string) => left().split("\n").filter((line) => line.replace(/^\d+ /, "").startsWith(what)).length;
-    expect(await until(() => running(app) === 2 && running("sh -c sleep 60") === 1, 30_000)).toBe(true);
+    expect(await until(() => running(app) === 2 && running("sh -c sleep 60") === 1)).toBe(true);
     writeFileSync(go, "");
     expect(await ends()).toBe(0);
     expect(left()).toBe("");

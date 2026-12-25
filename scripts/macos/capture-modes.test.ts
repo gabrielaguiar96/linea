@@ -2,10 +2,13 @@
 // outside CI unless a person sets LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4). Here it runs from an empty
 // directory with every program it starts (bun, curl, screencapture, ffmpeg) replaced by a stand-in that only
 // leaves a mark, so nothing opens whatever the script does.
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// For a script that hangs, not for a slow machine.
+setDefaultTimeout(60_000);
 
 const SCRIPT = join(import.meta.dir, "capture-modes.sh");
 // A POSIX shell script with POSIX stand-ins: Windows has neither.
@@ -30,7 +33,7 @@ function run(env: Record<string, string>, extraStubs: Record<string, string> = {
   };
   for (const tool of ["bun", "curl", "screencapture", "ffmpeg"]) stub(tool, `echo ${tool} >> "${mark}"\nexit 1`);
   for (const [name, body] of Object.entries(extraStubs)) stub(name, body);
-  const result = Bun.spawnSync(["sh", SCRIPT, join(dir, "shots")], { cwd: dir, env: { PATH: `${stubs}:/usr/bin:/bin`, HOME: dir, ...env }, timeout: 5000 });
+  const result = Bun.spawnSync(["sh", SCRIPT, join(dir, "shots")], { cwd: dir, env: { PATH: `${stubs}:/usr/bin:/bin`, HOME: dir, ...env }, timeout: 30_000 });
   return { run: result, mark, shots: join(dir, "shots") };
 }
 

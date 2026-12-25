@@ -1,8 +1,10 @@
 // The packages' icons are Linea's, on nothing: a ground of any color is a square in the Dock and in the taskbar.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
+
+setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
 const ICONS = join(import.meta.dir, "../../src-tauri");
 const conf = JSON.parse(readFileSync(join(ICONS, "tauri.conf.json"), "utf8"));

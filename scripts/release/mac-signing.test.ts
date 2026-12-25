@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
 const SECRETS = { APPLE_CERTIFICATE: "a", APPLE_CERTIFICATE_PASSWORD: "b", APPLE_SIGNING_IDENTITY: "c", APPLE_API_ISSUER: "d", APPLE_API_KEY: "e", APPLE_API_KEY_P8: "the key\nof two lines" };
 

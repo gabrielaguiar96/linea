@@ -1,7 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+
+setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
 const PACKAGES = ["mac/Linea_0.2.0_aarch64.dmg", "mac/Linea.app.tar.gz", "mac/Linea.app.tar.gz.sig", "linux/deb/Linea_0.2.0_amd64.deb", "linux/deb/Linea_0.2.0_amd64.deb.sig", "linux/appimage/Linea_0.2.0_amd64.AppImage", "linux/appimage/Linea_0.2.0_amd64.AppImage.sig", "linux/appimage/Linea_0.2.0_amd64.AppImage.packages.txt", "windows/Linea_0.2.0_x64-setup.exe", "windows/Linea_0.2.0_x64-setup.exe.sig"];
 

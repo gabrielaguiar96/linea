@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,8 +15,11 @@ process.on("exit", () => rmSync(place, { recursive: true, force: true }));
 
 /** It and its child write where they are, and end only by force. */
 const STUBBORN = `trap '' TERM; (trap '' TERM; echo $$ > "$TMPDIR/child"; sleep 60; sleep 60) & echo here > "$TMPDIR/parent"; wait; wait`;
+/** For what never comes, however busy the machine: each look is a `ps`, and a run is over only after a few. */
+const SOON_MS = 30_000;
+setDefaultTimeout(120_000);
 const until = async (what: () => boolean) => {
-  for (const from = Date.now(); !what(); await Bun.sleep(20)) if (Date.now() - from > 5_000) throw new Error("it never came");
+  for (const from = Date.now(); !what(); await Bun.sleep(20)) if (Date.now() - from > SOON_MS) throw new Error("it never came");
 };
 
 describe.if(process.platform !== "win32")("what a run leaves on a person's Mac", () => {
@@ -52,7 +55,7 @@ describe.if(process.platform !== "win32")("what a run leaves on a person's Mac",
     writeFileSync(join(library, "Preferences", "com.google.Chrome.plist"), "the person's");
     mkdirSync(join(library, "WebKit", "attach_gate"));
     const ours = ofRun(processes(), [], run.work);
-    expect(await run.end(500)).toEqual([]);
+    expect(await run.end(500, SOON_MS)).toEqual([]);
     await going;
     expect(existsSync(run.work)).toBe(false);
     expect(processes().filter(({ pid }) => ours.includes(pid))).toEqual([]);
@@ -61,7 +64,7 @@ describe.if(process.platform !== "win32")("what a run leaves on a person's Mac",
     expect(existsSync(join(library, "Preferences", "com.google.Chrome.plist"))).toBe(true);
     // And nothing starts any more.
     expect((await run.run(["true"], { cwd: place })).code).toBe(1);
-  }, 40_000);
+  });
 
   test("of a killed run nothing is left to start again, and whoever runs the same program elsewhere goes on", async () => {
     // As `bun test` with its browsers: its own command names no folder, and it opens another as one is closed.
@@ -86,7 +89,7 @@ describe.if(process.platform !== "win32")("what a run leaves on a person's Mac",
       runner.kill("SIGKILL");
       await runner.exited;
       const beside = others.map((other) => ofRun(processes(), [other.pid], "/nowhere"));
-      expect(await Run.again(work, library).end(2_000)).toEqual([]);
+      expect(await Run.again(work, library).end(2_000, SOON_MS)).toEqual([]);
       const gone = () => processes().filter(({ pid, command }) => its.includes(pid) || command.includes(`${work}/`));
       expect(gone()).toEqual([]);
       await Bun.sleep(500);
@@ -96,7 +99,7 @@ describe.if(process.platform !== "win32")("what a run leaves on a person's Mac",
     } finally {
       for (const pid of ofRun(processes(), [...others.map((other) => other.pid), runner.pid, ...its], work)) process.kill(pid, "SIGKILL");
     }
-  }, 40_000);
+  });
 
   test("while something of it still runs its folder stays, for the next time to find it by", async () => {
     const run = Run.start(library, place);
@@ -108,9 +111,9 @@ describe.if(process.platform !== "win32")("what a run leaves on a person's Mac",
     const problems = await Run.again(run.work, library).end(200, 200);
     process.kill = kill;
     expect([problems.length > 0, problems.every((what) => /still runs/.test(what)), existsSync(run.work)]).toEqual([true, true, true]);
-    expect(await run.end(200)).toEqual([]);
+    expect(await run.end(200, SOON_MS)).toEqual([]);
     await going;
-  }, 40_000);
+  });
 
   test("what a killed run left goes later", async () => {
     const run = Run.start(library, place);
@@ -123,5 +126,5 @@ describe.if(process.platform !== "win32")("what a run leaves on a person's Mac",
     expect(existsSync(join(library, "Preferences", "probe.plist"))).toBe(false);
     expect(processes().filter(({ command }) => command.includes(run.work))).toEqual([]);
     expect(() => Run.again(library, library)).toThrow("not a run");
-  }, 40_000);
+  });
 });

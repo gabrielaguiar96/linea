@@ -15,7 +15,7 @@ const alive = (pid: number) => {
 };
 
 async function until(condition: () => boolean): Promise<boolean> {
-  const deadline = Date.now() + 8_000;
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (condition()) return true;
     await Bun.sleep(50);
@@ -63,4 +63,4 @@ test.skipIf(process.platform === "win32")("a gallery that throws, or is told to 
   } finally {
     for (const { pid } of [thrown, stopped]) if (alive(pid)) process.kill(pid);
   }
-}, 20_000);
+}, 120_000);
