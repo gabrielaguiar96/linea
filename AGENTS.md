@@ -283,7 +283,8 @@ person wrote for the video, only correct their timing.
   and changes it there, and keeps no copy.
 - **Nothing goes on before the person's yes** (`extension/consent.js`, the one owner of it): the manifest names no content script, and
   `background.js` puts them in YouTube's pages (`content-scripts.js`) once the person presses "I agree" on `options.html`, the
-  page that opens as it is installed, and takes them out when they turn it off there. Without it the worker asks the app nothing.
+  page that opens as it is installed, and takes them out when they turn it off there. Without it the worker asks the app nothing; as it is taken back, the app hears
+  once more what each tab said last, as of a page that goes, so that the strip leaves the video at once (`farewell`).
   What that page says is read, and `consent.js`'s `VERSION`, change with the report: a higher one asks again who agreed to less.
   The harness of the tests (`launchWithExtension`) agrees by that page's own button; `agrees: false` leaves it asking.
 - The extension never reads a password, a cookie or a token, never blocks, skips or hides an ad, never presses a button of
