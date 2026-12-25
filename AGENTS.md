@@ -24,6 +24,7 @@ person wrote for the video, only correct their timing.
 
 - Rust: `rust-toolchain.toml` pins the toolchain (1.100.1, with clippy); the workflows install the same
   version. Lint with `cargo clippy --workspace --all-targets -- -D warnings`.
+- A workflow installs Ubuntu's packages by `bash scripts/ci/apt.sh PACKAGE...` alone: it leaves out Azure's mirror where that one is slow.
 - Core: `cargo test -p linea-core`
 - Web and scripts: `bun test`
 - App, in the background (Linux, invisible and silent):
