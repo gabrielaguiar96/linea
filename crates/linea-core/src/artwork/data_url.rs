@@ -9,6 +9,9 @@ use std::time::Duration;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
+use crate::disk;
+use crate::http::{read_capped, ReadError};
+
 /// A real cover is far below this; the cap keeps a hostile URL from filling memory.
 const MAX_ARTWORK_BYTES: usize = 2 * 1024 * 1024;
 
@@ -171,36 +174,36 @@ fn pictures_client() -> &'static reqwest::Client {
 pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Result<String, ArtworkFetchError> {
     let path = cache_path(dir, url);
     if kind == ImageKind::Cover {
-        if let Ok(bytes) = std::fs::read(&path) {
-            // One kept before that is no picture is asked for again.
-            if let Ok(kept) = encode(&bytes) {
-                return Ok(kept);
-            }
+        let path = path.clone();
+        // One kept before that is no picture is asked for again.
+        if let Some(kept) = disk::off_thread(move || encode(&disk::read_kept(&path).ok()?).ok()).await.flatten() {
+            return Ok(kept);
         }
     }
-    let http = |e: reqwest::Error| ArtworkFetchError::Http(e.to_string());
-    let mut response = pictures_client().get(url).send().await.map_err(http)?;
+    // Without the address, which would go to the log.
+    let http = |e: reqwest::Error| ArtworkFetchError::Http(e.without_url().to_string());
+    let response = pictures_client().get(url).send().await.map_err(http)?;
     if !response.status().is_success() {
         return Err(ArtworkFetchError::Http(format!("status {}", response.status())));
     }
-    if let Some(declared) = response.content_length().filter(|&n| n as usize > MAX_ARTWORK_BYTES) {
-        return Err(ArtworkFetchError::Size(declared as usize));
-    }
-    // Read in chunks and stop at the cap: an undeclared body never lands whole in memory.
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(http)? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > MAX_ARTWORK_BYTES {
-            return Err(ArtworkFetchError::Size(bytes.len()));
-        }
-    }
+    let bytes = read_capped(response, MAX_ARTWORK_BYTES).await.map_err(|error| match error {
+        ReadError::TooBig(size) => ArtworkFetchError::Size(size),
+        other => ArtworkFetchError::Http(other.to_string()),
+    })?;
     if bytes.is_empty() {
         return Err(ArtworkFetchError::Size(0));
     }
     let encoded = encode(&bytes)?;
     // The cache is an optimization: failing to write it must not lose the cover.
-    if kind == ImageKind::Cover && std::fs::create_dir_all(dir).is_ok() {
-        let _ = std::fs::write(&path, &bytes);
+    if kind == ImageKind::Cover {
+        let dir = dir.to_path_buf();
+        disk::off_thread(move || {
+            if let Err(error) = disk::write_whole(&path, &bytes) {
+                tracing::warn!(%error, "cannot keep a cover");
+            }
+            disk::keep_under(&dir, disk::MAX_COVERS_BYTES);
+        })
+        .await;
     }
     Ok(encoded)
 }
