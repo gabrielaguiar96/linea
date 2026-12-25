@@ -274,11 +274,20 @@ person wrote for the video, only correct their timing.
   the page hands the window over and takes it back (`strip` in `App.svelte`), one operation of the line every other size waits
   in (`inWindow`). It goes there only with lyrics that have times, whenever they come. There it takes no press and no focus, saves no setting, and goes back to the exact place it had; a page that
   does not give it back in 1 s loses it. It never covers an ad, and never shows a window the person hid.
+  - **Where the page starts in the browser's window** is worked out from its sizes; with something beside the page (a panel,
+    vertical tabs) from the pointer's last move over it, and until there is one the strip stays away. The extension's worker does
+    that sum, since it alone knows the zoom, and the pointer's own place never leaves the browser.
+  - **On Windows each screen has its own way from the browser's coordinates to real pixels** (`attached/screens.rs`); on the
+    other systems the whole desktop has one.
 - **The app owns the "lyrics on the video" preference** (`extension.json` in the config dir); the extension's page asks for it
   and changes it there, and keeps no copy.
 - The extension never reads a password, a cookie or a token, never blocks, skips or hides an ad, never presses a button of
   the page, and never patches the page's `fetch`. `extension/tests/manifest.test.js` has its exact permissions.
-- Tests: `bun test extension scripts/extension`. The stores' package: `bun scripts/extension/pack.ts` (without the `key`, which they refuse).
+- Tests: `bun test extension scripts/extension`. The stores' package: `bun scripts/extension/pack.ts` (without the `key`, which they refuse);
+  `extension.yml` uploads it on each push to `main`. What goes with it is in `extension/store/` and `extension/PRIVACY.md`: a permission or a
+  field of the report that changes changes them too. The owner is who submits.
+- **Its page in the store** is `EXTENSION_PAGE` (`src-tauri/src/bridge/invite.rs`), `None` until it is published: with it, the "nothing playing"
+  screen has a line that opens it, for who never had the extension.
 - With no browser: `bun tools/linea-ctl.ts extension report FILE|-` gives the app a report as the extension would, and
   `wait --attached true|false` waits for what comes of it.
 - With the app, end to end (its own app instance; a Chrome for Testing in `CHROME`, from
@@ -291,6 +300,15 @@ person wrote for the video, only correct their timing.
   ```
   On macOS and Windows, on the CI's machines alone (`extension.yml`), through `bun scripts/run-app.ts`: it opens a browser's
   window too, so `LINEA_BACKGROUND=1` does not do.
+- **On the real YouTube** (`tests/e2e/extension-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`): the id, the position, the strip, the
+  lyrics and the sync, on machines with a residential IP and only when their owner chooses to. The browser is muted, nobody is
+  signed in, and it stops at YouTube's first anti-bot answer:
+  ```sh
+  cargo build -p linea-sync --example transcribe
+  LINEA_E2E=1 LINEA_E2E_YOUTUBE=1 LINEA_SYNC_OFFLINE=0 LINEA_E2E_RUNTIME_DIR=<dir> LINEA_HEADLESS_WM=1 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/extension-youtube.e2e.test.ts"
+  ```
+  Mac and Windows: `LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id | .tgz> --extension`.
 - The gate (`tests/extension/`, `.github/workflows/extension-gate.yml`) measures in real browsers what all this depends on; its
   numbers are in `docs/spikes/extension-gate.md`. `LINEA_CHROME_BRANDED=1` runs it in the Chrome people have, which takes no
   `--load-extension`.

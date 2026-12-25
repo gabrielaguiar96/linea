@@ -104,6 +104,64 @@ y = screenY + outerHeight − innerHeight − borda
 
 A da extensão antiga (sem a borda de baixo) erra 4 px a 1×, 5,5 a 1,5× e 8 a 2× no Linux, e 8 px no Windows.
 
+## Com algo ao lado da página: painel lateral e abas verticais (Linux, 2026-12-25)
+
+A fórmula dos tamanhos supõe bordas iguais dos dois lados. Um painel lateral, ou as abas verticais, tiram de 130 a 197 px de cada
+"borda", e o navegador não diz de que lado. O app não punha a faixa (`place`), nunca no lugar errado.
+
+O que diz onde a página começa é o ponteiro: só ele chega à página nas coordenadas da tela e nas dela ao mesmo tempo.
+
+```
+x = screenX do ponteiro − screenX da janela − clientX × zoom
+```
+
+Medido sob Xvfb contra a tela, com zoom de 0,8 a 1,25: o começo da página foi o mesmo em todos, a 0,4 px do vídeo.
+
+| | começo da página (x, y) |
+|---|---|
+| Chrome, painel à direita | 12, 143 |
+| Chrome, painel à esquerda (1× e 1,5×) | 382, 143 |
+| Edge 159, abas verticais | 253, 81 |
+
+- A página não conhece o zoom; o service worker conhece, faz a conta e manda só o resultado (`pageAt`). O lugar do ponteiro não
+  sai do navegador.
+- A regra (`view`, em `src-tauri/src/attached/geometry.rs`): pelos tamanhos quando a página é tudo o que há sob o topo do
+  navegador; com algo ao lado, pelo ponteiro.
+- **Com o app** (`with_a_panel_at_the_right`, `..._left`, `with_the_tabs_at_the_side`): faixa a 0 px do vídeo nos três casos, no
+  Chrome for Testing 306, 307 e 458 ms depois de o ponteiro andar, e no Edge 409, 613 e 507 ms.
+- **Limites:** com algo ao lado, a faixa só entra depois de o ponteiro passar sobre a página. Um painel que troca de lado sem
+  mudar de largura deixa a faixa no lugar antigo até o próximo movimento.
+
+## Telas de escalas diferentes (2026-12-25)
+
+- **macOS:** todas as telas estão num espaço só, em pontos, no navegador e no app. Nada a converter.
+- **Linux (X11):** os pixels são um espaço só, e a escala é uma para todas as telas.
+- **Windows:** o app usa pixels reais, e o Chrome e o Edge fazem um espaço próprio: cada tela é o tamanho real dela dividido pela
+  escala dela, encostada na vizinha a partir da principal (Chromium, `ui/display/win/screen_win.cc` e `scaling_util.cc`). A conta
+  antiga, `coordenada × escala`, só vale na principal. Numa tela a 150 % à direita de uma de 1920 px a 100 %, ela erra 960 px.
+
+Com escalas diferentes, o app acha a tela da janela pela área útil dela, que a página diz (`screen.availLeft` e os outros três),
+e parte do começo dela em pixels reais (`shift`, em `src-tauri/src/attached/screens.rs`). Entre duas telas iguais, vale a que o
+Chromium poria mais perto. Se nenhuma serve, a faixa não entra.
+
+- **Provado sem duas telas:** a conta, contra as posições que o Chromium dá a seis arranjos (tela à direita, à esquerda e mais
+  baixa, alinhada pelo pé, duas iguais ao lado de um notebook, uma de cada lado, todas na mesma escala): até 1 px
+  (`on_windows_each_screen_has_its_own_way_to_real_pixels`).
+- **Falta medir, só com dois monitores de escalas diferentes no Windows:** a faixa na segunda tela, a janela do navegador
+  arrastada de uma para a outra ou parada entre as duas, e a volta da janela do Linea quando ela mora na outra tela.
+
+## A aba fechada com outra por baixo (2026-12-25)
+
+No `extension-windows`, a prova do fecho exigia um momento sem faixa, e não houve: a letra foi direto para a aba que ficou à
+frente, com o mesmo vídeo. No log, o Windows teve uma só sessão do navegador o tempo todo, e a posição final é a da aba que ficou
+(9254 ms; a página dizia 9295 ms).
+
+- Duas abas com o mesmo vídeo, a menos de 5 s uma da outra (`BROWSER_MAX_SKEW_MS`), são a mesma música para o app: a passagem leva
+  uns 95 ms (Linux). A mais de 5 s, a faixa sai e volta quando o sistema muda de aba, uns 0,8 s depois.
+- **Uma sessão que acaba não volta** com a renovação do leitor do Windows (`RENEW_MS`): em toda a suíte, 24 sessões saíram da lista
+  do sistema e as 24 foram dadas por acabadas 1 s depois. A regra está em `a_session_that_ended_between_two_managers_is_never_back`,
+  e a suíte agora espera 5 s de silêncio depois da última aba e do navegador fechado.
+
 ## Passo 5: os nomes, no YouTube de verdade (Linux)
 
 - **32 de 32 clipes tocaram e casaram:** o título e o artista do `mediaSession` são os que o sistema mostra. O relógio dos dois
