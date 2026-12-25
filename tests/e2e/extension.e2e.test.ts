@@ -493,7 +493,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await until("the full screen has it", (s) => s.browser?.attached === false && s.browser.attachBlocked === "fullscreen", 3_000);
     await is_back(home);
     await page.evaluate("document.exitFullscreen().then(() => true)");
-    await until_attached(true, 5_000);
+    // Not before the browser's window is in its place: on a Mac it is drawn on its way there for up to 1 s.
+    console.log(`out of the full screen: on the video in ${await until_attached(true, 5_000)} ms`);
     await Bun.sleep(400);
     expect((await off()).px).toBeLessThanOrEqual(8);
   }, 90_000);

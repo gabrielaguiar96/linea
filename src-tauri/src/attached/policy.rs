@@ -16,6 +16,9 @@ const STAY_RATIO: f64 = 0.40;
 const GLITCH_MS: u64 = 300;
 /// From one video to the next the page is a little ahead of the system's word for it, or behind (up to 2 s, measured).
 const BETWEEN_VIDEOS_MS: u64 = 3_000;
+/// Out of the full screen the browser's window is not in its place at once. In Chrome on macOS the first report still has the
+/// full screen's frame, and the video is drawn on its way back for up to 1 s (measured): the strip would be there before it.
+const SETTLES_MS: u64 = 1_000;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Input<'a> {
@@ -43,20 +46,29 @@ pub struct Attach {
     pub blocked: Option<AttachBlocked>,
     /// There is a reason to leave since then.
     pub(super) bad_since: Option<u64>,
+    /// The full screen was left: not on the video before then.
+    pub(super) settles_at: Option<u64>,
 }
 
 /// A reason, and how long it is let go by.
 type Reason = (Option<AttachBlocked>, u64);
 
 pub fn decide(input: Input, before: Attach, now_ms: u64) -> Attach {
-    let Some((blocked, patience)) = reason(input, before.on) else {
-        return Attach { on: true, ..Attach::default() };
+    let reason = reason(input, before.on);
+    let is_full = matches!(reason, Some((Some(AttachBlocked::Fullscreen), _)));
+    let was_full = before.blocked == Some(AttachBlocked::Fullscreen);
+    let settles_at = before.settles_at.or(was_full.then_some(now_ms + SETTLES_MS)).filter(|_| !is_full);
+    let Some((blocked, patience)) = reason else {
+        return match settles_at {
+            Some(at) if now_ms < at => Attach { blocked: Some(AttachBlocked::Fullscreen), settles_at, ..Attach::default() },
+            _ => Attach { on: true, ..Attach::default() },
+        };
     };
     let since = before.bad_since.filter(|_| before.on).unwrap_or(now_ms);
     if before.on && now_ms.saturating_sub(since) < patience {
         return Attach { bad_since: Some(since), ..before };
     }
-    Attach { blocked, ..Attach::default() }
+    Attach { blocked, settles_at, ..Attach::default() }
 }
 
 fn reason(input: Input, on: bool) -> Option<Reason> {
