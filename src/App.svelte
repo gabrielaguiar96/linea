@@ -7,6 +7,7 @@
   import { flushSync, onMount, tick, untrack } from "svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
+  import { forgetReading } from "./lib/LyricLines.svelte";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
@@ -14,7 +15,7 @@
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
-  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type PlayerView, type TallForm, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf } from "./lib/forms";
+  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type Turning, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning } from "./lib/forms";
   import { IDLE } from "./lib/look";
   import { t } from "./lib/i18n";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
@@ -60,8 +61,8 @@
   })();
 
   let view = $state(initialView);
-  /** The cover as loaded, stamped with its URL: shown only while that URL is the track's. */
-  let coverLoad = $state<Stamp<string>>(null);
+  /** The cover as loaded (`null`: it could not be), stamped with its URL: shown only while that URL is the track's. */
+  let coverLoad = $state<Stamp<string | null>>(null);
   let now = $state(Date.now());
   /** The window's size or, on its way between two forms, the one it goes to (`change`). */
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
@@ -89,10 +90,14 @@
   const lyricsPhase = $derived(lyrics.phase);
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const RIG_PLAYER: WirePlayer = { queue: [], current: null, status: { status: "idle" }, shown: true, visible: true, frameReady: true, session: 0, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false };
+  const rigQueue = fixture?.regular?.queue;
   const player = $derived<WirePlayer | null>(
-    fixture?.youtube
+    rigQueue
+      ? { ...RIG_PLAYER, ...rigQueue.radio, queue: rigQueue.items, current: rigQueue.current }
+      : fixture?.youtube
       ? {
           ...RIG_PLAYER,
+          ...fixture.youtube.radio,
           queue: fixture.youtube.queue,
           current: fixture.youtube.current,
           status: fixture.youtube.status,
@@ -103,14 +108,13 @@
   /** The item of Linea's player that is the window's track; `null` when the track is another player's. */
   const playerItem = $derived(player === null || player.current === null || (!fixture && view.videoId === null) ? null : (player.queue[player.current] ?? null));
   /** The other recording, just asked for of the item `videoId`: the player turns to it in a moment, or once its ad is over. */
-  let turning = $state<{ videoId: string; view: PlayerView } | null>(null);
+  let turning = $state<Turning | null>(null);
   /** The recording that plays, or is to; `null` for another player's track. */
-  const recording = $derived(playerItem === null ? null : turning?.videoId === playerItem.videoId ? turning.view : recordingOf(playerItem));
+  const recording = $derived(playerItem === null ? null : turning?.videoId === playerItem.videoId ? turning.view : recordingOf(playerItem, player?.clip));
   /** What two columns show of this track. */
   const two = $derived<TwoColumns>(recording === "video" ? "clip" : "cover");
   $effect(() => {
-    // Turned: the item is the other recording's now.
-    if (turning !== null && playerItem !== null && turning.videoId !== playerItem.videoId) turning = null;
+    if (turning !== null && !stillTurning(turning, { item: playerItem, current: player?.current ?? null, hasTrack })) turning = null;
   });
   /** What they show now: `two`, once its turn comes (`settleTwo`). */
   let twoShown = $state<TwoColumns>("cover");
@@ -170,13 +174,13 @@
 
   const coverUrl = $derived(view.artwork.status === "found" ? view.artwork.url : null);
   const cover = $derived(stamped(coverLoad, coverUrl));
+  /** There may be one, and it is not here yet. */
+  const coverComes = $derived(view.artwork.status === "loading" || (coverUrl !== null && coverLoad?.key !== coverUrl));
 
   const shown = $derived({
     title: fixture?.title ?? view.title ?? "",
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
-    // Every fixture cover is an image (a JPEG the gallery serves): the same path as a real cover, tint included.
-    coverIsCss: false,
   });
   /** The lines' auxiliary lines (the romanization and the translation, plan 6): only the gallery's for now. */
   const aux = $derived(fixture?.aux ?? null);
@@ -242,8 +246,9 @@
   }
 
   /** Every size the program gives the window (`window_size.rs`): what it grew never puts it past its screen, and
-   *  a drag from before it is forgotten. Answers with the size it really has then. */
-  const resize = (next: Size) => invoke<Size>("resize_window", { width: next.width, height: next.height });
+   *  a drag from before it is forgotten. Answers with the size it really has then. At the end of a `way`, the size the
+   *  window had for it: one that has another by then keeps it. */
+  const resize = (next: Size, way: Size | null = null) => invoke<Size>("resize_window", { width: next.width, height: next.height, way });
 
   /** Window geometry changes run one at a time, in order: two chains never interleave. */
   let geometry: Promise<unknown> = Promise.resolve();
@@ -264,6 +269,8 @@
   let still = $state(true);
   /** The change of form the window is on: a later one takes its place on the way. */
   let turn = 0;
+  /** The size the window was given for that way (`stretch_window`). */
+  let stretched: Size | null = null;
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   /** The page has the window's new size too: it comes a little after the window's. */
@@ -287,9 +294,10 @@
     if (still || mine !== turn) return;
     // The person took the border on the way (`stretch_window` forgets any drag from before it): the size is theirs. With
     // no way there was no time to: a drag the window still tells of is from before, and the form asked for takes its size.
+    // A size that came from the desktop on the way stays too (`resize`).
     const now = straight ? null : await windowNow().catch(() => null);
     const theirs = now !== null && now.drag !== null;
-    const has = theirs ? now.size : await resize(to).catch(() => to);
+    const has = theirs ? now.size : await resize(to, straight ? null : stretched).catch(() => to);
     await pageIs(has);
     if (mine !== turn) return;
     size = has;
@@ -308,10 +316,12 @@
     const from = screen;
     if (from === null || !opened || hidden || calm()) return straight(to, mutate);
     const mine = ++turn;
-    // No page over the clip's place from the first step on.
-    if (still && (surface === "youtube" || player?.ad)) await invoke("player_place", { kept: null }).catch(() => {});
-    still = false;
-    const way = await invoke<{ from: [number, number]; by: [number, number] }>("stretch_window", { content: from.content(), to });
+    // No page over the clip's place, nor the ad's, from the first step on.
+    await from.uncover(() => (still = false));
+    const way = await invoke<{ from: [number, number]; by: [number, number]; size: Size }>("stretch_window", { content: from.content(), to }).catch(() => null);
+    // The window did not make room for the way: it goes there without one.
+    if (way === null) return straight(to, mutate);
+    stretched = way.size;
     if (screen !== from) {
       // What it showed is gone meanwhile (the track ended).
       size = to;
@@ -472,12 +482,12 @@
     if (!goesOn || homeFrom === null) return;
     const { form, width } = homeFrom;
     const now = await windowNow();
-    sheetWindow = null; // the window takes the form's size, not Home's again
     await unfix();
     if (form === "bar") return change({ width, height: DOCK_DEFAULT_HEIGHT }, leftHome);
     await take(form, two, now.room);
   }
   function leftHome() {
+    sheetWindow = null; // the window has another screen's size, never again Home's from before the sheet
     [atHome, homeFrom, going, wentHome] = [false, null, null, false];
   }
 
@@ -575,27 +585,33 @@
     );
   }
 
-  /** The window made the mini-player of `screen`, `height` tall, or given back the size from before it. */
-  async function settleCompact(compact: boolean, screen: string, height: number) {
+  /** Whether the window should be the mini-player now; `null`, it keeps the size it has (`compactFor`). The clip has a
+   *  screen without lyrics too: back in two columns, it waits for none. */
+  const compactNow = () => (compactForm === "two" && hasTrack && twoShown === "clip" ? false : compactFor(surface, lyricsPhase, settingsLoaded));
+
+  /** The window made the mini-player of the screen there is, or given back the size from before it: `compact`, as it was
+   *  asked for. What came while this waited its turn (another form, a track with lyrics) has the last word. */
+  async function settleCompact(compact: boolean) {
     if (compact) {
-      // The clip took the window while this waited its turn: it is not the mini-player's.
-      if (surface === "youtube") return;
+      if (compactNow() !== true) return;
       const from = compactApplied;
-      const to = { ...compactTarget(), height };
-      compactScreen = screen;
-      if (from !== null && from.width === to.width && from.height === to.height) return;
+      const to = compactTarget();
+      if (from !== null && from.width === to.width && from.height === to.height) return void (compactScreen = surface);
       // The size to give back is the one before the mini-player, never one of its own.
       if (from === null) {
         await look();
         const at = placeNow(await windowNow());
+        if (compactNow() !== true) return;
         away = kept(settings, at, twoShown);
         compactForm = away.twoColumns ? "two" : "one";
       }
       stop();
-      compactApplied = to;
-      await fixCompact(from, to);
+      compactScreen = surface;
+      compactApplied = compactTarget();
+      await fixCompact(from, compactApplied);
     } else if (compactApplied !== null) {
       const now = await windowNow();
+      if (compactNow() === true) return;
       const back = compactForm !== null && restoreStillValid(placeOf(now), compactApplied) && !settings.dockLocked ? compactForm : null;
       await release();
       const sizes = away ?? settings;
@@ -606,15 +622,16 @@
 
   $effect(() => {
     if (fixture || !opened) return;
-    // The clip has a screen without lyrics too: back in two columns, it waits for none.
-    const compact = compactForm === "two" && hasTrack && twoShown === "clip" ? false : compactFor(surface, lyricsPhase, settingsLoaded);
+    void compactHeight;
+    const compact = compactNow();
     if (compact === null) return;
-    const height = compactHeight;
-    const screen = surface;
-    const timer = setTimeout(() => inWindow(() => settleCompact(compact, screen, height)), compact && compactApplied !== null && compactScreen === screen ? 0 : COMPACT_DEBOUNCE_MS);
+    const timer = setTimeout(() => inWindow(() => settleCompact(compact)), compact && compactApplied !== null && compactScreen === surface ? 0 : COMPACT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   });
 
+  /** Somebody is signed in, as the Home on the screen says. */
+  let account = $state(false);
+  const signOut = () => void (fixture || invoke("music_sign_out"));
   const sheetShown = $derived(signIn !== "closed" && surface === "home");
   $effect(() => {
     if (!fixture && signIn !== "closed" && !sheetShown) void invoke("music_sign_in_cancel");
@@ -675,13 +692,13 @@
       else if (!near(last, tall, 1)) await resize(last);
       for (let sized = ""; ; ) {
         takeHeld();
-        const compact = compactFor(surface, lyricsPhase, settingsLoaded) === true;
+        const compact = compactNow() === true;
         const asked = [two, atHome, going !== null, compact, compact && compactHeight].join();
         if (asked === sized) break;
         sized = asked;
         await settleTwo();
         await leaveHome();
-        await settleCompact(compact, surface, compactHeight);
+        await settleCompact(compact);
         size = placeOf(await windowNow());
         await tick();
       }
@@ -727,6 +744,18 @@
     if (!fixture) void invoke<WirePlayer>("player_queue", { op }).catch(() => {});
   }
 
+  /** The queue's "Autoplay", just asked for: shown at once, and the state has it a moment later. */
+  let autoplayAsked = $state<boolean | null>(null);
+  const queued = $derived(player && { ...player, autoplay: autoplayAsked ?? player.autoplay });
+  function setAutoplay(on: boolean) {
+    if (fixture) return;
+    autoplayAsked = on;
+    void invoke<WirePlayer>("player_autoplay", { on }).catch(() => (autoplayAsked = null));
+  }
+  $effect(() => {
+    if (autoplayAsked !== null && player?.autoplay === autoplayAsked) autoplayAsked = null;
+  });
+
   /** A search result into the queue: "Play" puts it next and plays it, "Add" (the ＋ of both windows)
    *  appends it and plays nothing, with the mode open or closed. One call each: Rust adds and plays in
    *  one step, and builds the queue item from the result. Resolves once the queue has it. */
@@ -739,7 +768,11 @@
   const playerNote = $derived.by(() => {
     if (playerItem === null) return null;
     if (player?.shown && player.ad) return t("playerAd");
-    if (player?.status.status === "failed") return t(PAGE_FAILURES[player.status.reason] ?? "playerFailed");
+    if (player?.status.status === "failed") {
+      const page = PAGE_FAILURES[player.status.reason];
+      // The page's own failures are said in the clip's place where there is one, empty then.
+      if (page === undefined || surface !== "youtube") return t(page ?? "playerFailed");
+    }
     return playerItem.unplayable ? t(UNPLAYABLE_REASONS[playerItem.unplayable]) : null;
   });
 
@@ -761,9 +794,13 @@
   $effect(() => {
     const url = coverUrl;
     if (url === null) return;
+    let cancelled = false;
     void artworkDataUrl(url).then((dataUrl) => {
-      if (dataUrl) coverLoad = { key: url, value: dataUrl };
+      if (!cancelled) coverLoad = { key: url, value: dataUrl };
     });
+    return () => {
+      cancelled = true;
+    };
   });
 
   function onState(next: WireState) {
@@ -780,7 +817,10 @@
       if (item) goOn(item.videoId);
     } else if (silent && began && !wentHome) goOn(null);
     // A pending play/pause or seek belongs to the track it was asked on.
-    if (trackKey(view) !== before) clearHolds();
+    if (trackKey(view) !== before) {
+      clearHolds();
+      forgetReading();
+    }
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;
     if (seekHold !== null) {
       const polled = view.clock ? interpolatedPositionMs(clockInput(view.clock), Date.now()) : 0;
@@ -829,6 +869,7 @@
     window.addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      clearTimeout(lookAgain);
       ticker.setActive(false);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
@@ -875,7 +916,7 @@
       onRetry={fixture ? noop : retryNow}
       {retrying}
       {stage}
-      player={fixture?.regular?.queue ? { ...RIG_PLAYER, queue: fixture.regular.queue.items, current: fixture.regular.queue.current } : player}
+      player={queued}
       fixture={fixture !== null}
       {forms}
       expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
@@ -887,6 +928,7 @@
       onNext={() => act({ kind: "next" })}
       onSeek={fixture ? undefined : seekToFraction}
       onQueue={queueOp}
+      onAutoplay={setAutoplay}
       onChoose={choose}
       onPlayResult={(result) => void addResult(result, true).catch(() => {})}
       onAddResult={(result) => addResult(result, false)}
@@ -902,7 +944,7 @@
       <RegularWindow
         {panels}
         width={size.width}
-        idle={surface === "idle" || surface === "home"}
+        idle={surface === "idle"}
         searches={surface !== "home"}
         onHome={surface !== "home" ? onHome : undefined}
         onHide={hideWindow}
@@ -910,9 +952,12 @@
         {forms}
         onChoose={choose}
         onAddResult={(result) => addResult(result, false)}
-        queue={fixture?.regular?.queue?.items ?? player?.queue ?? []}
-        current={fixture?.regular?.queue ? fixture.regular.queue.current : (player?.current ?? null)}
+        queue={player?.queue ?? []}
+        current={player?.current ?? null}
+        radio={queued}
         onQueue={queueOp}
+        onAutoplay={setAutoplay}
+        onSignOut={surface === "home" && account ? signOut : undefined}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
@@ -924,10 +969,13 @@
               ad={player?.shown === true && player.ad}
               covered={sheetShown}
               given={fixture?.home ?? null}
-              song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
+              {panel}
+              song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
               onSignIn={() => void (fixture || invoke("music_sign_in"))}
+              onAccount={(signedIn) => (account = signedIn)}
+              onSignOut={signOut}
               onPlayPause={() => act({ kind: "playPause" })}
               onPrevious={() => act({ kind: "previous" })}
               onNext={() => act({ kind: "next" })}

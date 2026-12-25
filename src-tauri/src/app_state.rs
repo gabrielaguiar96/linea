@@ -820,6 +820,7 @@ mod tests {
             title: None,
             author: None,
             ad: false,
+            clip: None,
         };
         context.player.report(report(59_750));
         context.player.report(report(60_000));

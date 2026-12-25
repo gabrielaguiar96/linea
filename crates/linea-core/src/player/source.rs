@@ -71,6 +71,8 @@ struct Inner {
     queue: Queue,
     /// The last accepted report of the current item: the clock.
     last: Option<PlayerReport>,
+    /// The last video the page said it of, and whether it has a clip: a new load of the same one starts with it.
+    clip: Option<(String, bool)>,
     /// The last two PLAYING reports read the same position (`STALL_GAP_MS` apart): the content is not
     /// moving, so the clock holds at it instead of running ahead and snapping back at every report. Nor is
     /// it moving while an ad plays over it (`PlayerReport::ad`).
@@ -193,6 +195,7 @@ impl Inner {
             title: None,
             author: None,
             ad: false,
+            clip: None,
         });
     }
 
@@ -548,6 +551,7 @@ impl Inner {
                 Some(RadioOutcome::Failed { .. }) => RadioStatus::Failed,
             },
             ad: self.ad,
+            clip: self.clip.as_ref().filter(|(id, _)| self.current_id().as_ref() == Some(id)).map(|&(_, clip)| clip),
         }
     }
 }
@@ -637,6 +641,7 @@ impl YouTubePlayer {
         let inner = Inner {
             queue,
             last: None,
+            clip: None,
             stalled: false,
             status: PlayerStatus::Idle,
             ad: false,
@@ -1010,6 +1015,9 @@ impl YouTubePlayer {
             }
             inner.sought.take_if(|(_, at_ms)| report.position_at_ms > *at_ms);
             inner.ad = report.ad;
+            if let Some(clip) = report.clip {
+                inner.clip = Some((report.video_id.clone(), clip));
+            }
             if report.ad {
                 // The rest may be the ad's: the song is where it got to by now, and keeps what is known of it.
                 report.position_ms = inner.last.as_ref().map_or(inner.queue.position_ms, |last| position_at(last, inner.stalled, report.position_at_ms));

@@ -113,6 +113,29 @@ describe("where the pieces are", () => {
     expect({ ...at, lyrics: 1 } as typeof at).toEqual(placesOf(FORMS.column).at);
   });
 
+  test("the bar's next line is never over the progress: a bar too low for it has only the current one", () => {
+    for (let height = 54; height <= 90; height += 1) {
+      const { at, next } = placesOf(asked("bar", 600, height));
+      const bottom = at.lineY + 17 * 1.2 + (next ? 2 + 13 * 1.3 : 0);
+      expect({ height, clear: bottom <= at.progressY }).toEqual({ height, clear: true });
+      // In the middle of the bar, one line or two.
+      expect((at.lineY + bottom) / 2).toBeCloseTo(height / 2, 9);
+    }
+    expect([54, 57, 58, 70].map((height) => placesOf(asked("bar", 600, height)).next)).toEqual([false, false, true, true]);
+  });
+
+  test("an ad is there at every height above the bar's, over a list too", () => {
+    for (const panel of [false, true]) {
+      for (let height = 221; height <= 700; height += 1) {
+        for (const form of [asked("column", 320, height), asked("column", 600, height), asked("wide", 900, height), asked("youtube", 960, height)]) {
+          const { ad, at } = placesOf({ ...form, ad: true, panel });
+          expect(ad!.height).toBeGreaterThanOrEqual(35);
+          expect(ad!.y + ad!.height).toBeLessThanOrEqual(at.titleY);
+        }
+      }
+    }
+  });
+
   test("on the way to the bar there is always a whole current line", () => {
     for (let bar = 0; bar <= 1; bar += 0.05) expect(Math.max(listAlpha(bar), barLineAlpha(bar))).toBeCloseTo(1, 9);
   });

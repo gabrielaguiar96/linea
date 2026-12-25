@@ -169,12 +169,12 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   never plays, pauses nor loads. The YouTube Music page plays out of sight and is only seen where the screen keeps a
   place for it (`src/player/pagePlace.svelte.ts`): the clip's, in two columns with "Video", or an ad's, in every form but
   the bar, which says there is one. Plan: `docs/plans/2026-12-24-modos-da-janela.md`.
-- **With the clip**, the video needs 480 × 270, and nothing (glass,
-  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). The window's
-  minimum there is 480 × 423, and it hugs its content: once the border a person drags is released, it takes
-  the height its width gives, or the width its height gives, never more than its screen holds
-  (`src/player/fit.ts`). On Wayland, which never says when the border is released, the window is never fitted and
-  the minimum is 480 × 536 instead.
+- **With the clip**, every size the app itself gives the window has room for a 480 × 270 video, and nothing (glass,
+  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). It hugs its content: once
+  the border a person drags is released, it takes the height its width gives, or the width its height gives, never under
+  480 × 423 nor more than its screen holds (`src/player/fit.ts`). None of that is the window's own least size: a drag
+  goes on past it to one column or to the bar, and at every height on the way there (or on Wayland, which never says when
+  the border is released, so the window is never fitted) the video, and an ad, are as big as they fit, never gone.
 - **Only a border drag that the person did and finished chooses a size**: it is what each form
   remembers (with the clip, the size the window ends at once fitted), and what leaves the locked bar (a drag taller than a
   bar). A size from the control CLI, the window manager, another screen or scale, a maximized, tiled, full screen

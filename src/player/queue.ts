@@ -1,7 +1,7 @@
 // Origem: lyric-overlay-plus 88cc64d6:src/lib/queue.ts (de `upcomingItems` fica só a conta do "a seguir"; a lista mostra a fila inteira)
 import type { StringKey } from "../lib/i18n";
 import { LIST } from "../lib/look";
-import type { QueueItem, Unplayable } from "../lib/state";
+import type { QueueItem, Unplayable, WirePlayer } from "../lib/state";
 import { THUMB } from "./thumb";
 
 /** Why an item cannot play, as said under it in the queue and, for the current item, in the strip under the video. */
@@ -23,7 +23,7 @@ export const PAGE_FAILURES: Partial<Record<string, StringKey>> = {
   "unplayable-run": "ytmusicRefusedRun",
 };
 
-/** How many items come after the one playing: the N of "Up next · N" (`queueSections`' `next`). */
+/** How many items come after the one playing, chosen or automatic. */
 export function upNextCount(queue: readonly QueueItem[], current: number | null): number {
   return queueSections(queue, current).next.length;
 }
@@ -34,15 +34,25 @@ function currentInQueue(queue: readonly QueueItem[], current: number | null): nu
 }
 
 /**
- * The queue split for its sections: what played, what plays now and what is still to come (indexes,
- * the ones the queue commands take). With nothing playing, or an index outside the queue, every item
- * is still to come.
+ * The queue split for its sections: what played, what plays now, what the person chose to come and, after it, the last
+ * `automatic` ones, similar songs (indexes, the ones the queue commands take). With nothing playing, or an index outside
+ * the queue, every item is still to come.
  */
-export function queueSections(queue: readonly QueueItem[], current: number | null): { played: number[]; now: number | null; next: number[] } {
+export function queueSections(queue: readonly QueueItem[], current: number | null, automatic = 0): { played: number[]; now: number | null; next: number[]; automatic: number[] } {
   const indexes = queue.map((_, i) => i);
   const at = currentInQueue(queue, current);
-  if (at === null) return { played: [], now: null, next: indexes };
-  return { played: indexes.slice(0, at), now: at, next: indexes.slice(at + 1) };
+  const waits = at === null ? 0 : at + 1;
+  const from = Math.max(waits, queue.length - automatic);
+  return { played: indexes.slice(0, at ?? 0), now: at, next: indexes.slice(waits, from), automatic: indexes.slice(from) };
+}
+
+/** What Linea's player says of the songs that go on after the chosen ones. */
+export type Radio = Pick<WirePlayer, "autoplay" | "automatic" | "radio">;
+
+/** What the "Autoplay" section says while it has no song; `null`: it is off, or not looking for any yet. */
+export function radioNote({ autoplay, automatic, radio }: Radio): StringKey | null {
+  if (!autoplay || automatic > 0 || radio === "idle") return null;
+  return { loading: "radioLoading", empty: "radioEmpty", failed: "radioFailed" }[radio] as StringKey;
 }
 
 /** A queue section's heading (`QueuePanel`): its line and the padding above and below it, 31 px. */

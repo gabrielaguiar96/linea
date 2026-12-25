@@ -1,6 +1,7 @@
 // Expressions for the browser's `Runtime.evaluate`: they only read boxes, texts and pixels. The verdicts
 // are `check.ts`, which is tested without a browser.
 
+import { textRows } from "../../src/lib/textRows";
 import type { DomFact } from "./check";
 
 /** What the page holds for each fact (`DomFound`): the matches' count, the attributes the fact names, their text and their box's height. */
@@ -39,6 +40,7 @@ export const ROW_TEXTS = `Array.from(document.querySelectorAll(".row__title, .ro
  * `visibility` is not `visible` is not drawn, and is left out.
  */
 export const MARKED_BOXES = `(() => {
+  const textRows = ${textRows};
   const parse = (css) => {
     const m = css.match(/[\\d.]+/g);
     if (css === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
@@ -63,37 +65,18 @@ export const MARKED_BOXES = `(() => {
       const rect = { x: r.x, y: r.y, width: r.width, height: r.height };
       return { ...rect, rows: [rect] };
     }
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    const rects = [];
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      // Text that is not drawn (an aux line the column hides, \`data-cut\`) is no part of the box.
-      if (!n.textContent.trim() || getComputedStyle(n.parentElement).visibility !== "visible") continue;
-      const range = document.createRange();
-      range.selectNodeContents(n);
-      // A row's line box: the text rect is the font's content area, which overhangs a tight line-height
-      // by a pixel or so above and below (no ink there); the half-leading is even, so the middles agree.
-      const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
-      for (const r of range.getClientRects()) {
-        if (r.width === 0 || r.height === 0) continue;
-        x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top);
-        x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
-        const trim = lineHeight < r.height ? (r.height - lineHeight) / 2 : 0;
-        rects.push({ x0: r.left, y0: r.top + trim, x1: r.right, y1: r.bottom - trim });
-      }
-    }
-    if (x0 === Infinity) return null;
-    // One row per band: a rect whose middle is inside the last row belongs to it (the words of a row; the
-    // next row's content area overlaps this one's by a pixel or so, but its middle is far below).
-    rects.sort((a, b) => a.y0 - b.y0);
-    const rows = [];
-    for (const r of rects) {
-      const last = rows[rows.length - 1];
-      if (last && (r.y0 + r.y1) / 2 < last.y1) {
-        last.x0 = Math.min(last.x0, r.x0); last.x1 = Math.max(last.x1, r.x1); last.y1 = Math.max(last.y1, r.y1);
-      } else rows.push({ ...r });
-    }
-    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rows: rows.map((r) => ({ x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0 })) };
+    // Text that is not drawn (an aux line the column hides, \`data-cut\`) is no part of the box.
+    const rows = textRows(el, 1, true);
+    if (rows.length === 0) return null;
+    const x = Math.min(...rows.map((row) => row.left));
+    const y = Math.min(...rows.map((row) => row.inkTop));
+    return {
+      x,
+      y,
+      width: Math.max(...rows.map((row) => row.right)) - x,
+      height: Math.max(...rows.map((row) => row.inkBottom)) - y,
+      rows: rows.map((row) => ({ x: row.left, y: row.top, width: row.right - row.left, height: row.bottom - row.top })),
+    };
   };
   const colorOf = (el) => {
     // A text field's ink is what it shows: its typed text, or its placeholder when it is empty.
@@ -126,6 +109,8 @@ export const MARKED_BOXES = `(() => {
   const out = [];
   document.querySelectorAll("[data-contrast]").forEach((el, i) => {
     if (getComputedStyle(el).visibility !== "visible") return;
+    // Nor is what \`display: none\` takes out (the icons of "Music | Video" where the words fit).
+    if (el.getClientRects().length === 0) return;
     // What is under a modal sheet is dimmed on purpose, and partly covered: nobody reads it there.
     if (el.closest("[inert]")) return;
     const rect = rectOf(el);
@@ -163,40 +148,20 @@ export const MARKED_BOXES = `(() => {
  * the fade drawn at its top, the default one (`data-clear-top`), the anchor (`data-anchor-*`); and
  * each line (`[data-line]`) with its box, whether it is drawn (`visibility`), the current one (`data-active`),
  * its own rows of text and, apart, its aux rows (`[data-aux]`), whole (not cut to the scroller), each trimmed to its line
- * box and merged by row, as `MARKED_BOXES` reads them. A line with no text (the instrumental dots) is one row,
+ * box and merged by row (`textRows`). A line with no text (the instrumental dots) is one row,
  * its box.
  * `null` when there is no scroller.
  */
 export const LYRICS_READ = `(() => {
+  const textRows = ${textRows};
   const s = document.querySelector("[data-lyrics-scroller]");
   if (!s) return null;
   const r = s.getBoundingClientRect();
   const rowsOf = (line, aux) => {
-    const rects = [];
-    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (!n.textContent.trim() || (n.parentElement.closest("[data-aux]") !== null) !== aux) continue;
-      const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
-      const range = document.createRange();
-      range.selectNodeContents(n);
-      for (const q of range.getClientRects()) {
-        if (q.width === 0 || q.height === 0) continue;
-        const trim = lineHeight < q.height ? (q.height - lineHeight) / 2 : 0;
-        rects.push({ y0: q.top + trim, y1: q.bottom - trim });
-      }
-    }
-    rects.sort((a, b) => a.y0 - b.y0);
-    const rows = [];
-    for (const q of rects) {
-      const last = rows[rows.length - 1];
-      if (last && (q.y0 + q.y1) / 2 < last.y1) last.y1 = Math.max(last.y1, q.y1);
-      else rows.push({ ...q });
-    }
-    if (rows.length === 0 && !aux) {
-      const b = line.getBoundingClientRect();
-      return [{ y: b.top, height: b.height }];
-    }
-    return rows.map((q) => ({ y: q.y0, height: q.y1 - q.y0 }));
+    const rows = textRows(line).filter((row) => row.aux === aux);
+    if (rows.length > 0 || aux) return rows.map((row) => ({ y: row.top, height: row.bottom - row.top }));
+    const b = line.getBoundingClientRect();
+    return [{ y: b.top, height: b.height }];
   };
   const lines = Array.from(s.querySelectorAll("[data-line]"), (line) => {
     const b = line.getBoundingClientRect();

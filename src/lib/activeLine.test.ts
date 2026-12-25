@@ -18,6 +18,18 @@ describe("the line on the screen", () => {
     expect(steadyLineId(lines, "l1", 14_100, 500, true)).toBe("l1");
   });
 
+  test("lines_that_come_faster_than_the_slack_do_not_put_it_out_either", () => {
+    const fast: LyricLine[] = [
+      { id: "a", text: "one", timestampMs: 12_000 },
+      { id: "b", text: "two", timestampMs: 14_000 },
+      { id: "c", text: "three", timestampMs: 14_300 },
+    ];
+    expect(steadyLineId(fast, "b", 13_900, 0, true)).toBe("b");
+    expect(steadyLineId(fast, "c", 13_900, 0, true)).toBe("c");
+    // Over, it goes out as ever.
+    expect(steadyLineId(fast, "b", 14_300, 0, true)).toBe("c");
+  });
+
   test("it never lights a line early, nor keeps one that is over or of no time", () => {
     expect(steadyLineId(lines, "l0", 13_900, 0, true)).toBe("l0");
     expect(steadyLineId(lines, null, 13_900, 0, true)).toBe("l0");
