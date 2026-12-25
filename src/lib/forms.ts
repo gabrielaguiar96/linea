@@ -7,6 +7,7 @@ import { pictureKind } from "../player/thumb";
 import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
 import { WIDE_SIZE, WIDTH_TWO_COLUMN_MIN } from "./design";
 import { isDockSurface } from "./dock";
+import { HOLD_SCANS } from "./hold";
 import type { QueueItem } from "./state";
 
 export type Form = "one" | "two" | "bar";
@@ -55,17 +56,29 @@ export function recordingOf(item: QueueItem, clip: boolean | undefined): PlayerV
   return (clip ?? pictureKind(item.thumbnailUrl) === "video") ? "video" : "music";
 }
 
-/** The other recording, asked for of the item `videoId`: the player turns to it in a moment, or once its ad is over. */
+/** The other recording, asked for: the player turns to it in a moment, or once its ad is over. */
 export interface Turning {
-  videoId: string;
+  /** The song asked it of, by the ids of its two recordings: the item has the one that plays. */
+  ids: readonly string[];
   view: PlayerView;
+  /** Pressed back before the state had what was pressed first: it shows the one asked for, and may still show the other
+   *  before the player is back in it. This many more states are given to that. */
+  mayPass: number;
 }
 
-/** Whether it is still to come: not once the item is another (the recording it turned to is one), nor once the player has
- *  none or another player has the window. `item` is `null` for a moment between two songs too, which ends nothing. */
-export function stillTurning(turning: Turning, now: { item: QueueItem | null; current: number | null; hasTrack: boolean }): boolean {
-  if (now.item !== null) return now.item.videoId === turning.videoId;
-  return now.current !== null && !now.hasTrack;
+export function turnTo(item: QueueItem, view: PlayerView): Turning {
+  const ids = [item.videoId, ...(item.pair ? [item.pair.videoId] : [])];
+  return { ids, view, mayPass: recordingOf(item, undefined) === view ? HOLD_SCANS : 0 };
+}
+
+/** What is still to come at the next state: nothing once the item plays in the recording asked for or is another song, nor
+ *  once the player has none or another player has the window. `item` is `null` for a moment between two songs too, which
+ *  ends nothing. */
+export function stillTurning(turning: Turning, now: { item: QueueItem | null; current: number | null; hasTrack: boolean }): Turning | null {
+  if (now.item === null) return now.current !== null && !now.hasTrack ? turning : null;
+  if (!turning.ids.includes(now.item.videoId)) return null;
+  if (recordingOf(now.item, undefined) !== turning.view) return { ...turning, mayPass: 0 };
+  return turning.mayPass > 0 ? { ...turning, mayPass: turning.mayPass - 1 } : null;
 }
 
 export type FormButton = "one" | "two" | "bar" | "expand" | "music" | "video";

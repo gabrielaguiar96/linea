@@ -16,7 +16,7 @@
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
-  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type Turning, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning } from "./lib/forms";
+  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type Turning, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./lib/forms";
   import { IDLE } from "./lib/look";
   import { t } from "./lib/i18n";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
@@ -110,15 +110,12 @@
   );
   /** The item of Linea's player that is the window's track; `null` when the track is another player's. */
   const playerItem = $derived(player === null || player.current === null || (!fixture && view.videoId === null) ? null : (player.queue[player.current] ?? null));
-  /** The other recording, just asked for of the item `videoId`: the player turns to it in a moment, or once its ad is over. */
+  /** The other recording, just asked for: the player turns to it in a moment, or once its ad is over. */
   let turning = $state<Turning | null>(null);
   /** The recording that plays, or is to; `null` for another player's track. */
-  const recording = $derived(playerItem === null ? null : turning?.videoId === playerItem.videoId ? turning.view : recordingOf(playerItem, player?.clip));
+  const recording = $derived(playerItem === null ? null : turning?.ids.includes(playerItem.videoId) ? turning.view : recordingOf(playerItem, player?.clip));
   /** What two columns show of this track. */
   const two = $derived<TwoColumns>(recording === "video" ? "clip" : "cover");
-  $effect(() => {
-    if (turning !== null && !stillTurning(turning, { item: playerItem, current: player?.current ?? null, hasTrack })) turning = null;
-  });
   /** What they show now: `two`, once its turn comes (`settleTwo`). */
   let twoShown = $state<TwoColumns>("cover");
   /** The way Home, in the top bar; in the rig, only over the Home itself. */
@@ -387,7 +384,7 @@
   function pressed(button: FormButton) {
     if (fixture) return;
     if (button === "music" || button === "video") {
-      if (playerItem !== null) turning = { videoId: playerItem.videoId, view: button };
+      if (playerItem !== null) turning = turnTo(playerItem, button);
       if (settings.playerView !== button) saveSettings({ ...settings, playerView: button });
       void invoke("player_recording", { view: button }).catch(() => (turning = null));
       if (button === "music") return; // the window stays in its form (`settleTwo`)
@@ -905,6 +902,7 @@
       clearHolds();
       forgetReading();
     }
+    if (turning !== null) turning = stillTurning(turning, { item: playerItem, current: player?.current ?? null, hasTrack });
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;
     if (seekHold !== null) {
       const polled = view.clock ? interpolatedPositionMs(clockInput(view.clock), Date.now()) : 0;

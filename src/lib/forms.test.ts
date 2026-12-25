@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FIRST_SETTINGS, type Form, type FormButton, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning } from "./forms";
+import { FIRST_SETTINGS, type Form, type FormButton, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./forms";
 import type { QueueItem } from "./state";
 
 const ROOM = { width: Infinity, height: Infinity };
@@ -68,10 +68,34 @@ describe("the window's forms", () => {
     expect(sizeOf("two", "clip", settings, ROOM)).toEqual({ width: 1100, height: 595 });
   });
 
+  const [asSong, asClip]: QueueItem[] = [{ ...song, videoId: "a", pair: { videoId: "b", kind: "video" } }, { ...clipItem, videoId: "b", pair: { videoId: "a", kind: "song" } }];
+  /** What is lit at each state after a press, and whether something is still to come at the end. */
+  const lit = (from: QueueItem, view: "music" | "video", states: QueueItem[]) => {
+    let turning = turnTo(from, view) as ReturnType<typeof stillTurning>;
+    const shown = states.map((item) => {
+      if (turning) turning = stillTurning(turning, { item, current: 0, hasTrack: true });
+      return turning?.view ?? recordingOf(item, undefined);
+    });
+    return [shown.join(" "), turning !== null];
+  };
+
+  test("a_recording_asked_for_is_lit_until_the_song_plays_in_it", () => {
+    expect(lit(asSong, "video", [asSong, asSong, asClip])).toEqual(["video video video", false]);
+    // One that cannot play goes back by itself: what plays is lit.
+    expect(lit(asSong, "video", [asClip, asSong])).toEqual(["video music", false]);
+  });
+
+  test("one_asked_for_right_after_the_other_is_never_unlit_on_the_way", () => {
+    // The clip still shows as the song, just asked for, comes: the clip was asked for again by then.
+    expect(lit(asClip, "video", [asClip, asSong, asSong, asClip])).toEqual(["video video video video", false]);
+    // The two went by between two states: it waits for no more than a few.
+    expect(lit(asClip, "video", Array(6).fill(asClip))).toEqual(["video video video video video video", false]);
+  });
+
   test("a_recording_asked_for_is_forgotten_with_its_song", () => {
-    const turning = { videoId: "a", view: "video" } as const;
-    const at = (videoId: string | null, current: number | null, hasTrack: boolean) => stillTurning(turning, { item: videoId === null ? null : { ...song, videoId }, current, hasTrack });
-    expect([at("a", 0, true), at("b", 0, true)]).toEqual([true, false]);
+    const turning = turnTo(asSong, "video");
+    const at = (item: QueueItem | null, current: number | null, hasTrack: boolean) => stillTurning(turning, { item, current, hasTrack }) !== null;
+    expect([at(asSong, 0, true), at({ ...asSong, videoId: "c", pair: undefined }, 0, true)]).toEqual([true, false]);
     // Between two songs there is none for a moment.
     expect(at(null, 0, false)).toBe(true);
     // The queue was cleared, or another player has the window: the same song, played again later, is as it comes.
