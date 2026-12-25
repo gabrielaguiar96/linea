@@ -447,7 +447,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
           await Bun.sleep(options.documentMs);
           if (options.needsConsent && !cookies.includes(COOKIES.consent)) return Response.redirect(`${google}/consent`, 303);
           openedAt = Date.now();
-          said.push({ now: null, atMs: openedAt }); // the page before this one is gone, and said no goodbye
+          said.push({ now: null, atMs: openedAt, nth: Infinity }); // the page before this one is gone, and said no goodbye
           homeMs = [...options.homeMs];
           const data = inScript(pageData({ ...options, signedIn }, pictures ?? url.origin, true));
           return html(`<style>${STYLE}</style><script>window.ytcfg = { get: (key) => (${inScript(pageConfig(signedIn))})[key] }; window.ytmusicFake = ${data};</script><script>${SCRIPT}</script><iframe src="${google}/frame" width="1" height="1"></iframe>`);
