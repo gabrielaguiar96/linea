@@ -6,6 +6,7 @@ name: asr
 # Mac and Windows minutes are expensive on a private repo, so this runs only when the ASR code changes.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - crates/linea-sync/**
       - crates/linea-proc/**
@@ -35,6 +36,7 @@ permissions:
 
 jobs:
   asr-windows:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: windows-2025
     env:
       LINEA_CACHE_DIR: ${{ github.workspace }}/linea-cache
@@ -77,6 +79,7 @@ jobs:
           test "$(sed -n 's/^words: //p' words.txt)" -ge 5
 
   asr-macos:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-15
     defaults:
       run:

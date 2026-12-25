@@ -24,6 +24,9 @@ person wrote for the video, only correct their timing.
 
 - Rust: `rust-toolchain.toml` pins the toolchain (1.100.1, with clippy); the workflows install the same
   version. Lint with `cargo clippy --workspace --all-targets -- -D warnings`.
+- A push to a draft pull request runs only what is quick (`scripts/ci/draft.test.ts` has the list): the unit tests, the types,
+  and the app's code linted on the three systems. Everything else runs once the pull request is marked ready, and GitHub merges
+  no draft. Between the two, run the e2e of what changed on your own machine, out of sight.
 - The CI compiles little: `player.yml` builds the app once on each system and the jobs that run it take it from there; each
   cache of dependencies is kept by one job and taken by the others (`scripts/ci/cache.test.ts`), so that they fit in the
   10 GB GitHub keeps; and a pull request's release builds go without LTO, which `main` and a release have.

@@ -5,6 +5,7 @@ name: extension-gate
 # lines) are each job's artifact.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - tests/extension/**
       - tests/media/cdp.ts
@@ -34,6 +35,7 @@ permissions:
 
 jobs:
   gate:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:

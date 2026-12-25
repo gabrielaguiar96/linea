@@ -4,6 +4,7 @@ name: media
 # Mac and Windows minutes are expensive on a private repo, so this runs only when the sources change.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - crates/linea-media/**
       - crates/linea-proc/**
@@ -41,6 +42,7 @@ permissions:
 
 jobs:
   media-linux:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -63,6 +65,7 @@ jobs:
         run: sh scripts/headless/run-media-linux.sh "bun test tests/media"
 
   media-windows:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v5
@@ -83,6 +86,7 @@ jobs:
         run: bun test tests/media
 
   media-macos:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5

@@ -3,6 +3,7 @@ name: ui
 # each mode (transparency, shadow, real covers) for review; Windows builds and lints the app.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - src/**
       - src-tauri/**
@@ -26,6 +27,7 @@ permissions:
 
 jobs:
   ui-macos:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-15
     env:
       # A pull request's release build is not the one a person downloads, and goes without the slow whole-program optimization.
@@ -45,9 +47,8 @@ jobs:
           cache-on-failure: true
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
-      # Both builds: the release one (no `control`) has code of its own on this OS.
+      # The release build (no `control`) has code of its own on this OS; the control one is looked at in ci.yml.
       - run: cargo clippy -p linea --all-targets -- -D warnings
-      - run: cargo clippy -p linea --all-targets --features control -- -D warnings
       - run: cargo build -p linea --features control,tauri/custom-protocol
       # Seams of this system alone: the Linux release guard (ci.yml) compiles none of them.
       - run: cargo build -p linea --release
@@ -64,6 +65,7 @@ jobs:
           path: shots
 
   app-windows:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: windows-2025
     env:
       CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
@@ -81,9 +83,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run build
-      # Both builds: the release one (no `control`) has code of its own on this OS.
+      # The release build (no `control`) has code of its own on this OS; the control one is looked at in ci.yml.
       - run: cargo clippy -p linea --all-targets -- -D warnings
-      - run: cargo clippy -p linea --all-targets --features control -- -D warnings
       - run: cargo build -p linea --release
       # Seams of this system alone: the Linux release guard (ci.yml) compiles none of them.
       - name: Release build has no control endpoint nor test seam

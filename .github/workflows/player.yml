@@ -11,6 +11,7 @@ name: player
 # here only when dispatched by hand.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - src/**
       - src-tauri/**
@@ -68,6 +69,7 @@ permissions:
 jobs:
   # The app, built once on each system; the jobs that run it take it from here, each at its place in target/debug.
   build-linux:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -94,17 +96,17 @@ jobs:
           retention-days: 7
 
   build-macos:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
-      # The one that keeps the dependencies of the app's development build on this system, for every job that takes them.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dev-macos
-          cache-on-failure: true
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
@@ -119,17 +121,17 @@ jobs:
           retention-days: 7
 
   build-windows:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
-      # The one that keeps the dependencies of the app's development build on this system, for every job that takes them.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dev-windows
-          cache-on-failure: true
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
