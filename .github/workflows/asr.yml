@@ -10,6 +10,7 @@ on:
     paths:
       - crates/linea-sync/**
       - crates/linea-proc/**
+      - crates/linea-runtime/**
       - scripts/macos/build-crispasr.sh
       - .github/workflows/asr.yml
   push:
@@ -17,6 +18,7 @@ on:
     paths:
       - crates/linea-sync/**
       - crates/linea-proc/**
+      - crates/linea-runtime/**
       - scripts/macos/build-crispasr.sh
       - .github/workflows/asr.yml
   workflow_dispatch:
@@ -54,8 +56,8 @@ jobs:
         with:
           path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
           key: ${{ env.MODEL_CACHE_KEY }}
-      - run: cargo clippy -p linea-proc -p linea-sync --all-targets -- -D warnings
-      - run: cargo test -p linea-sync -p linea-proc
+      - run: cargo clippy -p linea-proc -p linea-runtime -p linea-sync --all-targets -- -D warnings
+      - run: cargo test -p linea-sync -p linea-proc -p linea-runtime
       - name: Speech WAV (System.Speech, 16 kHz mono)
         shell: powershell
         run: |
@@ -113,10 +115,10 @@ jobs:
           sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
       - run: |
           set -euo pipefail
-          cargo clippy -p linea-proc -p linea-sync --all-targets -- -D warnings
+          cargo clippy -p linea-proc -p linea-runtime -p linea-sync --all-targets -- -D warnings
       - run: |
           set -euo pipefail
-          cargo test -p linea-sync -p linea-proc
+          cargo test -p linea-sync -p linea-proc -p linea-runtime
       - name: Speech WAV (say, 16 kHz mono)
         run: |
           set -euo pipefail

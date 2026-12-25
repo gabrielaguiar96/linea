@@ -17,7 +17,7 @@ pub use equivalent::{pick_equivalent, source_kind, Candidate, SourceKind};
 pub use searched::SearchedAudio;
 pub use ytdlp::{ensure_ytdlp, OnDemandYtDlp, YtDlp};
 
-use crate::asr::AsrError;
+use linea_runtime::RuntimeError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
@@ -25,7 +25,7 @@ pub enum FetchError {
     Io(#[from] std::io::Error),
     /// Downloading or verifying the yt-dlp binary.
     #[error("yt-dlp binary: {0}")]
-    Provision(#[from] AsrError),
+    Provision(#[from] RuntimeError),
     #[error("no yt-dlp build for {0}")]
     Unsupported(String),
     #[error("yt-dlp took longer than {0} s")]

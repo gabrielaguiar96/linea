@@ -15,16 +15,13 @@ hound = "3"
 thiserror = "2"
 linea-proc = { path = "../linea-proc" }
 linea-core = { path = "../linea-core" }
+linea-runtime = { path = "../linea-runtime" }
 async-trait = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls-native-roots"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
 tracing = "0.1"
-flate2 = "1"
-tar = "0.4"
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 whatlang = "0.16"
 tempfile = "3"
 

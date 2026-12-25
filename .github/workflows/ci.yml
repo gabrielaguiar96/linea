@@ -28,8 +28,8 @@ jobs:
         with:
           shared-key: dev-linux
           save-if: false
-      - run: cargo test -p linea-core -p linea-sync -p linea-proc
-      - run: cargo clippy -p linea-core -p linea-sync -p linea-proc --all-targets -- -D warnings
+      - run: cargo test -p linea-core -p linea-sync -p linea-proc -p linea-runtime
+      - run: cargo clippy -p linea-core -p linea-sync -p linea-proc -p linea-runtime --all-targets -- -D warnings
 
   web:
     runs-on: ubuntu-24.04

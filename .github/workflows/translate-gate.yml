@@ -6,6 +6,7 @@ on:
     branches: [feat/traducao]
     paths:
       - crates/linea-translate/**
+      - scripts/ci/**
       - scripts/translate/**
       - .github/workflows/translate-gate.yml
   workflow_dispatch:
@@ -94,17 +95,8 @@ jobs:
           curl -fsSL "$LLAMA-ubuntu-x64.tar.gz" | tar xz -C cpu
           curl -fsSL -o qwen.gguf "$QWEN"
           sha256sum qwen.gguf
-          for build in vulkan cpu; do
-            for level in 3 5; do
-              echo "=== $build, verbosity $level"
-              "$build/llama-b13368/llama-server" -m qwen.gguf --port 8799 -c 4096 --parallel 1 -t 4 -cram 0 -lv $level > log.txt 2> err.txt & server=$!
-              until curl -sf http://127.0.0.1:8799/health; do sleep 1; kill -0 $server || break; done
-              echo "stdout $(wc -l < log.txt), stderr $(wc -l < err.txt)"
-              grep -h -n -iE "vulkan|listening|ready|offload|buffer size|device|warn" log.txt err.txt | head -60 || true
-              kill $server; wait $server || true
-            done
-          done
-          echo "=== without a device"
-          VK_ICD_FILENAMES=/nonexistent vulkan/llama-b13368/llama-server --list-devices -lv 5 || true
-          echo "=== list"
-          vulkan/llama-b13368/llama-server --list-devices -lv 5 || true
+          echo "=== the devices, without one"
+          vulkan/llama-b13368/llama-server --list-devices
+          echo "=== the devices, Mesa's own let in (llama.cpp leaves out a device that is a CPU)"
+          GGML_VK_VISIBLE_DEVICES=0 vulkan/llama-b13368/llama-server --list-devices 2> err.txt
+          echo "=== stderr"; cat err.txt

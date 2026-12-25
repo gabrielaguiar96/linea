@@ -13,7 +13,7 @@ WORK="$(mktemp -d)"
 
 python3 -m venv "$WORK/venv"
 "$WORK/venv/bin/pip" install --quiet --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
-"$WORK/venv/bin/pip" install --quiet ctranslate2==4.9.2 transformers==4.46.3 sentencepiece==0.2.0 "numpy<3" safetensors
+"$WORK/venv/bin/pip" install --quiet ctranslate2==4.9.2 transformers==4.57.6 sentencepiece==0.2.0 "numpy<3" safetensors
 
 # name, revision, sha256 of its weights
 convert() {

@@ -679,7 +679,7 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
         let ytdlp = fake_ytdlp(dir.path(), "true");
         let mark = robot_mark(dir.path());
         std::fs::write(&mark, (unix_now() + 60 * 60).to_string()).unwrap();
-        let writing = crate::asr::provision::lock_target(&mark).await;
+        let writing = linea_runtime::download::lock_target(&mark).await;
         let paused = tokio::spawn({
             let ytdlp = ytdlp.clone();
             async move { ytdlp.paused().await }
