@@ -5,7 +5,7 @@
 //   LINEA_HEADLESS_WM=1 LINEA_XVFB_SCREEN=3840x2160 sh scripts/headless/run-media-linux.sh \
 //     "LINEA_EXTENSION_GATE=1 CHROME=<path> bun test tests/extension/attach.e2e.test.ts"
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { startAttachGate, type AttachGate } from "./attach-gate";
+import { startAttachGate, type AttachGate, type Foreground } from "./attach-gate";
 import { PROBE_DIR, record, startGateServer, type GateServer, type Geometry, type Rect } from "./gate-server";
 import { launchWithExtension, type ExtBrowser } from "./harness";
 import { boxOf, capture, green, magenta } from "./screen";
@@ -136,16 +136,23 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
     try {
       const { geometry } = await gate.until("the page is in front", (r) => r.focused && r.geometry.video !== null);
       const home = stripOver(onScreen(geometry, EXACT), geometry.devicePixelRatio);
-      const lost: number[] = [];
-      const since = Date.now();
-      // Moved all along, as one that follows its video.
-      while (Date.now() - since < 3_000) {
-        await strip.place({ ...home, x: home.x + (lost.length % 2) });
-        if (gate.latest()?.focused !== true) lost.push(Date.now() - since);
-      }
-      record("focus-kept", { lost });
+      /** Each moment of the next `ms` without the focus, and who had it, as `each` goes on. */
+      const watched = async (ms: number, each: (n: number) => Promise<unknown>) => {
+        const [lost, since] = [[] as { atMs: number; to: Foreground | null }[], Date.now()];
+        for (let n = 0; Date.now() - since < ms; n += 1) {
+          await each(n);
+          if (gate.latest()?.focused !== true) lost.push({ atMs: Date.now() - since, to: await strip.foreground() });
+        }
+        return lost;
+      };
+      // First on its own, with the strip still: what a browser does by itself as it opens is not the strip's.
+      await strip.place(home);
+      const alone = await watched(8_000, () => Bun.sleep(200));
+      // Then with the strip moved all along, as one that follows its video.
+      const lost = await watched(3_000, (n) => strip.place({ ...home, x: home.x + (n % 2) }));
+      record("focus-kept", { alone, lost, browser: await strip.foreground() });
       // As YouTube's own button does it: the player's element, by a press. (Chrome for Testing keeps its notice above it.)
-      expect(await browser.page.evaluate<boolean>("document.getElementById('movie_player').requestFullscreen().then(() => true)", true)).toBe(true);
+      expect(await browser.page.evaluate<true | string>("document.getElementById('movie_player').requestFullscreen().then(() => true, String)", true)).toBe(true);
       const full = await settled("it is full screen", (g, fullscreen) => fullscreen && g.outerWidth > OPENS[0]);
       await strip.place(stripOver(onScreen(full.geometry, EXACT), full.geometry.devicePixelRatio));
       // The system's own animation into full screen.
