@@ -655,6 +655,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await covered()).toBe("false");
     await evaluate("(window.__old = true, setTimeout(() => location.reload(), 0), '')");
     expect(await until(async () => (await evaluate("String(window.__old)")) === "undefined" && (await place()) !== null)).toBe(true);
+    await preferMotion(evaluate, "full"); // it went with the page
     expect(await until(async () => (await covered()) === "false")).toBe(true);
     expect(await inPlace()).toBe(true);
     expect(sounds()).toHaveLength(1);
@@ -843,6 +844,20 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("bar", 520, 70)).toBe(true);
     await ctlOk("click", "[data-action=expand]");
     expect(await screenIs("column", 520, 700)).toBe(true);
+    // Right after a drag too, let go of a moment ago or long over: it is not one taken on the way, for there is no way.
+    await ctlOk("window", "--drag", "530x680");
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await screenIs("wide", 900, 620)).toBe(true);
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
+    await ctlOk("window", "--drag", "540x690");
+    expect(await keeps("lastColumnSize", [540, 690])).toBe(true);
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await screenIs("wide", 900, 620)).toBe(true);
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 540, 690)).toBe(true);
+    await ctlOk("window", "--drag", "520x700");
+    expect(await keeps("lastColumnSize", [520, 700])).toBe(true);
     expect(await moved()).toBe("0");
     await preferMotion(evaluate, "full");
     // A border taken while the forms change is still the person's: the way does not end over it.
@@ -944,10 +959,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await until(async () => (await surface()) === "nolyrics")).toBe(true);
     const line = Object.values(STRINGS).map((words) => `${words.ytmusicRefused} ${words.retry}`);
-    // The page draws it after the app knows it: on a busy machine a reading right after `failed` sees the drawing before.
-    const said = async () => (await evaluate("document.querySelector('[data-no-lyrics]')?.innerText ?? ''")).trim().replace(/\s+/g, " ");
-    await until(async () => line.includes(await said()));
-    expect(line).toContain(await said());
+    // The screen has the state at its next tick (4 Hz), up to 250 ms after the control server says it failed.
+    let read = "";
+    await until(async () => line.includes((read = (await evaluate("document.querySelector('[data-no-lyrics]')?.innerText ?? ''")).trim().replace(/\s+/g, " "))));
+    expect(line).toContain(read);
     await ctlOk("click", "[data-action=retryPlayer]");
     expect(await playerIs("loading")).toBe(true);
     expect(await playerIs("failed")).toBe(true);

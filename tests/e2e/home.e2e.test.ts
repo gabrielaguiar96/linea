@@ -67,7 +67,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await plays("lineaplay01");
     // In the form the window had, which for the first time is one column.
     await until("the song's screen", async () => (await surface()) === "column");
-    expect(await ctlOk("window")).toMatchObject({ width: 600, height: 600 });
+    // The window comes to its size a little after the screen is there (`straight`, App.svelte).
+    const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
+    await until("one column's own size", async () => (await sized()) === "600x600", 10_000);
   }, 120_000);
 
   test("the_house_leads_back_with_the_music_going_on", async () => {
@@ -162,6 +164,20 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await ctlOk("click", "[data-action=home]");
       await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
     };
+    // A border dragged before the way there or back is no size of the next screen's: that one takes its own.
+    await home();
+    await ctlOk("window", "--drag", "1000x650");
+    await ctlOk("click", "[data-action=oneColumn]");
+    await until("one column, from a Home dragged bigger", async () => (await surface()) === "column" && (await sized()) === "600x600", 10_000);
+    await ctlOk("window", "--drag", "500x540");
+    await home();
+    await until("Home whole, from a column dragged smaller", async () => (await sized()) === [HOME_SIZE.width, HOME_SIZE.height].join("x"), 10_000);
+    await ctlOk("click", "[data-action=backToSong]");
+    await until("the column as it was dragged", async () => (await surface()) === "column" && (await sized()) === "500x540", 10_000);
+    await ctlOk("window", "--drag", "600x600");
+    await Bun.sleep(600); // let go of, and kept
+    await ctlOk("click", "[data-action=twoColumns]");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
     await home();
     // The bar, lower than Home may be.
     await ctlOk("click", "[data-action=dock]");
