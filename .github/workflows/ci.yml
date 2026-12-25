@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # A push cancels the previous push's run. On main each run is a group of its own: none is cancelled, not even one that waits.
 concurrency:
@@ -13,6 +14,8 @@ permissions:
   contents: read
 
 jobs:
+  # `web`, `types`, `core` and the app's own two are what every push runs, in less than two minutes. All the rest, here and in the
+  # other workflows, waits for a pull request that is no draft: marked ready, it runs whole, and only then can it be merged.
   core:
     runs-on: ubuntu-24.04
     steps:
@@ -35,9 +38,74 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun test
+
+  types:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
       - run: bun run typecheck
 
+  # The app's own code on each system. It keeps the dependencies of the development build there, for every job that takes them:
+  # with none kept yet (a new Cargo.lock), it builds all that they do.
+  app-lint:
+    name: app-lint (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, os: ubuntu-24.04 }
+          - { system: macos, os: macos-15 }
+          - { system: windows, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: dev-${{ matrix.system }}
+          cache-on-failure: true
+      - uses: oven-sh/setup-bun@v2
+      - if: runner.os == 'Linux'
+        run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: cargo clippy -p linea --all-targets --features control -- -D warnings
+      - name: What the other jobs build of the dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build -p linea --features control,tauri/custom-protocol
+          cargo test --no-run -p linea --features control
+          cargo build -p linea-sync --example anchors --example transcribe
+          cargo build -p linea-media --example probe
+
+  app-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo test -p linea --features control
+
   release-guard:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     env:
       # A pull request's release build is not the one a person downloads, and goes without the slow whole-program optimization.
@@ -67,6 +135,7 @@ jobs:
         run: sh scripts/release/guard.sh target/release/linea
 
   app-linux:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -77,17 +146,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dev-linux
-          cache-on-failure: true
+          save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg curl
         timeout-minutes: 15
       - run: bun install --frozen-lockfile && bun run build
-      - run: cargo build -p linea --features control,tauri/custom-protocol
+      - id: ready
+        run: cargo build -p linea --features control,tauri/custom-protocol
       - name: The seams the release guard looks for are the ones a control build has
         run: sh scripts/release/guard.sh --present target/debug/linea
-      - run: cargo clippy -p linea --all-targets --features control -- -D warnings
-      - id: ready
-        run: cargo test -p linea --features control
       # The lyric sources are a local fake (tests/e2e/lyrics-fake.ts) for the app's whole life: the
       # base e2e's time limits measure the app, not LRCLIB's answer time.
       - name: End-to-end in the background (Xvfb, no audio, local LRCLIB)
@@ -126,6 +193,7 @@ jobs:
   # sources are the fake for the app's whole life. The model and CrispASR are downloaded before the
   # e2e, timed apart, and cached; the e2e's 60 s cover only found -> corrected.
   sync-linux:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     env:
       LINEA_E2E_RUNTIME_DIR: ${{ github.workspace }}/linea-cache

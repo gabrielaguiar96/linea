@@ -4,6 +4,7 @@ name: extension
 # reaches YouTube.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - extension/**
       - src/**
@@ -103,7 +104,7 @@ jobs:
           retention-days: 14
 
   extension-linux:
-    if: github.event_name != 'push'
+    if: ${{ github.event_name != 'push' && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -137,7 +138,7 @@ jobs:
   # A CI machine: the app's and the browser's windows may open here (never on a developer's desktop).
   extension-window:
     name: extension-${{ matrix.name }}
-    if: github.event_name != 'push'
+    if: ${{ github.event_name != 'push' && !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:

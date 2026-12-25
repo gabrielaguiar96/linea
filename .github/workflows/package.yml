@@ -5,6 +5,7 @@ name: package
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - scripts/ci/**
       - scripts/macos/**
@@ -37,9 +38,11 @@ permissions:
 
 jobs:
   packages:
+    if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/packages.yml
 
   update:
+    if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/update-e2e.yml
     with:
       macos: true
