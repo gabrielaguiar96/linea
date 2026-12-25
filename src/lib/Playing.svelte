@@ -34,6 +34,7 @@
   import StrokeIcon from "./StrokeIcon.svelte";
   import Pills from "./Pills.svelte";
   import Transport from "./Transport.svelte";
+  import type { Pill } from "./translationPill";
   import { lyricSeekFraction } from "./transport";
   import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
 

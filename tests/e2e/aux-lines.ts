@@ -65,8 +65,9 @@ const LIT = `JSON.stringify((() => {
 })())`;
 export const lit = async () => JSON.parse((await evaluate(LIT)) || "null") as Lit | null;
 
+const FROM_MS = 33_100;
 /** The song plays from 33.1 s, on the line that lasts to 37 s: only one that plays takes the window from Home. */
-export const play = (song: FakeLyrics) => ctlOk("fake", "--title", song.title, "--artist", song.artist, "--duration", String(song.durationMs), "--position", "33100");
+export const play = (song: FakeLyrics) => ctlOk("fake", "--title", song.title, "--artist", song.artist, "--duration", String(song.durationMs), "--position", String(FROM_MS));
 /** And stops there once `ready`. */
 export async function stopOnce(ready: () => Promise<boolean>) {
   expect(await until(ready, 3_500)).toBe(true);

@@ -68,7 +68,7 @@
 
 ## Andamento (2026-12-25)
 
-- **Feito na branch `feat/traducao`:** a Task 1 menos o Step 6, as Tasks 2 e 5, e a tradução das Tasks 4, 6, 7 e 8, menos o e2e com o modelo real (Task 8, `translate.e2e`). A Task 3, o Step 6 da Task 1 e a parte da romanização das outras são da branch `feat/romanizacao`. Como a ligação ficou está em "A tradução no app, como ficou".
+- **Feito na branch `feat/traducao`:** a Task 1 menos o Step 6, as Tasks 2 e 5, e a tradução das Tasks 4, 6, 7 e 8. O e2e com os modelos reais (Task 8, `translate.e2e`) roda pelo `translate-app.yml`. A Task 3, o Step 6 da Task 1 e a parte da romanização das outras são da branch `feat/romanizacao`. Como a ligação ficou está em "A tradução no app, como ficou".
 - **O que mudou em relação ao que estava escrito** (os trechos abaixo já estão corrigidos; os números de linha citados são de 2026-12-14 e não valem mais):
   - o `itc-itc` **tem** `>>pob<<` no vocabulário: o ES→PT fica no Opus-MT, em pt-BR;
   - o `CTranslate2` só linka no Windows com o CRT estático, e o ruy ali é lento: ver "CTranslate2 sem Python" (Task 1, Step 1);

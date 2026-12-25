@@ -443,7 +443,9 @@ whole life; what is on the screen is in "Under each line of the lyrics".
   LINEA_CACHE_DIR=<dir> target/release/examples/translate_gate [--target en] crates/linea-translate/examples/lyrics/ko.txt
   ```
   `translate-gate.yml` runs it on the three systems with made-up lyrics; no real song's go to git or the CI. The numbers are in
-  `docs/spikes/sync-gate/results/translation.md`. On a person's Mac, only when they choose to: `scripts/translate/measure-mac.sh`.
+  `docs/spikes/sync-gate/results/translation.md`. `translate-app.yml` runs the app itself with the real models
+  (`tests/e2e/translate.e2e.test.ts`, `LINEA_E2E_TRANSLATE=alone|beside`): a song by each, and the sync's time with and
+  without the translation on the same processor. On a person's Mac, only when they choose to: `scripts/translate/measure-mac.sh`.
 
 ## Rules
 
