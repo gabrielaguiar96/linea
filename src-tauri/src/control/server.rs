@@ -8,12 +8,13 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
 
 use linea_core::browser::BrowserReport;
-use linea_core::playback::{AuxPrefs, NowPlaying, NowPlayingSource, PlaybackAction};
+use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 use linea_core::player::QueueOp;
 use linea_core::youtube::SearchResult;
 use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
+use crate::aux_settings::{set_aux, AuxChange};
 use crate::control::local_audio::{GivenAudio, GivenCaptions};
 use crate::player::commands::{add_result, choose, queue, search, set_mode};
 use crate::port::{self, Serving};
@@ -100,8 +101,8 @@ pub enum ControlRequest {
     PlayerAudio { video_id: String, file: PathBuf },
     /// The captions of the video `video_id` in `lang`, a file in YouTube's `json3` (with `LINEA_SYNC_OFFLINE=1`).
     Captions { video_id: String, lang: String, file: PathBuf },
-    /// What goes under the lyrics, as the tray's items choose it (`aux_settings::prefer`).
-    LyricsUnder(AuxPrefs),
+    /// What goes under the lyrics, as the tray's items choose it (`aux_settings::set_aux`).
+    Aux(AuxChange),
     /// A report of a browser's tab, as the bridge takes it from the extension.
     ExtensionReport(Box<BrowserReport>),
     /// New versions (`update`): what the app says of them, a look now, their page, and the restart that installs one.
@@ -261,7 +262,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("captions")) => {
             serde_json::from_str::<CaptionsBody>(body).map(|b| ControlRequest::Captions { video_id: b.video_id, lang: b.lang, file: b.file }).map_err(bad)
         }
-        ("POST", Some("lyrics-under")) => serde_json::from_str(body).map(ControlRequest::LyricsUnder).map_err(bad),
+        ("POST", Some("aux")) => serde_json::from_str(body).map(ControlRequest::Aux).map_err(bad),
         ("POST", Some("extension/report")) => serde_json::from_str(body).map(|report| ControlRequest::ExtensionReport(Box::new(report))).map_err(bad),
         ("GET", Some("update")) => Ok(ControlRequest::Update),
         ("POST", Some("update/check")) => Ok(ControlRequest::UpdateCheck),
@@ -424,8 +425,8 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         }
         Ok(ControlRequest::Leave(_)) => (202, String::new()),
         Ok(ControlRequest::Home) => (200, app.state::<AppContext>().home.made_of().to_string()),
-        Ok(ControlRequest::LyricsUnder(prefs)) => {
-            crate::aux_settings::prefer(app, prefs);
+        Ok(ControlRequest::Aux(change)) => {
+            set_aux(app, change);
             (204, String::new())
         }
         Ok(ControlRequest::ExtensionReport(report)) => match crate::bridge::server::take_report(*report, &context.bridge) {

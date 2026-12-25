@@ -5,9 +5,17 @@ use std::sync::{Mutex, MutexGuard};
 
 use linea_core::disk::write_whole;
 use linea_core::playback::AuxPrefs;
+use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
 use crate::app_state::AppContext;
+
+/// What changes of it; what is left out stays as it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AuxChange {
+    pub romanize: Option<bool>,
+}
 
 pub struct AuxStore {
     path: PathBuf,
@@ -15,10 +23,10 @@ pub struct AuxStore {
 }
 
 impl AuxStore {
-    /// `lyrics.json` in `dir`; what a person who never chose has, when there is none. (Never `aux.json`: Windows takes no
-    /// file by that name.)
+    /// `aux-lines.json` in `dir`; what a person who never chose has, when there is none. (Not `aux.json`: Windows takes no
+    /// file whose name is `aux`, whatever comes after its dot.)
     pub fn open(dir: &Path) -> Self {
-        let path = dir.join("lyrics.json");
+        let path = dir.join("aux-lines.json");
         let prefs = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         Self { path, now: Mutex::new(prefs) }
     }
@@ -31,23 +39,24 @@ impl AuxStore {
         *self.now()
     }
 
-    /// Kept for the next run too. One the disk does not take still holds for this one.
-    pub fn set(&self, to: AuxPrefs) {
+    /// Kept for the next run too, and answered as it is now. One the disk does not take still holds for this run.
+    pub fn change(&self, AuxChange { romanize }: AuxChange) -> AuxPrefs {
         let mut now = self.now();
-        *now = to;
-        let saved = serde_json::to_vec(&to).map_err(std::io::Error::other).and_then(|bytes| write_whole(&self.path, &bytes));
+        *now = AuxPrefs { romanize: romanize.unwrap_or(now.romanize) };
+        let saved = serde_json::to_vec(&*now).map_err(std::io::Error::other).and_then(|bytes| write_whole(&self.path, &bytes));
         if let Err(error) = saved {
             tracing::warn!(%error, "what goes under the lyrics was not saved");
         }
+        *now
     }
 }
 
 /// The one way to change it: kept, shown and marked in the tray.
-pub fn prefer(app: &AppHandle, to: AuxPrefs) {
+pub fn set_aux(app: &AppHandle, change: AuxChange) {
     let Some(context) = app.try_state::<AppContext>() else { return };
-    context.aux.set(to);
-    context.hub.set_aux_prefs(to);
-    crate::window::tray_romanize(app, to.romanize);
+    let prefs = context.aux.change(change);
+    context.hub.set_aux_prefs(prefs);
+    crate::window::tray_romanize(app, prefs.romanize);
 }
 
 #[cfg(test)]
@@ -59,7 +68,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = AuxStore::open(dir.path());
         assert!(store.get().romanize, "on for who never chose");
-        store.set(AuxPrefs { romanize: false });
+        assert!(!store.change(AuxChange { romanize: Some(false) }).romanize);
+        assert!(!store.change(AuxChange::default()).romanize, "what is left out stays");
         assert!(!store.get().romanize);
         assert!(!AuxStore::open(dir.path()).get().romanize);
     }
@@ -67,7 +77,7 @@ mod tests {
     #[test]
     fn a_file_nobody_can_read_is_no_choice() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("lyrics.json"), "{").unwrap();
+        std::fs::write(dir.path().join("aux-lines.json"), "{").unwrap();
         assert_eq!(AuxStore::open(dir.path()).get(), AuxPrefs::default());
     }
 }

@@ -51,11 +51,11 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["captions", "lineaextcc1", "en"])).toThrow();
   });
 
-  test("romanize turns the lines under the lyrics on and off", () => {
-    expect(buildRequest(["romanize", "off"])).toEqual({ method: "POST", path: "/__linea_control/lyrics-under", body: { romanize: false } });
-    expect(buildRequest(["romanize", "on"]).body).toEqual({ romanize: true });
-    expect(() => buildRequest(["romanize"])).toThrow();
-    expect(() => buildRequest(["romanize", "off", "now"])).toThrow();
+  test("aux turns the lines under the lyrics on and off", () => {
+    expect(buildRequest(["aux", "--romanize", "off"])).toEqual({ method: "POST", path: "/__linea_control/aux", body: { romanize: false } });
+    expect(buildRequest(["aux", "--romanize", "on"]).body).toEqual({ romanize: true });
+    expect(() => buildRequest(["aux"])).toThrow();
+    expect(() => buildRequest(["aux", "--romanize", "maybe"])).toThrow();
   });
 
   test("extension report sends the file as it is", async () => {
