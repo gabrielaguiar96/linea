@@ -45,6 +45,7 @@ fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> Playe
         title: None,
         author: None,
         ad: false,
+        clip: None,
     }
 }
 
@@ -1925,6 +1926,27 @@ fn an_ad_holds_the_clock_where_the_song_is() {
     assert!(!rig.player.state().ad);
     let np = rig.player.current().unwrap();
     assert_eq!((np.playing, np.position_now(T + 3_250)), (true, 11_250));
+}
+
+/// Whether the song has a clip is the page's word, of the item that plays alone.
+#[test]
+fn the_state_says_whether_the_current_song_has_a_clip() {
+    let rig = playing(&["a", "b"], 0);
+    let clip = || rig.player.state().clip;
+    assert_eq!(clip(), None);
+    let song = |clip: Option<bool>, at_ms: u64| PlayerReport { clip, ..report("a", ReportedState::Playing, 10_000, at_ms) };
+    rig.player.report(song(Some(false), T + 250));
+    assert_eq!(clip(), Some(false));
+    // A reading before the page knows, as one right after a new load of the same song, takes nothing back; nor does an ad.
+    rig.player.report(song(None, T + 500));
+    rig.player.report(ad(ReportedState::Playing, 0, T + 750));
+    assert_eq!(clip(), Some(false));
+    // One of another load, or of another song, says nothing of this one.
+    rig.player.report(PlayerReport { load_id: 99, ..song(Some(true), T + 1_000) });
+    assert_eq!(clip(), Some(false));
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(clip(), None);
+    assert!(!serde_json::to_string(&rig.player.state()).unwrap().contains("clip"));
 }
 
 #[test]
