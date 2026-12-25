@@ -420,6 +420,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("from there on", async () => ((await state()).positionMs ?? 0) > (before.positionMs ?? 0));
     expect(await surface()).toBe("home");
     signedInLog();
+    // The background goes with the Home: with no song it is the first cover of the person's, wherever else it has the last one's.
+    await ctlOk("player", "clear");
+    await until("the first cover behind", () => behind(FIRST));
     // A card of the grid says no artist: the page does, and the lyrics are looked for with it.
     await ctlOk("click", `[data-home] section [aria-label$="Linea song one"]`);
     await plays("lineasong01");
@@ -610,9 +613,6 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("all of them", async () => said(LEFT) + said(STAYED) >= left + stayed + 3);
     expect(said(STAYED)).toBe(stayed);
     await until("a Home of nobody's", async () => (await titles()).length >= 2);
-    // The background goes with the Home: with no song it is the first cover of this one, wherever else it has the last one's.
-    await ctlOk("player", "clear");
-    await until("the first cover behind", () => behind(FIRST));
   }, 120_000);
 
   test("a_page_whose_document_is_slow_to_come_is_waited_for", async () => {
