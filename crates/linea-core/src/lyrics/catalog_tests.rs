@@ -261,6 +261,32 @@ async fn a_player_with_no_artist_has_it_in_the_title() {
 }
 
 #[tokio::test]
+async fn lyrics_found_where_a_better_question_got_no_answer_are_shown_and_not_kept() {
+    let duet = playing("Paper Moon (part. Ana Luz)", "Mara Vale", 223);
+    let solo = song("Paper Moon", "Mara Vale", 223, "for one voice");
+    let shared = song("Paper Moon", "Mara Vale, Ana Luz", 223, "for two voices");
+    // While the service is busy it refuses the song's questions with both artists, or the ones with the first alone.
+    for both_refused in [true, false] {
+        let busy = Arc::new(Mutex::new(true));
+        let (songs, still) = (lrclib_of(vec![solo, shared]), busy.clone());
+        let refuses = move |target: &str| {
+            param(target, "track_name").is_some_and(|title| title == "paper moon")
+                && param(target, "artist_name").is_some_and(|artist| artist.contains("ana luz") == both_refused)
+        };
+        let (url, _) = serve(Box::new(move |target| if *still.lock().unwrap() && refuses(target) { (429, String::new()) } else { songs(target) })).await;
+        let dir = tempfile::tempdir().unwrap();
+        let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(url)), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+        let first = resolver.resolve(&duet).await;
+        *busy.lock().unwrap() = false;
+        let again = resolver.resolve(&duet).await;
+        // A question of less worth than the one answered takes nothing from its answer.
+        let (shown, origin) = if both_refused { ("for one voice", ResolutionOrigin::Lrclib) } else { ("for two voices", ResolutionOrigin::Cache) };
+        assert_eq!((first_line(&first), first.origin), (Some(shown), ResolutionOrigin::Lrclib));
+        assert_eq!((first_line(&again), again.origin), (Some("for two voices"), origin));
+    }
+}
+
+#[tokio::test]
 async fn a_question_with_no_answer_is_no_miss() {
     // LRCLIB refuses the exact questions (HTTP 429, too many at once), and its search gives another song.
     let search = lrclib_of(vec![song("Paper Boat", "Mara Vale", 200, "row row"), song("Bee", "Mara Vale", 200, "buzz")]);
