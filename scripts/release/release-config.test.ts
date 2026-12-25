@@ -182,6 +182,20 @@ describe("release workflow", () => {
     expect(publish.needs).toEqual(["check", "packages", "update"]);
   });
 
+  // The steps after a build run the app, its tests and what they download.
+  test("the_key_is_given_to_the_release_build_alone", () => {
+    for (const file of under(".github/workflows")) expect([file, /TAURI_SIGNING_PRIVATE_KEY\w*=|signing-env/.test(read(file))]).toEqual([file, false]);
+    const { jobs } = workflow("packages");
+    const steps = Object.values(jobs).flatMap((job) => job.steps ?? []) as { run?: string; env?: Record<string, string> }[];
+    const keyed = steps.filter((step) => step.env && "KEY" in step.env);
+    expect(keyed).toHaveLength(3);
+    for (const { run } of keyed) expect(run).toMatch(/bash scripts\/release\/signed\.sh "\$\{\{ inputs\.release \}\}" "\$RUNNER_TEMP\/updater" bunx tauri build /);
+    // Nor is a build with the control CLI ever signed as a version to install.
+    const control = steps.flatMap(({ run }) => run?.split("\n") ?? []).filter((line) => /tauri build .*--features control/.test(line));
+    expect(control).toHaveLength(2);
+    for (const line of control) expect(line).toContain(`--config '{"bundle":{"createUpdaterArtifacts":false}}'`);
+  });
+
   // A pull request signs with a key of its own; the repository's is given to the release alone.
   test("a_pull_request_never_has_the_owners_key", () => {
     expect(read(".github/workflows/package.yml")).not.toContain("secrets");

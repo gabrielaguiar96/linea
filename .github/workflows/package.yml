@@ -10,17 +10,16 @@ on:
       - scripts/ci/**
       - scripts/macos/**
       - scripts/release/**
-      - src-tauri/tauri*.json*
-      - src-tauri/icons/**
-      - src-tauri/Entitlements.plist
-      - src-tauri/Cargo.toml
-      - src-tauri/src/app_exit.rs
-      - src-tauri/src/helpers.rs
-      - src-tauri/src/instance.rs
-      - src-tauri/src/log.rs
-      - src-tauri/src/update/**
-      - src-tauri/windows/**
-      - crates/linea-media/src/mediaremote/**
+      # The whole app: it goes in the package, and it is what a new version closes, replaces and opens again.
+      - src-tauri/**
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - package.json
+      - bun.lock
+      - LICENSE
+      - THIRD_PARTY.md
       - scripts/headless/run-linux.sh
       - tests/e2e/packaged.e2e.test.ts
       - tests/e2e/update.e2e.test.ts

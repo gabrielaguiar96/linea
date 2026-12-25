@@ -8,6 +8,11 @@ on:
       - src/**
       - src-tauri/**
       - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - package.json
+      - bun.lock
+      - rust-toolchain.toml
       - scripts/macos/**
       - scripts/release/guard.sh
       - scripts/release/forbidden-strings.txt
