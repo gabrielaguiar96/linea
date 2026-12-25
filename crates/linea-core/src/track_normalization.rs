@@ -563,6 +563,10 @@ mod tests {
     #[test]
     fn clean_youtube_title_strips_in_the_live_lounge() {
         assert_eq!(
+            clean_youtube_title("Reneé Rapp - Poison Poison (Official Lyric Video)"),
+            "Reneé Rapp - Poison Poison"
+        );
+        assert_eq!(
             clean_youtube_title("Olivia Rodrigo - the cure in the Live Lounge"),
             "Olivia Rodrigo - the cure"
         );

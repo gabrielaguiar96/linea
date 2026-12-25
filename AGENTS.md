@@ -5,8 +5,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 ## Layout
 
-- `crates/linea-core/`: plain Rust, no Tauri. Types, title normalization, lyric sources, cache, resolver,
-  calibration and the playback clock. Everything here is testable with `cargo test` on any OS.
+- `crates/linea-core/`: plain Rust, no Tauri. Types, title normalization, lyric sources, cache, resolver
+  and the playback clock. Everything here is testable with `cargo test` on any OS.
 - `crates/linea-sync/`: the audio sync. Pure alignment (`align/`) plus the I/O that feeds it: yt-dlp
   (`fetch/`), decoding (`audio/`), the speech server (`asr/`) and one session per track (`session/`).
   A track's audio has two suppliers at once, yt-dlp and the page that plays it (`page.rs`, the contract
