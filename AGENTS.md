@@ -268,6 +268,10 @@ Lyrics come from public sources (LRCLIB, NetEase and, for a video neither has, Y
   gives the id), the `Host` is checked, the body is JSON of 16 KB at most, and an answer never has lyrics, a title or the app's
   state. A web page cannot get past that. A program that runs as the person can forge an origin, and is out of the
   model: it can already read all that Linea keeps, and all it would gain is to say where a video is.
+- **On the video, `main` itself is the strip** (`src-tauri/src/attached/`): `policy.rs` says whether, `geometry.rs` where, and
+  the page hands the window over and takes it back (`strip` in `App.svelte`), one operation of the line every other size waits
+  in (`inWindow`). There it takes no press and no focus, saves no setting, and goes back to the exact place it had; a page that
+  does not give it back in 1 s loses it. It never covers an ad, and never shows a window the person hid.
 - **The app owns the "lyrics on the video" preference** (`extension.json` in the config dir); the extension's page asks for it
   and changes it there, and keeps no copy.
 - The extension never reads a password, a cookie or a token, never blocks, skips or hides an ad, never presses a button of

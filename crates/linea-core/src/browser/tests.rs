@@ -352,11 +352,14 @@ fn only_the_tab_of_the_track_has_the_lyrics_on_it() {
     let at = crate::playback::now_ms();
     let (enriched, _fake, cell) = source(Some(NowPlaying { position_at_ms: at, ..system() }));
     cell.accept(BrowserReport { position_at_ms: at, ..report(7) });
-    cell.set_attach(true, None);
+    cell.set_attach(true, None, true);
     assert!(!cell.attached_to(7), "no track read yet");
     enriched.current();
     assert_eq!((cell.attached_to(7), cell.attached_to(8)), (true, false));
-    cell.set_attach(false, Some(AttachBlocked::Hidden));
+    assert_eq!((cell.timed_on(7), cell.timed_on(8)), (true, false));
+    cell.set_attach(true, None, false);
+    assert!(cell.attached_to(7) && !cell.timed_on(7), "lyrics with no time leave the captions be");
+    cell.set_attach(false, Some(AttachBlocked::Hidden), true);
     assert!(!cell.attached_to(7));
 }
 
@@ -387,6 +390,7 @@ fn geometry() -> Geometry {
         inner_width: 1_400.0,
         inner_height: 780.0,
         device_pixel_ratio: 2.0,
+        zoom: 1.0,
         video: VideoRect { x: 24.0, y: -300.5, width: 640.0, height: 360.0 },
         controls_visible: false,
         fullscreen: false,
@@ -439,8 +443,8 @@ fn extension_id_from_key_matches_a_known_pair() {
 #[test]
 fn attach_blocked_serializes_in_kebab_case() {
     use AttachBlocked::*;
-    let all = [Off, Platform, Fullscreen, Unfocused, Hidden, Small, NoLyrics, Player, WindowHidden, Home];
-    let names = ["off", "platform", "fullscreen", "unfocused", "hidden", "small", "no-lyrics", "player", "window-hidden", "home"];
+    let all = [Off, Platform, Fullscreen, Ad, Unfocused, Hidden, Small, Place, NoLyrics, Player, WindowHidden, Home];
+    let names = ["off", "platform", "fullscreen", "ad", "unfocused", "hidden", "small", "place", "no-lyrics", "player", "window-hidden", "home"];
     assert_eq!(serde_json::to_value(all).unwrap(), serde_json::json!(names));
 }
 
@@ -450,7 +454,7 @@ fn the_browsers_state_counts_the_tabs_that_report_now() {
     cell.accept(report(3));
     cell.accept(BrowserReport { position_at_ms: NOW + 1_000, ..report(7) });
     cell.set_bridge(BridgeStatus::PortBusy);
-    cell.set_attach(false, Some(AttachBlocked::NoLyrics));
+    cell.set_attach(false, Some(AttachBlocked::NoLyrics), false);
     assert_eq!(cell.state(NOW + 1_000).tabs, 2);
     let state = serde_json::to_value(cell.state(NOW + 2_000)).unwrap();
     assert_eq!(state, serde_json::json!({ "bridge": "port-busy", "tabs": 1, "matchedTab": null, "attached": false, "attachBlocked": "no-lyrics" }));

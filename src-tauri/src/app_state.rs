@@ -25,6 +25,7 @@ use linea_sync::session::{self, SyncRequest, SyncUpdate};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 
+use crate::attached::Strip;
 use crate::bridge::preference::PreferenceStore;
 use crate::bridge::server::Served;
 use crate::player::store;
@@ -56,6 +57,8 @@ pub struct AppContext {
     pub bridge: Arc<Served>,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
     pub window_watch: WindowWatch,
+    /// The lyrics on the browser's video.
+    pub strip: Strip,
     /// Driven only by the control CLI.
     #[cfg(feature = "control")]
     pub fake: Arc<FakeSource>,
@@ -221,6 +224,7 @@ impl AppContext {
             youtube_music,
             bridge: Arc::new(Served::new(browser, PreferenceStore::open(config))),
             window_watch: WindowWatch::default(),
+            strip: Strip::default(),
             #[cfg(feature = "control")]
             fake,
             #[cfg(feature = "control")]
@@ -369,6 +373,7 @@ pub fn start_ticker(app: &AppHandle) {
         loop {
             crate::player::window::watch_main(&app);
             let state = hub.tick(now_ms()).await;
+            crate::attached::refresh(&app);
             let _ = app.emit_to("main", STATE_EVENT, &state);
             tokio::time::sleep(TICK).await;
         }

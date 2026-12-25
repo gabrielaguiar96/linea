@@ -5,6 +5,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, tick, untrack } from "svelte";
+  import AttachedStrip from "./lib/AttachedStrip.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
@@ -49,6 +50,8 @@
   import RegularWindow from "./player/RegularWindow.svelte";
   import { createSearchSession } from "./player/search";
 
+  /** As `#linea`'s transition. */
+  const STRIP_FADE_MS = 120;
   type Size = { width: number; height: number };
   type Settings = WindowSettings;
 
@@ -120,8 +123,14 @@
   let atHome = $state(fixture?.surface === "home");
   /** The sheet of Google's sign-in, over Home and over nothing else. */
   let signIn = $state<SignIn>(fixture?.signIn ?? "closed");
+  /** The window is on the browser's video, or on its way there or back (`strip`): Rust has it, and nothing here sizes it. */
+  let lent = $state(false);
+  /** The strip is what the window shows. */
+  let attached = $state(fixture?.surface === "attached");
   const surface = $derived(
-    fixture?.youtube
+    attached
+      ? "attached"
+      : fixture?.youtube
       ? "youtube"
       : fixture?.surface === "idle"
       ? "idle"
@@ -587,17 +596,23 @@
       compactApplied = to;
       await fixCompact(from, to);
     } else if (compactApplied !== null) {
-      const now = await windowNow();
-      const back = compactForm !== null && restoreStillValid(placeOf(now), compactApplied) && !settings.dockLocked ? compactForm : null;
-      await release();
-      const sizes = away ?? settings;
-      away = null;
-      if (back) await change(sizeOf(back, twoShown, sizes, now.room), () => {});
+      await uncompact(change);
     }
   }
 
+  /** The mini-player's window given back the size from before it. */
+  async function uncompact(go: typeof change) {
+    if (compactApplied === null) return;
+    const now = await windowNow();
+    const back = compactForm !== null && restoreStillValid(placeOf(now), compactApplied) && !settings.dockLocked ? compactForm : null;
+    await release();
+    const sizes = away ?? settings;
+    away = null;
+    if (back) await go(sizeOf(back, twoShown, sizes, now.room), () => {});
+  }
+
   $effect(() => {
-    if (fixture || !opened) return;
+    if (fixture || !opened || lent) return;
     // The clip has a screen without lyrics too: back in two columns, it waits for none.
     const compact = compactForm === "two" && hasTrack && twoShown === "clip" ? false : compactFor(surface, lyricsPhase, settingsLoaded);
     if (compact === null) return;
@@ -605,6 +620,83 @@
     const screen = surface;
     const timer = setTimeout(() => inWindow(() => settleCompact(compact, screen, height)), compact && compactApplied !== null && compactScreen === screen ? 0 : COMPACT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
+  });
+
+  // --- On the browser's video (`src-tauri/src/attached/`): Rust says when and where, the page hands the window over ---
+  /** What Rust said last. */
+  let stripWanted = false;
+  /** The strip is there, until this is called. */
+  let stripOver: (() => void) | null = null;
+  /** Nothing of the window is seen, while it goes from one place to the other. */
+  let veiled = $state(false);
+  function onStrip(wanted: boolean) {
+    stripWanted = wanted;
+    if (wanted) inWindow(strip);
+    else stripOver?.();
+  }
+
+  /** What the window shows goes, or comes back: by a timer, since a page out of sight has no frames. */
+  async function veil(on: boolean) {
+    if (veiled === on) return;
+    veiled = on;
+    flushSync();
+    if (on && !hidden && !calm()) await new Promise((resolve) => setTimeout(resolve, STRIP_FADE_MS));
+  }
+
+  /** The page has the window's new size, whatever it is. */
+  const resized = () =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(late);
+        window.removeEventListener("resize", done);
+        resolve();
+      };
+      const late = setTimeout(done, 300);
+      window.addEventListener("resize", done);
+    });
+
+  /** The window goes to the video, stays while it is wanted there, and comes back as it was. Every other change of the window
+   *  waits for all of it (`inWindow`). */
+  async function strip() {
+    if (!stripWanted || atHome) return;
+    lent = true;
+    try {
+      await veil(true);
+      // At rest, at a size of the person's: what it goes back to.
+      if (!still) {
+        screen?.rest();
+        await landOn({ ...size }, turn);
+      }
+      await look();
+      await uncompact(straight);
+      if (!stripWanted) return;
+      attached = true;
+      flushSync();
+      const there = resized();
+      if (!(await invoke<boolean>("strip_enter"))) return;
+      await there;
+      await veil(false);
+      if (stripWanted) await new Promise<void>((resolve) => (stripOver = resolve));
+    } finally {
+      stripOver = null;
+      await veil(true);
+      const back = attached ? resized() : null;
+      const was = { width: window.innerWidth, height: window.innerHeight };
+      await invoke("strip_leave").catch(() => {});
+      const now = await windowNow().catch(() => null);
+      if (now !== null) {
+        size = placeOf(now);
+        if (!near(size, was, 1)) await back;
+      }
+      attached = false;
+      lent = false;
+      await veil(false);
+    }
+  }
+  /** Rust is told from the start, once the page can hear it back. */
+  let hears = $state(false);
+  $effect(() => {
+    if (hears) void invoke("strip_home", { atHome }).catch(() => {});
   });
 
   const sheetShown = $derived(signIn !== "closed" && surface === "home");
@@ -804,7 +896,7 @@
           else if (settingsLoaded) held = event.payload;
         });
     const onResize = () => {
-      if (!still) return; // the window's, on the way: not a size of anyone's
+      if (!still || attached) return; // the window's, on the way or on the video: not a size of anyone's
       size = { width: window.innerWidth, height: window.innerHeight };
       // During a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && !atHome) inWindow(look);
@@ -818,6 +910,8 @@
       hidden = document.hidden;
     };
     const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<SignIn>("linea://music-sign-in", (event) => (signIn = event.payload));
+    const stopStrip = fixture ? Promise.resolve(() => {}) : listen<boolean>("linea://strip", (event) => onStrip(event.payload));
+    if (!fixture) void stopStrip.then(() => (hears = true));
     window.addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -826,12 +920,14 @@
       window.removeEventListener("resize", onResize);
       void stop.then((unlisten) => unlisten());
       void stopSignIn.then((unlisten) => unlisten());
+      void stopStrip.then((unlisten) => unlisten());
     };
   });
 </script>
 
 <main
   id="linea"
+  class:veiled
   data-surface={surface}
   data-lyrics-state={fixture ? "found" : view.status}
   style:width={still ? undefined : `${size.width}px`}
@@ -839,6 +935,16 @@
 >
   {#if !fixture && !settingsLoaded}
     <!-- Nothing yet: the window is hidden. -->
+  {:else if surface === "attached"}
+    <AttachedStrip
+      title={shown.title}
+      cover={shown.cover}
+      phase={lyrics.phase}
+      line={displayLines[currentIndex] ?? null}
+      lineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
+      wordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
+      positionMs={positionMs - offsetMs}
+    />
   {:else if isPlaying(surface)}
     <Playing
       bind:this={screen}
@@ -967,6 +1073,15 @@
   #linea {
     position: fixed;
     inset: 0;
+    transition: opacity 120ms linear;
+  }
+  #linea.veiled {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #linea {
+      transition: none;
+    }
   }
   .over {
     position: absolute;

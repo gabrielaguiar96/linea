@@ -28,6 +28,7 @@ const WIDE = { sheet: "lote1", x: 8, y: 586, width: 697, height: 476 } as const;
 const BAR = { sheet: "lote1", x: 8, y: 1107, width: 374, height: 61 } as const;
 const WIDE_700 = { sheet: "lote3-outras-telas", x: 372, y: 507, width: 347, height: 277 } as const;
 const IDLE = { sheet: "lote3-outras-telas", x: 8, y: 860, width: 304, height: 285 } as const;
+const ATTACHED = { none: "a faixa sobre o vídeo do navegador não está nas folhas" } as const;
 const HOME = { none: "o Início está no protótipo clicável, não nas folhas" } as const;
 const NO_LYRICS = { sheet: "lote3-outras-telas", x: 372, y: 860, width: 304, height: 463 } as const;
 /** The state line of its own and the 528 px window: lote 1's. */
@@ -94,6 +95,13 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "dock-wide": BAR,
   "dock-instrumental": BAR,
   "dock-idle": BAR,
+  attached: ATTACHED,
+  "attached-480": ATTACHED,
+  "attached-long": ATTACHED,
+  "attached-rtl": ATTACHED,
+  "attached-words": ATTACHED,
+  "attached-instrumental": ATTACHED,
+  "attached-loading": ATTACHED,
   // Linea's Home is drawn in the clickable prototype (docs/specs/assets/2026-12-23-youtube-music), not in a sheet.
   home: HOME,
   "home-360": HOME,

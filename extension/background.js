@@ -18,9 +18,16 @@ async function ask(route, body) {
   }
 }
 
+/** A tab's report, with what its page cannot know: which tab it is, and its zoom. */
+async function report({ geometry, ...said }, tabId) {
+  const zoom = geometry && (await chrome.tabs.getZoom(tabId).catch(() => null));
+  // The tab is gone meanwhile.
+  return zoom === null && geometry ? null : ask("report", { ...said, geometry: geometry && { ...geometry, zoom }, tabId });
+}
+
 function asked(message, sender) {
   const own = sender.url?.startsWith(chrome.runtime.getURL("")) === true;
-  if (message?.type === "LINEA_REPORT" && !own && sender.tab) return ask("report", { ...message.report, tabId: sender.tab.id });
+  if (message?.type === "LINEA_REPORT" && !own && sender.tab) return report(message.report, sender.tab.id);
   // The person's choice is the extension's own page to change, never a site's.
   if (message?.type === "LINEA_PREFERENCES" && own) return ask("preferences", message.preferences);
   return null;

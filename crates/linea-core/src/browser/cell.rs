@@ -41,9 +41,14 @@ pub enum AttachBlocked {
     Off,
     Platform,
     Fullscreen,
+    /// An ad has the video: its own words and link are where the lyrics would be.
+    Ad,
     Unfocused,
+    /// The tab, or most of its video, is out of sight.
     Hidden,
     Small,
+    /// The browser's window has something at the page's side (a panel, its tools), so where the page starts is not known.
+    Place,
     NoLyrics,
     Player,
     WindowHidden,
@@ -80,6 +85,8 @@ struct Inner {
     bridge: BridgeStatus,
     attached: bool,
     attach_blocked: Option<AttachBlocked>,
+    /// The lyrics on the video go with the song.
+    timed: bool,
 }
 
 /// Cheap to clone: every clone is the same cell.
@@ -127,6 +134,11 @@ impl BrowserCell {
         self.inner().tabs.values().map(|tab| &tab.seen).filter(|seen| is_fresh(&seen.report, now_ms)).cloned().collect()
     }
 
+    /// What this tab said last, while it still reports at `now_ms`.
+    pub fn tab(&self, tab_id: u32, now_ms: u64) -> Option<BrowserReport> {
+        self.inner().tabs.get(&tab_id).map(|tab| &tab.seen.report).filter(|report| is_fresh(report, now_ms)).cloned()
+    }
+
     pub(super) fn set_matched(&self, matched: Option<BrowserReport>) {
         self.inner().matched = matched;
     }
@@ -140,8 +152,10 @@ impl BrowserCell {
         self.inner().bridge = bridge;
     }
 
-    pub fn set_attach(&self, attached: bool, blocked: Option<AttachBlocked>) {
+    /// Whether the window is on the video now, or why not; `timed`: the lyrics in it go with the song.
+    pub fn set_attach(&self, attached: bool, blocked: Option<AttachBlocked>, timed: bool) {
         let mut inner = self.inner();
+        inner.timed = timed;
         inner.attached = attached;
         inner.attach_blocked = blocked;
     }
@@ -150,6 +164,11 @@ impl BrowserCell {
     pub fn attached_to(&self, tab_id: u32) -> bool {
         let inner = self.inner();
         inner.attached && inner.matched.as_ref().is_some_and(|report| report.tab_id == tab_id)
+    }
+
+    /// And they say what is sung as it is sung: YouTube's own captions would say it twice.
+    pub fn timed_on(&self, tab_id: u32) -> bool {
+        self.attached_to(tab_id) && self.inner().timed
     }
 
     pub fn state(&self, now_ms: u64) -> BrowserState {

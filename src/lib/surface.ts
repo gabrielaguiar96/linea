@@ -6,7 +6,7 @@ import { isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
 
-export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "youtube";
+export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "youtube" | "attached";
 
 export interface SurfaceInput {
   width: number;
@@ -21,6 +21,7 @@ export interface SurfaceInput {
 }
 
 /**
+ * Never `attached`: the strip on the browser's video is no size of the window (`App.svelte`, `strip`).
  * - at Linea's Home: `home`, whatever plays;
  * - nothing playing: the locked bar stays a bar, otherwise `idle`;
  * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
@@ -68,6 +69,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
  * Whether the window should be the fixed mini-player; `null` when the rule decides nothing and the
  * window keeps the size it has:
  * - with the clip in two columns, which has a screen without lyrics too;
+ * - on the browser's video;
  * - at Home it never is;
  * - before the saved settings arrive (`settingsLoaded`): until then a locked bar reads as unlocked, and
  *   a decision could pin the bar inside the mini-player's size;
@@ -77,7 +79,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
  * locked bar with nothing playing is the `bar` surface, which stays a bar.
  */
 export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded: boolean): boolean | null {
-  if (surface === "youtube" || !settingsLoaded) return null;
+  if (surface === "youtube" || surface === "attached" || !settingsLoaded) return null;
   if (surface === "home") return false;
   if (surface === "idle") return true;
   if (lyricsPhase === "resolving") return null;

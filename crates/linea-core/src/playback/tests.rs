@@ -1889,7 +1889,7 @@ async fn the_state_carries_the_browser_cell() {
     let options = HubOptions { browser: Some(cell.clone()), ..HubOptions::default() };
     let hub = PlaybackHub::with_options(Arc::new(FakeSource::default()), resolver(), options);
     cell.set_bridge(BridgeStatus::On);
-    cell.set_attach(false, Some(AttachBlocked::Unfocused));
+    cell.set_attach(false, Some(AttachBlocked::Unfocused), true);
     assert_eq!(hub.tick(0).await.browser, Some(cell.state(0)));
     assert_eq!(cell.state(0).attach_blocked, Some(AttachBlocked::Unfocused));
     assert_eq!(PlaybackHub::new(Arc::new(FakeSource::default()), resolver()).state(0).browser, None, "no extension in this app");

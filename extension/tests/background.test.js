@@ -10,12 +10,12 @@ const OWN = "chrome-extension://linea/";
 const TAB = { tab: { id: 7 }, url: "https://www.youtube.com/watch?v=lineaext001" };
 const PAGE = { url: `${OWN}options.html` };
 
-function worker({ answer = async () => Response.json({ ok: true, attached: true, hideCaptions: false }), tabs = [] } = {}) {
+function worker({ answer = async () => Response.json({ ok: true, attached: true, hideCaptions: false }), tabs = [], zoom = async () => 1 } = {}) {
   const [requests, injected, onMessage, onInstalled] = [[], [], chromeEvent(), chromeEvent()];
   const chrome = {
     runtime: { onMessage, onInstalled, getURL: (path) => OWN + path, getManifest: () => manifest },
     // With no `reload`: a page is never loaded again for the extension.
-    tabs: { query: async ({ url }) => tabs.filter((tab) => url.some((match) => tab.url.startsWith(match.slice(0, -1)))) },
+    tabs: { query: async ({ url }) => tabs.filter((tab) => url.some((match) => tab.url.startsWith(match.slice(0, -1)))), getZoom: zoom },
     scripting: { executeScript: async (what) => (injected.push(what), what.target.tabId === 9 ? Promise.reject(new Error("asleep")) : []) },
   };
   const fetch = async (url, init) => (requests.push({ url, ...init, body: JSON.parse(init.body) }), answer(url));
@@ -38,6 +38,21 @@ describe("the way to the app", () => {
     const { requests, send } = worker();
     expect(await send({ type: "LINEA_REPORT", report: { v: 1, videoId: "lineaext001", tabId: 99 } }, TAB)).toEqual({ ok: true, attached: true, hideCaptions: false });
     expect(requests).toMatchObject([{ url: "http://127.0.0.1:17931/v1/report", method: "POST", headers: { "Content-Type": "application/json" }, body: { v: 1, videoId: "lineaext001", tabId: 7 } }]);
+  });
+
+  test("the_geometry_goes_with_the_tabs_zoom", async () => {
+    const asked = [];
+    const { requests, send } = worker({ zoom: async (tab) => (asked.push(tab), 1.5) });
+    await send({ type: "LINEA_REPORT", report: { v: 1, geometry: { innerWidth: 800 } } }, TAB);
+    await send({ type: "LINEA_REPORT", report: { v: 1, geometry: null } }, TAB);
+    expect(requests.map(({ body }) => body.geometry)).toEqual([{ innerWidth: 800, zoom: 1.5 }, null]);
+    expect(asked).toEqual([7]);
+  });
+
+  test("a_tab_gone_meanwhile_says_nothing", async () => {
+    const { requests, send } = worker({ zoom: () => Promise.reject(new Error("No tab with id: 7.")) });
+    expect(await send({ type: "LINEA_REPORT", report: { v: 1, geometry: { innerWidth: 800 } } }, TAB)).toBeNull();
+    expect(requests).toEqual([]);
   });
 
   test("a_closed_app_or_a_refusal_is_no_answer", async () => {

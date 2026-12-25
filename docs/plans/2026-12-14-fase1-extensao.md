@@ -75,7 +75,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
 
 ## Emenda de 2026-12-24: o plano contra o código de hoje
 
-Conferido contra `feat/youtube-music` (`4e61ddd`), de onde sai a branch `feat/extensao`. O player em quadro saiu (`daad2ca`), quem toca no Linea é a página do YouTube Music (`src-tauri/src/ytmusic/`), e a janela tem três formas (`docs/plans/2026-12-24-modos-da-janela.md`). **Onde esta seção e o resto do plano discordam, vale esta seção.** As Tasks 1 a 4 e 6 já estão corrigidas no texto; a Task 5 fica como estava, com a lista do que nela não vale mais.
+Conferido contra `feat/youtube-music` (`4e61ddd`), de onde sai a branch `feat/extensao`. O player em quadro saiu (`daad2ca`), quem toca no Linea é a página do YouTube Music (`src-tauri/src/ytmusic/`), e a janela tem três formas (`docs/plans/2026-12-24-modos-da-janela.md`). **Onde esta seção e o resto do plano discordam, vale esta seção.** As Tasks 1 a 4 e 6 já estão corrigidas no texto; a Task 5 foi reescrita em 2026-12-25.
 
 ### Três pontos em que uma decisão do dono batia com outra (resolvidos)
 
@@ -123,15 +123,9 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
 - A legenda curada é da **gravação** que toca, não da faixa: o clipe e a música do mesmo item têm tempos diferentes. Ela é guardada pelo id do vídeo, como `heard`, e o `turn()` não leva os tempos dela para a outra gravação sem passar pelo mapa.
 - O `subtitles` passa pelo mesmo caminho do download (`YtDlp::run`, a trava do binário, a pausa do robô). Com os downloads pausados, não pergunta nada. Uma resposta de robô marca a mesma pausa de 30 minutos, porque a rede é a mesma. Erro de legenda nunca vira estado na tela.
 
-### Task 5: o que nela não vale mais (reescrever quando for liberada)
+### Task 5: reescrita em 2026-12-25
 
-- `PlayerState.shown` hoje é "o player do Linea está no comando", e continua verdadeiro com ele pausado. Como bloqueio, seguraria a faixa muito depois de a pessoa ir para o navegador. Quem decide é o dono do relógio (`source`).
-- Falta um bloqueio: no **Início**, quem chegou pela casinha fica até escolher (dono, 23/12). `AttachBlocked` ganha `Home`, e a tela diz ao Rust que está nele.
-- `lastTallSize`, `sizeBeforeCompact` e o `COMPACT_SIZE` fixo saíram. Os tamanhos por forma estão em `WindowSettings`, e só um arraste da borda os muda.
-- Todo tamanho passa por `window_size.rs`; o `reconcile` não chama `set_size` por fora.
-- Voltar sempre a 320 × 54 está errado: o mínimo depende da tela (Início, clipe, mini-player).
-- `main` tem dois webviews: é `Window`, nunca `WebviewWindow`. A página do YouTube Music fica fora da vista com a faixa.
-- Colunas e barra são uma árvore só (`Playing.svelte`, `places.ts`, `morph.ts`). Reavaliar se a faixa é mais um lugar dela em vez de um `AttachedStrip.svelte` à parte.
+Vale o texto da própria Task 5. Onde as Global Constraints falam da faixa colada (saída por 2 leituras, `SavedFrame`, `reconcile`, `PlayerState.shown`, mínimo de 320 × 54), vale a Task 5.
 
 ### Ordem e o que depende do dono
 
@@ -641,94 +635,46 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 
 ### Task 5: A faixa colada no vídeo
 
-> **Não começar.** Espera o aviso de quem coordena sobre os arquivos da janela. O texto abaixo é o de 14/12; o que nele não vale mais está na Emenda.
+> Reescrita em 2026-12-25, quando foi liberada. Substitui o texto de 14/12, que contava com um player, um compacto e uma janela que não existem mais.
 
-**Files:**
-- **Create:**
-  - `src-tauri/src/attached/{mod.rs,geometry.rs,policy.rs,window.rs,tests.rs}`;
-  - `src/lib/AttachedStrip.svelte`, de `src/lib/AttachedStrip.svelte` do antigo, sem a capa desenhada (só a amostra de tinta, como lá). O que ele importa já existe aqui: `dockLineFitScale` e as constantes `DOCK_*` em `src/lib/dock.ts`, `wordPieces` em `src/lib/wordHighlight.ts`, `sampleEdgeHSB` e `glassColorForWhiteLyrics` em `src/lib/coverTint.ts`;
-  - `src/lib/attached.ts`, `src/lib/attached.test.ts`: `attachedProps(view: ViewState, cover: string | null, positionMs: number): AttachedProps`, a tradução do estado da UI (`ViewState`, `state.ts:50`; o `AppState` só existe no Rust) e da capa já resolvida (o `cover` de `App.svelte:80-81`, fora do `ViewState`) para as props do `AttachedStrip` (`title`, `cover`, `currentLine`, `currentLineData`, `currentLineEndsAtMs`, `currentWordIndex`, `positionMs`, `lyricsPhase`), com a mesma linha ativa de `activeLine.ts` que as outras superfícies usam.
-- **Modify:**
-  - `src-tauri/src/{lib.rs,app_state.rs,window.rs}`;
-  - `src/App.svelte`, `src/lib/{surface.ts,surface.test.ts,state.ts,state.test.ts,i18n.ts,fixtures.ts}`;
-  - `scripts/snapshots.ts`: fixtures `attached-dark` (capa escura), `attached-light` (capa clara), `attached-words` (destaque por palavra) e `attached-loading`. Os controles do YouTube visíveis só sobem a janela no Rust (`strip_frame`), não mudam o desenho, então não têm fixture.
+**Files:** `src-tauri/src/attached/{mod.rs,geometry.rs,policy.rs,tests.rs}`, `src/lib/{AttachedStrip.svelte,attached.ts,attached.test.ts}`; mudam `App.svelte`, `surface.ts`, a bandeja (`window.rs`), `window_size.rs`, a ponte, o ticker e o `background.js` da extensão.
 
-**Interfaces:**
-- **Consumes:** `BrowserCell` (`matched`, `set_attach`) e `AttachBlocked` (Task 2).
-- **Produces:**
-  - `attached::geometry`:
-    - `fn screen_rect(os: Os, g: &Geometry) -> Option<PhysicalRect>`: a fórmula que a Task 1 aprovou para cada SO. `None` para números fora de `−10_000..20_000` (o `is_valid_video_bounds` antigo);
-    - `fn strip_frame(video: PhysicalRect, scale: f64, controls_visible: bool) -> Frame`: o `video_frame` de `shared_attached.rs` transplantado, com `ATTACHED_W`/`ATTACHED_H` de `shell_kind_core.rs`;
-    - `fn visible_ratio(g: &Geometry) -> f64`: o `computeVideoVisibleRatio` antigo, agora em Rust.
-  - `attached::policy`:
-    - `fn attach_supported(os: Os, xdg_session_type: Option<&str>, wayland_display: Option<&str>, display: Option<&str>) -> bool`: o `x11_session_from_env` antigo no Linux; Mac e Windows conforme a Task 1;
-    - `fn decide(input: AttachInput, prev: AttachState) -> AttachState`, pura:
-      - `AttachInput { report: Option<BrowserReport>, lyrics_found: bool, player_owns_clock: bool, player_shown: bool, window_hidden_by_user: bool, supported: bool }`;
-      - `AttachState { attached: bool, blocked: Option<AttachBlocked>, debounce: AttachedExitDebounce }`, com o `AttachBlocked` da Task 2;
-      - as regras de colar das Global Constraints;
-      - `window_hidden_by_user` vem da última leitura da janela `main` que o plano 5 (Task 5) mantém para o ticker de 4 Hz: `true` quando ela não é `(visível, não minimizada)`. Esses pontos a escrevem na hora: o `hide_main` (botão de fechar da UI, o "esconder" da `YouTubeSurface` e o `ctl window --hide`) e o caminho da bandeja põem `(false, false)`; o `show_main` e a bandeja ao mostrar põem `(true, false)`; o `window::hide_on_close` (`window.rs:50-56`), que o plano 5 deixa só com o ticker, passa a pô-la também, para o fechar pelo SO não esperar 250 ms. O ticker cobre o que o SO fizer por fora (minimizar). Colar nunca esconde nem minimiza a janela, então essa leitura só muda pela pessoa ou pelo SO.
-  - `attached::window`:
-    - `fn reconcile(window: &WebviewWindow, state: &AttachState, frame: Option<Frame>, saved: &mut Option<SavedFrame>)`;
-    - `SavedFrame { position, size }`: guarda só o que dá para ler de volta. O Tauri 2.13 não tem leitor do mínimo nem do máximo da janela (só `set_min_size` e `set_max_size`, `tauri-2.13.0/src/webview/webview_window.rs:2409-2415`), e o mínimo e o máximo do compacto não devem voltar;
-    - **ao colar:**
-      - guarda o `SavedFrame`. Se a janela está no tamanho compacto do `nolyrics` (`COMPACT_SIZE`, o que o `App.svelte` fixa com mínimo e máximo), guarda o tamanho de antes do compacto (o `sizeBeforeCompact` de `App.svelte:167-184`), nunca o `COMPACT_SIZE` passageiro. O `App.svelte` o informa ao Rust pelo comando novo `compact_frame(before: Option<Size>)`, chamado quando aplica e quando solta o compacto;
-      - tira o mínimo e o máximo (`set_min_size(None)` e `set_max_size(None)`);
-      - `set_ignore_cursor_events(true)`;
-      - faz a janela não receber foco (o que a Task 1 mediu por SO) e põe a moldura sem ativá-la;
-      - o `visibleOnAllWorkspaces` já é da janela (`tauri.conf.json:24`) e não é tocado;
-    - **ao descolar:** desfaz, na ordem inversa, só o que o colar mudou: cliques e foco voltam ao de antes; o mínimo e o máximo voltam sempre aos da janela flutuante (`set_max_size(None)` e `set_min_size(FLOATING_MIN_SIZE)`, com `FLOATING_MIN_SIZE = 320 × 54`, o `minWidth`/`minHeight` de `tauri.conf.json:19-20` e o `MIN_SIZE` de `App.svelte:123`), e só então `set_size(saved.size)` e `set_position(saved.position)`. Se a letra não estiver mais `found`, o efeito do compacto do `App.svelte` volta a valer sozinho. O `visibleOnAllWorkspaces` fica ligado.
-  - **Quem chama:** a cada relatório aceito pela ponte ou pela rota `extension/report` (a faixa segue a janela do navegador sem esperar o ticker) e no ticker de 250 ms (o relatório que envelheceu descola). Nos dois:
-    - primeiro `enriched.current()` (uma leitura em memória da fonte), que atualiza o `cell.matched()` com o relatório que acabou de chegar; senão o `matched()` ficaria velho até o próximo tick, a rajada de geometria não serviria e a primeira resposta diria `attached: false`;
-    - depois o `decide`, pura, na própria thread; a resposta da ponte sai desse `AttachState`, sem esperar a janela;
-    - e o `reconcile` vai para a thread principal por `window.run_on_main_thread` (`tauri-2.13.0/src/webview/webview_window.rs:1688`): o `ns_window()` e a `collectionBehavior` do AppKit só podem ser tocados lá, e o `tiny_http` atende em outra thread.
-  - **Saída:** o `BrowserCell.set_attach(attached, blocked)` (que o hub mostra em `AppState.browser`), e a resposta da ponte (`attached`, `hide_captions`) sai do mesmo `AttachState`.
-  - **UI:**
-    - `surfaceFor` ganha `attached: boolean`: `youtube` (plano 5) vem primeiro, depois `attached`, depois as regras de hoje;
-    - na superfície `attached`, o `App.svelte` não roda o efeito do `wantsCompact`, não grava configurações no `onResize` e não monta o `WindowControls` (a faixa não recebe clique);
-    - ao entrar em `attached`, o `App.svelte` cancela o temporizador pendente do compacto (`COMPACT_DEBOUNCE_MS`, `App.svelte:190`) sem redimensionar, e esquece o `compactApplied`: quem devolve o tamanho ao descolar é o `reconcile`, com o `SavedFrame`.
-    - `Surface` ganha `"attached"`.
+**Quem decide o quê (um dono cada):**
+- `policy::decide`: se a letra vai no vídeo. Pura, com o relatório que casou e o último da mesma aba.
+- `geometry::strip_frame`: onde. A fórmula que o portão achou exata (`sides-and-bottom`), sem o zoom da página.
+- `attached::Held`: em que ponto da troca a janela está. Um só lugar guarda o quadro de volta.
+- `App.svelte` (`strip`): quando a janela pode ir. É o único que dá tamanho a ela, então a troca é uma operação da mesma fila das outras (`inWindow`), e enquanto dura nenhuma outra anda.
 
-- [ ] **Step 1: Testes que falham:**
-  - **Rust:**
-    - `strip_sits_above_the_controls`: vídeo de 1280 × 720 com controles visíveis põe a faixa 80 px acima da base; sem controles, na base;
-    - `strip_never_wider_than_the_video` (vídeo de 300 de largura);
-    - `screen_rect_matches_the_gate`: os casos medidos na Task 1, por SO, dentro de 8 px;
-    - `wild_numbers_give_no_rect`;
-    - `wayland_never_attaches` (da tabela de `attached_strip.rs`: `x11`, `wayland`, só `DISPLAY`, `WAYLAND_DISPLAY` + `DISPLAY`);
-    - `unfocused_browser_detaches` (Review Focus 5);
-    - `a_hidden_tab_detaches`;
-    - `small_video_never_attaches` (479 × 270);
-    - `enter_and_exit_ratios_have_hysteresis` (0,45 não cola de fora, mas mantém colada);
-    - `one_stale_reading_does_not_detach` (debounce de 2);
-    - `no_lyrics_no_strip`;
-    - `the_player_owns_the_clock_no_strip`;
-    - `the_youtube_surface_blocks_the_strip`: `player_shown` com o player pausado dá `blocked: player`;
-    - `a_hidden_window_never_attaches`: `window_hidden_by_user` dá `blocked: window-hidden`, e o `reconcile` não chama `show`;
-    - `every_hide_path_blocks_the_strip_at_once`: depois de `hide_main`, do esconder da bandeja e do `hide_on_close`, a leitura dá `window_hidden_by_user` sem esperar o ticker; depois de `show_main`, não;
-    - `fullscreen_is_never_attached`;
-    - `detaching_restores_the_frame_and_minimum` (com uma `Surface` falsa que grava as chamadas, no molde do `Morph` antigo): posição e tamanho voltam aos de antes, o mínimo vira `FLOATING_MIN_SIZE` e o máximo `None`, antes do `set_size`;
-    - `detaching_from_compact_never_clamps_to_compact`: colar com o mínimo e o máximo do compacto fixados e descolar dá o `set_size(before)` sem nenhum `set_max_size(Some(COMPACT_SIZE))` depois;
-    - `the_floating_minimum_matches_the_config`: `FLOATING_MIN_SIZE` é igual ao `minWidth`/`minHeight` de `tauri.conf.json`;
-    - `detaching_keeps_visible_on_all_workspaces`: nenhuma chamada a `set_visible_on_all_workspaces` ao colar nem ao descolar;
-    - `attaching_clears_min_and_max`: colar com o mínimo e o máximo do compacto fixados chama `set_min_size(None)` e `set_max_size(None)` antes do `set_size(320 × 72)`;
-    - `attaching_from_compact_saves_the_size_before_it`: com o `compact_frame(Some(before))` informado, o `SavedFrame` guarda `before`, não o `COMPACT_SIZE`;
-    - `attaching_never_writes_settings`: o arquivo de configurações não muda;
-    - `the_reply_says_hide_captions_only_when_attached_synced_and_wanted`;
-    - `the_first_report_already_attaches`: com tudo pronto, o primeiro relatório aceito responde `attached: true`, sem esperar o ticker (o `current()` roda antes do `decide`).
-  - **UI:**
-    - `the_attached_surface_comes_after_youtube_and_before_the_rest`;
-    - `the_strip_has_no_aux_line`: com romanização e tradução no `ViewState` (o `aux` do plano 6), o `AttachedStrip` não tem `.ptc__aux`;
-    - `attached_skips_the_compact_and_resize_effects`;
-    - `entering_attached_cancels_the_pending_compact`: o temporizador do compacto não dispara depois de entrar em `attached`;
-    - `state_maps_the_browser_block`;
-    - `attached_props_follow_the_active_line` (`attached.test.ts`): a linha, a palavra e o fim da linha são os de `activeLine.ts` para a mesma posição; sem linha, o título;
-    - o `dockLineFitScale` e o `wordPieces` já têm testes aqui (`dock.test.ts`, `wordHighlight.test.ts`).
-- [ ] **Step 2:** falham.
-- [ ] **Step 3: Implementar.**
-- [ ] **Step 4: Verificar.**
-  - Os testes passam; o clippy passa; `bun run typecheck` limpo.
-  - `scripts/snapshots.ts` gera as 4 capturas da faixa, lidas e medidas por mim: a linha cabe sem corte de glifo, o contraste é ≥ 4,5:1 em `attached-dark` e em `attached-light` e a altura é 72.
-- [ ] **Step 5:** commit `feat(extensão): a janela vira a faixa de letra colada na base do vídeo`.
+**A troca:**
+1. O Rust diz `linea://strip` `true`. A página termina o que fazia com a janela (um voo entre formas, um arraste de borda), some com o conteúdo em 120 ms, solta o mini-player para o tamanho da pessoa e só então chama `strip_enter`.
+2. O Rust guarda o quadro, torna a janela passiva (sem clique e sem foco) e a põe no vídeo. Se nesse meio tempo ela deixou de ser querida ali, responde `false` e nada muda.
+3. A cada relatório e a cada tique, ela segue o vídeo.
+4. O Rust diz `false`; a página some com a faixa e chama `strip_leave`: a janela volta ao mesmo x, y, largura e altura (se a tela em que estava sumiu, a uma que exista).
+5. Uma página que não a devolve em 1 s a perde: o Rust a traz de volta sozinho.
+
+Nada disso grava configuração, e a janela escondida nunca é mostrada por causa da faixa.
+
+**Quando vai, e quando sai:**
+
+| Motivo de não estar lá (`attach_blocked`) | Espera |
+| --- | --- |
+| `off`, `platform` (Wayland), `player` (o Linea toca), `window-hidden`, `home`, `fullscreen`, `ad` | nenhuma |
+| `unfocused`, `hidden` (a aba, ou mais de metade do vídeo; para sair, 60 %), `small` (< 480 × 270 na tela), `place`, `no-lyrics`, ou nenhuma aba com a faixa | 300 ms |
+| O vídeo da aba mudou e o sistema ainda não disse o nome dele | 3 s |
+
+- **Por tempo, não por leituras** (o plano dizia 2): a extensão manda de 1 a 16 relatórios por segundo, e duas leituras podiam ser 30 ms.
+- **`ad`:** no anúncio a faixa sai. O lugar dela é onde o YouTube põe o texto e o link do anunciante, e a extensão nunca cobre anúncio.
+- **`place`:** com um painel ao lado da página (ou as ferramentas embaixo) o navegador não diz onde ela começa. Borda acima de 16 px ou topo acima de 220 px: a faixa não aparece, em vez de aparecer no lugar errado.
+- **Zoom da página:** o `devicePixelRatio` mistura o zoom com a escala da tela, e a página não sabe separá-los. O `background.js` acrescenta `zoom` (`chrome.tabs.getZoom`, que não pede permissão).
+- **Entre dois vídeos** a letra em `loading` segura a faixa (com três pontos), mas não a faz entrar.
+
+**O desenho:** a capa desfocada das outras telas e uma linha só, no maior corpo (22 a 14 px) em que ela cabe inteira, em até três fileiras. Sem próxima linha, linha auxiliar, capa nítida nem botão. O instrumental são as bolinhas; antes da primeira linha e com letra sem tempo, o título.
+
+**Fora desta fatia, e não medido:** no Windows com duas telas de escalas diferentes, as coordenadas do navegador não têm uma conversão única.
+
+- [x] Testes de Rust, página e extensão.
+- [x] Casos no `extension.e2e.test.ts`: vai ao vídeo (≤ 8 px, medidos na tela), segue a janela, não tira o foco, volta ao quadro exato; outra janela, outra aba, anúncio, tela cheia, preferência e esconder; o vídeo seguinte não a move; do mini-player volta ao tamanho da pessoa.
+- [x] Galeria: `attached*`.
 
 ### Task 6: Letra pelo id do vídeo: legenda curada e letra do YTM
 
