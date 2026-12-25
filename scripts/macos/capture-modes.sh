@@ -252,9 +252,9 @@ ctl player clear >/dev/null
 
 # The strip, on the video of a tab that reports as the browser's extension does, with no browser there: a report is old in
 # 1.5 s, so one goes every 500 ms for as long as the shot takes.
-ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null
+ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 30000 >/dev/null
 ctl wait --state found --timeout 10000 >/dev/null
-bun scripts/macos/report-tab.ts "the cure" "Olivia Rodrigo" 60000 &
+bun scripts/macos/report-tab.ts "the cure" "Olivia Rodrigo" 30000 &
 TAB=$!
 ctl wait --attached true --timeout 10000 >/dev/null
 waitSize 320 72
