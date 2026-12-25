@@ -22,6 +22,7 @@ e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem núm
 | 4. Erro da faixa posta no lugar calculado | 0 px; 1 px a 1,5× | 0 px; 2 px a 1,5× | 0 px ⁴ |
 | 4. O clique atravessa a faixa | sim ¹ | sim | sim |
 | 4. Em 3 s movendo a faixa, o navegador perde o foco | nunca | nunca | nunca |
+| 4. Em 6 s entre a faixa e a janela comum, ida e volta, o navegador perde o foco | nunca | nunca | nunca |
 | 4. Em tela cheia | a faixa fica atrás do navegador ² | a faixa fica por cima | a faixa não aparece ³ |
 
 ¹ No X11 o tao deixa a região de toque da janela com 1 × 1 px, não vazia. O teste aceita as duas.
@@ -37,8 +38,8 @@ comum, com ícone no Dock, e a janela dele não entra no espaço de tela cheia d
 ⁵ Com a escala pedida ao navegador por uma opção, não pelo sistema. Os 150 % do Windows de verdade faltam medir.
 
 ⁶ O Edge toma o foco da página sozinho, 3 s depois de abrir, com a faixa parada: é o balão dele "Turn off extensions in developer
-mode", que só existe com a extensão carregada de uma pasta. Visto numa medida só; nas anteriores, em que o foco se perdeu no
-mesmo instante, foi provavelmente ele.
+mode", que só existe com a extensão carregada de uma pasta. Visto pelo nome da janela nas quatro
+rodadas do CI que o leram.
 
 ## Onde a página começa na janela
 
