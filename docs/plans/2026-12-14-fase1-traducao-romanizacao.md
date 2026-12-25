@@ -724,6 +724,8 @@ Feita antes da tradução, em um PR só dela: a Task 1 no Step 6, a Task 3, e da
   - Sair do app, ou o app cair, leva o processo junto (`linea-proc`).
   - Testes: `while_used.rs`, `the_server_ends_as_the_translation_is_turned_off_or_after_a_while_with_nothing_to_say` e, com o app inteiro, `tests/e2e/translator-ends.e2e.test.ts` (desligar, sair e matar o app).
 - **A sincronia não espera nem o lote que já corre.** Um trecho de áudio é atendido na hora; nenhum lote começa enquanto há um trecho correndo; e o `llama-server` roda com prioridade baixa (`nice` 19 no Unix, `BELOW_NORMAL` no Windows), então cede o processador a quem o quiser.
+- **Windows sem o Visual C++:** o app abre e mostra as letras, como antes da tradução. O `linea.exe` só carrega a `VCOMP140.dll` quando um Opus-MT é usado (`/DELAYLOAD`), depois de conferir que ela existe; sem ela, a pílula diz `windows-runtime` antes de qualquer download. O `verify-windows.ps1` lê a tabela de imports e abre o app com a DLL retirada.
+- **Resposta que não vale:** cortada (`finish_reason` diferente de `stop`), sem JSON ou com outro número de linhas é erro do lote inteiro: nada dela aparece, entra na conversa ou vai para o cache, e a letra é traduzida de novo na próxima vez. Uma linha comprida demais para a original (repetição) perde só ela, também sem cache. A resposta tem lugar reservado no contexto de 4096 antes da conversa anterior.
 - **Pular a música:** a sessão sabe a cada lote qual é a linha cantada, e o próximo lote é o de lá. O original e a romanização aparecem na hora; a tradução, quando o lote de lá volta.
 
 ## Decisões do dono

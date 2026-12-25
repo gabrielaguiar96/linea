@@ -453,7 +453,9 @@ whole life, which starts and ends the engines; what is on the screen is in "Unde
   (`linea_runtime::Accelerator`), and `llama-server` runs at a low priority.
 - **The line being sung goes first too**: a session is told where the song is as it plays, and each batch starts there.
 - **On Windows every program of the workspace has the C++ runtime inside it** (`.cargo/config.toml`), as CTranslate2 asks; OpenMP's
-  DLL stays outside, and the installer sees to it, as to those of the servers.
+  DLL stays outside, and the installer sees to it, as to those of the servers. **The app opens without it**: `linea.exe` only
+  loads it as an Opus-MT is first used (`/DELAYLOAD`, `src-tauri/build.rs`), after a look at whether it is there (`local.rs`), and
+  `verify-windows.ps1` starts the app with it taken away.
 - `translate_gate` translates files as the app would, and measures it:
   ```sh
   cargo build --release -p linea-translate --example translate_gate
