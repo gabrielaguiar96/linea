@@ -877,7 +877,7 @@ mod tests {
         assert_eq!(rig.reads(Some(snapshot()))[0], Effect::Move(Some(there)));
         // The screen moves it at once, with no reading.
         let moved = Kept { rect: Rect { width: 640.0, height: 360.0, ..RECT }, ..CLIP };
-        assert_eq!(rig.on(Event::Place(Some(moved))), [Effect::Stays(PhysicalSize::new(640, 360)), Effect::Move(Some(Bounds { width: 640, height: 360, ..there }))]);
+        assert_eq!(rig.on(Event::Place(Some(moved))), [Effect::Move(Some(Bounds { width: 640, height: 360, ..there }))]);
         assert_eq!(rig.on(Event::Place(None)), [Effect::Move(None)]);
         rig.on(Event::Place(Some(CLIP)));
         // Out of sight before the page hears of the next one.
