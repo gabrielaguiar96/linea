@@ -8,7 +8,7 @@ For the Chrome Web Store's dashboard and Edge Add-ons'. The package is the `line
 - **Category:** Entertainment.
 - **Languages:** English and Portuguese (Brazil).
 - **Homepage and support:** https://github.com/gabrielaguiar96/linea and https://github.com/gabrielaguiar96/linea/issues.
-- **Images:** a 128 × 128 icon (`extension/icons/icon-128.png`) and one to five 1280 × 800 screenshots.
+- **Images:** a 128 × 128 icon (`extension/icons/icon-128.png`) and the 1280 × 800 screenshots of `extension/store/screenshots/`, remade by `scripts/extension/store-shots.sh`. The song and its cover are Josh Woodward's, CC BY 4.0, credited in the picture.
 
 **Description:**
 
