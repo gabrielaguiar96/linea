@@ -55,6 +55,55 @@ describe.if(process.platform !== "win32")("what a run leaves on a person's Mac",
     expect((await run.run(["true"], { cwd: place })).code).toBe(1);
   }, 40_000);
 
+  test("of a killed run nothing is left to start again, and whoever runs the same program elsewhere goes on", async () => {
+    // As `bun test` with its browsers: its own command names no folder, and it opens another as one is closed.
+    const again = join(place, "again.sh");
+    writeFileSync(again, 'while :; do sh -c "echo here >> \\"$TMPDIR/opened\\"; sleep 60; : $TMPDIR/profile"; done\n');
+    const others = [join(place, "elsewhere"), join(place, "linea-mac-another")].map((folder) => {
+      mkdirSync(folder);
+      return Bun.spawn(["sh", again], { env: { ...process.env, TMPDIR: folder }, detached: true });
+    });
+    const code = `import { Run } from ${JSON.stringify(join(import.meta.dir, "leftovers.ts"))};
+      const run = Run.start(${JSON.stringify(library)}, ${JSON.stringify(place)});
+      console.log(run.work);
+      await run.run(["sh", ${JSON.stringify(again)}], { cwd: "." });`;
+    const runner = Bun.spawn([process.execPath, "-e", code], { stdout: "pipe" });
+    const work = new TextDecoder().decode((await runner.stdout.getReader().read()).value).trim();
+    const opened = join(work, "t", "opened");
+    let its: number[] = [];
+    try {
+      await until(() => existsSync(opened) && others.every((_, i) => existsSync(join(place, ["elsewhere", "linea-mac-another"][i], "opened"))));
+      its = ofRun(processes(), [runner.pid], work).filter((pid) => pid !== runner.pid);
+      expect(its.length).toBeGreaterThan(1);
+      runner.kill("SIGKILL");
+      await runner.exited;
+      const beside = others.map((other) => ofRun(processes(), [other.pid], "/nowhere"));
+      expect(await Run.again(work, library).end(2_000)).toEqual([]);
+      const gone = () => processes().filter(({ pid, command }) => its.includes(pid) || command.includes(`${work}/`));
+      expect(gone()).toEqual([]);
+      await Bun.sleep(500);
+      expect([gone(), existsSync(work)]).toEqual([[], false]);
+      // The very same processes: none was closed and opened again.
+      expect(others.map((other) => ofRun(processes(), [other.pid], "/nowhere"))).toEqual(beside);
+    } finally {
+      for (const pid of ofRun(processes(), [...others.map((other) => other.pid), runner.pid, ...its], work)) process.kill(pid, "SIGKILL");
+    }
+  }, 40_000);
+
+  test("while something of it still runs its folder stays, for the next time to find it by", async () => {
+    const run = Run.start(library, place);
+    const going = run.run(["sh", "-c", STUBBORN], { cwd: place });
+    await until(() => existsSync(join(run.work, "t", "child")));
+    // Nobody may signal it, as a process of the system's.
+    const kill = process.kill;
+    process.kill = (() => true) as typeof process.kill;
+    const problems = await Run.again(run.work, library).end(200, 200);
+    process.kill = kill;
+    expect([problems.length > 0, problems.every((what) => /still runs/.test(what)), existsSync(run.work)]).toEqual([true, true, true]);
+    expect(await run.end(200)).toEqual([]);
+    await going;
+  }, 40_000);
+
   test("what a killed run left goes later", async () => {
     const run = Run.start(library, place);
     writeFileSync(join(library, "Preferences", "probe.plist"), "");

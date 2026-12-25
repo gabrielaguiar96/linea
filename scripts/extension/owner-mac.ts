@@ -44,7 +44,7 @@ if (asked.undo) {
   for (const work of Run.left()) {
     const left = await Run.again(work).end();
     problems += left.length;
-    console.log([`${work}: ${left.length === 0 ? "gone, with all it ran" : "not all of it"}`, ...left].join("\n  "));
+    console.log([`${work}: ${left.length === 0 ? "gone, with all it ran" : "not all of it is gone"}`, ...left].join("\n  "));
   }
   if (Run.left().length === 0) console.log("Nothing of an earlier run is left.");
   process.exit(problems === 0 ? 0 : 1);

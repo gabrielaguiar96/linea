@@ -28,7 +28,8 @@ export function processes(): Process[] {
   });
 }
 
-/** Of `all`: the ones `roots` started, theirs, and any that names `work`; never this one, nor who started it. */
+/** Of `all`: `roots`, any that names `work`, and what these started; never this one, nor who started it. By the folder alone, and
+ *  not by a program's name: the person may have the same one open. */
 export function ofRun(all: Process[], roots: readonly number[], work: string, self = process.pid): number[] {
   const kept = new Set<number>();
   for (let pid: number | undefined = self; pid && !kept.has(pid); pid = all.find((one) => one.pid === pid)?.parent) kept.add(pid);
@@ -49,7 +50,6 @@ const signal = (pids: readonly number[], name: "SIGTERM" | "SIGKILL") => {
     }
   }
 };
-const alive = (pids: readonly number[]) => processes().filter(({ pid }) => pids.includes(pid)).map(({ pid }) => pid);
 
 /** What the system wrote under this run's names, as `Preferences/linea.plist`. */
 export function kept(library: string): string[] {
@@ -86,7 +86,9 @@ export class Run {
    *  temporary folder, or downloads with `bun x`, goes with the run. */
   async run(argv: string[], { cwd, env = {}, quiet = false }: { cwd: string; env?: Record<string, string>; quiet?: boolean }): Promise<{ code: number; said: string }> {
     if (this.ending) return { code: 1, said: "" };
-    const child = Bun.spawn(argv, { cwd, detached: true, env: { ...process.env, TMPDIR: `${join(this.work, "t")}/`, BUN_INSTALL_CACHE_DIR: join(this.work, "bun"), ...env }, stdin: "ignore", stdout: quiet ? "pipe" : "inherit", stderr: "inherit" });
+    // Under a shell that has the run's folder in its name for as long as the command goes: most commands do not (`bun test`), and
+    // once this one is killed nothing else would say whose they are.
+    const child = Bun.spawn(["/bin/sh", "-c", '"$@"; exit $?', `${this.work}/run`, ...argv], { cwd, detached: true, env: { ...process.env, TMPDIR: `${join(this.work, "t")}/`, BUN_INSTALL_CACHE_DIR: join(this.work, "bun"), ...env }, stdin: "ignore", stdout: quiet ? "pipe" : "inherit", stderr: "inherit" });
     this.children.add(child);
     const said = quiet ? await new Response(child.stdout as ReadableStream).text() : "";
     const code = await child.exited;
@@ -95,20 +97,41 @@ export class Run {
   }
 
   /** Everything of the run ends and goes. What could not be deleted, or still runs. */
-  end(withinMs = ENDS_MS): Promise<string[]> {
-    return (this.ending ??= this.sweep(withinMs));
+  end(endsMs = ENDS_MS, killsMs = 5_000): Promise<string[]> {
+    return (this.ending ??= this.sweep(endsMs, killsMs));
   }
 
-  private async sweep(withinMs: number): Promise<string[]> {
-    const ours = () => ofRun(processes(), [...this.children].filter((child) => child.exitCode === null && child.signalCode === null).map((child) => child.pid), this.work);
-    // The whole tree at once: a child whose parent is gone is nobody's any more.
-    let pids = ours();
-    signal(pids, "SIGTERM");
-    for (const from = Date.now(); alive(pids).length > 0 && Date.now() - from < withinMs; ) await Bun.sleep(100);
-    pids = [...new Set([...alive(pids), ...ours()])];
-    signal(pids, "SIGKILL");
-    for (const from = Date.now(); alive(pids).length > 0 && Date.now() - from < 5_000; ) await Bun.sleep(100);
-    const problems = alive(pids).map((pid) => `process ${pid} still runs`);
+  /** The commands under way. */
+  private get going(): number[] {
+    return [...this.children].filter((child) => child.exitCode === null && child.signalCode === null).map((child) => child.pid);
+  }
+
+  private async sweep(endsMs: number, killsMs: number): Promise<string[]> {
+    // By number and command: a number that is somebody else's by now is not the run's.
+    const known = new Map<number, string>();
+    const still = () => {
+      const all = processes();
+      const roots = all.filter(({ pid, command }) => known.get(pid) === command).map(({ pid }) => pid);
+      const pids = new Set(ofRun(all, [...roots, ...this.going], this.work));
+      const now = all.filter(({ pid }) => pids.has(pid));
+      for (const { pid, command } of now) known.set(pid, command);
+      return now.map(({ pid }) => pid);
+    };
+    // Looked for again each time: one that is ending may still start another.
+    const until = async (name: "SIGTERM" | "SIGKILL", withinMs: number) => {
+      const told = new Set<number>();
+      for (const from = Date.now(); ; await Bun.sleep(50)) {
+        const pids = still();
+        if (pids.length === 0 || Date.now() - from > withinMs) return pids;
+        signal(pids.filter((pid) => !told.has(pid)), name);
+        for (const pid of pids) told.add(pid);
+      }
+    };
+    await until("SIGTERM", endsMs);
+    const left = await until("SIGKILL", killsMs);
+    // Its folder is what it is known by the next time.
+    if (left.length > 0) return left.map((pid) => `process ${pid} still runs (${known.get(pid)!.slice(0, 120)}); its folder, ${this.work}, was kept for \`--undo\``);
+    const problems: string[] = [];
     const before = new Set(JSON.parse(readFileSync(join(this.work, LIST), "utf8")) as string[]);
     for (const path of [...kept(this.library).filter((name) => !before.has(name)).map((name) => join(this.library, name)), this.work]) {
       try {
