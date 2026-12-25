@@ -400,9 +400,9 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
   const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, noMore: false, ...given };
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
-  const said: { now: { videoId: string; ad: boolean } | null; atMs: number }[] = [];
+  const said: { now: { videoId: string; ad: boolean } | null; atMs: number; nth: number }[] = [];
   const sounds = (): Sound[] => {
-    const inOrder = [...said].sort((a, b) => a.atMs - b.atMs);
+    const inOrder = [...said].sort((a, b) => a.atMs - b.atMs || a.nth - b.nth);
     return inOrder.flatMap(({ now, atMs }, i) => (now ? [{ ...now, fromMs: atMs, toMs: inOrder[i + 1]?.atMs ?? null }] : []));
   };
   const calls: ReturnType<YtmusicFake["calls"]> = [];
