@@ -107,6 +107,24 @@ async fn ytimg_thumbnails_are_not_kept_on_disk() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a cover is kept on disk");
 }
 
+/// Another Linea may be reading it: what it opened stays whole, for half a cover would pass for one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cover_never_changes_under_who_reads_it() {
+    use std::io::Read;
+    let dir = tempfile::tempdir().unwrap();
+    let url = serve(&[0xFF, 0xD8, 0xFF, 1]).await;
+    fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap();
+    let kept = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
+    std::fs::write(&kept, b"of before, and no picture").unwrap();
+    let mut reader = std::fs::File::open(&kept).unwrap();
+    fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap();
+    let mut read = Vec::new();
+    reader.read_to_end(&mut read).unwrap();
+    assert_eq!(read, b"of before, and no picture");
+    assert_eq!(std::fs::read(&kept).unwrap(), [0xFF, 0xD8, 0xFF, 1]);
+}
+
 #[tokio::test]
 async fn data_url_refuses_before_any_download() {
     let dir = tempfile::tempdir().unwrap();

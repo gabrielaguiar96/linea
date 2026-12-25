@@ -199,8 +199,8 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Re
     }
     let encoded = encode(&bytes)?;
     // The cache is an optimization: failing to write it must not lose the cover.
-    if kind == ImageKind::Cover && std::fs::create_dir_all(dir).is_ok() {
-        let _ = std::fs::write(&path, &bytes);
+    if kind == ImageKind::Cover {
+        let _ = crate::write_atomic(&path, &bytes);
     }
     Ok(encoded)
 }

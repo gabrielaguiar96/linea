@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use linea_core::player::QueueItem;
 use linea_core::youtube::home::{sections, shelves, HomeShelf, Section};
+use linea_core::write_atomic;
 use linea_core::youtube::{radio, SearchResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +16,6 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Engine, READ_MS};
 use crate::app_state::AppContext;
-use crate::settings::write_atomic;
 
 /// A [`HomeState`], only to `main`, at every change.
 pub const HOME_EVENT: &str = "linea://music-home";

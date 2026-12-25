@@ -5,8 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use linea_core::player::Queue;
+use linea_core::write_atomic;
 
-use crate::settings::{config_dir, write_atomic};
+use crate::settings::config_dir;
 
 /// `queue.json` in the config dir.
 pub fn queue_path() -> PathBuf {
