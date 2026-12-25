@@ -14,7 +14,7 @@ fn geometry() -> Geometry {
         screen_y: 50.0,
         outer_width: 1416.0,
         outer_height: 988.0,
-        screen: Area { x: 0.0, y: 0.0, width: 1920.0, height: 1040.0 },
+        screen: Some(Area { x: 0.0, y: 0.0, width: 1920.0, height: 1040.0 }),
         inner_width: 1400.0,
         inner_height: 900.0,
         device_pixel_ratio: 1.0,
@@ -45,6 +45,7 @@ fn report() -> BrowserReport {
         page_visible: true,
         window_focused: true,
         hide_captions_pref: true,
+        left: false,
         geometry: Some(geometry()),
     }
 }
@@ -149,13 +150,15 @@ fn on_windows_each_screen_has_its_own_way_to_real_pixels() {
             // A window 100, 60 of real pixels into it, as the page says it.
             let (window_x, window_y) = (x + 100.0 / screen.scale, y + 60.0 / screen.scale);
             let its = Area { x: *x, y: *y, width: (screen.work.width / screen.scale).ceil(), height: (screen.work.height / screen.scale).ceil() };
-            let (dx, dy) = shift(&its, screen.scale, &screens).expect(what);
+            let (dx, dy) = shift(Some(&its), screen.scale, &screens).expect(what);
             let off = (window_x * screen.scale + dx - screen.whole.x - 100.0).abs().max((window_y * screen.scale + dy - screen.whole.y - 60.0).abs());
             assert!(off <= 1.0, "{what}: {off} px off on {screen:?}");
         }
     }
     let (laptop, big) = (screen(0.0, 0.0, 2880.0, 1800.0, 2.0), screen(2880.0, 0.0, 1920.0, 1080.0, 1.0));
-    assert_eq!(shift(&Area { x: 1440.0, y: 0.0, width: 1280.0, height: 672.0 }, 1.0, &[laptop, big]), None, "a screen that is not there any more");
+    assert_eq!(shift(Some(&Area { x: 1440.0, y: 0.0, width: 1280.0, height: 672.0 }), 1.0, &[laptop, big]), None, "a screen that is not there any more");
+    // An extension that does not say which screen: one scale needs no word of it, two do.
+    assert_eq!((shift(None, 2.0, &[laptop, laptop]), shift(None, 2.0, &[laptop, big])), (Some((0.0, 0.0)), None));
 }
 
 #[test]

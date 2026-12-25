@@ -162,7 +162,7 @@ pub fn refresh(app: &AppHandle) {
     let report = matched.as_ref().or(own.as_ref());
     let frame = report.and_then(|report| report.geometry.as_ref()).and_then(|g| {
         let scale = geometry::screen_scale(g);
-        let (x, y) = if cfg!(windows) { screens::shift(&g.screen, scale, &screens)? } else { (0.0, 0.0) };
+        let (x, y) = if cfg!(windows) { screens::shift(g.screen.as_ref(), scale, &screens)? } else { (0.0, 0.0) };
         geometry::strip_frame(g, unit(own_scale, scale)).map(|frame| Frame { x: frame.x + x, y: frame.y + y, ..frame })
     });
     let input = Input {

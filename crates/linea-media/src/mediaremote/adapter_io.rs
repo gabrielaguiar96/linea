@@ -117,6 +117,10 @@ impl NowPlayingSource for MediaRemoteSource {
         self.shared.feed.latest.answered()
     }
 
+    fn release(&self) -> bool {
+        self.shared.feed.latest.release()
+    }
+
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
         if !self.current().is_some_and(|np| np.source.starts_with(SOURCE_PREFIX)) {
             return false;

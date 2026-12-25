@@ -67,6 +67,11 @@ impl NowPlayingSource for SourceRouter {
         self.fake.as_ref().is_some_and(|fake| fake.current().is_some()) || self.system.as_ref().is_none_or(|system| system.answered())
     }
 
+    /// The system's alone holds one.
+    fn release(&self) -> bool {
+        self.system.as_ref().is_some_and(|system| system.release())
+    }
+
     fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {
         self.owner().0.is_some_and(|source| source.act(action, now_ms))
     }

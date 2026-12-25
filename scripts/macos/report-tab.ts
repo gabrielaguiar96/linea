@@ -19,7 +19,7 @@ for (;;) {
     v: 1, tabId: 1, provider: "youtube", videoId: "lineaext001",
     sessionTitle: title, sessionArtist: artist, videoTitle: title, videoArtist: artist,
     positionMs: Number(from) + now - since, positionAtMs: now, playing: true, ad: false, pageVisible: true, windowFocused: true, hideCaptionsPref: true,
-    geometry: { screenX: 20, screenY: 60, outerWidth: 960, outerHeight: 640, innerWidth: 960, innerHeight: 540, devicePixelRatio: 1, zoom: 1, video: { x: 24, y: 56, width: 640, height: 360 }, controlsVisible: false, fullscreen: false },
+    geometry: { screenX: 20, screenY: 60, outerWidth: 960, outerHeight: 640, screen: { x: 0, y: 0, width: 1024, height: 768 }, innerWidth: 960, innerHeight: 540, devicePixelRatio: 1, zoom: 1, video: { x: 24, y: 56, width: 640, height: 360 }, controlsVisible: false, fullscreen: false },
   };
   writeFileSync(file, JSON.stringify(report));
   const { code, output } = await run(["extension", "report", file], { port });

@@ -265,7 +265,7 @@ describe("when it goes", () => {
     tab.window.fire("pagehide");
     await tab.time.pass(2_000);
     expect(tab.sent.length).toBe(before + 1);
-    expect(tab.sent.at(-1)).toMatchObject({ type: "LINEA_REPORT", report: { videoId: "lineaext001", pageVisible: false, windowFocused: false, geometry: null } });
+    expect(tab.sent.at(-1)).toMatchObject({ type: "LINEA_REPORT", report: { videoId: "lineaext001", pageVisible: false, windowFocused: false, geometry: null, left: true } });
   });
 
   test("injected_again_the_newest_takes_the_place", async () => {

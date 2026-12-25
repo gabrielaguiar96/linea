@@ -1,5 +1,9 @@
 //! What the browser's extension says of the YouTube tab it is in, twice a second while there is a video.
-use serde::{Deserialize, Serialize};
+//!
+//! The stores and the app update each at its own pace, so either may be the older one. What this app does not know is ignored,
+//! and what an older extension does not say has a default. Without a field of the clock, or of who speaks, there is no report;
+//! without anything else there is one that says less. `REPORT_VERSION` goes up only when a field changes its meaning.
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::youtube::is_video_id;
 
@@ -15,7 +19,7 @@ pub enum Provider {
 
 /// One report, as the extension sends it. Everything it reads from the page is here: no address, no cover, no account.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct BrowserReport {
     pub v: u32,
     pub tab_id: u32,
@@ -39,26 +43,39 @@ pub struct BrowserReport {
     #[serde(default)]
     pub rate_permille: Option<u32>,
     pub playing: bool,
+    #[serde(default)]
     pub ad: bool,
+    #[serde(default)]
     pub page_visible: bool,
+    #[serde(default)]
     pub window_focused: bool,
     /// The person's choice in the extension: YouTube's own captions go while the lyrics are on the video.
-    pub hide_captions_pref: bool,
     #[serde(default)]
+    pub hide_captions_pref: bool,
+    /// The page's last word: it goes, with its tab or to another page, and its video with it.
+    #[serde(default)]
+    pub left: bool,
+    /// `None` too when it lacks what this app needs to know where the video is: the rest of the report goes on without it.
+    #[serde(default, deserialize_with = "whole_or_none")]
     pub geometry: Option<Geometry>,
+}
+
+fn whole_or_none<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Geometry>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(from)?).ok())
 }
 
 /// The browser's window and the video in it, raw. The window's place and outer size are in the desktop's units; what is inside
 /// the page, in CSS pixels, which its zoom makes bigger.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Geometry {
     pub screen_x: f64,
     pub screen_y: f64,
     pub outer_width: f64,
     pub outer_height: f64,
     /// The work area of the screen the window is on, in the browser's units: Windows has no other word for which screen it is.
-    pub screen: Area,
+    #[serde(default)]
+    pub screen: Option<Area>,
     pub inner_width: f64,
     pub inner_height: f64,
     /// The screen's scale times the page's zoom.
@@ -80,14 +97,12 @@ fn no_zoom() -> f64 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Area {
     pub x: f64,
     pub y: f64,
@@ -148,8 +163,11 @@ pub fn validate(report: &BrowserReport) -> Result<(), ReportError> {
 
 impl Geometry {
     fn is_possible(&self) -> bool {
-        let places = [self.screen_x, self.screen_y, self.screen.x, self.screen.y, self.video.x, self.video.y];
-        let sizes = [self.outer_width, self.outer_height, self.inner_width, self.inner_height, self.screen.width, self.screen.height, self.video.width, self.video.height];
-        places.iter().all(|n| n.is_finite()) && self.page_at.is_none_or(|at| at.x.is_finite() && at.y.is_finite()) && sizes.iter().all(|n| n.is_finite() && *n >= 0.0) && [self.device_pixel_ratio, self.zoom].iter().all(|n| n.is_finite() && *n > 0.0)
+        let place = |x: f64, y: f64| x.is_finite() && y.is_finite();
+        let size = |width: f64, height: f64| place(width, height) && width >= 0.0 && height >= 0.0;
+        let area = |area: &Area| place(area.x, area.y) && size(area.width, area.height);
+        let of_the_window = place(self.screen_x, self.screen_y) && size(self.outer_width, self.outer_height) && size(self.inner_width, self.inner_height);
+        let scales = [self.device_pixel_ratio, self.zoom].iter().all(|n| n.is_finite() && *n > 0.0);
+        of_the_window && scales && self.page_at.is_none_or(|at| place(at.x, at.y)) && self.screen.as_ref().is_none_or(area) && area(&self.video)
     }
 }

@@ -270,6 +270,10 @@ person wrote for the video, only correct their timing.
   gives the id), the `Host` is checked, the body is JSON of 16 KB at most, and an answer never has lyrics, a title or the app's
   state. A web page cannot get past that. A program that runs as the person can forge an origin, and is out of the
   model: it can already read all that Linea keeps, and all it would gain is to say where a video is.
+- **The extension and the app update each at its own pace** (`crates/linea-core/src/browser/report.rs`): what the app does not know is ignored, and
+  a field added to the report has a default for who does not send it. `v` goes up only when a field changes its meaning.
+- **A page's last word says so** (`left`): a track the system stopped naming, which the Mac's reader holds for 30 s, then goes in 1 s. A page that only falls
+  silent, as when the person turns the extension off, ends nothing: who says what plays is the system.
 - **On the video, `main` itself is the strip** (`src-tauri/src/attached/`): `policy.rs` says whether, `geometry.rs` where, and
   the page hands the window over and takes it back (`strip` in `App.svelte`), one operation of the line every other size waits
   in (`inWindow`). It goes there only with lyrics that have times, whenever they come. There it takes no press and no focus, saves no setting, and goes back to the exact place it had; a page that
@@ -315,6 +319,8 @@ person wrote for the video, only correct their timing.
     sh scripts/headless/run-linux.sh "bun test tests/e2e/extension-youtube.e2e.test.ts"
   ```
   Mac and Windows: `LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id | .tgz> --extension`.
+- **On a person's Mac** (a Retina screen, YouTube's names, the test above), only when that person chooses to: `scripts/extension/owner-mac.ts`. `--check` opens
+  nothing and says what is in the way; all it writes and starts goes at the end or at a Ctrl-C, and `--undo` clears a killed run (`leftovers.ts`).
 - The gate (`tests/extension/`, `.github/workflows/extension-gate.yml`) measures in real browsers what all this depends on; its
   numbers are in `docs/spikes/extension-gate.md`. `LINEA_CHROME_BRANDED=1` runs it in the Chrome people have, which takes no
   `--load-extension`.

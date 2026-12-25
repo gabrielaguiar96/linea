@@ -196,7 +196,7 @@ Vale o texto da própria Task 5. Onde as Global Constraints falam da faixa colad
     2. `Origin` exatamente uma de `EXTENSION_ORIGINS`, senão 403 (sem `Origin` também é 403);
     3. **só no `POST`:** o tipo do `Content-Type` é `application/json`, comparado sem diferença de maiúsculas e ignorando parâmetros (`application/json; charset=utf-8` passa), senão 415. Uma página não manda JSON para outra origem sem preflight, e o preflight só responde às origens da lista;
     4. **só no `POST`:** corpo ≤ `MAX_BODY_BYTES = 16_384`, senão 413;
-    5. **só no `POST`:** JSON no formato `BrowserReport`, versão `v == 1` e id de vídeo válido (11 caracteres `[A-Za-z0-9_-]`), senão 422.
+    5. **só no `POST`:** JSON no formato `BrowserReport`, versão `v == 1` e id de vídeo válido (11 caracteres `[A-Za-z0-9_-]`), senão 422. O que o app não conhece é ignorado (versões, abaixo).
   - **Respostas:**
     - o `OPTIONS` (preflight, que não tem `Content-Type` nem corpo) que passa nas conferências 1 e 2 responde 204 com `Access-Control-Allow-Origin` (a origem da lista, ecoada), `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` e `Access-Control-Allow-Private-Network: true`. Este último é o que o preflight de Private/Local Network Access pede para um destino local (o `cors.rs` antigo já o mandava, `video_bounds/http_server/cors.rs:36-43`). Outra origem recebe 403 sem nenhum desses cabeçalhos;
     - a resposta do relatório é exatamente `{ "ok": true, "attached": bool, "hideCaptions": bool }`, com o mesmo `Access-Control-Allow-Origin`. Nunca leva letra, título nem estado do app.
@@ -208,6 +208,8 @@ Vale o texto da própria Task 5. Onde as Global Constraints falam da faixa colad
 - **Relatório** (`BrowserReport`, JSON em camelCase):
   - `{ v: 1, tabId, provider: "youtube" | "youtube-music", videoId, sessionTitle: string | null, sessionArtist: string | null, durationMs?, videoTitle?, videoArtist?, positionMs, positionAtMs, ratePermille?, playing, ad, pageVisible, windowFocused, hideCaptionsPref, geometry? }`. O `sessionTitle`/`sessionArtist` é o `navigator.mediaSession.metadata` cru (regra de enriquecimento acima);
   - `geometry: { screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight, devicePixelRatio, video: { x, y, width, height }, controlsVisible, fullscreen }`, em pixels CSS, crus;
+  - **versões** (2026-12-25): as lojas e o app atualizam em ritmos diferentes, e um dos dois é sempre o mais velho. Um campo que o app não conhece é ignorado; um que a extensão velha não manda tem um valor padrão, e uma `geometry` a que falte algo vale como nenhuma (o id e a posição continuam, só a faixa não cola). Sem os que dizem quem fala e onde o vídeo está no tempo (`v`, `tabId`, `provider`, `videoId`, `positionMs`, `positionAtMs`, `playing`) não há relatório: 422. O `v` só sobe quando um campo muda de sentido (`an_older_and_a_newer_extension_are_both_understood`, com o primeiro relatório escrito por extenso);
+  - **`left: true`** é a última palavra da página que sai, com a aba ou para outra. No Mac o Linea segura até 30 s, em pausa, uma faixa que o sistema deixou de dar (`QUIET_LIMIT_MS`, `linea-media`), e quem fechava o vídeo ficava com a letra dele esse tempo. Com a despedida, a espera é de 1 s (`LEFT_MS`), como nos outros dois sistemas, e só se o próprio sistema já disse que nada toca, só para a faixa daquela aba, e se nenhuma aba voltar a falar dela. Desligar a extensão não é sair: a música continua no Linea. **Falta medir** quanto duram as piscadas verdadeiras do MediaRemote, que são a razão dos 30 s, para os baixar também para quem não tem a extensão;
   - nada de URL, capa, legenda nem playlist. Dados que saem da página: só esses campos, e só para `127.0.0.1` (a política de privacidade da loja diz isso, Task 8).
 - **Cadência** (do `bridge-reporting.js` e do `video-geometry.js` antigos):
   - relatório a cada `REPORT_INTERVAL_MS = 500` enquanto há vídeo;
@@ -407,7 +409,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 
 **Interfaces:**
 - **Produces** (`linea_core::browser`):
-  - `struct BrowserReport` e `struct Geometry`, com os campos das Global Constraints, `Deserialize` com `deny_unknown_fields`, em camelCase; mais `hide_captions_pref: bool`;
+  - `struct BrowserReport` e `struct Geometry`, com os campos das Global Constraints, `Deserialize` em camelCase, sem recusar o que não conhece; mais `hide_captions_pref: bool`;
   - `fn validate(report: &BrowserReport) -> Result<(), ReportError>`, com `enum ReportError { Version, VideoId, Provider, Numbers }`:
     - números finitos;
     - `devicePixelRatio > 0`;
@@ -460,7 +462,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `an_ad_before_the_video_shows_the_video_waiting_at_its_start`, `an_ad_amid_the_video_keeps_the_names_its_session_had`, `the_system_a_step_behind_an_ad_still_shows_the_video`, `an_ad_whose_video_has_no_name_yet_does_nothing`, `an_ad_of_another_video_does_nothing`: os nomes no anúncio;
   - `a_mid_roll_ad_still_matches`: conteúdo em 90 s, `<video>` do anúncio em 3 s e o sistema em outro estado; o relatório com `ad: true` casa e congela em 90 s;
   - `validation_refuses_bad_reports`: versão 2, id `"abc"`, `"../x"` e `"OA2YUsJyQI0x"`, DPR 0, `NaN`;
-  - `unknown_fields_are_refused`;
+  - `an_older_and_a_newer_extension_are_both_understood`;
   - `only_eleven_id_characters_are_a_video_id`: a tabela de casos do teste de `youtube_video_id`, que sai do `linea-sync`;
   - `the_playback_rate_moves_the_position`: um relatório a 1.500 ‰ leva a taxa ao `NowPlaying`;
   - `the_enriched_source_answers_when_the_system_does`: `answered()` é o do `inner`;
@@ -528,8 +530,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `the_preflight_passes_without_a_content_type`: um `OPTIONS` da origem da lista, com `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers: content-type` e `Access-Control-Request-Private-Network: true` e sem `Content-Type`, dá 204 com os quatro cabeçalhos, `Access-Control-Allow-Private-Network: true` entre eles;
   - `the_preflight_only_answers_the_extension`: o mesmo `OPTIONS` de outra origem dá 403 sem nenhum cabeçalho de CORS;
   - `a_big_body_is_refused` (16.385 bytes dá 413);
-  - `a_bad_report_is_422` (id inválido, campo desconhecido);
-  - `the_preference_is_the_apps`: `{}` dá o que vale; `{ attachToVideo }` muda e grava, e a pergunta seguinte e o app reaberto mostram o novo; um campo desconhecido dá 422;
+  - `a_bad_report_is_422` (id inválido, versão, sem `playing`);
+  - `the_preference_is_the_apps`: `{}` dá o que vale; `{ attachToVideo }` muda e grava, e a pergunta seguinte e o app reaberto mostram o novo; um campo desconhecido é ignorado;
   - `a_web_page_cannot_read_nor_change_the_preference`: outra origem dá 403;
   - `the_reply_carries_no_state`: as chaves da resposta são exatamente `ok`, `attached` e `hideCaptions`;
   - `unknown_routes_are_404` (`/video-bounds`, `/media-control`, `/v1/report` por GET);
@@ -765,6 +767,7 @@ Este texto descreve o que ficou (2026-12-25); o anterior listava 15 testes, e ho
   - o tempo do id e da faixa colada;
   - o erro da posição;
   - a camada de letra.
+  - **Linux, feito** (2026-12-25): os números estão em `docs/spikes/extension-gate.md`. No Mac do dono, `scripts/extension/owner-mac.ts`, quando ele quiser.
 - [ ] **Step 3: Pacote.**
   - O `extension/` sem compactação, carregado no Chrome for Testing e no Edge (VM Windows), tem o id de dev (`extension_id_from_key` do `key`).
   - O zip do CI não tem `key` no manifesto, e o resto do manifesto é igual ao do repo (`the_store_zip_has_no_key`).

@@ -53,7 +53,7 @@
   /** The page goes, with its tab or to another: the app hears it now, and not by the silence after it. */
   function goodbye() {
     const report = intervals.size > 0 && chrome.runtime?.id && linea.report.makeReport({ hideCaptionsPref });
-    if (report) chrome.runtime.sendMessage({ type: "LINEA_REPORT", report: { ...report, pageVisible: false, windowFocused: false, geometry: null } }).catch(() => {});
+    if (report) chrome.runtime.sendMessage({ type: "LINEA_REPORT", report: { ...report, pageVisible: false, windowFocused: false, geometry: null, left: true } }).catch(() => {});
     stop();
   }
 

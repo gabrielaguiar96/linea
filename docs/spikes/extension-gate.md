@@ -173,6 +173,23 @@ frente, com o mesmo vídeo. No log, o Windows teve uma só sessão do navegador 
   atrasa até 2 s. O `videoDetails` já é o do vídeo desde cerca de 130 ms depois da troca. É de onde vêm os nomes durante o
   anúncio, e a regra está no plano (Global Constraints).
 - Falta medir: com a conta do dono, no Mac.
+- `scripts/extension/owner-mac.ts` mede o resto no Mac de uma pessoa, sem conta: a tela Retina, os nomes e uma recarga da página. O
+  `--check` diz o que falta sem abrir nada, e uma rodada interrompida não deixa nada (`tests/extension/owner-mac.e2e.test.ts`, no CI).
+
+## A extensão e o app no YouTube de verdade (Linux, 2026-12-25)
+
+`tests/e2e/extension-youtube.e2e.test.ts` com um clipe (`OA2YUsJyQI0`), tela virtual, sem som e sem conta. Passou à primeira, sem
+tela anti-robô.
+
+| | |
+|---|---|
+| o id do vídeo | 181 ms depois de o clipe tocar |
+| a letra | 1875 ms depois do id, do LRCLIB, com tempos (63 linhas) |
+| a faixa no vídeo | 34 ms depois da letra |
+| a posição | 0 ms de erro na mediana de 20 leituras, 6 ms no máximo |
+| `corrected` | 7495 ms depois da letra; as legendas do vídeo já tinham dado o tempo das 63 linhas |
+
+O yt-dlp levou um HTTP 403 e a única outra tentativa que ele tem entrou.
 
 ## Passo 6: a legenda curada pelo yt-dlp (Linux)
 

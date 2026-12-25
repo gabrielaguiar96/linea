@@ -140,6 +140,11 @@ impl BrowserCell {
         self.inner().tabs.get(&tab_id).map(|tab| &tab.seen.report).filter(|report| is_fresh(report, now_ms)).cloned()
     }
 
+    /// What this tab said last, however long ago.
+    pub(super) fn last(&self, tab_id: u32) -> Option<BrowserReport> {
+        self.inner().tabs.get(&tab_id).map(|tab| tab.seen.report.clone())
+    }
+
     pub(super) fn set_matched(&self, matched: Option<BrowserReport>) {
         self.inner().matched = matched;
     }

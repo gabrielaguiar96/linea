@@ -17,11 +17,13 @@ pub struct Screen {
 }
 
 /// What a place of the browser's, times `scale` (its window's), lacks to be the desktop's. `browsers` is the work area of the
-/// window's screen as the page has it. `None` when no screen is that one: they changed a moment ago.
-pub fn shift(browsers: &Area, scale: f64, screens: &[Screen]) -> Option<(f64, f64)> {
+/// window's screen as the page has it; an extension from before it was told says none. `None` when no screen is that one: they
+/// changed a moment ago.
+pub fn shift(browsers: Option<&Area>, scale: f64, screens: &[Screen]) -> Option<(f64, f64)> {
     if screens.windows(2).all(|two| near(two[0].scale, two[1].scale)) {
         return Some((0.0, 0.0));
     }
+    let browsers = browsers?;
     // The browser rounds outwards, to its own whole units.
     let same = |theirs: f64, real: f64| (theirs * scale - real).abs() <= 2.0 * scale;
     let far = |(at, screen): &(Option<(f64, f64)>, &Screen)| {

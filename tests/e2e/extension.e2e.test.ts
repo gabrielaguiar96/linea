@@ -563,6 +563,23 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await is_over();
   }, 90_000);
 
+  test("with_its_page_loaded_again_the_lyrics_come_back_to_it", async () => {
+    const { page } = await openAtHome();
+    await prefers(true);
+    await until_attached(true, 5_000);
+    const since = Date.now();
+    await page.send("Page.reload");
+    const seen: State[] = [];
+    for (let back = 0; back < 20 && Date.now() - since < 15_000; await Bun.sleep(50)) {
+      seen.push(await state());
+      // 1 s of it, from the first moment past the page's going.
+      back = Date.now() - since > 500 && seen.at(-1)!.browser?.attached && seen.at(-1)!.nowPlaying?.playing ? back + 1 : 0;
+    }
+    const without = seen.filter((s) => s.nowPlaying === null).length;
+    console.log(`loaded again: ${seen.length} looks in ${Date.now() - since} ms, ${without} with no song, ${seen.filter((s) => !s.browser?.attached).length} off the video`);
+    expect([seen.at(-1)!.browser?.attached, seen.at(-1)!.nowPlaying?.videoId]).toEqual([true, ONE.id]);
+  }, 60_000);
+
   test("with_the_browser_gone_the_lyrics_do_not_stay_behind", async () => {
     const { home } = await openAtHome();
     await prefers(true);
@@ -729,7 +746,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
       expect(took).toBeLessThanOrEqual(1_000);
       await until("the app has nothing of the tab's", (s) => s.browser?.tabs === 0, 3_000);
       const last = sent();
-      expect((await during(3_000)).filter((s) => s.browser?.tabs !== 0)).toEqual([]);
+      // The song goes on in the window: the system is who says that it plays.
+      expect((await during(3_000)).filter((s) => s.browser?.tabs !== 0 || s.nowPlaying?.playing !== true || s.nowPlaying.title !== ONE.title || s.lyrics.status !== "found")).toEqual([]);
       expect(sent()).toBe(last);
       // And a page that opens now has nothing of it either.
       await page.send("Page.reload");

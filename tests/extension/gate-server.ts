@@ -33,6 +33,8 @@ type Names = { title: string; artist: string } | null;
 export interface ProbeReport {
   path: string;
   atMs: number;
+  /** Of the page it is from. */
+  loadedAtMs: number;
   session: Names;
   page: {
     session: Names;

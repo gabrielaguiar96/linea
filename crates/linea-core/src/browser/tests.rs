@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use super::enrich::{Ahead, AHEAD_MS};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use super::enrich::{Ahead, AHEAD_MS, LEFT_MS};
 use super::*;
 use crate::playback::{FakeSource, NowPlaying, NowPlayingSource, PlaybackAction, SourceRouter};
 
@@ -43,6 +46,7 @@ fn report(tab_id: u32) -> BrowserReport {
         page_visible: true,
         window_focused: true,
         hide_captions_pref: true,
+        left: false,
         geometry: None,
     }
 }
@@ -398,6 +402,111 @@ fn an_ad_waits_whatever_the_systems_clock_does() {
     waits_at(&ahead.settle(Some(again), &seen, NOW + 400).now_playing.unwrap(), 60_600);
 }
 
+/// A press on the page is known here before the system is read again (Windows, every 250 ms): the track is the tab's all along,
+/// and goes, or stops, as the tab says.
+#[test]
+fn a_tab_that_says_first_that_it_plays_or_stopped_keeps_the_track() {
+    for playing in [true, false] {
+        let (mut ahead, cell) = (Ahead::default(), BrowserCell::default());
+        let as_it_was = NowPlaying { playing: !playing, position_ms: 60_300, ..system() };
+        cell.accept(BrowserReport { playing: !playing, ..report(7) });
+        assert!(ahead.settle(Some(as_it_was.clone()), &cell.fresh(NOW), NOW).matched.is_some());
+        cell.accept(BrowserReport { playing, position_ms: 60_350, position_at_ms: NOW + 100, ..report(7) });
+        for after_ms in [100, 300, 99 + AHEAD_MS] {
+            let now = ahead.settle(Some(as_it_was.clone()), &cell.fresh(NOW + after_ms), NOW + after_ms);
+            let np = now.now_playing.unwrap();
+            assert_eq!((now.matched.map(|report| report.tab_id), np.playing, np.position_ms), (Some(7), playing, 60_350), "{after_ms}");
+        }
+        // The system follows, with a clock of its own: the tab, which said it first, is still the finer one.
+        let followed = NowPlaying { playing, position_ms: 60_900, position_at_ms: NOW + 400, ..system() };
+        let now = ahead.settle(Some(followed), &cell.fresh(NOW + 400), NOW + 400).now_playing.unwrap();
+        assert_eq!((now.playing, now.position_ms, now.position_at_ms), (playing, 60_350, NOW + 100));
+    }
+}
+
+#[test]
+fn a_tab_the_system_does_not_follow_loses_the_track() {
+    let stopped = || NowPlaying { playing: false, position_ms: 60_300, ..system() };
+    let begun = || {
+        let (mut ahead, cell) = (Ahead::default(), BrowserCell::default());
+        cell.accept(BrowserReport { playing: false, ..report(7) });
+        ahead.settle(Some(stopped()), &cell.fresh(NOW), NOW);
+        cell.accept(BrowserReport { position_at_ms: NOW + 100, ..report(7) });
+        (ahead, cell)
+    };
+    let (mut ahead, cell) = begun();
+    let on = |ahead: &mut Ahead, cell: &BrowserCell, after_ms| ahead.settle(Some(stopped()), &cell.fresh(NOW + after_ms), NOW + after_ms).matched.map(|report| report.tab_id);
+    assert_eq!([100, 99 + AHEAD_MS, 100 + AHEAD_MS, 200 + AHEAD_MS].map(|after_ms| on(&mut ahead, &cell, after_ms)), [Some(7), Some(7), None, None]);
+    // Nor for a moment, with another tab that says what the system does.
+    let (mut ahead, cell) = begun();
+    cell.accept(BrowserReport { playing: false, position_at_ms: NOW + 100, ..report(8) });
+    assert_eq!(on(&mut ahead, &cell, 100), Some(8));
+}
+
+/// A system that says what `names` has and, once `blank`, holds it for as long as it is not released.
+#[derive(Default)]
+struct Holding {
+    track: Mutex<Option<NowPlaying>>,
+    blank: AtomicBool,
+}
+impl NowPlayingSource for Holding {
+    fn name(&self) -> &'static str {
+        "holding"
+    }
+    fn current(&self) -> Option<NowPlaying> {
+        self.track.lock().unwrap().clone()
+    }
+    fn release(&self) -> bool {
+        self.blank.load(Ordering::SeqCst) && self.track.lock().unwrap().take().is_some()
+    }
+}
+
+/// Its track as the tab 7 had it and said its last word of, `ago_ms` before now.
+fn after(last: impl Fn(BrowserReport) -> BrowserReport, blank: bool, ago_ms: u64) -> (EnrichedSource, Arc<Holding>, BrowserCell, u64) {
+    let (at, holding, cell) = (crate::playback::now_ms() - ago_ms, Arc::new(Holding::default()), BrowserCell::default());
+    let source = EnrichedSource::new(Arc::new(SourceRouter::new(None, None, Some(holding.clone()))), cell.clone());
+    *holding.track.lock().unwrap() = Some(NowPlaying { position_at_ms: at, ..system() });
+    cell.accept(BrowserReport { position_at_ms: at, ..report(7) });
+    assert!(source.current().unwrap().video_id.is_some());
+    cell.accept(last(BrowserReport { position_at_ms: at, page_visible: false, window_focused: false, ..report(7) }));
+    holding.blank.store(blank, Ordering::SeqCst);
+    (source, holding, cell, at)
+}
+
+#[test]
+fn a_held_track_goes_a_second_after_its_page() {
+    let left = |report| BrowserReport { left: true, ..report };
+    assert_eq!(after(left, true, LEFT_MS).0.current(), None);
+    assert!(after(left, true, LEFT_MS - 300).0.current().is_some(), "it may only be loading again");
+    // The system is who says what plays.
+    assert!(after(left, false, LEFT_MS + 200).0.current().is_some(), "it still names the track");
+}
+
+/// The consent taken back is a last word too, of a page that is still there.
+#[test]
+fn a_page_that_only_fell_silent_ends_nothing() {
+    for blank in [true, false] {
+        let (source, _, cell, _) = after(|report| report, blank, 1_200);
+        assert!(source.current().is_some(), "{blank}");
+        assert_eq!(cell.state(crate::playback::now_ms()).matched_tab, Some(7));
+    }
+}
+
+#[test]
+fn a_page_that_speaks_of_the_track_again_keeps_it() {
+    let left = |report| BrowserReport { left: true, ..report };
+    // The same tab, loaded again, and another one with the same song, wherever in it.
+    for tab in [report(7), BrowserReport { playing: false, position_ms: 9_000, ..report(8) }] {
+        let (source, _, cell, at) = after(left, true, LEFT_MS + 100);
+        cell.accept(BrowserReport { position_at_ms: at + 900, ..tab });
+        assert!(source.current().is_some());
+    }
+    // A track the page never had is not its to end.
+    let (source, holding, _, at) = after(left, true, LEFT_MS + 100);
+    *holding.track.lock().unwrap() = Some(NowPlaying { title: "drivers license".into(), position_at_ms: at, ..system() });
+    assert!(source.current().is_some());
+}
+
 #[test]
 fn only_the_tab_of_the_track_has_the_lyrics_on_it() {
     let at = crate::playback::now_ms();
@@ -438,7 +547,7 @@ fn geometry() -> Geometry {
         screen_y: 40.0,
         outer_width: 1_400.0,
         outer_height: 900.0,
-        screen: Area { x: -1_440.0, y: 0.0, width: 1_440.0, height: 900.0 },
+        screen: Some(Area { x: -1_440.0, y: 0.0, width: 1_440.0, height: 900.0 }),
         inner_width: 1_400.0,
         inner_height: 780.0,
         device_pixel_ratio: 2.0,
@@ -473,16 +582,39 @@ fn validation_refuses_bad_reports() {
     }
 }
 
+/// The stores and the app update each at its own pace: the first report there was, word for word, is always one.
 #[test]
-fn unknown_fields_are_refused() {
-    let whole = serde_json::to_value(BrowserReport { geometry: Some(geometry()), ..report(7) }).unwrap();
-    assert!(serde_json::from_value::<BrowserReport>(whole.clone()).is_ok());
-    let mut more = whole.clone();
-    more["url"] = "https://www.youtube.com/watch?v=lineaext001".into();
-    assert!(serde_json::from_value::<BrowserReport>(more).is_err());
-    let mut deeper = whole;
-    deeper["geometry"]["dpi"] = 2.into();
-    assert!(serde_json::from_value::<BrowserReport>(deeper).is_err());
+fn an_older_and_a_newer_extension_are_both_understood() {
+    let first = r#"{"v":1,"tabId":7,"provider":"youtube","videoId":"lineaext001","sessionTitle":"the cure","sessionArtist":"OliviaRodrigoVEVO","positionMs":60300,"positionAtMs":1800000000000,
+        "playing":true,"ad":false,"pageVisible":true,"windowFocused":true,"hideCaptionsPref":true,
+        "geometry":{"screenX":0,"screenY":0,"outerWidth":1400,"outerHeight":900,"innerWidth":1400,"innerHeight":780,"devicePixelRatio":2,"video":{"x":24,"y":0,"width":640,"height":360},"controlsVisible":false,"fullscreen":false}}"#;
+    let whole: serde_json::Value = serde_json::from_str(first).unwrap();
+    let read = |report: serde_json::Value| serde_json::from_value::<BrowserReport>(report).ok().filter(|report| validate(report).is_ok());
+    let old = read(whole.clone()).unwrap();
+    let geometry = old.geometry.clone().unwrap();
+    assert_eq!((geometry.screen, geometry.zoom, geometry.page_at, old.left), (None, 1.0, None, false));
+    // Of a newer one, what this app does not know.
+    let mut newer = whole.clone();
+    newer["mood"] = "blue".into();
+    newer["geometry"]["dpi"] = 2.into();
+    newer["geometry"]["video"]["depth"] = 1.into();
+    assert_eq!(read(newer), Some(old.clone()));
+    let without = |path: &[&str]| {
+        let mut less = whole.clone();
+        let (last, to) = path.split_last().unwrap();
+        to.iter().fold(&mut less, |value, key| &mut value[*key]).as_object_mut().unwrap().remove(*last).unwrap();
+        read(less)
+    };
+    // The track goes on, with no place for the strip.
+    for part in ["screenX", "outerHeight", "innerWidth", "devicePixelRatio", "video", "controlsVisible", "fullscreen"] {
+        assert_eq!(without(&["geometry", part]), Some(BrowserReport { geometry: None, ..old.clone() }), "{part}");
+    }
+    for part in ["sessionTitle", "ad", "pageVisible", "windowFocused", "hideCaptionsPref", "geometry"] {
+        assert!(without(&[part]).is_some(), "{part}");
+    }
+    for part in ["v", "tabId", "provider", "videoId", "positionMs", "positionAtMs", "playing"] {
+        assert_eq!(without(&[part]), None, "{part}");
+    }
 }
 
 /// The gate's probe (tests/extension/probe-ext/manifest.json) and the id Chrome gave it there.
