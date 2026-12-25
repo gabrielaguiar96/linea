@@ -47,6 +47,8 @@ person wrote for the video, only correct their timing.
   The lyric sources are a local fake (`tests/e2e/lyrics-fake.ts`) for the app's whole life, so the
   time limits measure the app and not the network; without the two URLs those tests fail. The same fake
   is the covers' iTunes: the runners set `LINEA_ITUNES_URL` (control builds only) to `LINEA_LRCLIB_URL`.
+  With `LINEA_TRANSLATE_FAKE=1` too, as in the CI, `translation.e2e.test.ts` runs (it is skipped without it): the control
+  build's translator says "[pt] line" in the place of the engines, with no model, under the app's own session.
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
   Both runners (`run-linux.sh`, `run-app.ts`) keep the app's whole log in `target/e2e-logs/` when the run fails or is
@@ -250,6 +252,8 @@ person wrote for the video, only correct their timing.
   its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above), `LINEA_UPDATER_URL` and `LINEA_UPDATER_POLICY` (below, "Packages, updates and
   releases"),
   `LINEA_ONE_INSTANCE=1` (one Linea at a time, as the release: `src-tauri/src/instance.rs`),
+  `LINEA_TRANSLATE_FAKE` (`1`, or a JSON file with what to say for each line: `src-tauri/src/control/translate.rs`;
+  `linea-ctl translate-fake --hold on|off` stops its download at half, and lets it go),
   `LINEA_FAKE_TRACK` (the fake player's track, already playing when the app starts) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
@@ -396,8 +400,17 @@ person wrote for the video, only correct their timing.
 - The dictionaries are files of the repository, made by `scripts/dictionaries/` (`make-ipadic.sh`, `make-pinyin.ts`): never edit
   them by hand. A reading that is wrong is put right in the tables of those scripts, or in `ja.rs`. To read some lines:
   `cargo run -p linea-core --release --example romanize -- FILE`.
+- **What a line says in the person's language** (`crates/linea-core/src/playback/translation.rs` has the types, the only ones;
+  `linea-translate` speaks them) goes under how it reads. The lyrics never wait for it: only the hub's `tick` starts it, for
+  lyrics that are on the screen already, and it comes in batches from the line being sung. One session per lyrics, with a
+  number: another track, other lyrics, another target or the translation turned off drop it, and what a dropped one says
+  goes nowhere.
+- It is off until the person turns it on, and **no model is downloaded before that**. What it is doing is a pill beside the
+  sync's (`src/lib/translationPill.ts`, drawn by `Pills.svelte`): the download's percent and the lines done are in the ring
+  and the label, never in the text; done, it goes.
 - What the person wants there is `aux-lines.json` (`src-tauri/src/aux_settings.rs`), changed by the tray and by
-  `linea-ctl aux --romanize on|off` through the same `set_aux`. No file may be called `aux.*`: Windows takes none by that name.
+  `linea-ctl aux [--romanize on|off] [--translate on|off] [--target system|pt|en]` through the same `set_aux`. No file may be
+  called `aux.*`: Windows takes none by that name.
 
 ## Speech runtime
 
@@ -411,7 +424,8 @@ One model and one runtime, everywhere (decided 2026-12-07):
 
 ## Translation runtime
 
-Local, with no server (spec 4.6). The crate is ready and tested; the app does not use it yet (plan 6, Tasks 4 to 8).
+Local, with no server (spec 4.6). The app reaches it by `AuxTranslation` (`src-tauri/src/app_state.rs`), one translator for its
+whole life; what is on the screen is in "Under each line of the lyrics".
 - **One table says which engine** (`crates/linea-translate/src/route.rs`): into Portuguese, English and Spanish go to Opus-MT and
   all else to Qwen; into English, all to Qwen. Lyrics in the person's language already are not translated.
 - **Opus-MT** (`opus-mt-tc-big-en-pt`, `opus-mt-tc-big-itc-itc`, CC-BY-4.0, ~200 MB each): CTranslate2 in int8, inside the

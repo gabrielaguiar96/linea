@@ -68,18 +68,18 @@
 
 ## Andamento (2026-12-25)
 
-- **Feito na branch `feat/traducao`:** a Task 1 menos o Step 6, a Task 2, a Task 5 e, da Task 6, a sessão e o cache. Falta a ligação no app: Task 4, o resto da Task 6 e as Tasks 7 e 8. A Task 3 e o Step 6 da Task 1 são da branch `feat/romanizacao`.
+- **Feito na branch `feat/traducao`:** a Task 1 menos o Step 6, as Tasks 2 e 5, e a tradução das Tasks 4, 6, 7 e 8, menos o e2e com o modelo real (Task 8, `translate.e2e`). A Task 3, o Step 6 da Task 1 e a parte da romanização das outras são da branch `feat/romanizacao`. Como a ligação ficou está em "A tradução no app, como ficou".
 - **O que mudou em relação ao que estava escrito** (os trechos abaixo já estão corrigidos; os números de linha citados são de 2026-12-14 e não valem mais):
   - o `itc-itc` **tem** `>>pob<<` no vocabulário: o ES→PT fica no Opus-MT, em pt-BR;
   - o `CTranslate2` só linka no Windows com o CRT estático, e o ruy ali é lento: ver "CTranslate2 sem Python" (Task 1, Step 1);
   - o Mac usa o build oficial do llama.cpp; não há `LINEA_LLAMA_BIN` nem compilação;
   - o llama.cpp não diz as GPUs no log padrão: a sondagem é `llama-server --list-devices`, que não carrega modelo;
   - o servidor residente (partida, prontidão, reinício com espera, log) também foi para o `linea-runtime` (`server.rs`), porque os dois servidores são iguais nisso;
-  - os tipos `Target`, `TranslationRequest`, `TranslationStatus` e `TranslationEvent` moram no `linea-translate`, como os da sincronia moram no `linea-sync`; o hub tem os seus, e o app adapta um ao outro;
+  - os tipos `Target`, `TranslationRequest`, `TranslationStatus` e `TranslationEvent` são um conjunto só, do `linea-core` (`playback/translation.rs`), e o `linea-translate` os usa: não há um par a adaptar;
   - o `translate` recebe também os lotes já traduzidos da mesma letra (`before: &[Done]`), que vão ao Qwen como a conversa até ali;
   - o cache tem teto de 20 MB, pelo `linea_core::disk` que já existe, no lugar de 2000 arquivos;
   - **`aux` é um nome reservado no Windows, com qualquer extensão**: `aux.rs`, `aux.ts`, `aux.test.ts` e `aux.json` não podem existir ali (nem o `git checkout` os cria). Os arquivos passam a se chamar `auxiliary.rs`, `auxLines.ts`, `auxLines.test.ts`, `aux-lines.e2e.test.ts` e `aux-lines.json`. Rotas, tipos e funções chamados `aux` podem ficar;
-  - o `.deb` precisa de `libgomp1`, `libssl3t64` e `libstdc++6` nos `depends` quando a tradução for ligada ao app: o `llama-server` do Linux carrega as duas primeiras do sistema, e o CTranslate2 a última.
+  - o `.deb` precisa de `libgomp1`, `libssl3t64` e `libstdc++6` nos `depends` (`tauri.linux.conf.json`): o `llama-server` do Linux carrega as duas primeiras do sistema, e o CTranslate2 a última.
 
 ## Conflito na spec: dentro ou fora do beta
 
@@ -708,6 +708,17 @@ Feita antes da tradução, em um PR só dela: a Task 1 no Step 6, a Task 3, e da
 - **Preferência:** `AuxStore` guarda e grava; `set_aux` é o único caminho (bandeja e CLI). Não há `get_aux` nem `set_aux` para a página: ela só recebe o estado.
 - **Fonte:** a Inter do app não tinha as vogais com tom do pinyin; `public/fonts/inter-variable-pinyin.woff2` (3,6 KB) tem as 18 que faltavam, da mesma versão.
 - **Limites:** o ㄴ que o coreano insere em palavras compostas só entra nas de 잎 (꽃잎); 得 no sentido de "ter de" (děi) sai "de"; um nome próprio japonês sai pela leitura mais comum do dicionário.
+
+## A tradução no app, como ficou (2026-12-25)
+
+- **Quem inicia:** só o `tick` do hub, com a letra já no estado. O `set_aux_prefs` anota a escolha e derruba a sessão que não serve mais. Cada sessão tem número, e um evento só pousa se for da atual; por isso a tradução de uma faixa nunca aparece em outra.
+- **Preferência:** `aux-lines.json` guarda `romanize`, `translate` e `translationTarget` (`null` = idioma do sistema). A bandeja tem "Romanização", "Tradução" e o submenu "Traduzir para", que só fica ativo com a tradução ligada.
+- **O aviso** é uma segunda pílula ao lado da da sincronia (`Pills.svelte`, o antigo `SyncPill.svelte`), pela regra do dono de 2026-12-17 para a da sincronia: o texto é curto ("Preparando tradução", "Traduzindo"), e o passo e a porcentagem ficam no rótulo e no anel. Um motor que não pôde ser preparado é dito uma vez, por 4 s, com o motivo no rótulo. Letra já no idioma da pessoa, ou em língua que nenhum motor conhece, não diz nada.
+- **`LINEA_TRANSLATE_FAKE`** aceita também um arquivo JSON com o que dizer para cada linha, para as capturas terem frases de verdade (`tests/media/fixtures/translations-pt.json`).
+- **O e2e** é `tests/e2e/translation.e2e.test.ts`, na mesma instância do app e no mesmo passo do CI que os outros: desligada por padrão, a tradução não muda nada neles.
+- **Tamanho:** com o tradutor, o executável do Linux passa de 19,3 para 22,4 MB (sem LTO), e a única biblioteca a mais é a `libstdc++`.
+- **O AppImage não traz o que o `llama-server` lê do sistema** (`libgomp`, `libssl`): o `.deb` as pede; no AppImage, sem elas, a pílula diz que o tradutor não pôde ser preparado.
+- **Memória:** o `llama-server` fica residente até o app fechar, mesmo com a tradução desligada depois (decisão 6).
 
 ## Decisões do dono
 
