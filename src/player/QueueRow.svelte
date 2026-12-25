@@ -4,8 +4,9 @@
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
   import { LIST, type LitRole, REASON_COLOR, disabledInk as disabledInkIn } from "../lib/look";
+  import { nearView } from "../lib/nearView";
   import { fitText } from "./ellipsize";
-  import { THUMB, THUMB_COLUMN, pictureKind } from "./thumb";
+  import { THUMB, THUMB_COLUMN, pictureKind, rowPicture } from "./thumb";
 
   /**
    * One row of Linea's local queue, loose on the window's background: no card, no glass, no pill. A
@@ -63,6 +64,8 @@
   const kind = $derived(pictureKind(thumbnailUrl));
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
+  /** The row is on the screen or about to be: its picture is asked for then (`nearView`). */
+  let near = $state(false);
 
   /** A played row is dimmed whole; the inks below are what is left once it has multiplied them. */
   const rowAlpha = $derived(isPlayed ? LIST.playedAlpha : 1);
@@ -77,7 +80,8 @@
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
-    const url = thumbnailUrl;
+    if (!near) return;
+    const url = rowPicture(thumbnailUrl);
     let cancelled = false;
     thumb = null;
     void artworkDataUrl(url).then((dataUrl) => {
@@ -92,6 +96,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="row"
+  use:nearView={() => (near = true)}
   class:is-current={isCurrent}
   class:is-played={isPlayed}
   class:is-unplayable={unplayable}

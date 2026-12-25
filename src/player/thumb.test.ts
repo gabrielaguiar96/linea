@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { THUMB, THUMB_COLUMN, pictureKind } from "./thumb";
+import { THUMB, THUMB_COLUMN, pictureKind, rowPicture } from "./thumb";
 
 describe("a row's picture", () => {
   test("a_songs_square_art_is_told_from_a_videos_still_before_it_loads", () => {
@@ -16,5 +16,12 @@ describe("a row's picture", () => {
     expect(THUMB.song.width).toBe(THUMB.song.height);
     expect(Math.abs(THUMB.video.height - (THUMB.video.width * 9) / 16)).toBeLessThanOrEqual(0.5);
     expect([THUMB.song.width, THUMB.video.width]).toEqual([THUMB_COLUMN, THUMB_COLUMN]);
+  });
+
+  test("a_row_asks_for_a_songs_art_at_its_own_size_and_a_still_as_it_is", () => {
+    expect(rowPicture("https://yt3.googleusercontent.com/abc=w544-h544-l90-rj")).toBe("https://yt3.googleusercontent.com/abc=w120-h120-l90-rj");
+    const still = "https://i.ytimg.com/vi/lineaplay01/hq720.jpg?sqp=-oaymwEX&rs=AOn4CL";
+    expect(rowPicture(still)).toBe(still);
+    expect(rowPicture(null)).toBe(null);
   });
 });

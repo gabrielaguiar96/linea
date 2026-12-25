@@ -7,7 +7,7 @@
   import type { QueueItem, QueueOp } from "../lib/state";
   import { listFade } from "./listFade";
   import { UNPLAYABLE_REASONS, queueSections, upNextCount } from "./queue";
-  import { queueFollow } from "./queueFollow";
+  import { type Kept, queueFollow } from "./queueFollow";
   import QueueRow from "./QueueRow.svelte";
 
   /**
@@ -25,6 +25,8 @@
    * `intro` makes it the list in the lyrics' place when there are none (spec 10.2): "Up next · N" alone,
    * under that text, with the same rows and actions.
    *
+   * `kept` keeps where the person left it, for the screen that shows it next (`Panels`).
+   *
    * `lead` is the room above the first heading, outside the scroller (`queueLead`: below the video, as drawn).
    */
   let {
@@ -32,8 +34,9 @@
     current,
     lead = 0,
     intro = null,
+    kept,
     onOp,
-  }: { queue: QueueItem[]; current: number | null; lead?: number; intro?: string | null; onOp: (op: QueueOp) => void } = $props();
+  }: { queue: QueueItem[]; current: number | null; lead?: number; intro?: string | null; kept?: Kept; onOp: (op: QueueOp) => void } = $props();
 
   const sections = $derived(queueSections(queue, current));
 
@@ -95,7 +98,7 @@
 {#if queue.length === 0}
   <StateMessage size="panel" title={t("queueEmpty")} />
 {:else}
-  <div class="queue" style:margin-top="{lead}px" use:queueFollow use:listFade>
+  <div class="queue" style:margin-top="{lead}px" use:queueFollow={kept} use:listFade>
     {#if intro !== null}
       <p
         class="queue__intro"

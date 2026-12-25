@@ -1,5 +1,5 @@
 // The gallery: every screen the redesign draws, at the size its window has in that mode.
-import type { DomFact, FirstLine, NextLine, OpticGroup } from "./check";
+import type { DomFact, FirstLine, OpticGroup } from "./check";
 import { LIST, NO_LYRICS, SEARCH } from "../../src/lib/look";
 
 // `check` turns the measurement (contrast, optics, margins, English) into the gate of that shot;
@@ -24,8 +24,6 @@ export type Shot = {
   optics: OpticGroup[];
   /** What the shot's DOM must show that no pixel says (`domFailures`): a look, an accessible name, a missing control. */
   dom?: DomFact[];
-  /** The column's next line: whole above the bottom fade with this many aux lines, or gone (`nextLineFailures`). */
-  next?: NextLine;
   /**
    * How many rows the line above the current one wraps to, for a shot made for it (`aboveLineFailures`, which
    * every shot runs: the rows of it that fit always show, clear of the top fade); here it must also be there,
@@ -59,11 +57,6 @@ const NONE: OpticGroup[] = [];
 
 /** The backdrop a playing window wears, by the layout drawn (`playingBackdrop`). */
 const wears = (look: "sharp" | "blurred"): DomFact[] => [{ selector: "[data-backdrop-look]", count: 1, attrs: { "data-backdrop-look": look } }];
-/**
- * The lyrics' bottom fade, in px: the column's 68, under its next line, which its fifth line reaches into
- * and is gone (`columnBottom`).
- */
-const bottomFade = (px: number): DomFact[] => [{ selector: "[data-lyrics-scroller]", count: 1, attrs: { "data-fade-bottom": String(px) } }];
 /** The queue's current row: the equalizer alone, no ↑ ↓ ✕ (lote 2, frame 9). */
 const CURRENT_ROW: DomFact[] = [
   { selector: ".row.is-current", count: 1 },
@@ -93,25 +86,27 @@ const UP_NEXT_IN_PLACE: DomFact[] = [
 /** The channel shows in every row of the list: every queue row, and a result's from 240 px (its line's box; hidden, it has none). */
 const RESULT_CHANNELS: DomFact = { selector: "[data-channel]", height: SEARCH.detailLine };
 const QUEUE_CHANNELS: DomFact = { selector: "[data-channel]", height: LIST.detailLine };
-/** How many of the search's six titles are cut: the one made to be too long, and at 760 wide "Space Camp" too. */
+/** How many of the search's six titles are cut: only the one made to be too long, at every width. */
 const cutTitles = (count: number): DomFact[] => [{ selector: "[data-title][role=img]", count }];
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
-  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: [...wears("sharp"), ...bottomFade(68)], next: { aux: 0 } },
+  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
   { fixture: "playing-resolving", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-unsynced", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-instrumental", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-words", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-syncing", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-sync-done", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  // The next line's text and its two aux lines, whole.
-  { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, next: { aux: 2 } },
+  { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-nocover", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  // A current line on six rows, and the next one still whole under it (with no room it is gone: `look.test.ts`).
-  { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
-  // A current line on three rows: the fade starts under the next line, the air above the block shrinks.
-  { fixture: "playing-three-rows", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
-  { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
+  // A current line on six rows.
+  { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  // A current line on three rows.
+  { fixture: "playing-three-rows", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  // The owner's window of 2026-12-24, as wide as tall: every line on two or three rows of the biggest type. The lines go from
+  // the top bar to the bottom block, and melt at both ends.
+  { fixture: "playing-square", width: 600, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   // The first line current (nothing above it): in the slot above the anchor, the second line at it.
   { fixture: "playing-first", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, first: "slot" },
   // The start's other cases: a first line too tall for the slot (held at the fade's end), one with aux lines
@@ -146,6 +141,7 @@ export const SHOTS: Shot[] = [
   { fixture: "dock", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE },
   { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
+  { fixture: "dock-instrumental", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   // The YouTube mode (screens 8, 9 and 11): one background, the video under the bar, the info strip and
   // the player's states in it. Measured, the gate of Task 7.
@@ -207,10 +203,10 @@ export const SHOTS: Shot[] = [
   // column and side by side: loose rows, measured, the gate of Task 8. The lists scroll and fade at their
   // ends: what the scroll hides, or the fade leaves clear, is not measured (`measuredPart`).
   { fixture: "youtube-beside-search", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR, dom: [...cutTitles(1), RESULT_CHANNELS] },
-  // The narrowest panel beside the video (248 px at 760 wide): its 224 px rows, the ＋ under the text.
-  { fixture: "youtube-beside-search", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-760", optics: BAR, dom: cutTitles(2) },
-  // In the queue only the item with no title is cut: it shows its video's id.
-  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title[role=img]", count: 1 }, QUEUE_CHANNELS] },
+  // The narrowest panel beside the video (248 px at 760 wide): its 224 px rows, the ＋ beside a title of one line or two.
+  { fixture: "youtube-beside-search", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-760", optics: BAR, dom: cutTitles(1) },
+  // In the queue no title is cut there, nor the one of an item with none, over its video's id.
+  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title[role=img]", count: 0 }, QUEUE_CHANNELS] },
   { fixture: "youtube-beside-queue", width: 810, height: 423, group: "lists", tones: ALL_VIDEO, check: true, optics: BAR },
   // The default window (960 x 480) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
   // panel's top, over the thumbnail's white area.
