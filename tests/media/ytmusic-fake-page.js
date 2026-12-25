@@ -284,7 +284,7 @@
   const load = (args, play) => {
     const { videoId, startSeconds = 0 } = typeof args === "string" ? { videoId: args } : args;
     const allowed = fake.gesture() || playsOnce;
-    fake.calls.push({ name: play ? "loadVideoById" : "cueVideoById", videoId, startSeconds, gesture: fake.gesture() });
+    fake.calls.push({ name: play ? "loadVideoById" : "cueVideoById", videoId, startSeconds, gesture: fake.gesture(), size: [window.innerWidth, window.innerHeight] });
     if (play) void tone?.play();
     turn += 1;
     if (!fake.signedIn) pageTurn += 1;

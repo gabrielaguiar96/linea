@@ -65,6 +65,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the covers", async () => (await evaluate("String(document.querySelectorAll('[data-home] [data-cover=true]').length)")) !== "0");
     await ctlOk("click", `[data-home] [aria-label*="Linea player one"]`);
     await plays("lineaplay01");
+    // The first song, with no clip shown yet: loaded with the page as big as the window a clip is first seen in.
+    expect(((await ctlOk("player", "page", "window.ytmusicFake.calls.find((call) => call.videoId === 'lineaplay01').size")) as { value: unknown }).value).toEqual([960, 530]);
     // In the form the window had, which for the first time is one column.
     await until("the song's screen", async () => (await surface()) === "column");
     // The window comes to its size a little after the screen is there (`straight`, App.svelte).

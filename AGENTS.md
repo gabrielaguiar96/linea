@@ -194,6 +194,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     or is not as Linea knows it is closed, and "Try again" opens a new webview; one the system reloads goes on by itself.
     That is with the song wanted playing. Paused, a silent page is no failure (the system stops the process of a page
     that does nothing): it is asked again, or opened again with its song, when it is needed (`Driver::needed`).
+  - **YouTube chooses a clip's picture by the size the page has as the song is loaded**, and hardly changes it afterwards. So
+    out of sight the page has the size the clip last rested at, or before the first one the whole window the clip is seen in
+    (`Effect::Stays`, the one owner of that size).
   - It keeps what a site keeps with the app's own things: an app given a `LINEA_CONFIG_DIR`, as every script gives, has
     its own and never reaches the person's (`ytmusic/storage.rs`; the e2es ask the webview itself).
   - No box of the page's or of the browser's is ever for the person: `beforeunload` goes no further, and a play in Linea

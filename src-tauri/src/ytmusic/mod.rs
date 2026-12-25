@@ -45,8 +45,8 @@ const LABEL: &str = "youtube-music-";
 pub const SEEN_EVENT: &str = "linea://video-seen";
 /// The video's corners: `VIDEO_RADIUS` of `src/player/layout.ts`.
 const RADIUS: u32 = 10;
-/// The page's size before Linea's screen has a place for it: the smallest that YouTube takes.
-const FIRST_SIZE: PhysicalSize<u32> = PhysicalSize::new(480, 270);
+/// The first size of the window with the clip (`PLAYER_DEFAULT_SIZE` in src/player/layout.ts), in its page's pixels.
+const CLIP_WINDOW: [u32; 2] = [960, 530];
 /// Out of the window, where the page plays on.
 const AWAY_X: f64 = -4000.0;
 /// The page gives up on an ask of its own after 10 s, and says so; one that says nothing at all is given up here.
@@ -101,7 +101,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -223,7 +223,7 @@ struct Worker {
     /// How many there have been: the number of the one there now.
     pages: u64,
     times: Times,
-    /// The size the page has: it keeps it out of sight.
+    /// The page's, out of sight ([`Effect::Stays`]).
     size: PhysicalSize<u32>,
     scale: f64,
     audio: Audio,
@@ -316,7 +316,8 @@ impl Worker {
             };
             let app = self.app.clone();
             let Some(context) = app.try_state::<AppContext>() else { continue }; // the app is starting
-            if matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
+            // One about to open has its size by it.
+            if self.page.is_none() || matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
             let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
@@ -411,7 +412,12 @@ impl Worker {
                 if let Some(Err(error)) = self.page.as_ref().map(|page| page.set_bounds(self.rect_at(bounds))) {
                     tracing::warn!(%error, "the YouTube Music page did not move");
                 }
-                self.size = bounds.map_or(self.size, |at| PhysicalSize::new(at.width, at.height));
+            }
+            Effect::Stays(size) => {
+                self.size = size;
+                if let Some(Err(error)) = self.page.as_ref().filter(|_| !self.engine.video_seen()).map(|page| page.set_bounds(self.rect_at(None))) {
+                    tracing::warn!(%error, "the YouTube Music page has not the clip's size");
+                }
             }
             Effect::Browse(url) => self.app.state::<Links>().open(&self.app, &url),
             Effect::Ready(session) => context.player.frame_ready(session),
@@ -521,6 +527,13 @@ impl Worker {
     }
 }
 
+/// Where the clip goes before Linea's screen has had a place for it: the whole window it is seen in, at its last size or
+/// at the first, since the screen alone knows how much of it is the clip's.
+fn first_place(window: Option<[u32; 2]>) -> Rect {
+    let [width, height] = window.unwrap_or(CLIP_WINDOW);
+    Rect { x: 0.0, y: 0.0, width: width.max(CLIP_WINDOW[0]).into(), height: height.max(CLIP_WINDOW[1]).into() }
+}
+
 /// Safari's own user agent, with this Mac's version of it: YouTube Music refuses WKWebView's ("not optimized for your
 /// browser"). The other webviews' own do.
 #[cfg(target_os = "macos")]
@@ -581,6 +594,18 @@ mod tests {
     fn the_mark_of_the_pages_session_is_the_one_the_readers_know() {
         let written: String = linea_media::own::OWN_MARK.chars().map(|c| format!("\\u{:04x}", u32::from(c))).collect();
         assert!(SCRIPT.contains(&format!("const OWN_MARK = \"{written}\";")), "{written}");
+    }
+
+    #[test]
+    fn before_its_first_place_the_clip_has_the_whole_window_it_is_seen_in() {
+        let size = |window| {
+            let Rect { width, height, .. } = first_place(window);
+            [width, height]
+        };
+        assert_eq!(size(None), [960.0, 530.0]);
+        assert_eq!(size(Some([1700, 973])), [1700.0, 973.0]);
+        assert_eq!(size(Some([480, 800])), [960.0, 800.0], "the window opens wider than that one");
+        assert!(include_str!("../../../src/player/layout.ts").contains(&format!("export const PLAYER_DEFAULT_SIZE = {{ width: {}, height: {} }}", CLIP_WINDOW[0], CLIP_WINDOW[1])));
     }
 
     #[test]
