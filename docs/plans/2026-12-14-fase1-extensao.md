@@ -733,7 +733,7 @@ Este texto descreve o que ficou (2026-12-25); o anterior listava 15 testes, e ho
 - [x] Os testes que faltavam, escritos e passando no Linux.
 - [ ] `extension-macos` e `extension-windows` verdes no CI; o que um sistema não permitir, pulado com o motivo impresso.
 - [x] A captura da faixa no Linux: 320 × 72, com a linha.
-- [ ] A captura da faixa no Mac do CI, lida e medida.
+- [x] A captura da faixa no Mac do CI, lida e medida: 320 × 72, com a linha.
 
 ### Task 8: YouTube real, pacote para as lojas, documentação e entrega ao dono
 

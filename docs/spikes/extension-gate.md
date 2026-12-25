@@ -59,6 +59,38 @@ A suíte da Task 7 (`tests/e2e/extension.e2e.test.ts`, 23 testes) numa máquina 
 
 A 100 % (1280 × 800), com o Chrome: 0 px nos três casos.
 
+## O app de verdade no macOS (CI, 2026-12-25)
+
+A mesma suíte no `macos-15` (1024 × 768, a 100 %), com o Chrome for Testing 159:
+
+| | |
+|---|---|
+| Distância da faixa ao vídeo: página ampliada, reduzida, janela maximizada | 0, 0 e 0 px |
+| Posição do vídeo, o maior erro em duas rodadas (mediana) | 0 e 31 ms (0) |
+| Sai do vídeo: outra janela na frente | 534 e 536 ms |
+| outra aba | 532 e 557 ms |
+| a aba fechada | 448 e 561 ms |
+| o navegador morto | 1195 e 1254 ms |
+
+A captura da faixa sem navegador (`capture-modes.sh`): 320 × 72, no lugar pedido, com a linha.
+
+## Ao sair da tela cheia (macOS, 2026-12-25)
+
+No `macos-15` do CI, com o Chrome for Testing 159 e uma janela de 900 × 640, contado do pedido de sair:
+
+| | quando |
+|---|---|
+| a página diz que saiu | 11 a 26 ms |
+| o navegador já dá à janela o lugar final | até 55 ms |
+| o primeiro relatório sem a tela cheia, ainda com a moldura dela (topo 0, altura 768) | 116 a 155 ms |
+| o relatório com a moldura certa | 137 a 303 ms |
+| o vídeo desenhado no lugar final | entre 0,6 e 1,0 s |
+
+O app punha a faixa no lugar final aos 190 a 250 ms, uma vez depois de a pôr 47 px acima e 22 px à esquerda, e o vídeo ainda vinha
+a caminho. Por isso, ao sair da tela cheia, a faixa espera 1 s, contado do primeiro relatório sem ela (`SETTLES_MS`, em
+`src-tauri/src/attached/policy.rs`), nos três sistemas. Com isso ela entra entre 1,2 e 1,5 s depois do pedido, já no lugar
+certo: 0 px do vídeo.
+
 ## Onde a página começa na janela
 
 O navegador diz o tamanho de fora e o de dentro da janela, não onde o de dentro começa. A fórmula exata é a que conta com a
