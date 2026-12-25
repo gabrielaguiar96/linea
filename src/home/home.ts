@@ -1,4 +1,5 @@
 // The Home's rules: what Rust sends (`ytmusic/home.rs`), how many covers fit, and where the arrows go.
+import { TOP_BAR } from "../lib/look";
 import type { SearchView } from "../player/search";
 import { type ResultKind, transportPlaying, type ViewState } from "../lib/state";
 
@@ -55,7 +56,9 @@ export const retryAfterMs = (failures: number): number => Math.min(5_000 * 2 ** 
 /** Where an ad goes in a Home of this size. */
 export function adBox(of: { width: number; height: number }) {
   const { width: most, margin } = HOME.ad;
-  const width = Math.max(0, Math.min(most, of.width - 2 * margin));
+  // Under the window's bar too, in one some system made lower than `HOME_MIN`.
+  const tall = of.height - TOP_BAR.height - HOME.bar - 2 * margin;
+  const width = Math.max(0, Math.min(most, of.width - 2 * margin, (tall * 16) / 9));
   const height = (width * 9) / 16;
   return { x: of.width - margin - width, y: of.height - HOME.bar - margin - height, width, height };
 }

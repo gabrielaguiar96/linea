@@ -286,9 +286,11 @@ pub fn keep(window: &Window, frame: Frame) -> tauri::Result<()> {
 
 /// [`put`], and the page's size once the window has it.
 pub async fn put_there(window: &Window, frame: Frame) -> tauri::Result<Size> {
+    // From before the window goes: the other screen's scale may come at any moment after it does, and [`put`] may have
+    // gone by this one.
+    let mut scale = window.scale_factor()?;
     put(window, frame)?;
     let asked = Instant::now();
-    let mut scale = window.scale_factor()?;
     while !window_frame(window)?.is(frame) && asked.elapsed() < LANDS_WITHIN {
         tokio::time::sleep(LOOK_EVERY).await;
         // On a screen of another scale the size asked for was another.

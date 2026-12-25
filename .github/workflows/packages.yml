@@ -13,6 +13,18 @@ on:
         required: false
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
         required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_KEY_P8:
+        required: false
 
 permissions:
   contents: read
@@ -42,6 +54,16 @@ jobs:
           cache-on-failure: true
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - name: How it is signed
+        if: inputs.release
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: sh scripts/release/mac-signing.sh "${{ vars.LINEA_MAC_SIGNING }}"
       # The same key as asr.yml's: one build of the pinned commit serves both.
       - id: crispasr
         uses: actions/cache@v5
@@ -55,17 +77,11 @@ jobs:
         run: |
           config="$(sh scripts/macos/stage-bundle.sh "$RUNNER_TEMP/stage" --crispasr "$GITHUB_WORKSPACE/crispasr-build/crispasr")"
           echo "BUNDLE_CONFIG=$config" >> "$GITHUB_ENV"
-      - name: How it is signed
-        if: inputs.release
-        run: sh scripts/release/mac-signing.sh "${{ vars.LINEA_MAC_SIGNING }}"
-      - name: What signs the new versions the app installs
-        shell: bash
+      - name: The app and the .dmg
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bash scripts/release/signing-env.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater"
-      - name: The app and the .dmg
-        run: bunx tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$BUNDLE_CONFIG" --config "$UPDATER_CONFIG"
+        run: bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$BUNDLE_CONFIG"
       - name: What the package must be
         run: |
           bundle=target/aarch64-apple-darwin/release/bundle
@@ -118,7 +134,7 @@ jobs:
           LINEA_NETEASE_URL: http://127.0.0.1:17913
           LINEA_INNERTUBE_URL: http://127.0.0.1:17914
         run: |
-          bunx tauri build --debug --features control --target aarch64-apple-darwin --bundles app --config "$BUNDLE_CONFIG"
+          bunx tauri build --debug --features control --target aarch64-apple-darwin --bundles app --config "$BUNDLE_CONFIG" --config '{"bundle":{"createUpdaterArtifacts":false}}'
           cargo build -p linea-media --example probe
           LINEA_MEDIAREMOTE_DIR="$RUNNER_TEMP/stage/adapter" \
             LINEA_APP_BIN="$PWD/target/aarch64-apple-darwin/debug/bundle/macos/Linea.app/Contents/MacOS/linea" \
@@ -150,17 +166,14 @@ jobs:
           save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - name: What signs the new versions the app installs
+      - name: The installer
         shell: bash
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bash scripts/release/signing-env.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater"
-      - name: The installer
-        shell: pwsh
         run: |
-          bunx tauri build --bundles nsis --config "$(./scripts/release/stage-windows.ps1 "$env:RUNNER_TEMP/stage")" --config "$env:UPDATER_CONFIG"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          config="$(pwsh scripts/release/stage-windows.ps1 "$RUNNER_TEMP/stage")"
+          bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --bundles nsis --config "$config"
       - uses: actions/upload-artifact@v6
         with:
           name: linea-windows
@@ -196,14 +209,13 @@ jobs:
           gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
         timeout-minutes: 15
       - run: bun install --frozen-lockfile
-      - name: What signs the new versions the app installs
-        shell: bash
+      - name: The .deb and the AppImage
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bash scripts/release/signing-env.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater"
-      - name: The .deb and the AppImage
-        run: bunx tauri build --bundles deb,appimage --config "$(sh scripts/release/stage-linux.sh "$RUNNER_TEMP/stage")" --config "$UPDATER_CONFIG"
+        run: |
+          config="$(sh scripts/release/stage-linux.sh "$RUNNER_TEMP/stage")"
+          bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --bundles deb,appimage --config "$config"
       - name: What the packages must be
         run: sh scripts/release/verify-linux.sh target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage
       # Where the source of each library inside the AppImage is (THIRD_PARTY.md).
@@ -238,7 +250,7 @@ jobs:
           gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
         timeout-minutes: 15
       - run: bun install --frozen-lockfile
-      - run: bunx tauri build --debug --features control --bundles appimage
+      - run: bunx tauri build --debug --features control --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
       # (tar keeps what may run as such, which the artifact's zip does not.)
       - run: tar -czf control.tgz target/debug/bundle/appimage/*.AppImage target/debug/linea
       - uses: actions/upload-artifact@v6

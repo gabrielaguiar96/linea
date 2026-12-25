@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { TOP_BAR } from "../lib/look";
 import { adBox, arrowTo, begins, coverSide, coversIn, fieldAt, HOME, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
@@ -109,6 +110,12 @@ describe("the arrows", () => {
 test("an_ad_is_in_the_corner_above_the_songs_bar_and_whole_in_a_narrow_window", () => {
   expect(adBox({ width: 820, height: 560 })).toEqual({ x: 484, y: 560 - HOME.bar - 16 - 180, width: 320, height: 180 });
   expect(adBox({ width: 320, height: 560 })).toEqual({ x: 16, y: 560 - HOME.bar - 16 - 162, width: 288, height: 162 });
+  // A tiling window manager may give less than the least: whole, and under the window's bar.
+  for (const height of [300, 260, 200, 100]) {
+    const box = adBox({ width: 820, height });
+    expect(box.height).toBeCloseTo((box.width * 9) / 16);
+    if (box.height > 0) expect(box.y).toBeGreaterThanOrEqual(TOP_BAR.height + 16 - 0.001);
+  }
 });
 
 describe("the sheet of the sign-in", () => {

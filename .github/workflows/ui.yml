@@ -8,6 +8,11 @@ on:
       - src/**
       - src-tauri/**
       - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - package.json
+      - bun.lock
+      - rust-toolchain.toml
       - scripts/macos/**
       - scripts/release/guard.sh
       - scripts/release/forbidden-strings.txt
@@ -19,7 +24,8 @@ on:
 
 # A push cancels the previous push's run. On main each run is a group of its own: none is cancelled, not even one that waits.
 concurrency:
-  group: ui-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  # A push and the mark of ready come together, in any order: the draft's run never cancels the whole one.
+  group: ui-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'whole' }}
   cancel-in-progress: true
 
 permissions:

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 const WORKFLOWS = join(import.meta.dir, "../../.github/workflows");
 type Job = { if?: string; needs?: string | string[] };
-type Workflow = { on: Record<string, { types?: string[] } | null>; jobs: Record<string, Job> };
+type Workflow = { concurrency: { group: string }; on: Record<string, { types?: string[] } | null>; jobs: Record<string, Job> };
 
 /** What every push runs. The rest waits for a pull request marked ready, which is the only kind that can be merged. */
 const EVERY_PUSH = ["ci/web", "ci/types", "ci/core", "ci/app-lint", "ci/app-tests", "extension/extension-package"];
@@ -12,10 +12,12 @@ const EVERY_PUSH = ["ci/web", "ci/types", "ci/core", "ci/app-lint", "ci/app-test
 test("a_draft_runs_only_what_is_quick_and_one_marked_ready_runs_it_all", () => {
   const always: string[] = [];
   for (const file of readdirSync(WORKFLOWS)) {
-    const { on, jobs } = Bun.YAML.parse(readFileSync(join(WORKFLOWS, file), "utf8")) as Workflow;
+    const { concurrency, on, jobs } = Bun.YAML.parse(readFileSync(join(WORKFLOWS, file), "utf8")) as Workflow;
     if (!on || !("pull_request" in on)) continue;
     // By itself GitHub does not start one that is marked ready.
     expect([file, on.pull_request?.types]).toEqual([file, ["opened", "synchronize", "reopened", "ready_for_review"]]);
+    // One group for both, and the run of a push still a draft cancels the one of the mark that came with it.
+    expect([file, concurrency.group]).toEqual([file, expect.stringContaining("github.event.pull_request.draft")]);
     const waits = (name: string): boolean => {
       const { if: condition = "", needs = [] } = jobs[name];
       if (condition.includes("!github.event.pull_request.draft") || condition === "github.event_name == 'workflow_dispatch'") return true;
