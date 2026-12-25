@@ -43,14 +43,36 @@ const FIXTURES = resolve(import.meta.dir, "../media/fixtures");
 /** Sentence i is heard at 3 + 5 i s, and the LRC has it at 6 + 5 i s (`make-sync-fixture.sh es`). Once a round, by another name. */
 const ROUNDS = 5;
 const spoken = (round: string): FakeLyrics => ({ title: `Linea sync fixture es ${round}`, artist: "Linea E2E", durationMs: 44_000, lrc: readFileSync(join(FIXTURES, "sync-fixture-es.lrc"), "utf8") });
-/** What the sync has beside it: nothing, Opus-MT (Spanish into Portuguese) or Qwen (into English). */
-const BESIDE = mode === "alone" ? [null] : ["pt", "en"];
-const SPOKEN = BESIDE.flatMap((target) => Array.from({ length: ROUNDS }, (_, round) => ({ target, track: spoken(`${target ?? "alone"} ${round}`) })));
+/** What the sync has beside it: nothing, Opus-MT (Spanish into Portuguese), Qwen (into English), or Qwen as its server starts. */
+const BESIDE = mode === "alone" ? [{ what: "nothing", target: null, starts: false }] : [
+  { what: "Opus-MT", target: "pt", starts: false },
+  { what: "Qwen", target: "en", starts: false },
+  { what: "Qwen as it starts", target: "en", starts: true },
+];
+const SPOKEN = BESIDE.map(({ what }) => Array.from({ length: ROUNDS + 1 }, (_, round) => spoken(`${what} ${round}`)));
 const median = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)];
 const CORRECTED_WITHIN_MS = 60_000;
 
 const start = (track: FakeLyrics, ...more: string[]) => ctlOk("fake", "--title", track.title, "--artist", track.artist, "--duration", String(track.durationMs), "--position", "0", ...more);
 const play = (track: FakeLyrics, ...more: string[]) => start(track, "--paused", ...more);
+/** Processor time that the servers of this name took so far, in hundredths of a second. */
+const spent = (name: string) => Bun.spawnSync(["ps", "-C", name, "-o", "pid="]).stdout.toString().split("\n").filter((pid) => pid.trim() !== "").reduce((sum, pid) => {
+  const ticks = readFileSync(`/proc/${pid.trim()}/stat`, "utf8").split(") ")[1].split(" ");
+  return sum + Number(ticks[11]) + Number(ticks[12]);
+}, 0);
+/** Waits until that server does nothing more, and says when it stopped. */
+async function idle(name: string, limitMs = 90_000): Promise<number> {
+  const from = Date.now();
+  let [last, moved] = [spent(name), from];
+  while (Date.now() - moved < 1_500) {
+    if (Date.now() - from > limitMs) throw new Error(`${name} never rests`);
+    await Bun.sleep(50);
+    const now = spent(name);
+    if (now > last + 1) moved = Date.now();
+    last = now;
+  }
+  return moved;
+}
 const forget = (...kept: string[]) => kept.forEach((name) => rmSync(join(process.env.LINEA_CACHE_DIR!, name), { recursive: true, force: true }));
 
 describe.if(mode !== undefined && mode !== "")("the real translators, in the background", () => {
@@ -58,7 +80,7 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
   beforeAll(() => {
     expect(["alone", "beside"]).toContain(mode!);
     expect(process.env.LINEA_TRANSLATE_FAKE ?? "").toBe("");
-    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [...SONGS, LIVE[1], ...SPOKEN.map(({ track }) => track)]);
+    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [...SONGS, LIVE[1], ...SPOKEN.flat()]);
   });
   afterAll(async () => {
     await ctl("aux", "--translate", "off", "--target", "system");
@@ -115,12 +137,20 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
     expect(Object.keys(now.lyrics.translation!.lines).length).toBeGreaterThanOrEqual(now.lyrics.document!.lines.length - 2);
   }, 30_000);
 
+  /** On another song, with nothing kept: the next one is a new one, whichever it is. */
+  async function elsewhere() {
+    await play(SONGS.find(({ language }) => language === "en")!);
+    await ctlOk("wait", "--state", "found", "--timeout", "3000");
+    await idle("llama-server");
+    forget("translations");
+  }
+
   // The song goes on as it is translated, on a processor alone and with the server already up: what a person sees as each line
   // comes to be sung.
   for (const { every, ...track } of LIVE) {
     test.if(mode === "beside")(`as_it_plays_with_a_line_every_${every}_s`, async () => {
-      forget("translations");
       await ctlOk("aux", "--translate", "on", "--target", "pt");
+      await elsewhere();
       await start(track);
       const sungAt: number[] = [];
       const saidAt: number[] = [];
@@ -145,27 +175,15 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
   // The turn goes back as the song is left, and the server only sees it a moment later.
   test.if(mode === "beside")("the_server_stops_soon_after_a_song_is_left", async () => {
     const [ko, en] = ["ko", "en"].map((language) => SONGS.find((one) => one.language === language)!);
-    forget("translations");
     await ctlOk("aux", "--translate", "on", "--target", "pt");
-    const server = Bun.spawnSync(["ps", "-C", "llama-server", "-o", "pid="]).stdout.toString().trim().split("\n")[0].trim();
-    /** Processor time it took so far, in hundredths of a second. */
-    const spent = () => readFileSync(`/proc/${server}/stat`, "utf8").split(") ")[1].split(" ").slice(11, 13).reduce((sum, ticks) => sum + Number(ticks), 0);
+    await elsewhere();
     const goesOn: number[] = [];
     for (let round = 0; round < 5; round += 1) {
       await play(ko);
       await Bun.sleep(4_000 + 700 * round);
-      const at = spent();
       await play(en);
       const left = Date.now();
-      let [last, moved] = [spent(), left];
-      while (Date.now() - moved < 1_500 && Date.now() - left < 60_000) {
-        await Bun.sleep(50);
-        const now = spent();
-        if (now > last + 1) moved = Date.now();
-        last = now;
-      }
-      expect(at).toBeGreaterThan(0);
-      goesOn.push(moved - left);
+      goesOn.push((await idle("llama-server")) - left);
     }
     console.log(`MEASURE the server goes on for ${JSON.stringify(goesOn)} ms after its song is left, median ${median(goesOn)} ms`);
   }, 200_000);
@@ -174,8 +192,8 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
   // under way, however many are left before it.
   test.if(mode === "beside")("after_a_skip_to_the_end_the_line_there_comes_next", async () => {
     const track = SONGS.find(({ language }) => language === "ko")!;
-    forget("translations");
     await ctlOk("aux", "--translate", "on", "--target", "pt");
+    await elsewhere();
     await play(track);
     const until = async (passes: (now: State) => boolean) => {
       const from = Date.now();
@@ -195,10 +213,13 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
     expect(said).toBeLessThan(line);
   }, 150_000);
 
-  for (const target of BESIDE) {
-    test(`the_sync_comes_in_its_time ${target ?? "alone"}`, async () => {
+  for (const [at, { what, target, starts }] of BESIDE.entries()) {
+    test(`the_sync_comes_in_its_time beside ${what}`, async () => {
       const waits: number[] = [];
-      for (const { track } of SPOKEN.filter((one) => one.target === target)) {
+      for (const [round, track] of SPOKEN[at].entries()) {
+        // What the last round left on the servers is not this one's.
+        for (const server of ["crispasr", "llama-server"]) await idle(server);
+        if (starts) await ctlOk("aux", "--translate", "off");
         // Heard and translated again each time: the words of a track's audio are kept too.
         forget("translations", "sync/words");
         await ctlOk("aux", "--translate", target === null ? "off" : "on", "--target", target ?? "system");
@@ -219,12 +240,13 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
           if (sync?.status === "unavailable" || translation?.status.status === "unavailable") break;
           await Bun.sleep(50);
         }
-        console.log(`MEASURE sync beside ${target ?? "nothing"}: corrected ${corrected === null ? "never" : `${corrected - found} ms`} after the lyrics, translated ${done === null ? "never" : `after ${done - found} ms`}; meanwhile ${JSON.stringify([...meanwhile])}`);
+        console.log(`MEASURE sync beside ${what}: corrected ${corrected === null ? "never" : `${corrected - found} ms`} after the lyrics, translated ${done === null ? "never" : `after ${done - found} ms`}; meanwhile ${JSON.stringify([...meanwhile])}`);
         expect(last.lyrics.sync).toEqual({ status: "corrected" });
         expect(corrected! - found).toBeLessThanOrEqual(CORRECTED_WITHIN_MS);
-        waits.push(corrected! - found);
+        // The first one starts the servers, or loads the model, that the others find there.
+        if (round > 0) waits.push(corrected! - found);
         if (target !== null) {
-          expect(meanwhile.has("translating")).toBe(true);
+          expect(["preparing", "translating"].some((one) => meanwhile.has(one))).toBe(true);
           expect(last.lyrics.translation?.status).toEqual({ status: "done" });
           // The lines are the same ones after their times changed, and kept what they say.
           expect(Object.keys(last.lyrics.translation!.lines).length).toBe(last.lyrics.document!.lines.length);
@@ -233,9 +255,8 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
         await ctlOk("action", "seek", "10000");
         expect((await state()).activeLine).toBe(1);
       }
-      // The first one starts the speech server too.
-      console.log(`MEASURE sync beside ${target ?? "nothing"}: median of ${ROUNDS}: ${median(waits)} ms, ${JSON.stringify(waits)}`);
-      if (target === "en") {
+      console.log(`MEASURE sync beside ${what}: median of ${ROUNDS}: ${median(waits)} ms, ${JSON.stringify(waits)}`);
+      if (starts) {
         const resident = (name: string) => Math.round(Number(Bun.spawnSync(["ps", "-C", name, "-o", "rss="]).stdout.toString().trim().split("\n")[0]) / 1024);
         console.log(`MEASURE resident: llama-server ${resident("llama-server")} MiB, crispasr ${resident("crispasr")} MiB`);
       }
