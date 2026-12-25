@@ -1239,6 +1239,35 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     }, TEST_LIMIT);
   }
 
+  // Before the song sounds: it was due already as the page last spoke, and a silent one has its 20 s then, idle or not.
+  for (const name of ["with_nothing_playing", "over_another_song"] as const) {
+    test(`a_page_that_hangs_as_it_is_given_a_song_${name}_is_replaced_and_the_song_plays`, async () => {
+      await reset();
+      if (name === "over_another_song") {
+        await play("lineaplay01");
+        expect(await playerIs("playing", "lineaplay01")).toBe(true);
+      }
+      expect(await until(async () => (await ctl("player", "page", "window.__linea.snapshot().ready")).code === 0)).toBe(true);
+      const before = ytmusic!.openings();
+      await page("((player) => { const load = player.loadVideoById; player.loadVideoById = (...args) => { load(...args); setTimeout(() => { for (;;); }, 0); }; return 1; })(document.getElementById('movie_player'))");
+      await add("lineaplay02");
+      const from = Date.now();
+      await ctlOk("player", "play", name === "over_another_song" ? "1" : "0");
+      const seen = new Set<string>();
+      expect(
+        await until(async () => {
+          const { status } = (await state()).player!.status;
+          seen.add(status);
+          return status === "playing" && ((await state()).positionMs ?? 0) > 500 && ytmusic!.openings() > before;
+        }),
+      ).toBe(true);
+      const tookMs = Date.now() - from;
+      console.log(`MEASURE hung as it was given a song, ${name}: it plays ${tookMs} ms after the press, by ${[...seen]}`);
+      expect([seen.has("failed"), ytmusic!.openings(), (await state()).nowPlaying?.videoId]).toEqual([false, before + 1, "lineaplay02"]);
+      expect(tookMs).toBeLessThan(27_000);
+    }, TEST_LIMIT);
+  }
+
   // With nothing playing the system may stop the page's process, or take it: nobody is told, and the song stays.
   for (const [name, end] of [
     ["hangs", () => page("(setTimeout(() => { for (;;); }, 0), 1)")],
