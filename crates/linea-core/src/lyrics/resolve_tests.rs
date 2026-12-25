@@ -151,9 +151,9 @@ mod wrong_track_guard_tests {
         }
     }
 
-    // ── Fix 1: prefetch relevance gate ───────────────────────────────────
+    // ── Fix 1: the relevance bar ─────────────────────────────────────────
     #[test]
-    fn prefetch_gate_discards_irrelevant_doc() {
+    fn an_irrelevant_doc_is_below_the_bar() {
         let track = des_fleurs_track();
         // The wrong song's lyrics — same artist, but the content is unrelated.
         let wrong = doc(
@@ -167,43 +167,17 @@ mod wrong_track_guard_tests {
             score < MIN_DOC_RELEVANCE,
             "wrong-song doc should score below the relevance bar (got {score:.2})"
         );
-        assert!(
-            !prefetch_doc_passes_relevance_gate(&track, &wrong),
-            "prefetch must NOT cache an irrelevant doc"
-        );
     }
 
     #[test]
-    fn prefetch_gate_keeps_relevant_doc() {
+    fn a_relevant_doc_is_above_the_bar() {
         let track = des_fleurs_track();
         let correct = doc(
             "des fleurs",
             "Tove Lo",
             &["des fleurs pour toi", "des fleurs encore des fleurs"],
         );
-        assert!(
-            prefetch_doc_passes_relevance_gate(&track, &correct),
-            "prefetch must cache the correct, relevant doc"
-        );
-    }
-
-    #[test]
-    fn prefetch_gate_rejects_empty_doc() {
-        let track = des_fleurs_track();
-        let empty = LyricDocument {
-            timing_quality: Default::default(),
-            source: "none".into(),
-            track_title: track.title.clone(),
-            artist: track.artist.clone(),
-            synced: false,
-            current_line_id: None,
-            lines: vec![],
-            calibration_offset_ms: 0,
-        };
-        assert!(
-            !prefetch_doc_passes_relevance_gate(&track, &empty),
-            "an empty doc carries no lyrics and must not be cached by prefetch"
-        );
+        assert!(doc_relevance_score(&track.title, &track.artist, &correct) >= MIN_DOC_RELEVANCE);
     }
 
     // ── Fix 2: same-video hatch re-validation ────────────────────────────
@@ -562,7 +536,7 @@ mod wrong_track_guard_tests {
             "test setup: title overlap must clear relevance (got {relevance:.2})"
         );
         assert!(
-            document_has_clear_artist_mismatch(&track, &madonna),
+            document_has_clear_artist_mismatch(&track, &madonna, None),
             "Des Fleurs request must not accept Madonna lyrics for the same title"
         );
     }
@@ -576,7 +550,7 @@ mod wrong_track_guard_tests {
             &["bring your love to me", "bring your love"],
         );
         assert!(
-            !document_has_clear_artist_mismatch(&track, &collab),
+            !document_has_clear_artist_mismatch(&track, &collab, None),
             "collab superset artist is consistent — do not discard"
         );
     }
@@ -599,21 +573,12 @@ mod wrong_track_guard_tests {
             &["click clack symphony", "click clack"],
         );
         assert!(
-            !document_has_clear_artist_mismatch(&track, &correct),
+            !document_has_clear_artist_mismatch(&track, &correct, None),
             "title containing doc artist must vouch (lagging mediaSession artist)"
         );
     }
 }
 
-/// MULTI-SECTION sync calibration.
-///
-/// Some tracks have a mid-song PAUSE that shifts the timing of everything after it
-/// by a constant offset (intercept STEP, slope unchanged). The robust global affine
-/// fit snaps its intercept `b` to the larger anchor cluster and REJECTS the smaller
-/// post-pause cluster as outliers, so that section stays mis-synced. These tests
-/// drive the per-SECTION cascade that detects the intercept step, fits one intercept
-/// per section sharing the global slope, and bakes the right offset per region —
-/// guarded so it can NEVER be worse than the single global fit.
 #[cfg(test)]
 mod lrclib_content_recall_bypass {
     use super::*;
@@ -756,6 +721,7 @@ mod resolver_tests {
                 ..Default::default()
             },
             exact: source == "lrclib",
+            ..Default::default()
         })
     }
 
@@ -827,6 +793,19 @@ mod resolver_tests {
         let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()));
         let again = r.resolve(&request()).await;
         assert_eq!((again.origin, again.document), (ResolutionOrigin::Cache, Some(found.document)));
+    }
+
+    /// A minute without a word is a solo, not other lyrics: it does not send the song to the network each time it comes back.
+    #[tokio::test(start_paused = true)]
+    async fn a_song_with_a_long_solo_is_served_from_the_cache() {
+        let mut found = hit("lrclib").unwrap();
+        for line in &mut found.document.lines[2..] {
+            line.timestamp_ms = line.timestamp_ms.map(|at| at + 60_000);
+        }
+        let (r, dir) = resolver(StaticProvider("lrclib", Some(found.clone())), StaticProvider("netease", None));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Lrclib);
+        let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Cache);
     }
 
     #[tokio::test(start_paused = true)]

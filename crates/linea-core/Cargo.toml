@@ -17,6 +17,7 @@ urlencoding = "2"
 directories = "6"
 sha2 = "0.10"
 base64 = "0.22"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 tempfile = "3"

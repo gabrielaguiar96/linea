@@ -39,7 +39,7 @@ fn cjk_ranges_match_the_unicode_scripts() {
     let re = regex::Regex::new(r"^[\p{Han}\p{Hiragana}\p{Katakana}]$").unwrap();
     let mut buf = [0u8; 4];
     for ch in (0..=0x10FFFFu32).filter_map(char::from_u32) {
-        assert_eq!(super::tokenize::is_cjk(ch), re.is_match(ch.encode_utf8(&mut buf)), "U+{:04X}", ch as u32);
+        assert_eq!(linea_core::text::is_cjk(ch), re.is_match(ch.encode_utf8(&mut buf)), "U+{:04X}", ch as u32);
     }
 }
 

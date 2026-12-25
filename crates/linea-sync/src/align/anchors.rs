@@ -3,7 +3,7 @@
 //! enough of its words were heard together, starting at its first or second word. Ties (repeated
 //! choruses) resolve toward the smallest offset from the LRC time.
 
-use super::tokenize::tokenize;
+use super::tokenize;
 use super::{js_round, Anchor, LyricLine, Word};
 
 const MIN_LINE_FRACTION: f64 = 0.4;

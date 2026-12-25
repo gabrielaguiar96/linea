@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use super::anchors::in_common;
 use super::sections::{agrees, split, word_numbers, Section, Voice, AGREE_MS};
-use super::tokenize::fold;
+use linea_core::text::fold;
 use super::{js_round, Anchor, Gate, HeardAudio, LyricLine};
 
 const EARLY_MIN_INLIERS: usize = 3;
