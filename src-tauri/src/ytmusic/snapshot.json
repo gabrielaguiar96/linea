@@ -1,0 +1,25 @@
+{
+  "atMs": 1766000004250,
+  "ready": true,
+  "signedIn": true,
+  "online": true,
+  "only": true,
+  "song": {
+    "loadId": 7,
+    "videoId": "lineaplay01",
+    "state": 1,
+    "ad": false,
+    "timeS": 3.4567,
+    "durationS": 20,
+    "rate": 1,
+    "ends": 0,
+    "failures": 0,
+    "status": null,
+    "title": "Linea player one",
+    "author": "Linea E2E",
+    "clip": true,
+    "frame": true
+  },
+  "again": null,
+  "gaveUp": null
+}

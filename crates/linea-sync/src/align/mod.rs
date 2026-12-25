@@ -1,19 +1,19 @@
-//! Pure alignment of lyric lines to timed transcript words: word matching, the early offset
-//! gate, per-section offsets, chunk planning and word-stream merging. No I/O, no clocks.
+//! Pure alignment of lyric lines to timed transcript words: word matching, the offset gate,
+//! per-section offsets and word-stream merging. No I/O, no clocks.
 
 mod anchors;
 mod chunks;
 mod gate;
-mod tokenize;
-mod zh;
+mod sections;
 
 #[cfg(test)]
 mod tests;
 
 pub use anchors::{align_unsynced, word_anchors};
-pub use chunks::{chunk_plan, merge_words};
-pub use gate::{early_offset_gate, line_times};
-pub use tokenize::tokenize;
+pub(crate) use anchors::lines_said;
+pub use chunks::merge_words;
+pub use gate::line_times;
+pub use linea_core::text::tokens as tokenize;
 
 /// A transcribed word with its time range in the audio.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,13 +40,25 @@ pub struct Anchor {
     pub score: f64,
 }
 
-/// Verdict of the early offset gate over a set of anchors.
+/// What is known of a track's audio so far. Every range is `[start, end)` in ms.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HeardAudio<'a> {
+    pub duration_ms: u64,
+    /// The transcribed parts: a silence is a pause of the voice only inside one of them.
+    pub covered: &'a [(u64, u64)],
+    /// The words heard in them, by start.
+    pub words: &'a [Word],
+    /// Where the sound itself, not only the voice, almost vanishes.
+    pub quiet: &'a [(u64, u64)],
+}
+
+/// Verdict of the offset gate over a set of anchors.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Gate {
-    pub trusted: bool,
-    pub offset_ms: Option<i64>,
-    pub inliers: usize,
-    pub reason: &'static str,
+struct Gate {
+    trusted: bool,
+    offset_ms: Option<i64>,
+    inliers: usize,
+    reason: &'static str,
 }
 
 /// JavaScript `Math.round`: halves go toward +infinity (Rust's `round` goes away from zero).

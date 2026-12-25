@@ -1,7 +1,9 @@
 //! Parity check against the JS spike: reads `{lines, words, expected}` (path argument), recomputes
-//! everything in Rust and exits non-zero on any mismatch. The JSON holds lyrics: it never enters git.
+//! everything in Rust and exits non-zero on any mismatch. `lineTimes` differs, on purpose, when the
+//! clip has inserted scenes or cuts (`align/sections.rs`): the spike had no such rule. The JSON holds
+//! lyrics: it never enters git.
 
-use linea_sync::align::{align_unsynced, early_offset_gate, line_times, word_anchors, LyricLine, Word};
+use linea_sync::align::{align_unsynced, line_times, HeardAudio, word_anchors, LyricLine, Word};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -32,18 +34,8 @@ struct JsAnchor {
 }
 
 #[derive(Deserialize)]
-struct JsGate {
-    trusted: bool,
-    #[serde(rename = "offsetMs")]
-    offset_ms: Option<i64>,
-    inliers: usize,
-    reason: String,
-}
-
-#[derive(Deserialize)]
 struct Expected {
     anchors: Vec<JsAnchor>,
-    gate: JsGate,
     #[serde(rename = "lineTimes")]
     line_times: Option<Vec<Option<i64>>>,
     unsynced: Vec<Option<i64>>,
@@ -92,35 +84,18 @@ fn main() {
         );
     }
 
-    let gate = early_offset_gate(&anchors, &lines);
-    let js_gate = &expected.gate;
-    report(
-        "gate",
-        gate.trusted == js_gate.trusted
-            && gate.offset_ms == js_gate.offset_ms
-            && gate.inliers == js_gate.inliers
-            && gate.reason == js_gate.reason,
-        format!(
-            "rust ({}, {:?}, {}, {}) vs js ({}, {:?}, {}, {})",
-            gate.trusted, gate.offset_ms, gate.inliers, gate.reason, js_gate.trusted, js_gate.offset_ms, js_gate.inliers, js_gate.reason
-        ),
-    );
-
+    let audio = HeardAudio { duration_ms: u64::MAX, covered: &[(0, u64::MAX)], words: &words, quiet: &[] };
     let times: Option<Vec<Option<i64>>> =
-        line_times(&lines, &anchors).map(|t| t.into_iter().map(|v| v.map(|x| x as i64)).collect());
+        line_times(&lines, &anchors, &audio, None).map(|t| t.into_iter().map(|v| v.map(|x| x as i64)).collect());
     report("lineTimes", times == expected.line_times, first_diff(&times, &expected.line_times));
 
     let unsynced: Vec<Option<i64>> = align_unsynced(&lines, &words).into_iter().map(|v| v.map(|x| x as i64)).collect();
     report("unsynced", unsynced == expected.unsynced, first_diff(&Some(unsynced.clone()), &Some(expected.unsynced.clone())));
 
     println!(
-        "{}: {} anchors, gate trusted={} offset={:?} inliers={} reason={}, {} mismatches",
+        "{}: {} anchors, {} mismatches",
         path,
         anchors.len(),
-        gate.trusted,
-        gate.offset_ms,
-        gate.inliers,
-        gate.reason,
         mismatches
     );
     if mismatches > 0 {

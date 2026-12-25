@@ -1,0 +1,40 @@
+{
+  "videos": [
+    { "videoId": "lineaplay01", "title": "Linea player one", "channel": "Linea E2E", "durationS": 20 },
+    { "videoId": "lineaplay02", "title": "Linea player two", "channel": "Linea E2E", "durationS": 20 },
+    { "videoId": "lineaplong1", "title": "Linea player long", "channel": "Linea E2E", "durationS": 120 },
+    { "videoId": "lineaadlong", "title": "Linea long ad", "channel": "Linea E2E", "durationS": 20, "adBeforeS": [90] },
+    { "videoId": "lineasong01", "title": "Linea song one", "channel": "Linea E2E", "durationS": 20, "kind": "song" },
+    { "videoId": "lineasong02", "title": "Linea song two", "channel": "Linea E2E", "durationS": 20, "kind": "song" },
+    { "videoId": "lineaadbef1", "title": "Linea ad before", "channel": "Linea E2E", "durationS": 20, "adBeforeS": [5] },
+    { "videoId": "lineaadaft1", "title": "Linea ad after", "channel": "Linea E2E", "durationS": 10, "adAfterS": [5] },
+    { "videoId": "lineatwoads", "title": "Linea two ads and two", "channel": "Linea E2E", "durationS": 10, "adBeforeS": [4, 2], "adAfterS": [3, 2] },
+    { "videoId": "linearefuad", "title": "Linea refused after an ad", "channel": "Linea E2E", "durationS": 20, "adBeforeS": [3], "refusals": 1 },
+    { "videoId": "lineasongad", "title": "Linea song with an ad", "channel": "Linea E2E", "durationS": 20, "kind": "song", "adBeforeS": [5] },
+    { "videoId": "lineasonglg", "title": "Linea long song", "channel": "Linea Long", "durationS": 120, "kind": "song" },
+    { "videoId": "lineasongal", "title": "Linea long song after an ad", "channel": "Linea Long", "durationS": 20, "kind": "song", "adBeforeS": [90] },
+    { "videoId": "lineathere1", "title": "Linea are you there", "channel": "Linea E2E", "durationS": 20, "youThereAtS": 4 },
+    { "videoId": "lineablock1", "title": "Linea player blocked", "channel": "Linea E2E", "durationS": 20, "bad": "blocked" },
+    { "videoId": "lineaprivat", "title": "Linea private", "channel": "Linea E2E", "durationS": 20, "bad": "private" },
+    { "videoId": "lineagone01", "title": "Linea removed", "channel": "Linea E2E", "durationS": 20, "bad": "removed" },
+    { "videoId": "linearefus2", "title": "Linea refused twice", "channel": "Linea E2E", "durationS": 20, "refusals": 2 },
+    { "videoId": "linearefusx", "title": "Linea always refused", "channel": "Linea E2E", "durationS": 20, "refusals": 1000000 },
+    { "videoId": "lineastuck1", "title": "Linea never starts", "channel": "Linea E2E", "durationS": 20, "stuck": true },
+    { "videoId": "lineasings1", "title": "Linea sync fixture", "channel": "Linea Sync", "durationS": 44, "sings": true },
+    { "videoId": "lineasings2", "title": "Linea sync after an ad", "channel": "Linea Sync", "durationS": 44, "sings": true, "adBeforeS": [3] },
+    { "videoId": "lineasings3", "title": "Linea sync refused at first", "channel": "Linea Sync", "durationS": 44, "sings": true, "refusals": 6 },
+    { "videoId": "lineasings4", "title": "Linea sync out of order", "channel": "Linea Sync", "durationS": 44, "sings": true, "mode": "sequence" },
+    { "videoId": "lineasyncfx", "title": "Linea sync of its own", "channel": "Linea Sync", "durationS": 44 },
+    { "videoId": "lineasyncpl", "title": "Linea sync plain", "channel": "Linea Sync", "durationS": 44 },
+    { "videoId": "lineasings5", "title": "Linea sync plain", "channel": "Linea Sync", "durationS": 44, "sings": true, "mode": "sequence" },
+    { "videoId": "pagelast001", "title": "The last song of the account", "channel": "Page queue", "durationS": 20 },
+    { "videoId": "pagenext001", "title": "The next song of the page", "channel": "Page queue", "durationS": 20 }
+  ],
+  "lists": [
+    { "id": "OLAK5uy_lineaalbum", "kind": "album", "title": "Linea album", "videoIds": ["lineasong01", "lineasong02", "lineaplay01"] },
+    { "id": "PLlineaplaylist", "kind": "playlist", "title": "Linea playlist", "videoIds": ["lineaplay02", "lineablock1", "lineasong01"] },
+    { "id": "RDlineamix", "kind": "mix", "title": "Linea mix", "videoIds": ["lineaplay01", "lineasong02", "lineaplay02"] },
+    { "id": "RDlineaads", "kind": "mix", "title": "Linea mix that starts with an ad", "videoIds": ["lineaadbef1", "lineaplay01"] }
+  ],
+  "pageQueue": ["pagelast001", "pagenext001"]
+}

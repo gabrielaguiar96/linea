@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { applyState, initialView, type WireState } from "./state";
+import { applyState, clockInput, initialView, trackKey, transportPlaying, type PlayerStatus, type WirePlayer, type WireState } from "./state";
+import { interpolatedPositionMs } from "./playhead";
+import { toControl } from "./surfaceAction";
 
 const wire = (over: Partial<WireState> = {}): WireState => ({
-  nowPlaying: { title: "the cure", artist: "Olivia Rodrigo" },
+  nowPlaying: { source: "mpris:spotify", title: "the cure", artist: "Olivia Rodrigo" },
   positionMs: 15_000,
   lyrics: {
     status: "found",
@@ -74,11 +76,23 @@ describe("applyState", () => {
 
   test("the clock and the track come from the source", () => {
     const view = applyState(initialView, wire({
-      nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", album: "GUTS", durationMs: 214_000, positionMs: 60_000, positionAtMs: 1_000, playing: true },
+      nowPlaying: { source: "mpris:spotify", title: "the cure", artist: "Olivia Rodrigo", album: "GUTS", durationMs: 214_000, positionMs: 60_000, positionAtMs: 1_000, playing: true },
     }));
-    expect(view.clock).toEqual({ positionMs: 60_000, atMs: 1_000, playing: true, durationMs: 214_000 });
+    expect(view.clock).toEqual({ positionMs: 60_000, atMs: 1_000, playing: true, durationMs: 214_000, rate: 1 });
     expect(view.album).toBe("GUTS");
     expect(applyState(initialView, wire({ nowPlaying: null })).clock).toBeNull();
+  });
+
+  test("the_clock_runs_at_the_players_rate", () => {
+    // Linea's own player at 2× (YouTube's speed menu): between two states the lyrics move at 2×.
+    const view = applyState(initialView, wire({
+      nowPlaying: { source: "linea:youtube", title: "the cure", artist: "Olivia Rodrigo", durationMs: 214_000, positionMs: 60_000, positionAtMs: 1_000, playing: true, videoId: "OA2YUsJyQI0", ratePermille: 2_000 },
+    }));
+    expect(view.clock?.rate).toBe(2);
+    expect(interpolatedPositionMs(clockInput(view.clock!), 1_250)).toBe(60_500);
+    // A system source sends no rate: 1×.
+    const system = applyState(initialView, wire({ nowPlaying: { source: "mpris:spotify", title: "x", artist: "y", positionMs: 0, positionAtMs: 0, playing: true } }));
+    expect(interpolatedPositionMs(clockInput(system.clock!), 1_000)).toBe(1_000);
   });
 
   test("lines keep their timing and words; the calibration offset comes along", () => {
@@ -107,5 +121,101 @@ describe("applyState", () => {
     expect(view.artwork).toEqual({ status: "found", url: "https://is1-ssl.mzstatic.com/a.jpg" });
     expect(initialView.artwork).toEqual({ status: "idle", url: null });
   });
+
+  test("state_maps_the_player_and_the_video_id", () => {
+    const player: WirePlayer = {
+      queue: [
+        { videoId: "OA2YUsJyQI0", title: "the cure", channel: "Olivia Rodrigo", durationMs: 214_000, thumbnailUrl: null, unplayable: null, from: "innertube" },
+        { videoId: "dQw4w9WgXcQ", title: null, channel: null, durationMs: null, thumbnailUrl: null, unplayable: "embed-blocked", from: "player" },
+      ],
+      current: 0,
+      status: { status: "playing" },
+      shown: true,
+      visible: true,
+      frameReady: true,
+      session: 1,
+      loadingPlays: false,
+      autoplay: true,
+      automatic: 1,
+      radio: "loading",
+      ad: false,
+    };
+    const view = applyState(initialView, wire({ nowPlaying: { source: "linea:youtube", title: "the cure", artist: "Olivia Rodrigo", videoId: "OA2YUsJyQI0" }, player }));
+    expect(view.videoId).toBe("OA2YUsJyQI0");
+    expect(view.player).toEqual(player);
+    // The same player between ticks keeps its identity (the queue does not re-render at 4 Hz).
+    expect(applyState(view, wire({ nowPlaying: { source: "linea:youtube", title: "the cure", artist: "Olivia Rodrigo", videoId: "OA2YUsJyQI0" }, player: structuredClone(player) })).player).toBe(view.player);
+    const system = applyState(view, wire());
+    expect(system.videoId).toBeNull();
+    expect(system.player).toBeNull();
+    expect(initialView.player).toBeNull();
+    expect(initialView.videoId).toBeNull();
+  });
+
+  // The extension says which video a browser's tab plays: it is no video of Linea's player, whose status says nothing of it.
+  test("a_browser_video_id_is_not_the_players", () => {
+    const np = { source: "mpris:chromium", title: "the cure", artist: "Olivia Rodrigo", positionMs: 0, positionAtMs: 0, playing: false };
+    const player: WirePlayer = { queue: [], current: null, status: { status: "playing" }, shown: false, visible: true, frameReady: true, session: 1, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false };
+    const before = applyState(initialView, wire({ nowPlaying: np, player }));
+    const after = applyState(before, wire({ nowPlaying: { ...np, videoId: "OA2YUsJyQI0" }, player }));
+    expect(after.videoId).toBeNull();
+    expect(trackKey(after)).toBe(trackKey(before));
+    expect(transportPlaying(after)).toBe(false);
+  });
+
+  test("track_key_includes_the_video_id", () => {
+    const np = { source: "linea:youtube", title: "the cure", artist: "Olivia Rodrigo" };
+    const one = applyState(initialView, wire({ nowPlaying: { ...np, videoId: "OA2YUsJyQI0" } }));
+    const two = applyState(initialView, wire({ nowPlaying: { ...np, videoId: "gqfCRqKDXrA" } }));
+    const none = applyState(initialView, wire({ nowPlaying: np }));
+    expect(trackKey(one)).not.toBe(trackKey(two));
+    expect(trackKey(one)).not.toBe(trackKey(none));
+    expect(trackKey(none)).toBe(trackKey(applyState(initialView, wire({ nowPlaying: np }))));
+  });
 });
 
+describe("transportPlaying", () => {
+  const own = (status: PlayerStatus, clockPlaying: boolean, loadingPlays = false) =>
+    applyState(
+      initialView,
+      wire({
+        nowPlaying: { source: "linea:youtube", title: "Linea stalled ad", artist: "Linea", videoId: "lineaadply1", positionMs: 0, positionAtMs: 1_000, playing: clockPlaying, durationMs: 30_000 },
+        player: { queue: [], current: 0, status, shown: true, visible: true, frameReady: true, session: 1, loadingPlays, autoplay: true, automatic: 0, radio: "idle", ad: false },
+      }),
+    );
+
+  test("a stalled ad (the player playing, its clock held) shows pause, and the press pauses", () => {
+    const view = own({ status: "playing" }, false);
+    expect(view.clock?.playing).toBe(false);
+    expect(transportPlaying(view)).toBe(true);
+    expect(toControl({ kind: "playPause" }, transportPlaying(view)).action).toBe("pause");
+  });
+
+  test("Linea's own player: the button follows the player's status, not the clock", () => {
+    expect(transportPlaying(own({ status: "paused" }, true))).toBe(false);
+    expect(transportPlaying(own({ status: "buffering" }, false))).toBe(true);
+    // Loading: the play's intent. A play that loads shows pause (and a press pauses it); a cue shows play.
+    expect(transportPlaying(own({ status: "loading" }, false, true))).toBe(true);
+    expect(toControl({ kind: "playPause" }, transportPlaying(own({ status: "loading" }, false, true))).action).toBe("pause");
+    expect(transportPlaying(own({ status: "loading" }, false, false))).toBe(false);
+    expect(toControl({ kind: "playPause" }, transportPlaying(own({ status: "loading" }, false, false))).action).toBe("play");
+    for (const status of [{ status: "idle" }, { status: "ended" }, { status: "failed", reason: "x" }] as PlayerStatus[]) {
+      expect(transportPlaying(own(status, false))).toBe(false);
+    }
+    expect(toControl({ kind: "playPause" }, transportPlaying(own({ status: "paused" }, true))).action).toBe("play");
+  });
+
+  test("a system source follows its clock, even with Linea's player around", () => {
+    const system = (playing: boolean) =>
+      applyState(
+        initialView,
+        wire({
+          nowPlaying: { source: "mpris:spotify", title: "the cure", artist: "Olivia Rodrigo", positionMs: 15_000, positionAtMs: 1_000, playing, durationMs: 200_000 },
+          player: { queue: [], current: 0, status: { status: "paused" }, shown: false, visible: false, frameReady: false, session: 1, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false },
+        }),
+      );
+    expect(transportPlaying(system(true))).toBe(true);
+    expect(transportPlaying(system(false))).toBe(false);
+    expect(transportPlaying(initialView)).toBe(false);
+  });
+});

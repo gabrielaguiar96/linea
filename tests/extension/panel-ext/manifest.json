@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Linea test panel",
+  "description": "Something at the page's side, for the tests alone.",
+  "version": "1",
+  "permissions": ["sidePanel"],
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5qoQOwUVdH60pGt7BHNs+JAtu3kaLVbSL6IJb7PZFpKDZKFqxHc5BD3nzG5N26gr2Zr8LJqTTw7Oa0CUcgPO0GIOLMYuGmNCYvZ1ATgEjzcfsX77znHGEM0yMG1KnpC605+GcMndJ7EcVor0Gl8tSHcUhn1lQ6zRxdGWUF8O9XcMqHW2NqIBAOBd/76tfBCpKCUyaZBKm8xcRtbW8bvqcZTKrkmfr44S9Juw4CnimdSP3/9CclRDhlTzAMcKuawyF9VLglbvI4hPviAelWIYQWR5U2EMFdfLrzGivA6VQjAlf25d0D4wSm5gq8FiJLM7T4n3ciFH0DvkYgwZ9i65eQIDAQAB"
+}

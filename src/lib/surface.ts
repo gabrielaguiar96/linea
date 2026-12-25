@@ -1,11 +1,12 @@
 // Which surface the window shows, from its size and the lyrics: one rule, in one place (the old UI
 // spread it over three files, and that is what made it "totally different").
+import { wantsCompact } from "./autoCompact";
+import { WIDTH_TWO_COLUMN_MIN } from "./design";
 import { isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
-import { twoColumnProgress } from "./twoColumn";
 
-export type Surface = "idle" | "column" | "wide" | "bar" | "nolyrics";
+export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "youtube" | "attached";
 
 export interface SurfaceInput {
   width: number;
@@ -13,19 +14,29 @@ export interface SurfaceInput {
   hasTrack: boolean;
   phase: LyricsPhase;
   dockLocked: boolean;
+  /** Two columns show the clip of Linea's player (`recordingOf`). */
+  clip: boolean;
+  /** The person is at Linea's Home. */
+  home: boolean;
 }
 
 /**
- * - nothing playing: `idle`;
+ * Never `attached`: the strip on the browser's video is no size of the window (`App.svelte`, `strip`).
+ * - at Linea's Home: `home`, whatever plays;
+ * - nothing playing: the locked bar stays a bar, otherwise `idle`;
  * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
+ * - two columns, from 640 px (`WIDTH_TWO_COLUMN_MIN`), with the clip: `youtube`, with or without lyrics;
  * - no lyrics: `nolyrics`, the fixed mini-player;
- * - otherwise the 1↔2 column morph: `wide` past its midpoint, `column` before.
+ * - otherwise by the width: `wide` in two columns, `column` before.
  */
 export function surfaceFor(input: SurfaceInput): Surface {
-  if (!input.hasTrack) return "idle";
+  if (input.home) return "home";
+  if (!input.hasTrack) return input.dockLocked ? "bar" : "idle";
   if (isDockSurface(input.height, input.dockLocked)) return "bar";
+  const two = input.width >= WIDTH_TWO_COLUMN_MIN;
+  if (two && input.clip) return "youtube";
   if (input.phase === "none") return "nolyrics";
-  return twoColumnProgress(input.width) > 0.5 ? "wide" : "column";
+  return two ? "wide" : "column";
 }
 
 /** The core's lyrics status in the ported phases: a source failure reads "stalled" (retry offered). */
@@ -42,4 +53,58 @@ export function lyricsPhaseFor(status: LyricsStatus): { phase: LyricsPhase; caus
     case "retrying":
       return { phase: "none", cause: "stalled" };
   }
+}
+
+type Size = { width: number; height: number };
+
+/** The smallest window outside the mini-player (the bar and the mini-player must fit). */
+export const WINDOW_MIN_SIZE: Size = { width: 320, height: 54 };
+
+/** The YouTube mode's size to remember: whole pixels, never below the mode's minimum (`playerMinSize`), the height as it is. */
+export function playerSizeToKeep(size: Size, min: Size): [number, number] {
+  return [Math.max(min.width, Math.round(size.width)), Math.max(min.height, Math.round(size.height))];
+}
+
+/**
+ * Whether the window should be the fixed mini-player; `null` when the rule decides nothing and the
+ * window keeps the size it has:
+ * - with the clip in two columns, which has a screen without lyrics too;
+ * - on the browser's video;
+ * - at Home it never is;
+ * - before the saved settings arrive (`settingsLoaded`): until then a locked bar reads as unlocked, and
+ *   a decision could pin the bar inside the mini-player's size;
+ * - while the lyrics resolve: the window changes once, when the outcome is known (found: the size from
+ *   before the mini-player; none: the mini-player), never there and back while a slow lookup runs.
+ * Nothing playing is the mini-player too (spec 5.2, item 5), by the same rule and its debounce; the
+ * locked bar with nothing playing is the `bar` surface, which stays a bar.
+ */
+export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded: boolean): boolean | null {
+  if (surface === "youtube" || surface === "attached" || !settingsLoaded) return null;
+  if (surface === "home") return false;
+  if (surface === "idle") return true;
+  if (lyricsPhase === "resolving") return null;
+  return wantsCompact(lyricsPhase, false, surface === "bar");
+}
+
+/** The window calls that move the mini-player from one of its sizes to another. */
+export interface FixedWindowOps {
+  setMinSize(size: Size): Promise<void>;
+  setMaxSize(size: Size): Promise<void>;
+  setSize(size: Size): Promise<unknown>;
+}
+
+/**
+ * The window fixed at `to`, by equal least and most sizes (not `setResizable(false)`: on GTK that pins the
+ * window to whatever size it has at that instant, swallowing the resize still in flight, measured). From the
+ * mini-player at another size (`from`), the limits first open to hold both, since the window is still held at
+ * the old one; a free window (`null`) takes the size, then the limits.
+ */
+export async function fixWindowAt(ops: FixedWindowOps, from: Size | null, to: Size): Promise<void> {
+  if (from !== null) {
+    await ops.setMinSize({ width: Math.min(from.width, to.width), height: Math.min(from.height, to.height) });
+    await ops.setMaxSize({ width: Math.max(from.width, to.width), height: Math.max(from.height, to.height) });
+  }
+  await ops.setSize(to);
+  await ops.setMinSize(to);
+  await ops.setMaxSize(to);
 }

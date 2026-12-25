@@ -1,0 +1,323 @@
+import { describe, expect, test } from "bun:test";
+import { COLUMN_ANCHOR } from "./playingLayout";
+import {
+  belowFontPx,
+  BACKDROP,
+  SHARP_BACKDROP,
+  auxLook,
+  backdropFilter,
+  bottomBlockHeight,
+  NEXT_SLACK,
+  cutLines,
+  CUT_MARGIN,
+  fadeAlpha,
+  fadeMask,
+  openEnd,
+  openHead,
+  lineLook,
+  lineMark,
+  lyricFade,
+  lyricFontPx,
+  veilGradient,
+  wordMark,
+} from "./look";
+
+describe("look", () => {
+  test("the_type_gives_its_text_12_em_from_24_to_40_px", () => {
+    // The column's text at 320, 380 and 600; side by side at 820 × 560; beside the clip at 960 × 480.
+    expect([288, 348, 568].map(lyricFontPx)).toEqual([24, 29, 40]);
+    expect(lyricFontPx(368)).toBeCloseTo(30.67, 2);
+    expect(lyricFontPx(314)).toBeCloseTo(26.17, 2);
+    expect([lyricFontPx(200), lyricFontPx(900)]).toEqual([24, 40]);
+  });
+
+  test("below_the_video_it_grows_with_the_panel_from_24_px", () => {
+    expect([480, 520, 650].map(belowFontPx)).toEqual([24, 24, 30]);
+  });
+
+  test("line_look_by_distance_side_by_side_and_in_the_youtube_mode", () => {
+    expect(lineLook(3, 3, true)).toEqual({ opacity: 1, role: "current", blurPx: 0 });
+    expect(lineLook(2, 3, true)).toEqual({ opacity: 0.3, role: "inactive", blurPx: 0 });
+    expect(lineLook(4, 3, true)).toEqual({ opacity: 0.4, role: "inactive", blurPx: 0 });
+    expect(lineLook(1, 3, true)).toEqual({ opacity: 0.28, role: "inactive", blurPx: 1.2 });
+    // Two or more away, blurred: below as drawn (lote 1, frame 2; lote 2, frame 5), and above alike.
+    expect(lineLook(5, 3, true)).toEqual({ opacity: 0.28, role: "inactive", blurPx: 1.2 });
+    expect(lineLook(9, 3, true, "blurred")).toEqual({ opacity: 0.28, role: "inactive", blurPx: 1.2 });
+    expect(lineLook(0, null, true)).toEqual({ opacity: 0.4, role: "inactive", blurPx: 0 }); // before the first line, it is "next"
+    expect(lineLook(2, null, true).opacity).toBe(0.28);
+    expect(lineLook(5, null, false)).toEqual({ opacity: 0.85, role: "meta", blurPx: 0 });
+  });
+
+  test("line_look_by_distance_in_the_column", () => {
+    // The approved column: the two lines before the current and the one after at white 45%, all sharp.
+    expect(lineLook(3, 3, true, "sharp")).toEqual({ opacity: 1, role: "current", blurPx: 0 });
+    expect(lineLook(2, 3, true, "sharp")).toEqual({ opacity: 0.45, role: "inactive", blurPx: 0 });
+    expect(lineLook(1, 3, true, "sharp")).toEqual({ opacity: 0.45, role: "inactive", blurPx: 0 });
+    expect(lineLook(4, 3, true, "sharp")).toEqual({ opacity: 0.45, role: "inactive", blurPx: 0 });
+    // Farther, by the drawn ratios: 0.45 × 0.28/0.3 above, 0.45 × 0.28/0.4 below.
+    expect(lineLook(0, 3, true, "sharp")).toEqual({ opacity: 0.42, role: "inactive", blurPx: 0 });
+    expect(lineLook(5, 3, true, "sharp")).toEqual({ opacity: 0.315, role: "inactive", blurPx: 0 });
+    expect(lineLook(12, 3, true, "sharp").opacity).toBe(0.315);
+    expect(lineLook(5, null, false, "sharp")).toEqual({ opacity: 0.85, role: "meta", blurPx: 0 });
+  });
+
+  test("the_aux_line_follows_its_line", () => {
+    expect(auxLook(lineLook(4, 3, true)).opacity).toBeCloseTo(0.3, 6); // the next line's 0.4 × 0.75
+    expect(auxLook(lineLook(3, 3, true)).opacity).toBeCloseTo(0.75, 6);
+    // No clamp: under the previous (0.3) and the distant (0.28) lines it is three quarters of them.
+    expect(auxLook(lineLook(2, 3, true)).opacity).toBeCloseTo(0.225, 6);
+    expect(auxLook(lineLook(0, 3, true)).opacity).toBeCloseTo(0.21, 6);
+    expect(auxLook(lineLook(2, 3, true, "sharp")).opacity).toBeCloseTo(0.3375, 6);
+    // Measured in its own role, its line's at three quarters (the gallery's `roleMin`).
+    expect(auxLook(lineLook(3, 3, true)).role).toBe("aux-current");
+    expect(auxLook(lineLook(2, 3, true)).role).toBe("aux-inactive");
+    expect(auxLook(lineLook(2, 3, false)).role).toBe("aux-meta");
+    const aux = auxLook(lineLook(2, 3, true));
+    expect({ sizeRatio: aux.sizeRatio, weight: aux.weight }).toEqual({ sizeRatio: 0.72, weight: 500 });
+  });
+
+  test("the_bottom_block_is_117_tall", () => expect(bottomBlockHeight()).toBe(117));
+
+  test("a_plain_line_is_measured_whole_in_its_role", () => {
+    expect(lineMark("current", "text")).toBe("current");
+    expect(lineMark("inactive", "text")).toBe("inactive");
+  });
+
+  test("a_karaoke_line_is_measured_by_its_words", () => {
+    // The line carries no mark: the sung and active words are the current line's white, the unsung ones
+    // (white 0.62) informative text, at least 3:1.
+    expect(lineMark("current", "words")).toBeNull();
+    expect(wordMark("current", "active")).toBe("current");
+    expect(wordMark("current", "upcoming")).toBe("meta");
+    // Off the current line every word is "active" in tone and takes the line's own role.
+    expect(wordMark("inactive", "active")).toBe("inactive");
+  });
+
+  test("an_instrumental_row_has_no_text_to_measure", () => {
+    // The dots are drawn shapes, not text: the row carries no mark, so the gallery never looks for a
+    // text box that is not there.
+    expect(lineMark("current", "instrumental")).toBeNull();
+  });
+});
+
+describe("the backdrop by surface", () => {
+  test("the_column_draws_the_approved_mockup", () => {
+    // coluna-capa-nitida-mockup: blur(2.5px) brightness(0.58), no saturation, the 640 px cover of a
+    // 600 px window, and the five-stop gradient down to the bottom block.
+    expect(backdropFilter(SHARP_BACKDROP)).toBe("blur(2.5px) saturate(1) brightness(0.58)");
+    expect(600 * SHARP_BACKDROP.scale).toBeCloseTo(640, 9);
+    expect(veilGradient(SHARP_BACKDROP)).toBe(
+      "linear-gradient(to bottom, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.2) 20%, rgba(0,0,0,0.35) 55%, rgba(0,0,0,0.75) 76%, rgba(0,0,0,0.88) 100%)",
+    );
+    // Every other surface: as before.
+    expect(backdropFilter(BACKDROP)).toBe("blur(60px) saturate(1.6) brightness(0.4)");
+    expect(veilGradient(BACKDROP)).toBe("linear-gradient(to bottom, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.3) 100%)");
+  });
+});
+
+describe("the lyrics' edge fade", () => {
+  test("the_column_keeps_two_line_boxes", () => {
+    // 380 x 600: font 30, scroller 355 high (ending 20 px above the block), the current line at the
+    // column's anchor (163 px down): two line boxes (70.8) still fit above it with the two lines and the
+    // gap before it, and below it with the next line on two rows.
+    expect(lyricFade(30, 355, COLUMN_ANCHOR)).toEqual({ top: 71, bottom: 71, clear: 0.6, power: 3 });
+  });
+
+  test("side_by_side_leaves_the_previous_line_whole", () => {
+    // 820 x 560: font 32 and the anchor 0.278 over 446 px. The previous line's top is at 30 px at the
+    // lowest (the current one on two rows): the fade has ended before it.
+    const fade = lyricFade(32, 446, 124 / 446);
+    expect(fade).toMatchObject({ top: 27, clear: 0.6, power: 3 });
+    expect(fadeAlpha(30.2, fade.top, fade)).toBe(1);
+    // The line before the previous one has only its last 12.6 px inside the scroller: all of them clear.
+    expect(fadeAlpha(12.6, fade.top, fade)).toBe(0);
+  });
+
+  test("a_short_scroller_gets_a_short_fade_and_never_none", () => {
+    // The column at 820 x 300: 75 px high, 40 px type.
+    expect(lyricFade(40, 75, COLUMN_ANCHOR)).toMatchObject({ top: 8, bottom: 8 });
+  });
+
+  test("the_fade_is_clear_then_rises_to_one", () => {
+    const roomy = { clear: 0.6, power: 3 };
+    expect(fadeAlpha(0, 100, roomy)).toBe(0);
+    expect(fadeAlpha(60, 100, roomy)).toBe(0);
+    expect(fadeAlpha(80, 100, roomy)).toBeCloseTo(0.125, 6);
+    expect(fadeAlpha(100, 100, roomy)).toBe(1);
+    expect(fadeAlpha(5, 0, roomy)).toBe(1);
+  });
+
+  test("the_mask_names_both_edges", () => {
+    const roomy = { clear: 0.6, power: 3 };
+    expect(fadeMask(0, 0, roomy)).toBe("linear-gradient(to bottom, #000, #000)");
+    expect(fadeMask(10, 0, roomy)).toContain("rgba(0, 0, 0, 0.422) 9px");
+    expect(fadeMask(0, 10, roomy)).toContain("calc(100% - 9px)");
+  });
+});
+
+describe("the open ends of the lyrics", () => {
+  const LINE = 28 * 1.18;
+  test("a_row_that_fits_above_the_end_melts_there_instead_of_vanishing", () => {
+    // 960 x 480, beside the video: the sixth line ends 15 px above the window's end, nothing crosses it.
+    const { length, shape } = openEnd(0, 66, LINE);
+    expect(length).toBe(58);
+    expect(fadeAlpha(15, length, shape)).toBeCloseTo(15 / 58, 6);
+    expect(fadeAlpha(15 + LINE, length, shape)).toBeGreaterThan(0.8);
+    // The default shape drew nothing of its lower half.
+    expect(fadeAlpha(15 + LINE / 2, 66, { clear: 0.6, power: 3 })).toBe(0);
+  });
+
+  test("what_crosses_the_end_is_never_drawn", () => {
+    for (const crossing of [1, 12, 25, LINE]) {
+      const { length, shape } = openEnd(crossing, 66, LINE);
+      expect(length).toBeLessThanOrEqual(66);
+      expect(fadeAlpha(crossing, length, shape)).toBe(0);
+      const row = { top: 300 - crossing, height: LINE };
+      expect(cutLines([[row]], { top: 0, height: 300 }, { top: 0, bottom: length, clear: 0.6, power: 3, end: shape }, null)).toEqual([]);
+    }
+  });
+
+  /** The most the mask changes from one pixel to the next, from the edge on. */
+  const steepest = ({ length, shape }: ReturnType<typeof openHead>, from = 0) =>
+    Math.max(...Array.from({ length: Math.ceil(length) + 1 }, (_, y) => (y < from ? 0 : fadeAlpha(y + 1, length, shape) - fadeAlpha(y, length, shape))));
+
+  test("the_top_melts_by_the_same_shape_on_every_surface", () => {
+    // The owner's window, 960 x 480: the line above starts 58 px under the bar, the one before it 9.6 px. Nothing
+    // crosses the top, so the farther one melts there as the last one does at the foot, and the nearer one never does.
+    const free = { crossing: 0, melts: 0, above: 58, current: 58 + LINE + 15.4 };
+    expect(openHead(free, LINE, 400)).toEqual({ length: 57, shape: { clear: 0, power: 1 } });
+    // A row across the top is not drawn, not even a crumb, and the line above, which fits, is whole.
+    const crossed = openHead({ crossing: 12, melts: 0, above: 27.4, current: 27.4 + LINE + 15.4 }, LINE, 400);
+    expect(fadeAlpha(12, crossed.length, crossed.shape)).toBe(0);
+    expect(fadeAlpha(27.4 + NEXT_SLACK, crossed.length, crossed.shape)).toBe(1);
+    // The column at 600 x 600 (47 px a row, the line above 70 px down): the two rows over it melt evenly, nothing cut.
+    const column = openHead({ crossing: 0, melts: 0, above: 70, current: 140 }, 47.2, 304);
+    expect(column).toEqual({ length: 72, shape: { clear: 0, power: 1 } });
+    expect(steepest(column)).toBeLessThan(0.02);
+  });
+
+  test("a_long_line_above_melts_by_its_own_rows", () => {
+    // Its second-to-last row crosses the top: gone, crumb and all, and the last one rises over its own height.
+    const { length, shape } = openHead({ crossing: 20, melts: LINE, above: 20, current: 20 + LINE + 15.4 }, LINE, 400);
+    expect(fadeAlpha(21, length, shape)).toBe(0);
+    expect(fadeAlpha(20 + LINE / 2, length, shape)).toBeCloseTo(0.44, 1);
+    expect(length).toBeGreaterThanOrEqual(Math.floor(20 + LINE));
+    expect(steepest({ length, shape })).toBeLessThan(0.05);
+    // The current line right under it never melts, nor its letters, which start a little over its box.
+    expect(openHead({ crossing: 20, melts: LINE, above: 20, current: 40 }, LINE, 400).length).toBe(Math.floor(40 - CUT_MARGIN));
+    expect(openHead({ crossing: 0, melts: 0, above: Infinity, current: 0 }, LINE, 400)).toEqual({ length: 0, shape: { clear: 0, power: 1 } });
+  });
+
+  test("scrolled_by_hand_every_row_rises_from_the_very_edge", () => {
+    expect(openHead(null, LINE, 400)).toEqual({ length: 58, shape: { clear: 0, power: 1 } });
+    expect(openHead(null, LINE, 60).length).toBe(30);
+  });
+
+  test("the_pills_band_is_never_drawn_and_the_fade_starts_under_it", () => {
+    const even = { clear: 0, power: 1 };
+    const mask = fadeMask(40, 0, even, even, 42);
+    expect(mask).toStartWith("linear-gradient(to bottom, rgba(0, 0, 0, 0) 42px");
+    expect(mask).toContain("rgba(0, 0, 0, 0.5) 62px");
+    expect(mask).toEndWith("rgba(0, 0, 0, 1) 82px)");
+    // A ramp on its way in from under the band: drawn from the band on, part of the way up already.
+    const coming = fadeMask(20, 0, { clear: -1, power: 1 }, even, 42);
+    expect(coming).toStartWith("linear-gradient(to bottom, rgba(0, 0, 0, 0) 42px, rgba(0, 0, 0, 0.5) 42px");
+    expect(fadeAlpha(10, 20, { clear: -1, power: 1 })).toBeCloseTo(0.75);
+    // With nothing to fade, the band is still not drawn.
+    expect(fadeMask(0, 0, even, even, 42)).toEndWith("rgba(0, 0, 0, 1) 42px)");
+  });
+
+  test("a_scroller_too_short_for_it_keeps_the_default", () => {
+    expect(openEnd(24.6, 10, LINE)).toEqual({ length: 10, shape: { clear: 0.6, power: 3 } });
+  });
+
+  test("the_current_line_never_melts", () => {
+    // It ends 20 px over the end, and the next one shows 6 px there: only what is under it fades.
+    const { length, shape } = openEnd(6, 66, LINE, 20);
+    expect(length).toBe(20);
+    expect(fadeAlpha(20, length, shape)).toBe(1);
+    expect(fadeAlpha(6, length, shape)).toBe(0);
+    // It fills the area, or runs past it: nothing fades.
+    expect(openEnd(0, 66, LINE, 0).length).toBe(0);
+    expect(openEnd(0, 10, LINE, 0).length).toBe(0);
+  });
+
+  test("the_mask_takes_the_bottoms_own_shape", () => {
+    const roomy = { clear: 0.6, power: 3 };
+    expect(fadeMask(0, 40, roomy, { clear: 0, power: 1 })).toContain("rgba(0, 0, 0, 0.5) calc(100% - 20px)");
+    expect(fadeMask(10, 40, roomy, { clear: 0, power: 1 })).toContain("rgba(0, 0, 0, 0.422) 9px");
+  });
+});
+
+describe("a line the fade cannot soften", () => {
+  // `youtube-min`: 104 px of scroller, 24 px type (line box 28.32, gap 13.2), the current line at the
+  // middle, 10 px fades (6 px clear). The next line starts 24.6 px over the bottom: it would show 18 px of glyphs
+  // past the clear zone, cut where the scroller ends. The one before it melts at the top (`openHead`).
+  const fade = { ...lyricFade(24, 104, 0.5) };
+  const L = 24 * 1.18;
+  const P = L + 24 * 0.55;
+  const lines = [0, 1, 2, 3, 4].map((i) => [{ top: 200 + i * P, height: L }]);
+  const view = { top: 200 + 2 * P + L / 2 - 52, height: 104 };
+
+  test("the_youtube_min_next_line_across_the_bottom_is_hidden", () => {
+    expect(fade).toMatchObject({ top: 10, bottom: 10 });
+    expect(cutLines(lines, view, fade, 2)).toEqual([3]);
+  });
+
+  test("a_line_across_an_edge_only_inside_the_clear_zone_stays", () => {
+    // A 50 px fade is clear for 30: 24.6 px of the neighbour sit inside it, drawn as nothing.
+    expect(cutLines(lines, view, { ...fade, top: 50, bottom: 50 }, 2)).toEqual([]);
+    // 41 px of fade: 24.6 clear, short of the 1.5 px the gallery's tolerance needs. Hidden.
+    expect(cutLines(lines, view, { ...fade, top: 41, bottom: 41 }, 2)).toEqual([3]);
+  });
+
+  test("an_edge_with_no_fade_hides_any_line_across_it_and_a_whole_line_is_never_hidden", () => {
+    expect(cutLines(lines, view, { ...fade, top: 0, bottom: 0 }, 2)).toEqual([3]);
+    // The first line flush with the top of a scroller that has not scrolled: whole.
+    expect(cutLines(lines, { top: 200, height: 104 }, { ...fade, top: 0, bottom: 0 }, null)).toEqual([2]);
+  });
+
+  test("only_the_row_across_the_edge_decides", () => {
+    // A two-row line at the bottom of a 104 px scroller with a 40 px fade (clear for its last 24 px, the
+    // ramp from 64 to 80): its first row whole and in the ramp, its second across the edge.
+    const bare = { ...fade, top: 0, bottom: 40 };
+    const twoRows = (second: number) => [[{ top: second - L, height: L }, { top: second, height: L }]];
+    // The crossing row shows 20 px, inside the clear zone: the line stays, its first row melting in the ramp.
+    expect(cutLines(twoRows(104 - 20), { top: 0, height: 104 }, bare, null)).toEqual([]);
+    // It shows 26 px, past the clear zone less the margin (22.5): the whole line goes.
+    expect(cutLines(twoRows(104 - 26), { top: 0, height: 104 }, bare, null)).toEqual([0]);
+    // The edge between the rows of a line (its aux row's margin): no row across it, nothing to hide.
+    expect(cutLines([[{ top: 40, height: 28 }, { top: 112, height: 20 }]], { top: 0, height: 104 }, bare, null)).toEqual([]);
+  });
+
+  test("a_line_and_its_aux_rows_are_one_unit", () => {
+    // `playing-aux`: the previous line sits in the top fade's clear zone, drawn as nothing, and its two
+    // aux rows (the translation and the romanization, under it) in the ramp, drawn. A 60 px fade is clear
+    // for 36: the owner's row ends at 34, its aux rows reach 78. The whole line goes, aux and all.
+    const top = { ...fade, top: 60, bottom: 0 };
+    const view = { top: 0, height: 300 };
+    const owner = { top: 0, height: 34 };
+    const aux = [
+      { top: 36, height: 18, aux: true },
+      { top: 60, height: 18, aux: true },
+    ];
+    expect(cutLines([[owner, ...aux]], view, top, null)).toEqual([0]);
+    // The same line with no aux is left as it is: nothing of it shows anyway.
+    expect(cutLines([[owner]], view, top, null)).toEqual([]);
+    // An owner scrolled out above whole, its aux rows still inside: the same.
+    expect(cutLines([[{ top: -40, height: 34 }, ...aux]], view, top, null)).toEqual([0]);
+    // An owner that shows in the ramp (its end 50 px in: past a tenth of its ink) stays, with its aux.
+    expect(cutLines([[{ top: 16, height: 34 }, { top: 52, height: 18, aux: true }]], view, top, null)).toEqual([]);
+    // At the bottom: the owner in the clear zone, its aux past the edge: the unit goes.
+    const bottom = { ...fade, top: 0, bottom: 60 };
+    expect(cutLines([[{ top: 270, height: 28 }, { top: 300, height: 18, aux: true }]], view, bottom, null)).toEqual([0]);
+    // The current line keeps its aux, wherever it is.
+    expect(cutLines([[owner, ...aux]], view, top, 0)).toEqual([]);
+  });
+
+  test("the_current_line_is_never_hidden", () => {
+    const tall = [[{ top: 0, height: 200 }]];
+    expect(cutLines(tall, { top: 50, height: 104 }, fade, 0)).toEqual([]);
+    expect(cutLines(tall, { top: 50, height: 104 }, fade, null)).toEqual([0]);
+  });
+});

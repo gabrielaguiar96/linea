@@ -1,0 +1,396 @@
+// Where every piece of the playing window is, in each of its forms: one table, one number per measure, and the forms'
+// spring takes each number from one form's to the next one's (`morph.ts`). The pieces are the same in all of them
+// (`Playing.svelte`): the cover, the title, the artist, the progress, the transport and the lyrics. The sums are each
+// screen's own (`columnLayout`, `wideLayout`, `playerLayout`, `dockProgressRect`).
+import { type PlayerLayout, type Rect, VIDEO_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
+import { DOCK, dockBarHeight, dockProgressRect } from "./dock";
+import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PILL, PROGRESS, STRIP_ALERT, TRANSPORT, WIDE_COVER, bottomBlockHeight, lyricFontPx } from "./look";
+import type { Measures } from "./morph";
+import { type AnchorEdge, COLUMN_ANCHOR, columnLayout, columnLyricsEnd, wideLayout, wideList } from "./playingLayout";
+import type { Surface } from "./surface";
+import { SYNC_PILL_BAND } from "./syncPill";
+
+/** The surfaces drawn with the same pieces; nothing playing and no lyrics are screens of their own. */
+export type PlayingSurface = Extract<Surface, "column" | "wide" | "youtube" | "bar">;
+export const isPlaying = (surface: Surface): surface is PlayingSurface => surface === "column" || surface === "wide" || surface === "youtube" || surface === "bar";
+
+/** What is drawn: a wide window with no room for its cover draws the column. */
+export type Shown = "column" | "wide" | "clip" | "bar";
+
+/** How a tall form lays its lyrics out, before the way there scales them. */
+export interface LyricsLay {
+  /** The lyrics' box, with the text's measure (`LYRICS.em`) between its insets. */
+  width: number;
+  height: number;
+  fontPx: number;
+  padX: number;
+  right: number;
+  /** Every row in the middle of the text's box, and not at its start. */
+  centred: boolean;
+  anchor: number;
+  anchorEdge: AnchorEdge;
+  end: number;
+}
+
+export interface Placed {
+  shown: Shown;
+  at: Measures;
+  /** `null` in the bar, which has its own line. */
+  lyrics: LyricsLay | null;
+  /** Where the search and the queue go. */
+  room: Rect;
+  /** Where an ad goes: the clip's place, or the cover's or the lyrics'. `null` in the bar, which only says there is one. */
+  ad: Rect | null;
+  /** The clip's layout. */
+  player: PlayerLayout | null;
+  /** The bar shows the line after the current one: a bar as low as 54 px has no room for it over the progress. */
+  next: boolean;
+}
+
+export interface Asked {
+  surface: PlayingSurface;
+  width: number;
+  height: number;
+  hasTrack: boolean;
+  /** There is an artist, or something said in its place. */
+  hasDetail: boolean;
+  /** What is said there is an alert (`STRIP_ALERT`). */
+  alert: boolean;
+  /** The pill's band is kept (there are lines). */
+  band: boolean;
+  /** The bar shows the current line, not the title; and the one after it. */
+  line: boolean;
+  next: boolean;
+  /** The search or the queue is open. */
+  panel: boolean;
+  /** An ad plays. */
+  ad: boolean;
+}
+
+/** The bar's line and the one under it: their line boxes and the gap between them. */
+export const BAR_LINE = { line: 1.2, next: 1.3, gap: 2 } as const;
+/** Around a glyph, its button's hit area. */
+const HIT = 12;
+export const transportWidth = (play: number, skip: number, gap: number) => 2 * skip + play + 2 * gap + HIT;
+
+const cover = (x: number, y: number, width: number, height: number, radius: number, shadow: readonly [number, number, number]): Measures => ({
+  coverX: x,
+  coverY: y,
+  coverW: width,
+  coverH: height,
+  coverR: radius,
+  shadowY: shadow[0],
+  shadowBlur: shadow[1],
+  shadow: shadow[2],
+});
+const transport = (x: number, y: number, height: number, size: { play: number; skip: number; gap: number }, scale = 1): Measures => ({
+  transportX: x,
+  transportY: y,
+  transportH: height,
+  play: size.play * scale,
+  skip: size.skip * scale,
+  gap: size.gap * scale,
+});
+
+/** The title, the artist, the progress and the transport one under the other: side by side, and under a clip with room. */
+function stacked(x: number, y: number, width: number, scale: number): Measures {
+  const w = WIDE_COVER;
+  const b = BOTTOM_BLOCK;
+  const artistY = y + (w.titlePx * META_LINE + w.artistGap) * scale;
+  const progressY = artistY + (w.artistPx * META_LINE + w.progressGap) * scale;
+  return {
+    titleX: x,
+    titleY: y,
+    titleW: width,
+    titlePx: w.titlePx * scale,
+    titleWeight: b.titleWeight,
+    artistX: x,
+    artistY,
+    artistW: width,
+    artistPx: w.artistPx * scale,
+    artist: w.artistAlpha,
+    progressX: x,
+    progressY,
+    progressW: width,
+    progressH: PROGRESS.height * scale,
+    timesPx: PROGRESS.timePx * scale,
+    ...transport(x + width / 2, progressY + (PROGRESS.height + b.timeGap + b.timeRow + b.transportGap + b.transportRow / 2) * scale, b.transportRow * scale, TRANSPORT.regular, scale),
+  };
+}
+
+/** The ad's place on the way (to and from the bar's cover too), and how much of the lyrics shows. */
+const adAt = ({ x, y, width, height }: Rect, radius: number, lyrics: number): Measures => ({ adX: x, adY: y, adW: width, adH: height, adR: radius, lyrics });
+
+/** The column's ad, in the lyrics' place: 16:9, in the middle; over the search or the queue, which keep the rest: a low
+ *  window's ad still takes `least`, or all there is. */
+export const AD_OVER_PANEL = { share: 0.45, gap: 8, least: 90 } as const;
+export function columnAd(room: Rect, marginX: number, panel: boolean): { ad: Rect; room: Rect } {
+  const most = panel ? Math.max(room.height * AD_OVER_PANEL.share, Math.min(room.height, AD_OVER_PANEL.least)) : room.height;
+  const width = Math.max(0, Math.min(room.width - 2 * marginX, (most * 16) / 9));
+  const height = (width * 9) / 16;
+  const ad = { x: room.x + (room.width - width) / 2, y: room.y + (panel ? 0 : (room.height - height) / 2), width, height };
+  if (!panel) return { ad, room };
+  const top = height + AD_OVER_PANEL.gap;
+  return { ad, room: { ...room, y: room.y + top, height: Math.max(0, room.height - top) } };
+}
+
+/** Whole measures a tall form shares: the bar's line is nowhere, and everything of the window is there. */
+const TALL: Measures = { bar: 0, title: 1, progress: 1, times: 1, transport: 1 };
+
+function lyricsAt(room: Rect, lay: LyricsLay, pillTop: number): Measures {
+  const text = room.x + lay.padX;
+  return {
+    lyricsX: room.x,
+    lyricsY: room.y,
+    lyricsW: room.width,
+    lyricsH: room.height,
+    textX: text,
+    textPx: lay.fontPx,
+    // How wide the text is, and how far each row goes from its start to the middle of it.
+    textW: lay.width - lay.padX - lay.right,
+    centre: lay.centred ? 1 : 0,
+    // Where the current line is, only the lyrics laid out can say (`Playing.svelte`).
+    lineY: room.y,
+    pillX: text,
+    pillY: room.y + pillTop,
+  };
+}
+
+/** The lyrics' box with its text no wider than `LYRICS.em`, so the lines wrap alike in every form; centred, in the middle of the room. */
+function lay(room: Rect, fontPx: number, pad: number, rest: Pick<LyricsLay, "anchor" | "anchorEdge"> & { centred?: boolean; end?: number }): LyricsLay {
+  const text = Math.max(0, Math.min(room.width - 2 * pad, LYRICS.em * fontPx));
+  const side = rest.centred ? (room.width - text) / 2 : pad;
+  return { width: 2 * side + text, height: room.height, fontPx, padX: side, right: side, centred: false, end: 0, ...rest };
+}
+
+function columnPlaces(asked: Asked): Placed {
+  const { width, height } = asked;
+  const b = BOTTOM_BLOCK;
+  const c = COLUMN_BLOCK;
+  const { lyrics: room, block } = columnLayout(width, height);
+  const top = height - b.marginBottom - bottomBlockHeight();
+  const line = c.titlePx * c.lineHeight;
+  // Each text's box is `META_LINE` tall, in the middle of the drawing's line.
+  const inset = (line - c.titlePx * META_LINE) / 2;
+  const first = top + (b.row - (asked.hasDetail ? 2 : 1) * line) / 2 + inset;
+  const progressY = top + b.row + b.rowGap;
+  const band = asked.band ? SYNC_PILL_BAND : 0;
+  const ad = columnAd(room, b.marginX, asked.ad && asked.panel);
+  // A window as low as 300 px has room for one row and a half of the widest type: there the type gives way, so a current
+  // line that wraps in two shows whole.
+  const twoRows = Math.floor((room.height - band) / (2 * LYRICS.lineHeight));
+  const fontPx = Math.min(lyricFontPx(width - 2 * LYRICS.columnPadX), Math.max(LYRICS.minPx, twoRows));
+  const lyrics = lay(room, fontPx, LYRICS.columnPadX, {
+    centred: true,
+    anchor: COLUMN_ANCHOR,
+    anchorEdge: "middle",
+    end: columnLyricsEnd(room.height - band),
+  });
+  return {
+    shown: "column",
+    at: {
+      ...TALL,
+      w: width,
+      h: height,
+      // The cover is the whole window, behind everything.
+      ...cover(0, 0, width, height, 0, [0, 0, 0]),
+      sheet: 1,
+      clip: 0,
+      titleX: block.x,
+      titleY: first,
+      titleW: block.width,
+      titlePx: c.titlePx,
+      titleWeight: c.titleWeight,
+      artistX: block.x,
+      artistY: first + line,
+      artistW: block.width,
+      artistPx: c.artistPx,
+      artist: c.artistAlpha,
+      progressX: block.x,
+      progressY,
+      progressW: block.width,
+      progressH: PROGRESS.height,
+      timesPx: c.progress.timePx,
+      ...transport(width / 2, progressY + PROGRESS.height + b.timeGap + b.timeRow + b.transportGap + b.transportRow / 2, b.transportRow, TRANSPORT.regular),
+      ...lyricsAt(room, lyrics, PILL.top),
+      ...adAt(ad.ad, VIDEO_RADIUS, asked.ad && !asked.panel ? 0 : 1),
+    },
+    lyrics,
+    room: ad.room,
+    ad: ad.ad,
+    player: null,
+    next: asked.next,
+  };
+}
+
+function widePlaces(asked: Asked): Placed | null {
+  const wide = wideLayout(asked.width, asked.height);
+  if (wide === null) return null;
+  const square = { x: wide.cover.x, y: wide.cover.y, width: wide.cover.size, height: wide.cover.size };
+  const lyrics = lay(wide.lyrics, lyricFontPx(wide.lyrics.width), 0, { anchor: wide.anchor, anchorEdge: "middle" });
+  return {
+    shown: "wide",
+    at: {
+      ...TALL,
+      w: asked.width,
+      h: asked.height,
+      ...cover(wide.cover.x, wide.cover.y, wide.cover.size, wide.cover.size, WIDE_COVER.radius, [12, 40, 0.45]),
+      sheet: 0,
+      clip: 0,
+      ...stacked(wide.meta.x, wide.meta.y, wide.meta.width, wide.meta.scale),
+      ...lyricsAt(wide.lyrics, lyrics, PILL.top),
+      // The cover's own place, so that nothing else moves for it.
+      ...adAt(square, WIDE_COVER.radius, 1),
+    },
+    lyrics,
+    ad: square,
+    room: asked.panel ? wideList(wide.cover, wide.lyrics, asked.width) : wide.lyrics,
+    player: null,
+    next: asked.next,
+  };
+}
+
+function clipPlaces(asked: Asked): Placed {
+  const player = playerLayout(asked.width, asked.height);
+  const { video, strip, panel, text } = player;
+  const top = strip.y + player.stripGap;
+  const width = text.right - text.left;
+  const type = lyricsText(player);
+  const lyrics = lay(panel, type.fontPx, type.padX, { anchor: lyricsAnchor(player), anchorEdge: lyricsAnchorEdge(player) });
+  const b = BOTTOM_BLOCK;
+  const compact = TRANSPORT.compact;
+  const controls = transportWidth(compact.play, compact.skip, compact.gap);
+  const detailPx = asked.alert ? STRIP_ALERT.px : b.artistPx;
+  const line = 44;
+  const titleY = top + (line - b.titlePx * META_LINE - (asked.hasDetail ? 2 + detailPx * META_LINE : 0)) / 2;
+  const metaW = Math.max(0, width - controls - 12);
+  const under: Measures =
+    player.stripShape === "stack"
+      ? stacked(text.left, top, width, player.scale)
+      : {
+          titleX: text.left,
+          titleY,
+          titleW: metaW,
+          titlePx: b.titlePx,
+          titleWeight: b.titleWeight,
+          artistX: text.left,
+          artistY: titleY + b.titlePx * META_LINE + 2,
+          artistW: metaW,
+          artistPx: detailPx,
+          artist: b.artistAlpha,
+          progressX: text.left,
+          progressY: top + line + 3,
+          progressW: width,
+          progressH: PROGRESS.height,
+          timesPx: PROGRESS.timePx,
+          ...transport(text.right - controls / 2, top + line / 2, line, compact),
+        };
+  return {
+    shown: "clip",
+    at: {
+      ...TALL,
+      w: asked.width,
+      h: asked.height,
+      ...cover(video.x, video.y, video.width, video.height, VIDEO_RADIUS, [9, 24, 0.32]),
+      sheet: 0,
+      clip: 1,
+      ...under,
+      artist: asked.alert ? 1 : (under.artist ?? 1),
+      ...lyricsAt(panel, lyrics, pillTopOf(player)),
+      ...adAt(video, VIDEO_RADIUS, 1),
+    },
+    lyrics,
+    ad: video,
+    room: panel,
+    player,
+    next: asked.next,
+  };
+}
+
+/** The bar's expand button, and what is before it. */
+const EXPAND = TRANSPORT.bar.skip + HIT;
+
+function barPlaces(asked: Asked): Placed {
+  const { width, height } = asked;
+  const strip = dockBarHeight(height);
+  const top = (height - strip) / 2;
+  const { play, skip, gap } = TRANSPORT.bar;
+  const buttons = asked.hasTrack ? transportWidth(play, skip, gap) + gap - HIT : 0;
+  const controls = buttons + EXPAND;
+  const progress = dockProgressRect(width, strip, width - DOCK.padX - controls);
+  const x = DOCK.padX + DOCK.cover + DOCK.gap;
+  const text = Math.max(0, width - DOCK.padX - controls - DOCK.gap - x);
+  const lineH = DOCK.linePx * BAR_LINE.line;
+  const nextLine = BAR_LINE.gap + DOCK.nextPx * BAR_LINE.next;
+  const next = asked.next && (strip + lineH + nextLine) / 2 <= progress.y;
+  const nextH = next ? nextLine : 0;
+  const lineY = top + (strip - lineH - nextH) / 2;
+  return {
+    shown: "bar",
+    at: {
+      w: width,
+      h: height,
+      bar: 1,
+      ...cover(DOCK.padX, top + (strip - DOCK.cover) / 2, DOCK.cover, DOCK.cover, DOCK.coverRadius, [1, 8, 0.3]),
+      sheet: 0,
+      clip: 0,
+      // The title has the line's place while there is no line; the artist has none here.
+      title: asked.line ? 0 : 1,
+      titleX: x,
+      titleY: lineY + (lineH - DOCK.linePx * META_LINE) / 2,
+      titleW: text,
+      titlePx: DOCK.linePx,
+      titleWeight: DOCK.lineWeight,
+      artistX: x,
+      artistY: lineY + lineH + BAR_LINE.gap,
+      artistW: text,
+      artistPx: DOCK.nextPx,
+      artist: 0,
+      progress: asked.hasTrack ? 1 : 0,
+      progressX: progress.x,
+      progressY: top + progress.y,
+      progressW: progress.width,
+      progressH: progress.height,
+      times: 0,
+      timesPx: PROGRESS.timePx,
+      transport: asked.hasTrack ? 1 : 0,
+      ...transport(width - DOCK.padX - EXPAND - (gap - HIT) - transportWidth(play, skip, gap) / 2, top + strip / 2, strip, TRANSPORT.bar),
+      lyricsX: x,
+      lyricsY: 0,
+      lyricsW: text,
+      lyricsH: height,
+      textX: x,
+      textPx: DOCK.linePx,
+      textW: LYRICS.em * DOCK.linePx,
+      centre: 0,
+      lineY,
+      pillX: x,
+      pillY: 0,
+      ...adAt({ x: DOCK.padX, y: top + (strip - DOCK.cover) / 2, width: DOCK.cover, height: DOCK.cover }, DOCK.coverRadius, asked.ad ? 0 : 1),
+    },
+    lyrics: null,
+    ad: null,
+    room: { x, y: 0, width: text, height },
+    player: null,
+    next,
+  };
+}
+
+export function placesOf(asked: Asked): Placed {
+  switch (asked.surface) {
+    case "bar":
+      return barPlaces(asked);
+    case "youtube":
+      return clipPlaces(asked);
+    case "wide":
+      return widePlaces(asked) ?? columnPlaces(asked);
+    case "column":
+      return columnPlaces(asked);
+  }
+}
+
+/** The top bar goes before the bar comes, and the lyrics' list hands its line to the bar's, both at one place and size. */
+export const chromeAlpha = (bar: number) => Math.min(1, Math.max(0, 1 - 2 * bar));
+export const listAlpha = (bar: number) => Math.min(1, Math.max(0, 2 - 2 * bar));
+export const barLineAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar));
+export const barOnlyAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar - 1));

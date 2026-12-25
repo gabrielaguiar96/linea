@@ -1,0 +1,74 @@
+{
+  "name": {
+    "message": "Linea: letras no YouTube"
+  },
+  "description": {
+    "message": "Diz ao app Linea qual vídeo está tocando e onde ele está, para a letra sincronizada segui-lo com exatidão."
+  },
+  "connected": {
+    "message": "Conectado ao Linea"
+  },
+  "notFound": {
+    "message": "O Linea não está aberto. Abra o app para usá-lo aqui."
+  },
+  "attach": {
+    "message": "Letra no vídeo"
+  },
+  "attachHint": {
+    "message": "Enquanto um vídeo com letra toca na janela da frente."
+  },
+  "hideCaptions": {
+    "message": "Esconder as legendas do YouTube"
+  },
+  "hideCaptionsHint": {
+    "message": "Só enquanto a letra está no vídeo."
+  },
+  "sample": {
+    "message": "A letra, no tempo da música"
+  },
+  "askTitle": {
+    "message": "Letra no vídeo do YouTube"
+  },
+  "askLead": {
+    "message": "Para a letra acompanhar o vídeo, a extensão precisa da sua permissão."
+  },
+  "reads": {
+    "message": "O que ela lê"
+  },
+  "readsWhat": {
+    "message": "O vídeo aberto no YouTube e no YouTube Music: qual é, título, canal, em que ponto está e se é anúncio. E onde ele está na tela, com ajuda do mouse."
+  },
+  "goes": {
+    "message": "Para onde vai"
+  },
+  "goesWhere": {
+    "message": "Só para o app Linea, neste computador. O app usa isso para buscar a letra, as legendas e o áudio na internet."
+  },
+  "apart": {
+    "message": "O que fica de fora"
+  },
+  "apartWhat": {
+    "message": "Sua conta, suas senhas e os outros sites. Nada é vendido nem usado em anúncios."
+  },
+  "agree": {
+    "message": "Concordo"
+  },
+  "decline": {
+    "message": "Agora não"
+  },
+  "privacy": {
+    "message": "Política de privacidade"
+  },
+  "offTitle": {
+    "message": "Extensão desligada"
+  },
+  "offDetail": {
+    "message": "Ela não lê nem envia nada. Se mudar de ideia, clique no ícone do Linea na barra do navegador."
+  },
+  "review": {
+    "message": "Rever e ligar"
+  },
+  "withdraw": {
+    "message": "Desligar a extensão"
+  }
+}

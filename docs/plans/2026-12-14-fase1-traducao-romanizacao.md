@@ -30,7 +30,7 @@
   - A escolha de GPU continua uma só: o `llama-server` lê o mesmo `backend.json`. Não há segunda sondagem.
   - Ganha uma trava de prioridade (`Accelerator`): um pedaço do ASR que espera passa na frente do próximo lote de tradução.
 - **Estado:** a romanização e a tradução ficam em campos paralelos do `LyricsState`, indexados pelo id da linha. O texto das linhas não muda: a tradução fica fora do `LyricLine`, porque o `sameLines` de `src/lib/state.ts:78-87` só compara id, texto, tempo e palavras. Os ids sobrevivem aos `Times` da sincronia, porque o `with_times` clona o documento original e só troca os tempos (`crates/linea-core/src/playback/sync.rs:72`).
-- **UI:** a linha auxiliar fica sob a original nos modos Coluna e Wide (`src/lib/PlayingTwoCol.svelte:756-759`) e não aparece na Barra.
+- **UI:** a linha auxiliar fica sob a original nos modos Coluna e Wide e não aparece na Barra. A lista da letra é o `LyricLines.svelte`, que já desenha a linha auxiliar pela prop `aux: Record<string, string[]>` (a romanização e depois a tradução; os números moram no `AUX` de `src/lib/look.ts`). O plano 6 só alimenta essa prop a partir do `state`, no `App.svelte`, para o `<PlayingTwoCol>` (Coluna e Wide). O `PlayerLyrics` do modo YouTube não ganha a prop `aux`, e o `LyricLines` dele fica com o padrão `null`, porque o plano 6 diz Coluna e Wide.
 
 **Tech Stack:** Rust (tokio, reqwest, serde, `lindera` com IPADIC, `pinyin`, `ct2rs`; versões a fixar no portão), llama.cpp `llama-server` (release fixada), Qwen3 4B Instruct 2507 GGUF, Opus-MT convertido para CTranslate2, Svelte 5, TypeScript e bun para o e2e.
 
@@ -143,7 +143,7 @@
   - a tradução só começa depois de a letra aparecer, e o ASR passa na frente pela trava `Accelerator`.
 - **Troca de faixa:** a sessão de tradução e a romanização de uma faixa morrem com o epoch dela, como a sincronia (`land_sync`, `crates/linea-core/src/playback/hub.rs:351`). Um resultado atrasado nunca aparece na faixa seguinte.
 - **Preferências da romanização e da tradução: um arquivo e um dono próprios**, separados das `Settings` da janela.
-  - **Por quê:** a UI grava as `Settings` inteiras a partir de uma cópia lida uma vez na abertura. O `dock()` grava sem espalhar o resto (`src/App.svelte:153`), e o `expand()` e o `onResize` espalham a cópia velha (`App.svelte:160`, `:242`). Se as preferências morassem no `settings.json`, encolher, expandir ou redimensionar a janela depois de ligar a tradução pela bandeja ou pela CLI apagaria a escolha.
+  - **Por quê:** a UI grava as `Settings` inteiras a partir de uma cópia lida uma vez na abertura. O `dock()` grava sem espalhar o resto (`src/App.svelte`), e o `expand()` e o `onResize` do `onMount` espalham a cópia velha. Se as preferências morassem no `settings.json`, encolher, expandir ou redimensionar a janela depois de ligar a tradução pela bandeja ou pela CLI apagaria a escolha.
   - **Onde:** `AuxSettings` em `src-tauri/src/aux_settings.rs`, gravado em `$LINEA_CONFIG_DIR/aux.json` com a mesma gravação atômica de `settings.rs:31`. Tem `Default` escrito à mão, porque um `#[derive(Default)]` daria `romanize: false`:
     - `romanize: bool` (padrão `true`);
     - `translate: bool` (padrão `false`, porque ligar autoriza o download de até 2,4 GB);
@@ -576,10 +576,10 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 **Files:**
 - **Create:** `src/lib/aux.ts`, `src/lib/aux.test.ts`.
 - **Modify:**
-  - `src/lib/{state.ts,state.test.ts,i18n.ts,i18n.test.ts,PlayingTwoCol.svelte}`;
-  - `src/lib/fixtures.ts`: o `PfbFixture` ganha `approximateTiming?`, `aux?` e `notice?`, e entra a fixture `playing2col-notice-approx`, com o selo de tempo aproximado e o aviso de preparo ao mesmo tempo, e romanização e tradução em duas linhas;
-  - `scripts/snapshots.ts`: a fixture nova entra na lista e ganha uma conferência de geometria pelo CDP (`Runtime.evaluate`), que falha o script: o `.ptc__notice` começa abaixo do fim do `.ptc__approx`, os dois não se cruzam, e cada `.ptc__aux` fica abaixo do texto da linha dona;
-  - `src/App.svelte`: é ele que tem o `view` e monta o `<PlayingTwoCol>` (`App.svelte:290-308`). Passa as props novas `aux` e `notice`, e, só sob `?fixture=`, o `approximateTiming` da fixture (no app ao vivo continua `false`, como em `App.svelte:75`; este plano não liga o selo). Não ganha nenhuma gravação: as preferências não passam pela UI (Global Constraints), e o `saveSettings` de hoje continua só com `dockLocked` e `lastTallSize`;
+  - `src/lib/{state.ts,state.test.ts,i18n.ts,i18n.test.ts,PlayingTwoCol.svelte,LyricLines.svelte,SyncPill.svelte}`: o `PlayingTwoCol` ganha a prop `notice: string | null` e a repassa ao `LyricLines`, que a passa ao `SyncPill` (o `LyricLines` é quem renderiza o `<SyncPill>`, ao lado do `pill`, e ganha a mesma prop `notice`, separada do `pill` para não misturar o selo da sincronia, que o e2e lê por `data-sync-status`, com o aviso); o `SyncPill` desenha a segunda pílula. A linha auxiliar e a prop `aux` do `LyricLines` já existem e não mudam;
+  - `src/lib/fixtures.ts`: o `PfbFixture` já tem o `aux?` (o redesenho o trouxe; o plano 6 só o preenche) e ganha `approximateTiming?` e `notice?`, e entra a fixture `playing2col-notice-approx`, com as capas de `COVERS`, o selo de tempo aproximado e o aviso de preparo ao mesmo tempo, e romanização e tradução em duas linhas;
+  - `scripts/snapshots/{check.ts,measure.ts}` e `scripts/snapshots.ts`: a fixture nova entra na lista e ganha uma conferência de geometria: marcas `data-optic` (que o `measure.ts` lê no navegador) julgadas pelo `check.ts`, que falha o script se a segunda pílula do `SyncPill` (o aviso) cruzar a primeira (o selo), se as duas não ficarem uma após a outra na faixa, ou se algum `[data-aux]` não ficar abaixo do texto da linha dona;
+  - `src/App.svelte`: é ele que tem o `view` e monta o `<PlayingTwoCol>`. Passa a prop `aux` (hoje só a da fixture, `fixture?.aux ?? null`; o plano 6 passa a montá-la do `state`) e a nova `notice`, e, só sob `?fixture=`, o `approximateTiming` da fixture (o `App.svelte` não passa `approximateTiming` ao `PlayingTwoCol` no app ao vivo, e o padrão dele é `false`; este plano não liga o selo). Não ganha nenhuma gravação: as preferências não passam pela UI (Global Constraints), e o `saveSettings` de hoje continua só com `dockLocked` e `lastTallSize`;
   - `src-tauri/src/window.rs`: os dois itens com marca e o submenu "Traduzir para" na bandeja (decisão 8). Cada clique chama o `set_aux` da Task 4, e a marca segue o `aux.json`.
 
 **Interfaces:**
@@ -592,16 +592,16 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `preparing` → `t("translationPreparing")` seguido de `` ` ${percent}%` `` ("Baixando o tradutor… 40%"). A tabela do `i18n.ts` é plana, sem interpolação (`i18n.ts:5-35`), então a chave guarda só o prefixo;
     - `unavailable` com `model`, `runtime`, `windows-runtime` ou `unsupported` → `t("translationUnavailable")`;
     - `same-language`, `language`, `done` e `translating` → `null`.
-- **Onde o aviso aparece:** hoje não existe faixa de status. A única pílula sobreposta é o selo `.ptc__approx` (`PlayingTwoCol.svelte:781-785`, CSS em `:972-985`: `top: 10px`, centrada, `pointer-events: none`), e os controles da janela ficam em `top: 10px; right: 10px` (`WindowControls.svelte:25-29`). O aviso é um `<span class="ptc__notice" aria-live="polite">` com o mesmo estilo do selo:
-  - sozinho, no lugar do selo (`top: 10px`, centrado);
-  - com o selo visível, logo abaixo dele (`top: 38px`), para nunca cobrir os controles da direita. Hoje o selo nunca aparece no app ao vivo (`App.svelte` não passa `approximateTiming`, e o padrão do `PlayingTwoCol.svelte:105` é `false`), então esse caso é conferido no rig (`playing2col-notice-approx`), e o app ao vivo confere o aviso sozinho;
+- **Onde o aviso aparece:** a única pílula sobreposta à letra é o `SyncPill`, na faixa que o `LyricLines` reserva sempre que há linhas (`SYNC_PILL_BAND`, 42 px), sob a barra do topo de 48 px. O aviso é uma segunda pílula do `SyncPill`, com o mesmo estilo (`aria-live="polite"`) e na mesma faixa:
+  - sozinho, no lugar do selo;
+  - com o selo visível, depois dele (os dois aparecem na mesma faixa, um após o outro). Como a faixa fica sob a barra do topo, o aviso nunca cobre um controle da janela. Hoje o selo nunca aparece no app ao vivo (o `App.svelte` não passa `approximateTiming` ao `PlayingTwoCol`, cujo padrão é `false`), então esse caso é conferido no rig (`playing2col-notice-approx`), e o app ao vivo confere o aviso sozinho;
   - fora do fluxo de altura, como o selo (não reflui a letra);
   - na Barra não aparece.
 - **Na tela** (decisão 8 do dono):
-  - em Coluna e Wide, sob a linha original vêm a romanização e depois a tradução, cada uma num `<span class="ptc__aux">` dentro do mesmo `<p>`, com `display: block` (um `<span>` em linha ficaria ao lado da original, não embaixo);
-  - a fonte é 0,72× da linha e a opacidade segue a da linha dona × 0,75;
+  - em Coluna e Wide, sob a linha original vêm a romanização e depois a tradução, cada uma num `<span class="line__aux" data-aux>` que o `LyricLines` já desenha dentro da mesma linha, com `display: block` (um `<span>` em linha ficaria ao lado da original, não embaixo);
+  - a fonte é 0,72× da linha e a opacidade segue a da linha dona × 0,75 (a decisão 8 do dono). Os valores já moram no `AUX` de `src/lib/look.ts` (`sizeRatio: 0.72`, `opacityRatio: 0.75`); o plano 6 aponta para lá e não os redefine no componente;
   - sem karaokê na linha auxiliar;
-  - o `<span>` herda a regra do `data-tauri-drag-region` da linha (comentário em `PlayingTwoCol.svelte:740-750`);
+  - o `<span>` herda a regra do `data-tauri-drag-region` da linha, a que o `LyricLines.svelte` já aplica (o `dragRegion(seekable)`, com o comentário ao lado);
   - na Barra (`DockBar.svelte`) não há linha auxiliar.
 - **Textos novos em `i18n.ts`:**
   - `translationPreparing` ("Baixando o tradutor…" / "Downloading the translator…") e `translationUnavailable`;
@@ -617,14 +617,14 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `notices_follow_the_status`: `preparing` 40 dá "Baixando o tradutor… 40%" em pt-BR.
   - `i18n.test.ts`: as chaves novas existem nos dois idiomas.
   - A posição real na tela é testada em dois lugares:
-    - no app, pelo `eval` da CLI, em `aux.e2e.test.ts` (Task 8): o `.ptc__aux` embaixo da linha e o aviso sozinho longe dos controles da janela;
-    - no rig, pelo `scripts/snapshots.ts`: o aviso empilhado sob o selo, o único caso que o app ao vivo não alcança. O aviso é a mesma pílula centrada nos dois casos, então a folga horizontal até os controles, provada no app, vale também com o selo; o rig prova a vertical.
+    - no app, pelo `eval` da CLI, em `aux.e2e.test.ts` (Task 8): o `[data-aux]` embaixo da linha e o aviso sozinho longe dos controles da janela;
+    - no rig, pelas marcas `data-optic` medidas pelo `scripts/snapshots/check.ts` (rodado por `scripts/snapshots.ts`): o aviso depois do selo, o único caso que o app ao vivo não alcança. Os dois ficam na mesma faixa sob a barra do topo, então a folga até os controles, provada no app, vale também com o selo; o rig prova a ordem e a separação entre as duas pílulas.
   - `window.rs`: `tray_aux_labels_speak_the_system_language`.
 - [ ] **Step 2:** `bun test` falha.
 - [ ] **Step 3: Implementar.**
 - [ ] **Step 4: Verificar.**
   - `bun test` e `cargo test -p linea --features control` passam.
-  - `bun run build && bun scripts/snapshots.ts <pasta>` na máquina Linux de testes (Chrome headless, sem janela) passa a conferência de geometria da fixture `playing2col-notice-approx`, e eu leio o PNG dela.
+  - `bun run build && bun scripts/snapshots.ts <pasta>` na máquina Linux de testes (Chrome headless, sem janela) passa a conferência de geometria (`check.ts`) da fixture `playing2col-notice-approx`, e eu leio o PNG dela.
   - **Capturas sob Xvfb** (`LINEA_SHOT`, com a fonte falsa e o tradutor falso), nos modos Coluna, Wide e Barra, com uma letra `ko` e uma `ja`. Eu as leio e meço antes de mandar: linha auxiliar sob a dona, sem sobrepor a próxima, e nenhuma na Barra.
 - [ ] **Step 5:** commit `feat(ui): romanização e tradução sob a linha, fora da Barra`.
 
@@ -645,7 +645,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - hoje o `LINEA_E2E_RUNTIME_DIR` sempre dispara o `provision-sync-runtime.sh` (`run-linux.sh:42-47`). Passa a dispará-lo só com `LINEA_E2E_SYNC=1`, e o `provision-translate-runtime.sh` só com `LINEA_E2E_TRANSLATE=1`; os links de `models/` e `bin/` continuam para os dois;
   - `tests/media/lrclib-fake.ts`: passa a aceitar uma lista de faixas (`startLrclibFake(port, tracks: FakeLyrics[])`), porque hoje conhece uma só (`lrclib-fake.ts:14-44`). O `sync.e2e` passa a lista de uma faixa;
   - `tests/e2e/sync.e2e.test.ts`: lê `LINEA_SYNC_FIXTURE` (`en`, o padrão, ou `es`) para escolher o par `sync-fixture[-es].{m4a,lrc}`. Hoje o caminho está fixo em dois lugares: em `AUDIO` e `LRC` (`sync.e2e.test.ts:27-28`) e no `countAnchors` (`sync.e2e.test.ts:68`), que passa `sync-fixture.lrc` ao exemplo `anchors`. Os dois passam a vir de uma constante só, `LRC_FILE` (e `AUDIO` ao lado dela), escolhida pela variável; os tempos e as asserções não mudam, porque o fixture espanhol tem os mesmos tempos. O `run-linux.sh` repassa a variável;
-  - `.github/workflows/ci.yml`: no job `app-linux`, um passo a mais depois do e2e de hoje, com o LRCLIB falso na porta 47910: `LINEA_E2E=1 LINEA_TRANSLATE_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 LINEA_NETEASE_URL=http://127.0.0.1:47910 sh scripts/headless/run-linux.sh "bun test tests/e2e/aux.e2e.test.ts"`;
+  - `.github/workflows/ci.yml`: no job `app-linux`, um passo a mais depois do e2e de hoje, com o LRCLIB falso na porta 17910: `LINEA_E2E=1 LINEA_TRANSLATE_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 sh scripts/headless/run-linux.sh "bun test tests/e2e/aux.e2e.test.ts"`;
   - `AGENTS.md`: uma seção "Translation runtime", no espelho de "Speech runtime" (modelos, revisões, runtime por plataforma, regra de rota, como rodar cada e2e);
   - `docs/heranca.md`: os módulos novos e os números;
   - `THIRD_PARTY.md`: as licenças das Global Constraints;
@@ -656,8 +656,8 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `romanization_appears_with_the_lyrics`: depois do `wait --state found` (o `wait` do `linea-ctl` só olha o `lyrics.status`, `tools/linea-ctl.ts:113-129`), o primeiro `state` já traz `romanization`;
     - `translation_arrives_from_the_current_line`: `fake` na posição da linha 6; o primeiro `Lines` contém a linha 6;
     - `turning_translation_off_clears_it`;
-    - `the_dom_shows_aux_under_the_line_and_none_in_the_bar`: pelo `eval`, o `getBoundingClientRect` de cada `.ptc__aux` fica abaixo do texto da linha dona; na Barra não há `.ptc__aux`;
-    - `the_notice_never_covers_the_window_controls`: usa só a faixa `zh`, que nenhum outro teste traduz. Os testes dividem uma instância e um `LINEA_CACHE_DIR`, e um par (letra, destino) já traduzido responde do cache com `Status(Done)` sem chamar o `prepare`, então a trava nunca seria alcançada. `translate-fake --hold on`, depois `aux --translate on --target pt`; o teste consulta o `state()` em laço, a cada 250 ms e com prazo de 10 s, até ver `translation.status` `preparing` com `percent` 50, como o `sync.e2e` faz com o `lyrics.sync` (`sync.e2e.test.ts:111-118`); o `wait` do `linea-ctl` não serve, porque só olha o `lyrics.status`. Então, pelo `eval`, o `.ptc__notice` existe e o retângulo dele não cruza o dos controles da janela (`.wc`, que existe no DOM mesmo invisível). Depois `translate-fake --hold off`, e o mesmo laço espera o status sair de `preparing`; aí o aviso não está mais no DOM. A trava é solta também num `finally`, para uma falha não deixar os testes seguintes presos em `preparing`. O caso com o selo de tempo aproximado fica no rig (Task 7), porque o app ao vivo nunca mostra o selo;
+    - `the_dom_shows_aux_under_the_line_and_none_in_the_bar`: pelo `eval`, o `getBoundingClientRect` de cada `[data-aux]` fica abaixo do texto da linha dona; na Barra não há `[data-aux]`;
+    - `the_notice_never_covers_the_window_controls`: usa só a faixa `zh`, que nenhum outro teste traduz. Os testes dividem uma instância e um `LINEA_CACHE_DIR`, e um par (letra, destino) já traduzido responde do cache com `Status(Done)` sem chamar o `prepare`, então a trava nunca seria alcançada. `translate-fake --hold on`, depois `aux --translate on --target pt`; o teste consulta o `state()` em laço, a cada 250 ms e com prazo de 10 s, até ver `translation.status` `preparing` com `percent` 50, como o `sync.e2e` faz com o `lyrics.sync` (`sync.e2e.test.ts:111-118`); o `wait` do `linea-ctl` não serve, porque só olha o `lyrics.status`. Então, pelo `eval`, a segunda pílula do `SyncPill` (o aviso) existe e o retângulo dela não cruza o do `[data-regular-chrome]`, a barra do topo com os controles da janela. Depois `translate-fake --hold off`, e o mesmo laço espera o status sair de `preparing`; aí o aviso não está mais no DOM. A trava é solta também num `finally`, para uma falha não deixar os testes seguintes presos em `preparing`. O caso com o selo de tempo aproximado fica no rig (Task 7), porque o app ao vivo nunca mostra o selo;
     - `the_aux_prefs_live_in_the_test_config_dir`: depois do `aux`, o `aux.json` existe no `LINEA_CONFIG_DIR` do teste;
     - `the_next_track_never_shows_the_previous_translation`: troca da faixa `ko` para a `ja`.
   - `translate.e2e.test.ts`, na máquina Linux de testes, com `LINEA_E2E_RUNTIME_DIR` e o LRCLIB falso com três faixas (a do fixture inglês da sincronia, a do fixture espanhol e uma `ko` inventada), numa instância própria, como o `sync.e2e`. Cada teste passa `--target` explícito:

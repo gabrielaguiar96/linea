@@ -12,7 +12,7 @@ use super::{AsrError, Backend};
 /// The Cohere Transcribe 2 Nano GGUF (q8_0), pinned to a revision of `cstr/cohere-transcribe-2.0-nano-GGUF`.
 pub(crate) const MODEL_FILE: &str = "cohere-transcribe-2-nano-q8_0.gguf";
 const MODEL_URL: &str = "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/9a191d6b52e9f34aeb69411cb801c0ec4931f857/cohere-transcribe-2-nano-q8_0.gguf";
-const MODEL_SHA256: &str = "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037";
+pub(crate) const MODEL_SHA256: &str = "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037";
 /// CrispASR v0.8.57 (commit 328e046), the official release builds.
 const CRISPASR_RELEASE: &str = "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.57";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -47,11 +47,11 @@ pub async fn ensure_model(cache: &Path, progress: impl Fn(u8) + Send) -> Result<
 }
 
 /// The CrispASR v0.8.57 binary. Linux and Windows: the release build for `backend`, kept with its
-/// folder (the libraries next to it) in `<cache>/bin`. Mac: `$LINEA_CRISPASR_BIN`, always Metal.
-pub async fn ensure_crispasr(cache: &Path, backend: Backend) -> Result<PathBuf, AsrError> {
+/// folder (the libraries next to it) in `<cache>/bin`. Mac: `mac_binary`, always Metal.
+pub async fn ensure_crispasr(cache: &Path, backend: Backend, mac_binary: Option<&Path>) -> Result<PathBuf, AsrError> {
     if cfg!(target_os = "macos") {
-        // There is no macOS release build: scripts/macos/build-crispasr.sh makes one (Metal).
-        return std::env::var_os("LINEA_CRISPASR_BIN").map(PathBuf::from).filter(|bin| bin.is_file()).ok_or(AsrError::NoMacBinary);
+        // There is no macOS release build: scripts/macos/build-crispasr.sh makes one (Metal), and the caller says where it is.
+        return mac_binary.filter(|bin| bin.is_file()).map(Path::to_path_buf).ok_or_else(|| AsrError::NoMacBinary(mac_binary.map(Path::to_path_buf)));
     }
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let (asset, sha256) = crispasr_asset(os, arch, backend).ok_or_else(|| AsrError::Unsupported(format!("{os} {arch}")))?;

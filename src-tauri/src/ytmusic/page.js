@@ -1,0 +1,559 @@
+// Linea's side of the YouTube Music page: runs at the start of every document of the page's webview, after song.js
+// and picture.js and in one function with them (`SCRIPT` in mod.rs), and does something only in the page itself (`window.__LINEA_ORIGIN`,
+// which the Rust side sets first). The page has no way into Linea: the Rust side evaluates `window.__linea.*`, and
+// takes only what `snapshot` and `answers` return.
+//
+//   snapshot()                       what the page is doing, read every 250 ms (`Snapshot` in reading.rs)
+//   load(id, play, startMs, loadId)  a song, playing or waiting at `startMs`
+//   again(loadId)                    the same load once more; see below
+//   play() pause() seek(ms) stop()   of that song; after `stop` there is none
+//   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
+//                                    only an ad is drawn
+//   home(again) more()               the Home (the one the page came with, or a new one), and its next shelves
+//   radio(id) open(id) pairs(ids)    a song's radio; the songs of an album, playlist or mix; songs with their clips
+//   answers(n)                       what came of one of these five, by the number it returned: `{ state: "waiting" |
+//                                    "failed" }`, or `{ state: "done", signedIn, answer }`, once; failed after 10 s with
+//                                    none, as of a list that YouTube Music does not have. Of `home` and `more` also
+//                                    `more`: whether there are shelves still to ask for
+//
+// **Asking again.** Now and then a load does not hold, by no fault of the song, and has to be made once more. The
+// page cannot do it: WebKit lets a page play only in answer to a gesture, and only the app's own `eval` counts as
+// one. So `snapshot().again` says why, and the Rust side evaluates `again(loadId)`, with the same `loadId`:
+//   "replaced"  the page put another song in the player: signed in, the account's last one, 1.6 to 3.7 s after it
+//               opens, or the next one of its own queue
+//   "stopped"   the song, or the ad before it, is in the player and does not start
+//   "refused"   YouTube refused the stream of a song it says is fine (`ump.spsrejectfailure`)
+// It goes on from where the song was, playing or not as last wanted. After `TRIES` in a row with no music in
+// between it is `null`, and `gaveUp` says why. A new load, or a play, starts the count again.
+//
+// The queue is Linea's: from the end of a song to the next `load`, and before the first one, whatever the page
+// starts is stopped before it sounds. All numbers here were measured: docs/spikes/ytmusic/results.md.
+if (window.top !== window || window.location.origin !== window.__LINEA_ORIGIN) return;
+
+// The player keeps what it was last asked for (`picture.js`) for every page to come, and one that ends before it is asked
+// for "auto" again leaves it there: a picture was once held at 144p by it. Nobody chooses one in Linea, so it goes before
+// the player reads it.
+try {
+  window.localStorage.removeItem("yt-player-quality");
+} catch {} // a page with no store has none
+
+const NO_CLIP = "MUSIC_VIDEO_TYPE_ATV";
+/** How long the page is given to answer; signed in, it leaves some of its first asks with no answer at all. */
+const ANSWER_MS = 10_000;
+/** `HTMLMediaElement.HAVE_FUTURE_DATA`: from here on it could play. */
+const COULD_PLAY = 3;
+const FRAME_MS = 16;
+
+const root = () => document.documentElement;
+const player = () => document.getElementById("movie_player");
+const ask = (name, ...args) => {
+  const p = player();
+  return p && typeof p[name] === "function" ? p[name](...args) : undefined;
+};
+const config = (key) => (window.ytcfg ? window.ytcfg.get(key) : undefined);
+const signedIn = () => config("LOGGED_IN") === true;
+const number = (value) => (Number.isFinite(value) ? value : 0);
+
+// ---- the song: what song.js decides, done ----
+
+/** What the player shows now. Its `<video>` may come after it. */
+const see = () => {
+  const p = player();
+  const video = p && p.querySelector("video");
+  const data = ask("getVideoData") || {};
+  const { playabilityStatus, videoDetails } = ask("getPlayerResponse") || {};
+  return {
+    id: data.video_id || "",
+    title: data.title || null,
+    author: data.author || null,
+    code: data.errorCode || null,
+    state: ask("getPlayerState") ?? UNSTARTED,
+    timeS: number(ask("getCurrentTime")),
+    durationS: number(ask("getDuration")),
+    rate: number(ask("getPlaybackRate")) || 1,
+    status: (playabilityStatus && playabilityStatus.status) || null,
+    about: (videoDetails && videoDetails.videoId) || null,
+    clip: videoDetails ? videoDetails.musicVideoType !== NO_CLIP : null,
+    frames: video && video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : null,
+    ad: p && p.classList.contains("ad-showing") ? { playing: Boolean(video && !video.paused), ready: Boolean(video && video.readyState >= COULD_PLAY), timeS: number(video && video.currentTime) } : null,
+    opening: opening(),
+  };
+};
+
+const DO = {
+  load({ id, play, atS }) {
+    ask(play ? "loadVideoById" : "cueVideoById", { videoId: id, startSeconds: atS });
+    if (play) ask("unMute"), ask("playVideo");
+  },
+  play: () => ask("playVideo"),
+  pause: () => ask("pauseVideo"),
+  seek: (atS) => ask("seekTo", atS, true),
+  stop: () => ask("stopVideo"),
+};
+
+// The player comes after the document, and tells of its changes only to who listens.
+let listened = null;
+const listen = () => {
+  const p = player();
+  if (!p || p === listened || typeof p.loadVideoById !== "function") return;
+  listened = p;
+  p.addEventListener("onStateChange", (state) => tick({ state }));
+  p.addEventListener("onError", () => tick({ error: true }));
+};
+
+let now = { has: null, song: null };
+let watching = false;
+/** The one place where the song changes. The player speaks from inside what it is told: the new state is kept first. */
+const tick = (event = {}) => {
+  listen();
+  const { asks, ...next } = step(now, event, see(), Date.now());
+  now = next;
+  // Until the song's first frame Linea's cover, under the page, is what shows.
+  root().classList.toggle("linea-wait", !(next.song && next.song.frame));
+  for (const [name, arg] of asks) DO[name](arg);
+  // (WebKitGTK never calls `requestVideoFrameCallback`.) Out of sight nothing is drawn: the next reading looks.
+  if (watching || document.hidden || !awaitsFrame(now.song)) return;
+  watching = true;
+  setTimeout(() => ((watching = false), tick()), FRAME_MS);
+};
+
+/** Whether a screen of Linea's shows the clip, the last one that kept a place for it. */
+let clipGoes = false;
+const ASKED_EVERY_MS = 250;
+let shows = null;
+let looksAgain = false;
+/** What becomes of the picture (picture.js). While a better one is asked for it is looked at whoever reads the page: the
+ *  player goes back to "auto" even so. */
+const seePicture = () => {
+  const { song } = now;
+  const [width, height] = [window.innerWidth, window.innerHeight].map((side) => Math.round(side * (window.devicePixelRatio || 1)));
+  const { range, ...next } = picture(
+    shows,
+    {
+      load: song ? song.loadId : null,
+      px: width * height,
+      plays: Boolean(clipGoes && song && song.phase === "on" && song.state === PLAYING && !song.ad && song.frame && song.clip !== false),
+      ad: Boolean(player()?.classList.contains("ad-showing")),
+      fetched: ask("getPlaybackQuality"),
+      best: () => bestOf(ask("getStatsForNerds")?.resolution),
+    },
+    Date.now(),
+  );
+  shows = next;
+  if (range) ask("setPlaybackQualityRange", ...range);
+  if (!next.asked || looksAgain) return;
+  looksAgain = true;
+  setTimeout(() => ((looksAgain = false), seePicture()), ASKED_EVERY_MS);
+};
+
+const THERE = "ytmusic-you-there-renderer yt-button-renderer button";
+/** "Are you still there?", asked with a pause after 41 min with nobody at the page: what the person does in Linea does not
+ *  count there. A song they play in Linea is their answer, given as their hand would: a press on the box's own button.
+ *  Its `mousedown` is what the page takes for somebody there, and `click()` has none: with only that the box closes, and
+ *  every song from then on pauses again. Linea never answers by itself. */
+const answerThere = () => {
+  const box = [...document.querySelectorAll("tp-yt-paper-dialog")].find((one) => one.opened && one.querySelector(THERE));
+  const yes = box?.querySelector(THERE);
+  yes?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true }));
+  yes?.click();
+};
+
+/** The page asks the person before its document goes, in a box of the browser's own that stops everything until it is
+ *  answered. Nobody is to see one, and the song goes on in the document that comes: heard first, it goes no further. */
+window.addEventListener("beforeunload", (event) => event.stopImmediatePropagation());
+
+// ---- what the system shows as playing ----
+
+/** The one of linea-media's own.rs, whose readers of the system know the page's session by it, in an ad too. It ends
+ *  the artist, unseen, before the system hears of it (the album is not told to Windows by a WebView2 before 150). */
+const OWN_MARK = "\u2063\u2064\u2063";
+const sign = ({ mediaSession } = navigator) => {
+  // On its class: WebKit may throw the object away and make another one, with nothing of ours in it.
+  const its = mediaSession && Object.getPrototypeOf(mediaSession);
+  const own = its && Object.getOwnPropertyDescriptor(its, "metadata");
+  if (!own?.set) return;
+  Object.defineProperty(its, "metadata", {
+    ...own,
+    set(metadata) {
+      const signed = metadata ?? new MediaMetadata({});
+      if (!signed.artist.endsWith(OWN_MARK)) signed.artist += OWN_MARK;
+      own.set.call(this, signed);
+    },
+  });
+  mediaSession.metadata = null; // what plays with nothing said of it is the page's too
+};
+sign();
+
+// ---- only the video ----
+
+// The top layer (`popover`): there `fixed` is the window's, whatever an ancestor's transform. Only one that is not drawn
+// takes the player with it, and the page does that to a clip in its own mode for songs (`playback-mode="ATV_PREFERRED"`,
+// `#song-video`), which stays as its queue left it: Linea's loads do not change it. So none of them may, by any name.
+const CSS = `
+  html.linea-video, html.linea-video body { background: transparent !important; overflow: hidden !important; }
+  html.linea-video body * { visibility: hidden !important; }
+  html.linea-video :has(.linea-player) { display: block !important; content-visibility: visible !important; }
+  html.linea-video .linea-player { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; border: 0 !important; padding: 0 !important; background: transparent !important; }
+  html.linea-video.linea-round .linea-player { clip-path: inset(0 round var(--linea-radius)) !important; }
+  html.linea-video .linea-player::backdrop { background: transparent !important; }
+  html.linea-video .linea-player .html5-video-container, html.linea-video .linea-player video { visibility: visible !important; position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
+  html.linea-video .linea-player video { transform: none !important; object-fit: contain !important; }
+  /* An ad keeps all that YouTube shows with it: the skip button, the advertiser, the countdown. */
+  html.linea-video .linea-player.ad-showing, html.linea-video .linea-player.ad-showing * { visibility: visible !important; }
+  /* Linea's cover, under the page, is what shows until the song's first frame and wherever its clip does not go
+     (linea-cover). Never 0: WebKit stops drawing. */
+  html.linea-video:is(.linea-wait, .linea-cover) .linea-player:not(.ad-showing) { opacity: 0.001 !important; }
+`;
+let isolates = false;
+const isolated = () => {
+  const p = player();
+  return Boolean(p && isolates && p.classList.contains("linea-player") && p.matches(":popover-open") && p.getClientRects().length > 0);
+};
+const isolate = () => {
+  const p = player();
+  if (!p || !isolates || isolated()) return;
+  p.classList.add("linea-player");
+  p.popover = "manual";
+  if (!p.matches(":popover-open")) p.showPopover();
+};
+// The page moves its player between its screens, and a moved popover closes: opened again before anything is drawn.
+let watched = false;
+const keepOnly = () => {
+  if (!document.getElementById("linea-style")) {
+    const style = document.createElement("style");
+    style.id = "linea-style";
+    style.textContent = CSS;
+    root().append(style);
+  }
+  if (watched) return;
+  watched = true;
+  new MutationObserver(isolate).observe(root(), { childList: true, subtree: true });
+};
+
+// ---- what only the page can ask for ----
+
+/** The last ask of each kind: `{ n, kind, id, askedAt, state, take, signedIn, answer, more }`. `take(one)` settles it, if
+ *  it can, from what the page already has. */
+const asks = { home: null, more: null, radio: null, open: null, pairs: null };
+let numbers = 0;
+const begin = (kind, rest) => (asks[kind] = { n: ++numbers, kind, askedAt: Date.now(), state: "waiting", ...rest });
+const isWaiting = (one) => Boolean(one && one.state === "waiting");
+/** A list is being opened over the song: the page plays its first one in its place, which is silenced as any
+ *  other, and Linea's is not asked for again until it had the time to `load` the list. */
+function opening() {
+  const { open } = asks;
+  if (!open || open.loaded) return false;
+  return Date.now() < (isWaiting(open) ? open.askedAt + ANSWER_MS : open.doneAt + SETTLE_MS);
+}
+
+// Only what linea-core reads of an answer leaves the page (`home::shelves`, `radio::songs`,
+// `radio::described_songs`): a real one also has
+// the account's name and picture, in the first shelf's header, and the visitor's ids.
+const TEXTS = ["runs", "text", "navigationEndpoint"];
+const KEPT = {
+  contents: ["singleColumnBrowseResultsRenderer", "singleColumnMusicWatchNextResultsRenderer", "musicCarouselShelfRenderer", "musicGridCarouselShelfViewModel", "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer", "musicMultiRowListItemRenderer", "lockupViewModel", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
+  singleColumnBrowseResultsRenderer: ["tabs"],
+  singleColumnMusicWatchNextResultsRenderer: ["tabbedRenderer"],
+  tabbedRenderer: ["watchNextTabbedResultsRenderer"],
+  watchNextTabbedResultsRenderer: ["tabs"],
+  tabs: ["tabRenderer"],
+  tabRenderer: ["content"],
+  content: ["sectionListRenderer", "musicQueueRenderer", "playlistPanelRenderer", "musicPlayButtonRenderer", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
+  queueDatas: ["content"],
+  sectionListRenderer: ["contents"],
+  musicQueueRenderer: ["content"],
+  playlistPanelRenderer: ["contents"],
+  musicCarouselShelfRenderer: ["header", "contents"],
+  header: ["musicCarouselShelfBasicHeaderRenderer", "sectionHeaderViewModel"],
+  musicCarouselShelfBasicHeaderRenderer: ["title"],
+  musicGridCarouselShelfViewModel: ["header", "contents"],
+  sectionHeaderViewModel: ["headline"],
+  headline: ["content"],
+  lockupViewModel: ["metadata", "contentImage", "rendererContext"],
+  metadata: ["lockupMetadataViewModel"],
+  lockupMetadataViewModel: ["title"],
+  contentImage: ["thumbnailViewModel"],
+  thumbnailViewModel: ["image", "overlays"],
+  image: ["sources"],
+  sources: ["url", "width", "height"],
+  overlays: ["thumbnailHoverOverlayViewModel"],
+  thumbnailHoverOverlayViewModel: ["rendererContext"],
+  rendererContext: ["commandContext"],
+  commandContext: ["onTap"],
+  onTap: ["innertubeCommand", "watchEndpoint"],
+  musicMultiRowListItemRenderer: ["title", "onTap"],
+  innertubeCommand: ["watchEndpoint", "watchPlaylistEndpoint", "browseEndpoint"],
+  musicTwoRowItemRenderer: ["title", "subtitle", "navigationEndpoint", "thumbnailRenderer", "thumbnailOverlay"],
+  musicResponsiveListItemRenderer: ["thumbnail", "flexColumns", "overlay"],
+  flexColumns: ["musicResponsiveListItemFlexColumnRenderer"],
+  musicResponsiveListItemFlexColumnRenderer: ["text"],
+  thumbnailOverlay: ["musicItemThumbnailOverlayRenderer"],
+  overlay: ["musicItemThumbnailOverlayRenderer"],
+  musicItemThumbnailOverlayRenderer: ["content"],
+  musicPlayButtonRenderer: ["playNavigationEndpoint"],
+  playlistPanelVideoWrapperRenderer: ["primaryRenderer", "counterpart"],
+  counterpart: ["counterpartRenderer", "segmentMap"],
+  segmentMap: ["segment"],
+  segment: ["primaryVideoStartTimeMilliseconds", "counterpartVideoStartTimeMilliseconds", "durationMilliseconds"],
+  counterpartRenderer: ["playlistPanelVideoRenderer"],
+  primaryRenderer: ["playlistPanelVideoRenderer"],
+  playlistPanelVideoRenderer: ["videoId", "title", "shortBylineText", "lengthText", "thumbnail", "navigationEndpoint"],
+  title: [...TEXTS, "content"],
+  subtitle: TEXTS,
+  text: TEXTS,
+  shortBylineText: TEXTS,
+  lengthText: TEXTS,
+  runs: TEXTS,
+  navigationEndpoint: ["watchEndpoint", "watchPlaylistEndpoint", "browseEndpoint"],
+  playNavigationEndpoint: ["watchEndpoint", "watchPlaylistEndpoint"],
+  watchEndpoint: ["videoId", "playlistId", "watchEndpointMusicSupportedConfigs"],
+  watchEndpointMusicSupportedConfigs: ["watchEndpointMusicConfig"],
+  watchEndpointMusicConfig: ["musicVideoType"],
+  watchPlaylistEndpoint: ["playlistId"],
+  browseEndpoint: ["browseId", "browseEndpointContextSupportedConfigs"],
+  browseEndpointContextSupportedConfigs: ["browseEndpointContextMusicConfig"],
+  browseEndpointContextMusicConfig: ["pageType"],
+  thumbnailRenderer: ["musicThumbnailRenderer"],
+  thumbnail: ["musicThumbnailRenderer", "thumbnails"],
+  musicThumbnailRenderer: ["thumbnail"],
+  thumbnails: ["url", "width", "height"],
+};
+/**
+ * Under a playlist YouTube Music writes its owner, who may be the account, and nothing tells that name from an
+ * artist's. So a card's second line leaves the page only where it names no person: a song or a video, an album,
+ * and the lists YouTube Music makes itself (`RD…`).
+ */
+const lineLeaves = (to, overlay) => {
+  if (to?.watchEndpoint) return true;
+  const page = to?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+  if (page === "MUSIC_PAGE_TYPE_ALBUM") return true;
+  const plays = to?.watchPlaylistEndpoint ? to : overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint;
+  return String((plays?.watchPlaylistEndpoint ?? plays?.watchEndpoint)?.playlistId).startsWith("RD");
+};
+const listOf = (value) => (Array.isArray(value) ? value : []);
+/** Where a row leads: its title, the first column, says it. */
+const rowLeads = ([first]) => listOf(first?.musicResponsiveListItemFlexColumnRenderer?.text?.runs).find((run) => run?.navigationEndpoint)?.navigationEndpoint;
+/** `node`, found under `key`, with only what is kept of it. A section or a card of another kind stays as an empty
+ *  object: linea-core tells one it may skip from one it does not know. */
+const keep = (node, key) => {
+  if (Array.isArray(node)) return node.map((child) => keep(child, key));
+  if (node === null || typeof node !== "object") return node;
+  const names = KEPT[key] || [];
+  const out = {};
+  for (const [name, child] of Object.entries(node)) {
+    if (name === "subtitle" && !lineLeaves(node.navigationEndpoint, node.thumbnailOverlay)) continue;
+    if (name === "flexColumns" && Array.isArray(child) && !lineLeaves(rowLeads(child), node.overlay)) {
+      out[name] = keep(child.slice(0, 1), name);
+      continue;
+    }
+    if (names.includes(name)) out[name] = keep(child, name);
+    else if (key === "contents") out[name] = {};
+  }
+  return out;
+};
+
+const settle = (one, answer, account, more) => {
+  if (isWaiting(one)) Object.assign(one, answer ? { state: "done", signedIn: account, answer, more } : { state: "failed" }, { doneAt: Date.now() });
+};
+const loggedIn = (body) => listOf(body.responseContext?.serviceTrackingParams).some((service) => listOf(service?.params).some((param) => param?.key === "logged_in" && param.value === "1"));
+const kept = (contents) => ({ contents: keep(contents, "contents") });
+const listed = (body) => (body && body.contents ? kept(body.contents) : null);
+
+/**
+ * The Home the page has, as it came: `parts` of `{ signedIn, answer }`, each in the shape of the first. `given`: how many
+ * of them Linea has. `next`: what the page asks for the next one with, `null` after the last; it stays in the page.
+ * The page asks for the next part by itself too, whenever its mark comes into sight: each is kept until Linea asks for it.
+ * `order`: which request it is the answer to, 0 for the one the page came with.
+ */
+let home = null;
+let drawnAt = null;
+const HOME = "FEmusic_home";
+const MARK = "ytmusic-browse-response yt-next-continuation";
+const DOWN_MS = 60;
+const homePart = (sections, account) => ({ signedIn: account, answer: kept({ singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { sectionListRenderer: { contents: sections } } } }] } }) });
+const nextOf = (list) => list.continuations?.[0]?.nextContinuationData?.continuation ?? null;
+/** The one the page came with, from the data its list of sections was given; none while it has none. Its mark is drawn
+ *  after them, and there is none when there are no more. */
+const SECTIONS = "ytmusic-browse-response ytmusic-section-list-renderer";
+const drawnHome = () => {
+  const sections = document.querySelector(SECTIONS)?.data?.contents;
+  if (!Array.isArray(sections) || sections.length === 0) return null;
+  const next = document.querySelector(MARK)?.data?.continuation ?? null;
+  drawnAt ??= Date.now();
+  if (next === null && Date.now() - drawnAt < SETTLE_MS) return null;
+  return { order: 0, parts: [homePart(sections, signedIn())], given: 0, next };
+};
+const give = (one, at) => {
+  const part = home.parts[at];
+  if (part) home.given = at + 1;
+  const { signedIn: account, answer } = part ?? homePart([], home.parts[0].signedIn);
+  settle(one, answer, account, home.given < home.parts.length || home.next !== null);
+};
+const takeHome = (one) => {
+  if (!one.again) home ??= drawnHome();
+  if (home && (!one.again || home.order > one.after)) give(one, 0);
+};
+const takeMore = (one) => {
+  if (!home || home.given === 0) return settle(one, null); // not of the Home that Linea has
+  if (home.given < home.parts.length || home.next === null) return give(one, home.given);
+  // The page asks when its mark comes into sight: away from it first, so that coming back is a change.
+  const mark = document.querySelector(MARK);
+  if (one.down || mark?.data?.continuation !== home.next) return; // none now, or another Home's
+  one.down = true;
+  window.scrollTo(0, 0);
+  setTimeout(() => mark.scrollIntoView({ block: "center" }), DOWN_MS);
+};
+
+// What the page is answered. Whose an answer is, it says itself (measured: a list's, its id; the Home's, its own), and the
+// page's request is never touched: it comes compressed by the page's own code, and not every webview can undo that. One
+// that nobody waits for is not even copied. One that failed, or was called off, says of nothing what it was: the ask goes
+// on waiting, for the next one or for its time to end. Only the Home's next part is known by its address.
+const isHome = (tab) => tab?.endpoint?.browseEndpoint?.browseId === HOME;
+const hearHome = (order, body) => {
+  const tab = body?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer;
+  const list = tab?.content?.sectionListRenderer;
+  // The page makes one request of two for the same place, so an earlier one's answer may be the later ask's; but it never
+  // takes the place of a later answer.
+  if (!isHome(tab) || !Array.isArray(list?.contents) || home?.order > order) return;
+  home = { order, parts: [homePart(list.contents, loggedIn(body))], given: home?.given ? 1 : 0, next: nextOf(list) };
+};
+const hearMore = (of, token, body) => {
+  if (of.next !== token) return; // here already
+  const list = body?.continuationContents?.sectionListContinuation;
+  if (!Array.isArray(list?.contents)) return of === home ? settle(asks.more, null) : undefined;
+  of.parts.push(homePart(list.contents, loggedIn(body)));
+  of.next = nextOf(list);
+};
+const hearList = (body) => {
+  const tabs = body?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs;
+  const queue = tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer;
+  if (queue?.playlistId === asks.open.id) settle(asks.open, listed(body), loggedIn(body));
+};
+let orders = 0;
+/** What to do with the answer to a request for `endpoint`, or nothing when Linea waits for none of it. */
+const hears = (endpoint, token) => {
+  if (endpoint === "next") return token === null && isWaiting(asks.open) ? hearList : null;
+  if (token === null) return isWaiting(asks.home) ? hearHome.bind(null, ++orders) : null;
+  home ??= drawnHome();
+  return home?.next === token ? hearMore.bind(null, home, token) : null;
+};
+const listenTo = ([input, init], answer) => {
+  const [path, query] = String(input?.url ?? input).split("?");
+  const [, endpoint] = /\/youtubei\/v1\/(browse|next)$/.exec(path) ?? [];
+  const hear = endpoint && hears(endpoint, new URLSearchParams(query).get("continuation"));
+  if (!hear) return;
+  const isCalledOff = () => (init?.signal ?? input?.signal)?.aborted;
+  // Copied before the page has the answer: it may read it at once, and then there is no copy to take.
+  answer.then((response) => response.clone().json()).then(hear, () => isCalledOff() || hear(null)).catch(() => {});
+};
+const { fetch } = window;
+window.fetch = function (...args) {
+  const answer = fetch.apply(this, args);
+  try {
+    listenTo(args, answer);
+  } catch {} // whatever changed in the page, its own request is as it was
+  return answer;
+};
+
+/** The page goes somewhere by its own navigation, as a click on one of its links does: it asks with its session. */
+const visit = (endpoint) => {
+  const app = document.querySelector("ytmusic-app");
+  if (!app) return false;
+  app.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));
+  return true;
+};
+
+window.__linea = {
+  snapshot() {
+    isolate();
+    tick();
+    seePicture();
+    return {
+      atMs: Date.now(),
+      ready: Boolean(player() && typeof player().loadVideoById === "function"),
+      signedIn: signedIn(),
+      online: navigator.onLine,
+      only: isolated(),
+      ...tell(now.song, Date.now()),
+    };
+  },
+
+  load(id, play, startMs, loadId) {
+    if (asks.open) asks.open.loaded = true;
+    tick({ load: { id, play, atS: startMs / 1000, loadId } });
+    seePicture();
+    if (play) answerThere();
+  },
+  again: (loadId) => tick({ again: { loadId } }),
+  play() {
+    tick({ play: {} });
+    answerThere();
+  },
+  pause: () => tick({ pause: {} }),
+  seek: (ms) => tick({ seek: { atS: ms / 1000 } }),
+  stop: () => tick({ stop: {} }),
+
+  only(on, radius, clip) {
+    isolates = on;
+    clipGoes = on && clip;
+    keepOnly();
+    root().classList.toggle("linea-video", on);
+    root().classList.toggle("linea-cover", on && !clip);
+    root().classList.toggle("linea-round", on && radius > 0);
+    root().style.setProperty("--linea-radius", `${radius}px`);
+    const p = player();
+    if (on) return isolate();
+    // As it was: a popover that is not open is not drawn at all.
+    if (p) p.removeAttribute("popover"), p.classList.remove("linea-player");
+  },
+
+  home(again) {
+    const one = begin("home", { again, after: home?.order ?? 0, take: takeHome });
+    if (again && !visit({ browseEndpoint: { browseId: HOME } })) settle(one, null);
+    return one.n;
+  },
+  more() {
+    const one = begin("more", { take: takeMore });
+    takeMore(one);
+    return one.n;
+  },
+  // Of the page's own the radio also starts its first song, over the one that plays: asked for here, with nothing
+  // of the account.
+  radio(id) {
+    const one = begin("radio");
+    const { clientName, clientVersion, hl, gl } = config("INNERTUBE_CONTEXT")?.client ?? {};
+    if (!clientName) return settle(one, null), one.n;
+    const body = { context: { client: { clientName, clientVersion, hl, gl } }, videoId: id, playlistId: `RDAMVM${id}`, isAudioOnly: true, enablePersistentPlaylistPanel: true };
+    fetch("/youtubei/v1/next?prettyPrint=false", { method: "POST", credentials: "omit", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then((response) => response.json())
+      .then((answer) => settle(one, listed(answer), false))
+      .catch(() => settle(one, null));
+    return one.n;
+  },
+  // Only the page's own requests have its session, and this one only describes the videos: nothing plays, and the page's
+  // queue stays as it is.
+  pairs(ids) {
+    const one = begin("pairs");
+    const network = document.querySelector("ytmusic-app")?.networkManager;
+    if (!signedIn() || !network) return settle(one, null), one.n;
+    Promise.resolve(network.fetch("/music/get_queue", { videoIds: ids }))
+      .then((answer) => settle(one, Array.isArray(answer?.queueDatas) ? { queueDatas: keep(answer.queueDatas, "queueDatas") } : null, loggedIn(answer)))
+      .catch(() => settle(one, null));
+    return one.n;
+  },
+  open(id) {
+    const one = begin("open", { id });
+    if (!visit({ watchPlaylistEndpoint: { playlistId: id } })) settle(one, null);
+    return one.n;
+  },
+  answers(n) {
+    const one = Object.values(asks).find((asked) => asked && asked.n === n);
+    if (!one) return { state: "failed" };
+    if (isWaiting(one) && one.take) one.take(one);
+    if (Date.now() - one.askedAt >= ANSWER_MS) settle(one, null);
+    if (isWaiting(one)) return { state: "waiting" };
+    const { state, signedIn: account, answer, more } = one;
+    Object.assign(one, { state: "failed", answer: null });
+    return state === "done" ? { state, signedIn: account, answer, ...(more !== undefined && { more }) } : { state };
+  },
+};

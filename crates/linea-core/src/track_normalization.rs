@@ -13,8 +13,7 @@
 //! the same track under different keys.
 
 pub(crate) fn clean_youtube_title(title: &str) -> String {
-    let without_noise =
-        remove_video_noise_segments(&remove_video_noise_segments(title, '(', ')'), '[', ']');
+    let without_noise = BRACKETS.iter().fold(title.to_string(), |title, (open, close)| remove_video_noise_segments(&title, *open, *close));
     let without_youtube_suffix = strip_youtube_suffix(&without_noise);
     let without_event_suffix = strip_video_event_suffix(&without_youtube_suffix);
     let without_live_session = strip_live_session_suffix(&without_event_suffix);
@@ -74,12 +73,16 @@ fn strip_bare_event_labels(title: &str) -> String {
         "music video",
         "visualiser",
         "visualizer",
+        "official mv",
         "audio",
         "lyrics",
         "youtube",
+        "mv",
+        "m/v",
     ] {
         if let Some(rest) = lower.strip_suffix(label) {
-            if rest.ends_with(|c: char| !c.is_alphanumeric()) || rest.is_empty() {
+            // A title that is only the label is the song's name.
+            if rest.ends_with(|c: char| !c.is_alphanumeric()) && rest.contains(char::is_alphanumeric) {
                 return trimmed[..trimmed.len() - label.len()].trim().to_string();
             }
         }
@@ -87,26 +90,42 @@ fn strip_bare_event_labels(title: &str) -> String {
     trimmed.to_string()
 }
 
-pub(crate) fn strip_all_parenthetical(title: &str) -> String {
-    let mut output = String::new();
+/// The brackets a title may have a part of it in, half-width and full-width.
+pub(crate) const BRACKETS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('（', '）'), ('【', '】')];
+
+/// A title without its parts in brackets, and those parts. A bracket that never closes stays where it is.
+pub(crate) fn split_brackets(title: &str) -> (String, Vec<String>) {
+    let (mut outside, mut inside) = (String::new(), Vec::new());
     let mut rest = title;
-
-    while let Some(open_index) = rest.find('(') {
-        let content_start = open_index + 1;
-        if let Some(close_relative) = rest[content_start..].find(')') {
-            output.push_str(&rest[..open_index]);
-            rest = &rest[content_start + close_relative + 1..];
-        } else {
-            break;
-        }
+    while let Some((at, (open, close))) = rest.char_indices().find_map(|(at, ch)| Some((at, *BRACKETS.iter().find(|(open, _)| *open == ch)?))) {
+        let content = &rest[at + open.len_utf8()..];
+        let Some(end) = content.find(close) else { break };
+        outside.push_str(&rest[..at]);
+        inside.push(content[..end].trim().to_string());
+        rest = &content[end + close.len_utf8()..];
     }
+    outside.push_str(rest);
+    (outside.trim().trim_matches(['-', '–', '—']).trim().to_string(), inside)
+}
 
-    output.push_str(rest);
-    output
-        .trim()
-        .trim_matches(['-', '–', '—'])
-        .trim()
-        .to_string()
+pub(crate) fn strip_all_parenthetical(title: &str) -> String {
+    split_brackets(title).0
+}
+
+/// Whether two titles name the same song, whatever else each says of it: as they are, without an "Artist - " before them, or
+/// without what is in brackets; and what one has in brackets may be the other's whole name ("밤편지 (Through the Night)").
+pub(crate) fn same_title(left: &str, right: &str) -> bool {
+    // The names a title may go by, and what it has in brackets.
+    let forms = |title: &str| {
+        let cleaned = crate::types::strip_parenthetical_feature(&clean_youtube_title(title));
+        let song = split_youtube_artist_prefix(&cleaned);
+        let (outside, inside) = split_brackets(song.as_deref().unwrap_or(&cleaned));
+        let names: Vec<String> = [Some(cleaned), song, Some(outside)].into_iter().flatten().filter(|name| !name.is_empty()).collect();
+        (names, inside)
+    };
+    let ((left, left_inside), (right, right_inside)) = (forms(left), forms(right));
+    let any = |names: &[String], others: &[String]| names.iter().any(|name| others.iter().any(|other| crate::text::same_name(name, other)));
+    any(&left, &right) || any(&left, &right_inside) || any(&left_inside, &right)
 }
 
 pub(crate) fn remove_video_noise_segments(title: &str, opener: char, closer: char) -> String {
@@ -145,43 +164,38 @@ pub(crate) fn strip_youtube_suffix(title: &str) -> String {
 }
 
 pub(crate) fn normalize_noise_label(label: &str) -> String {
-    let normalized = label
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter_map(|token| {
-            let token = token.trim().to_ascii_lowercase();
-            (!token.is_empty()).then_some(token)
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-
+    let normalized = crate::text::words(label).join(" ");
     normalized
         .strip_prefix("official ")
         .unwrap_or(&normalized)
         .to_string()
 }
 
+/// Whether a title's part in brackets says only what the upload is ("Official Music Video", "Lyric-Video", "Áudio Oficial"),
+/// for the lyrics and the covers alike: every word of it is one an upload is described with, and one of them is enough alone.
+pub(crate) fn is_upload_label(label: &str) -> bool {
+    const ENOUGH: [&str; 14] = [
+        "official", "oficial", "video", "audio", "visualizer", "visualiser", "visualizador", "videoclip", "videoclipe", "lyrics", "lyricvideo",
+        "lyricsvideo", "mv", "youtube",
+    ];
+    const WITH_THEM: [&str; 15] = ["music", "musical", "lyric", "letra", "clip", "clipe", "com", "con", "with", "hd", "hq", "4k", "uhd", "full", "original"];
+    let words = crate::text::words(label);
+    let of = |list: &[&str], word: &String| list.contains(&word.as_str());
+    words.iter().any(|word| of(&ENOUGH, word)) && words.iter().all(|word| of(&ENOUGH, word) || of(&WITH_THEM, word))
+}
+
 pub(crate) fn is_video_noise_label(label: &str) -> bool {
     let normalized = normalize_noise_label(label);
 
-    matches!(
+    is_upload_label(label) || matches!(
         normalized.as_str(),
-        "audio"
-            | "clip oficial"
-            | "clipe oficial"
-            | "legendado"
-            | "legendada"
-            | "lyrics"
-            | "lyrics video"
-            | "lyric video"
-            | "lyric visualiser"
-            | "lyric visualizer"
-            | "music video"
-            | "video oficial"
-            | "video"
-            | "videoclipe oficial"
-            | "visualiser"
-            | "visualizer"
-            | "youtube"
+        "m v"
+            | "官方 mv"
+            | "뮤직비디오"
+            | "клип"
+            // Folded: "официальный клип".
+            | "официальныи клип"
+            | "официальное видео"
     ) || normalized.contains("amazon music")
         || normalized.contains("songline")
         || normalized.contains("live from")
@@ -245,9 +259,11 @@ pub(crate) fn split_artist_title_parts(title: &str) -> Option<(&str, &str)> {
         }
     }
 
+    // With no spaces around it, a hyphen is mostly part of a name ("Anti-Hero", "(feat. JAY-Z)"): it parts an artist of more
+    // than one word from the title, outside of brackets.
     if let Some((artist, track_title)) = title.split_once('-') {
-        if !artist.trim().is_empty()
-            && artist.trim().len() >= 2
+        if artist.trim().contains(' ')
+            && !BRACKETS.iter().any(|(open, _)| artist.contains(*open))
             && !track_title.trim().is_empty()
             && !track_title.contains('-')
         {
@@ -279,32 +295,46 @@ pub(crate) fn strip_terminal_punctuation(title: &str) -> String {
         .to_string()
 }
 
-pub(crate) fn strip_vevo_suffix(artist: &str) -> String {
-    let trimmed = artist.trim();
-    let topic_stripped = strip_topic_suffix(trimmed);
-    let lower = topic_stripped.to_ascii_lowercase();
+/// The suffix YouTube gives an artist's auto-generated channel, lowercased, with each dash it is
+/// written with: " - Topic".
+const TOPIC_SUFFIXES: [&str; 3] = [" - topic", " – topic", " — topic"];
 
-    for suffix in ["musicvevo", "vevo"] {
-        if lower.ends_with(suffix) && topic_stripped.len() > suffix.len() {
-            let stripped = topic_stripped[..topic_stripped.len() - suffix.len()].trim();
-            return split_camel_case_artist(stripped);
-        }
-    }
-
-    split_camel_case_artist(&topic_stripped)
+/// Whether `artist` is a channel name and not the artist as written: an auto-generated
+/// " - Topic" channel (any dash) or a VEVO channel ("HarryStylesVEVO"). [`strip_vevo_suffix`] gives
+/// the artist back from one; anything else is the artist already.
+pub(crate) fn is_channel_artist(artist: &str) -> bool {
+    strip_channel_suffix(artist).len() != artist.trim().len()
 }
 
-pub(crate) fn strip_topic_suffix(artist: &str) -> String {
+/// The artist without its channel suffix ([`is_channel_artist`]'s rule, the one copy of it): a
+/// " - Topic" (any dash), then a "MusicVEVO" or "VEVO", case aside. Empty when the name is only the
+/// suffix ("VEVO").
+pub(crate) fn strip_channel_suffix(artist: &str) -> &str {
+    let without_topic = strip_topic_suffix(artist);
+    // `to_ascii_lowercase` keeps every byte where it was, so the lowercased suffix's length cuts the
+    // original at the same place.
+    let lower = without_topic.to_ascii_lowercase();
+    match ["musicvevo", "vevo"].into_iter().find(|suffix| lower.ends_with(suffix)) {
+        Some(suffix) => without_topic[..without_topic.len() - suffix.len()].trim(),
+        None => without_topic,
+    }
+}
+
+pub(crate) fn strip_vevo_suffix(artist: &str) -> String {
+    // A name that is only the suffix stays as it is (without a " - Topic").
+    match strip_channel_suffix(artist) {
+        "" => split_camel_case_artist(strip_topic_suffix(artist)),
+        stripped => split_camel_case_artist(stripped),
+    }
+}
+
+pub(crate) fn strip_topic_suffix(artist: &str) -> &str {
     let trimmed = artist.trim();
     let lower = trimmed.to_ascii_lowercase();
-
-    for suffix in [" - topic", " – topic", " — topic"] {
-        if lower.ends_with(suffix) {
-            return trimmed[..trimmed.len() - suffix.len()].trim().to_string();
-        }
+    match TOPIC_SUFFIXES.iter().find(|suffix| lower.ends_with(*suffix)) {
+        Some(suffix) => trimmed[..trimmed.len() - suffix.len()].trim(),
+        None => trimmed,
     }
-
-    trimmed.to_string()
 }
 
 pub(crate) fn split_camel_case_artist(artist: &str) -> String {
@@ -332,41 +362,13 @@ pub(crate) fn split_camel_case_artist(artist: &str) -> String {
     final_output
 }
 
-/// Trim candidate parts of track titles and artists: leading/trailing
-/// whitespace, common dash separators (`-`, `–`, `—`), quote characters
-/// (`"`, `'`), and terminal sentence punctuation (`.`, `!`, `?`).
-///
-/// Distinct from `strip_terminal_punctuation` (which trims only terminal
-/// punctuation, not dashes or quotes) by including the dash and quote
-/// trims. Use this for artwork query candidates where the user-typed
-/// title may have any of these artifacts; use `strip_terminal_punctuation`
-/// for YouTube-derived titles that have already been cleaned of noise
-/// segments.
-// Used by the artwork lookup in the old app; kept with its tests while artwork is not ported.
-#[allow(dead_code)]
-pub(crate) fn normalize_candidate_part(value: &str) -> String {
-    value
-        .trim()
-        .trim_matches(['-', '–', '—'])
-        .trim()
-        .trim_matches('"')
-        .trim_matches('\'')
-        .trim()
-        .trim_end_matches(['.', '!', '?'])
-        .trim()
-        .to_string()
-}
-
 /// Lowercase a string and collapse any internal whitespace to single
 /// spaces. This is the single cache-part normalizer for BOTH the lyrics cache
 /// key (`lyrics::cache::cache_key_for_track`, via `normalize_cache_part`) and
 /// the artwork cache key (`artwork::cache::cache_key_for_track`), so the two
 /// caches normalize track metadata identically — do not reintroduce a second
 /// copy of the trim/lowercase/whitespace logic. Also used for album/artist
-/// match equality in `musicbrainz`. Distinct from `normalize_candidate_part`
-/// (which does not lowercase) and from `normalized_tokens_overlap` in
-/// `lyrics/mod.rs` (which splits into tokens rather than returning a
-/// single normalized string).
+/// match equality. Not the comparison of names, which is [`crate::text::same_name`]'s: this one keeps the accents.
 pub(crate) fn normalize_for_match(value: &str) -> String {
     value
         .trim()
@@ -376,70 +378,29 @@ pub(crate) fn normalize_for_match(value: &str) -> String {
         .join(" ")
 }
 
+/// A name with its surname's prefix joined ("Tate Mc Rae" is "Tate McRae", "Sinéad O Connor" is "Sinéad O'Connor"): `None`
+/// when no whole word of it is such a prefix before a capital.
 pub(crate) fn join_compound_surname(name: &str) -> Option<String> {
-    let prefixes = [
-        "Mc", "Mac", "O'", "D'", "De", "Da", "Del", "Della", "Van", "Von", "St.", "San", "Santa",
-        "La", "Las", "Los", "Le",
-    ];
+    const PREFIXES: [&str; 17] = ["Mc", "Mac", "O'", "D'", "De", "Da", "Del", "Della", "Van", "Von", "St.", "San", "Santa", "La", "Las", "Los", "Le"];
 
-    let trimmed = name.trim();
-    if trimmed.len() < 3 {
-        return None;
-    }
-
-    let mut result = trimmed.to_string();
+    let mut joined = String::with_capacity(name.len());
     let mut changed = false;
-
-    for prefix in &prefixes {
-        let search = format!("{prefix} ");
-        let mut start = 0;
-        while let Some(pos) = result[start..].find(&search) {
-            let absolute_pos = start + pos;
-            let after_prefix = absolute_pos + search.len();
-            if after_prefix < result.len()
-                && result[after_prefix..]
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_uppercase())
-            {
-                result.drain(absolute_pos + prefix.len()..absolute_pos + prefix.len() + 1);
-                changed = true;
-                start = absolute_pos + prefix.len();
-            } else {
-                start = absolute_pos + 1;
+    let mut words = name.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        joined.push_str(word);
+        let Some(next) = words.peek() else { break };
+        let capital = next.chars().next().is_some_and(char::is_uppercase);
+        match word {
+            "O" | "D" if capital => joined.push('\''),
+            _ if capital && PREFIXES.contains(&word) => {}
+            _ => {
+                joined.push(' ');
+                continue;
             }
         }
-
-        if *prefix == "O'" || *prefix == "D'" {
-            let space_variant = format!("{} ", prefix.trim_end_matches('\''));
-            let mut start = 0;
-            while let Some(pos) = result[start..].find(&space_variant) {
-                let absolute_pos = start + pos;
-                let after_prefix = absolute_pos + space_variant.len();
-                if after_prefix < result.len()
-                    && result[after_prefix..]
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_uppercase())
-                {
-                    result.replace_range(
-                        absolute_pos + prefix.len() - 1..absolute_pos + prefix.len(),
-                        "'",
-                    );
-                    changed = true;
-                    start = absolute_pos + prefix.len();
-                } else {
-                    start = absolute_pos + 1;
-                }
-            }
-        }
+        changed = true;
     }
-
-    if changed {
-        Some(result)
-    } else {
-        None
-    }
+    changed.then_some(joined)
 }
 
 #[cfg(test)]
@@ -447,36 +408,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalize_candidate_part_trims_leading_and_trailing_whitespace() {
-        assert_eq!(normalize_candidate_part("  Hello  "), "Hello");
+    fn channel_artists_are_the_topic_and_vevo_channels_only() {
+        for channel in ["Harry Styles - Topic", "Harry Styles – Topic", "Harry Styles — topic", "HarryStylesVEVO", "  OliviaRodrigoVEVO  "] {
+            assert!(is_channel_artist(channel), "{channel}");
+        }
+        for artist in ["Harry Styles", "Topic", "Rebecca Black", "The Topic Band", "Vevo Lover"] {
+            assert!(!is_channel_artist(artist), "{artist}");
+        }
+        // The strippers agree: a channel gives its artist back.
+        assert_eq!(strip_vevo_suffix("Harry Styles — Topic"), "Harry Styles");
+        assert_eq!(strip_topic_suffix("Harry Styles – Topic"), "Harry Styles");
     }
 
+    /// One rule for a channel name: what `is_channel_artist` calls a channel is what the strippers
+    /// (and `types::normalize_youtube_artist`) take a suffix off, and nothing else.
     #[test]
-    fn normalize_candidate_part_trims_dash_separators() {
-        assert_eq!(normalize_candidate_part("- Artist -"), "Artist");
-    }
-
-    #[test]
-    fn normalize_candidate_part_trims_quote_characters() {
-        assert_eq!(normalize_candidate_part("\"Title\""), "Title");
-    }
-
-    #[test]
-    fn normalize_candidate_part_trims_terminal_punctuation() {
-        assert_eq!(normalize_candidate_part("Track."), "Track");
-    }
-
-    #[test]
-    fn normalize_candidate_part_empty_string() {
-        assert_eq!(normalize_candidate_part(""), "");
-    }
-
-    #[test]
-    fn normalize_candidate_part_preserves_internal_whitespace_and_does_not_lowercase() {
-        assert_eq!(
-            normalize_candidate_part("  P!nk - So What  "),
-            "P!nk - So What"
-        );
+    fn the_channel_suffix_rule_is_one() {
+        use crate::types::normalize_youtube_artist;
+        for (name, artist) in [
+            ("Harry Styles - Topic", "Harry Styles"),
+            ("ROSALÍA — Topic", "ROSALÍA"),
+            ("OliviaRodrigoMusicVEVO", "Olivia Rodrigo"),
+            ("HarryStylesVEVO", "Harry Styles"),
+            ("ROSALÍAVEVO", "ROSALÍA"),
+            ("HarryStylesVEVO - Topic", "Harry Styles"),
+        ] {
+            assert!(is_channel_artist(name), "{name}");
+            assert_eq!(strip_vevo_suffix(name), artist, "{name}");
+            assert_eq!(normalize_youtube_artist(name).as_deref(), Some(artist), "{name}");
+        }
+        for name in ["Harry Styles", "Topic", "The Topic Band", "Vevo Lover"] {
+            assert!(!is_channel_artist(name), "{name}");
+            assert_eq!(strip_channel_suffix(name), name, "{name}");
+        }
+        // Only the suffix: a channel, with no artist left (`normalize_youtube_artist` says none).
+        assert!(is_channel_artist("VEVO"));
+        assert_eq!(normalize_youtube_artist("VEVO"), None);
     }
 
     #[test]
@@ -595,6 +562,10 @@ mod tests {
 
     #[test]
     fn clean_youtube_title_strips_in_the_live_lounge() {
+        assert_eq!(
+            clean_youtube_title("Reneé Rapp - Poison Poison (Official Lyric Video)"),
+            "Reneé Rapp - Poison Poison"
+        );
         assert_eq!(
             clean_youtube_title("Olivia Rodrigo - the cure in the Live Lounge"),
             "Olivia Rodrigo - the cure"

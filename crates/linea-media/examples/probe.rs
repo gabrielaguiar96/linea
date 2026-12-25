@@ -1,8 +1,11 @@
 //! What the platform source sees, for the real-player tests (tests/media).
 //!
-//!   probe watch <seconds>                          one JSON line every 100 ms: {"wallMs", "nowPlaying"};
+//!   probe watch <seconds>                          one JSON line every 100 ms: {"wallMs", "answered", "nowPlaying"}
+//!                                                  (`answered`: the system has been read once, whatever it said);
 //!                                                  ends early when stdin closes
 //!   probe act <play|pause|next|previous|seek> [ms]   exit 0 when the player took the action
+//!
+//! On macOS, `LINEA_MEDIAREMOTE_DIR` is the folder `scripts/macos/build-mediaremote-adapter.sh` prints.
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -30,7 +33,8 @@ fn action(name: &str, ms: Option<&str>) -> Option<PlaybackAction> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(source) = linea_media::system_source() else {
+    let adapter = std::env::var_os("LINEA_MEDIAREMOTE_DIR").map(|dir| linea_media::AdapterPaths::in_dir(dir.as_ref()));
+    let Some(source) = linea_media::source_but(linea_media::own::OwnIdentity::nobody(), adapter) else {
         eprintln!("probe: no system source on this platform");
         return ExitCode::from(3);
     };
@@ -45,7 +49,7 @@ fn main() -> ExitCode {
                 flag.store(true, std::sync::atomic::Ordering::SeqCst);
             });
             while Instant::now() < end && !closed.load(std::sync::atomic::Ordering::SeqCst) {
-                let line = serde_json::json!({ "wallMs": now_ms(), "nowPlaying": source.current() });
+                let line = serde_json::json!({ "wallMs": now_ms(), "answered": source.answered(), "nowPlaying": source.current() });
                 println!("{line}");
                 std::thread::sleep(Duration::from_millis(100));
             }

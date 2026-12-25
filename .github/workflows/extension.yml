@@ -1,0 +1,184 @@
+name: extension
+# The browser's extension, the one that ships, with the app (tests/e2e/extension.e2e.test.ts): a Chrome for Testing plays a
+# local YouTube, and the app tells its track by the system's own player and by the extension, on the three systems. Nothing
+# reaches YouTube.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - extension/**
+      - src/**
+      - src-tauri/**
+      - crates/linea-core/**
+      - crates/linea-media/**
+      - crates/linea-sync/**
+      - tests/e2e/extension.e2e.test.ts
+      - tests/extension/**
+      - tests/media/**
+      - tools/**
+      - scripts/ci/**
+      - scripts/extension/**
+      - scripts/headless/**
+      - scripts/run-app.ts
+      - scripts/macos/**
+      - scripts/windows/**
+      - Cargo.lock
+      - .github/workflows/extension.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  # A push and the mark of ready come together, in any order: the draft's run never cancels the whole one.
+  group: extension-${{ github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'whole' }}
+  cancel-in-progress: true
+
+env:
+  LINEA_E2E: "1"
+  LINEA_E2E_EXTENSION: "1"
+  LINEA_ONE_INSTANCE: "1"
+  LINEA_LRCLIB_URL: http://127.0.0.1:17910
+  LINEA_NETEASE_URL: http://127.0.0.1:17910
+  LINEA_INNERTUBE_URL: http://127.0.0.1:17914
+  LINEA_YTMUSIC_URL: http://127.0.0.1:17915
+
+permissions:
+  contents: read
+
+jobs:
+  # What the owner sends to the stores (extension/store/), from each push to `main`: no `key`, the app's version.
+  extension-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun test ./extension ./scripts/extension
+      - run: bun scripts/extension/pack.ts target/linea-extension.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linea-extension
+          path: target/linea-extension.zip
+          if-no-files-found: error
+
+  # The real YouTube, only by hand: GitHub's machines get its anti-bot screen, so a red run here measures the address and not
+  # the app. The numbers come from machines with a residential one (AGENTS.md); those of macOS and Windows take their
+  # binaries from the `player` workflow (scripts/youtube-real.ts --extension).
+  extension-youtube:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      LINEA_E2E_EXTENSION: "0"
+      LINEA_E2E_YOUTUBE: "1"
+      LINEA_SYNC_OFFLINE: "0"
+      LINEA_E2E_RUNTIME_DIR: ${{ github.workspace }}/linea-runtime
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 curl openbox x11-utils ffmpeg
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol && cargo build -p linea-sync --example transcribe
+      - run: echo "CHROME=$(sh scripts/extension/chrome-for-testing.sh "$RUNNER_TEMP/chrome" | tail -1)" >> "$GITHUB_ENV"
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The extension on the real YouTube (Xvfb, no audio)
+        timeout-minutes: 30
+        env:
+          LINEA_HEADLESS_WM: "1"
+          LINEA_E2E_SHOTS: youtube-shots
+        # The workflow's own are the local fakes'.
+        run: env -u LINEA_LRCLIB_URL -u LINEA_NETEASE_URL -u LINEA_INNERTUBE_URL -u LINEA_YTMUSIC_URL sh scripts/headless/run-linux.sh "bun test tests/e2e/extension-youtube.e2e.test.ts"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: extension-youtube
+          path: |
+            youtube-shots
+            target/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  extension-linux:
+    if: ${{ github.event_name != 'push' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-linux
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 curl openbox x11-utils ffmpeg
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol
+      - run: echo "CHROME=$(sh scripts/extension/chrome-for-testing.sh "$RUNNER_TEMP/chrome" | tail -1)" >> "$GITHUB_ENV"
+      # Ubuntu's AppArmor keeps the sandbox of a Chrome that no package installed from starting.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The extension with the app, in the background (Xvfb, no audio, local YouTube and LRCLIB)
+        env:
+          LINEA_HEADLESS_WM: "1"
+        run: sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: extension-linux-app-logs
+          path: target/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # A CI machine: the app's and the browser's windows may open here (never on a developer's desktop).
+  extension-window:
+    name: extension-${{ matrix.name }}
+    if: ${{ github.event_name != 'push' && !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos, os: macos-15 }
+          - { name: windows, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-${{ matrix.name }}
+          save-if: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol
+      # Without it there is no system source on the Mac, and the extension has no track to add to.
+      - if: runner.os == 'macOS'
+        run: echo "LINEA_MEDIAREMOTE_DIR=$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")" >> "$GITHUB_ENV"
+      - run: echo "CHROME=$(sh scripts/extension/chrome-for-testing.sh "$RUNNER_TEMP/chrome" | tail -1)" >> "$GITHUB_ENV"
+      # Its own 1024 x 768 has no room for the browser beside the window.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: The extension with the app (their windows on the CI machine, local YouTube and LRCLIB)
+        timeout-minutes: 20
+        env:
+          LINEA_ALLOW_WINDOWS: "1"
+        run: bun scripts/run-app.ts bun test tests/e2e/extension.e2e.test.ts
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: extension-${{ matrix.name }}-app-logs
+          path: target/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 14

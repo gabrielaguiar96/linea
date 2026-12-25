@@ -1,0 +1,727 @@
+// Linea's Home (src/home, src-tauri/src/ytmusic/home.rs), filled by the page of a local fake of YouTube Music: the app
+// opens on its shelves, a cover plays, and the house leads back with the music going on. Its own app instance:
+//   LINEA_E2E=1 LINEA_E2E_HOME=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
+//     LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+//     sh scripts/headless/run-linux.sh "bun test tests/e2e/home.e2e.test.ts"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { HOME_SIZE } from "../../src/home/home";
+import { run } from "../../tools/linea-ctl";
+import { startLrclibFake } from "../media/lrclib-fake";
+import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
+import { CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
+import { lineaE2ELyrics } from "./lyrics-fake";
+import { okWith } from "./ctl-ok";
+import { preferMotion } from "./line-step";
+
+const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
+type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; status: { status: string } } | null };
+const state = async () => (await ctlOk("state")) as State;
+const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
+const surface = () => evaluate("document.getElementById('linea').dataset.surface");
+const titles = async () => JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-home] h2')].map((h) => h.textContent))")) as string[];
+async function until(what: string, condition: () => Promise<boolean>, limitMs = 40_000): Promise<number> {
+  const from = Date.now();
+  while (!(await condition())) {
+    if (Date.now() - from > limitMs) throw new Error(`${what}: not in ${limitMs} ms; ${await evaluate("document.getElementById('linea').innerText")}`);
+    await Bun.sleep(50);
+  }
+  return Date.now() - from;
+}
+const plays = (id: string) =>
+  until(`${id} plays`, async () => {
+    const now = await state();
+    return now.nowPlaying?.videoId === id && now.player?.status.status === "playing";
+  });
+type Box = { x: number; y: number; width: number; height: number };
+const log = () => {
+  const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+};
+
+describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background", () => {
+  const fakes: { stop: () => void }[] = [];
+  let ytmusic: YtmusicFake;
+  let lyrics: ReturnType<typeof startLrclibFake>;
+  let youtube: YouTubeFake;
+  beforeAll(() => {
+    const port = (name: string) => Number(new URL(process.env[name]!).port);
+    lyrics = startLrclibFake(port("LINEA_LRCLIB_URL"), ["Linea player one", "Linea song one", "Linea song two", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20)));
+    fakes.push(lyrics);
+    youtube = startYouTubeFake(port("LINEA_INNERTUBE_URL"));
+    ytmusic = startYtmusicFake(port("LINEA_YTMUSIC_URL"), {}, process.env.LINEA_INNERTUBE_URL);
+    fakes.push(youtube, ytmusic);
+  });
+  afterAll(() => fakes.forEach((fake) => fake.stop()));
+
+  test("the_app_opens_on_the_shelves_and_a_cover_plays", async () => {
+    expect(await surface()).toBe("home");
+    const ms = await until("the shelves", async () => (await titles()).length >= 2);
+    console.log(`MEASURE the first shelves are there ${ms} ms after the test began`);
+    // The shelf that fills the width opens the screen, though YouTube Music gives it after a short one.
+    expect((await titles()).slice(0, 2)).toEqual(["Vídeos em alta", "Músicas para começar"]);
+    expect(await ctlOk("window")).toMatchObject({ ...HOME_SIZE });
+    expect(ytmusic.sounds()).toEqual([]); // the page is there, and silent
+    // The covers near the view have their picture.
+    await until("the covers", async () => (await evaluate("String(document.querySelectorAll('[data-home] [data-cover=true]').length)")) !== "0");
+    // A row of a song names no picture over 120 px: its card asks for the one it is drawn at, on a sharp screen.
+    await until("a song's cover, sharp", async () => {
+      await evaluate("(document.querySelector('[data-home] [aria-label*=\"Linea song one\"]')?.scrollIntoView(), '')");
+      return (await evaluate("String(document.querySelector('[data-home] [aria-label*=\"Linea song one\"] img')?.naturalWidth)")) === "360";
+    });
+    expect(youtube.pictureHits().filter((path) => path.startsWith("/yt3/lineasong01="))).toEqual(["/yt3/lineasong01=w360-h360-l90-rj"]);
+    await ctlOk("click", `[data-home] [aria-label*="Linea player one"]`);
+    await plays("lineaplay01");
+    // The first song, with no clip shown yet: loaded with the page as big as the window a clip is first seen in.
+    expect(((await ctlOk("player", "page", "window.ytmusicFake.calls.find((call) => call.videoId === 'lineaplay01').size")) as { value: unknown }).value).toEqual([960, 530]);
+    // In the form the window had, which for the first time is one column.
+    await until("the song's screen", async () => (await surface()) === "column");
+    // The window comes to its size a little after the screen is there (`straight`, App.svelte).
+    const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
+    await until("one column's own size", async () => (await sized()) === "600x600", 10_000);
+  }, 120_000);
+
+  test("the_house_leads_back_with_the_music_going_on", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    const from = (await state()).positionMs ?? 0;
+    await until("the music goes on", async () => ((await state()).positionMs ?? 0) > from + 500);
+    // The page is out of sight, or it would cover the shelves.
+    const { at } = (await ctlOk("player", "page", "1")) as { at: { x: number } };
+    expect(at.x).toBeLessThan(-1000);
+    await ctlOk("click", "[data-home-song] [data-action=playPause]");
+    await until("paused", async () => (await state()).player?.status.status === "paused");
+    await ctlOk("click", "[data-action=backToSong]");
+    await until("the song's screen", async () => (await surface()) === "column");
+  }, 120_000);
+
+  test("an_ad_is_seen_over_the_shelves_and_goes_when_the_song_starts", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    await ctlOk("player", "add", "--id", "lineaadbef1", "--title", "Linea ad before", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadbef1")));
+    const kept = async () => JSON.parse(await evaluate("JSON.stringify((() => { const box = (at) => { const r = document.querySelector(at)?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; }; return { ad: box('[data-ad-place]'), bar: box('[data-home-song]'), says: document.querySelector('[data-home-song]')?.innerText ?? '' }; })())")) as { ad: Box | null; bar: Box | null; says: string };
+    const page = async () => ((await ctlOk("player", "page", "1")) as { at: Box }).at;
+    await until("the ad in the corner", async () => {
+      const [{ ad }, at] = [await kept(), await page()];
+      return ad !== null && (["x", "y", "width", "height"] as const).every((side) => Math.abs(at[side] - ad[side]) <= 1);
+    });
+    const { ad, bar } = await kept();
+    expect([ad!.width, ad!.height, ad!.x + ad!.width + 16, ad!.y + ad!.height + 16]).toEqual([320, 180, HOME_SIZE.width, bar!.y]);
+    await until("the bar says it is one", async () => /\b(Ad|Anúncio)(\s|$)/.test((await kept()).says));
+    const [dir, display] = [process.env.LINEA_FORMS_SHOTS, process.env.DISPLAY];
+    if (dir && display) Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "1280x800", "-i", display, "-frames:v", "1", `${dir}/ad-7-home.png`]);
+    await until("the song, with nothing over the shelves", async () => (await page()).x < -1000 && (await kept()).ad === null && ((await state()).positionMs ?? 0) > 500);
+    expect(await surface()).toBe("home");
+    await ctlOk("click", "[data-action=backToSong]");
+    await until("the song's screen", async () => (await surface()) === "column");
+  }, 120_000);
+
+  /** The background is one cover, and it is the picture at `of`. */
+  const behind = async (of: string) => (await evaluate(`(() => { const [img, ...more] = [...document.querySelectorAll('[data-home-backdrop] img')].map((i) => i.src); const cover = document.querySelector(${JSON.stringify(of)}); return String(more.length === 0 && !!img && img === cover?.src); })()`)) === "true";
+  const FIRST = "[data-home] section .card__cover img";
+
+  test("the_background_is_the_songs_cover_and_passes_to_the_next_ones", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    const SONG = "[data-home-song] .song__cover img";
+    const play = async (id: string, title: string) => {
+      const at = async () => (await state()).player!.queue.findIndex((item) => item.videoId === id);
+      if ((await at()) < 0) await ctlOk("player", "add", "--id", id, "--title", title, "--channel", "Linea E2E", "--duration", "20000");
+      await ctlOk("player", "play", String(await at()));
+      await plays(id);
+    };
+    await play("lineaplay01", "Linea player one");
+    await until("the song's cover behind", () => behind(SONG));
+    // With the motion whole, whatever the machine asks for.
+    console.log(`MEASURE motion ${process.platform}: the machine asks for ${await preferMotion(evaluate, "full")}`);
+    // Every frame from here on: how much there is of each background, and which cover it is.
+    await evaluate(`(() => { const covers = []; const seen = window.__behind = []; const look = () => {
+      const now = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const src = layer.querySelector('img')?.src; if (src && !covers.includes(src)) covers.push(src); return [src ? covers.indexOf(src) : -1, Number(getComputedStyle(layer).opacity)]; });
+      if (document.querySelector('[data-home-backdrop]') && JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now); requestAnimationFrame(look); }; look(); return ''; })()`);
+    const seen = async () => JSON.parse(await evaluate("JSON.stringify(window.__behind)")) as [cover: number, opacity: number][][];
+    // A card under the pointer, or with the keyboard on it, is not the background's.
+    for (const card of ["Linea player two", "Linea album"]) {
+      const cover = `[data-home] [aria-label*="${card}"]`;
+      await until(`the cover of ${card}`, async () => (await evaluate(`(() => { const card = document.querySelector(${JSON.stringify(cover)}); card?.scrollIntoView(); return String(!!card?.querySelector('img')); })()`)) === "true");
+      await evaluate(`(() => { const card = document.querySelector(${JSON.stringify(cover)}); card.dispatchEvent(new PointerEvent('pointerenter')); card.focus(); return ''; })()`);
+      await Bun.sleep(300);
+    }
+    expect(await seen()).toEqual([[[0, 1]]]);
+    // Another song: from the one cover to the other, over it, and never the bare window.
+    await play("lineaplay02", "Linea player two");
+    await until("the next song's cover behind", async () => (await behind(SONG)) && (await seen()).at(-1)![0][0] === 1);
+    const passage = await seen();
+    console.log(`MEASURE the background's passage ${process.platform}: ${JSON.stringify(passage)}`);
+    expect(passage.every(([under]) => under[0] >= 0 && under[1] === 1)).toBe(true);
+    expect(passage.filter((now) => now.length === 2 && now[1][1] > 0 && now[1][1] < 1 && now[1][0] === 1).length).toBeGreaterThan(3);
+    expect(new Set(passage.flat().map(([cover]) => cover).filter((cover) => cover >= 0)).size).toBe(2);
+    await preferMotion(evaluate, null);
+    // No song: the first cover there is.
+    await ctlOk("player", "clear");
+    await until("the first cover behind", () => behind(FIRST));
+    expect((await seen()).every(([under]) => under[0] >= 0 && under[1] === 1)).toBe(true);
+    await play("lineaplay01", "Linea player one");
+    await until("the song's screen", async () => {
+      await evaluate("(document.querySelector('[data-action=backToSong]')?.click(), '')");
+      return (await surface()) !== "home";
+    });
+  }, 120_000);
+
+  test("the_queue_over_home_hides_neither_an_ad_nor_what_was_there", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = 'half a thought'; field.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-home]').scrollTo(0, 60); return ''; })()");
+    // Over what is there: a player emptied and played is one that opens, and leads to its song.
+    await ctlOk("player", "add", "--id", "lineaadlong", "--title", "Linea long ad", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadlong")));
+    const adAt = async () => {
+      const ad = JSON.parse(await evaluate("JSON.stringify((() => { const r = document.querySelector('[data-ad-place]')?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; })())")) as Box | null;
+      const { at } = (await ctlOk("player", "page", "1")) as { at: Box };
+      return ad !== null && (["x", "y", "width", "height"] as const).every((side) => Math.abs(at[side] - ad[side]) <= 1) ? ad : null;
+    };
+    await until("the ad in its corner", async () => (await adAt()) !== null);
+    const before = await adAt();
+    await ctlOk("click", "[data-player-tab=queue]");
+    await until("the queue", async () => (await evaluate("String(!!document.querySelector('[data-regular-panel] [data-queue-index]'))")) === "true", 5_000);
+    expect(await adAt()).toEqual(before);
+    // The list ends over it, and the shelves wait under the list.
+    const [panelEnds, home] = JSON.parse(await evaluate("JSON.stringify([document.querySelector('[data-regular-panel]').getBoundingClientRect().bottom, getComputedStyle(document.querySelector('[data-home]')).visibility])")) as [number, string];
+    expect(panelEnds).toBeLessThanOrEqual(before!.y + 0.5);
+    expect(home).toBe("hidden");
+    await ctlOk("click", "[data-player-tab=queue]");
+    await until("the shelves", async () => (await evaluate("getComputedStyle(document.querySelector('[data-home]')).visibility")) === "visible", 5_000);
+    expect(await evaluate("JSON.stringify([document.querySelector('[data-home-search]').value, document.querySelector('[data-home]').scrollTop])")).toBe('["half a thought",60]');
+    expect(await adAt()).toEqual(before);
+    await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()");
+    await ctlOk("player", "clear");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", "0");
+    await plays("lineaplay01");
+    // By itself when a state found the player closed in between, 4 a second; by its button otherwise.
+    await until("the song's screen", async () => {
+      await evaluate("(document.querySelector('[data-action=backToSong]')?.click(), '')");
+      return (await surface()) !== "home";
+    });
+  }, 120_000);
+
+  test("the_next_shelves_come_and_a_list_plays_whole", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("the last shelves", async () => {
+      await evaluate("(() => { const home = document.querySelector('[data-home]'); home?.scrollTo(0, home.scrollHeight); return ''; })()");
+      return (await titles()).includes("Para relaxar");
+    });
+    await ctlOk("click", `[data-home] [aria-label*="Linea album"]`);
+    await plays("lineasong01");
+    expect((await state()).player!.queue.map((item) => item.videoId).join()).toContain("lineasong01,lineasong02,lineaplay01");
+    await until("the song's screen", async () => (await surface()) === "column");
+    // A song's cover is its album's, as YouTube Music gives it, at the size of the screen.
+    expect((await state()).artwork.url).toEndWith("/yt3/lineasong01=w1200-h1200-l90-rj");
+    await until("its cover", async () => (await evaluate("String([...document.images].some((img) => img.complete && img.naturalWidth === 1200))")) === "true");
+    // Two columns open Home too, and a song played there comes back to them, at their size.
+    await ctlOk("click", "[data-action=twoColumns]");
+    const wide = { width: 820, height: 560 };
+    const sized = async ({ width, height }: { width: number; height: number }) => {
+      const now = (await ctlOk("window")) as { width: number; height: number };
+      return now.width === width && now.height === height;
+    };
+    await until("two columns", async () => (await surface()) === "wide" && (await sized(wide)));
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    expect(await evaluate("[...document.querySelectorAll('[data-regular-chrome] [aria-pressed=true]')].map((b) => b.dataset.action).join()")).toBe("twoColumns");
+    await ctlOk("click", `[data-home] [aria-label*="Linea player one"]`);
+    await plays("lineaplay01");
+    await until("two columns again", async () => (await surface()) === "wide" && (await sized(wide)));
+    // What is said of it has no title.
+    for (const title of [...(await titles()), "Linea album", "Vídeos em alta"]) expect(log()).not.toContain(title);
+  }, 120_000);
+
+  test("a_list_pressed_twice_opens_once_and_leaves_home", async () => {
+    // With a song in the player: only the answer to the press leaves Home.
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    const card = `[data-home] [aria-label*="Linea album"]`;
+    await until("the album", async () => (await evaluate(`String(!!document.querySelector(${JSON.stringify(card)}))`)) === "true");
+    ytmusic.options.listMs = 1_000;
+    try {
+      await evaluate(`(() => { const card = document.querySelector(${JSON.stringify(card)}); card.click(); setTimeout(() => card.click(), 150); return ''; })()`);
+      await Bun.sleep(400);
+      expect(await evaluate(`document.querySelector(${JSON.stringify(card)}).getAttribute('aria-busy')`)).toBe("true");
+      await plays("lineasong01");
+      await until("the song's screen", async () => (await surface()) !== "home", 5_000);
+    } finally {
+      ytmusic.options.listMs = 0;
+    }
+  }, 120_000);
+
+  test("a_player_closed_opened_and_played_at_once_leaves_home", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    // Open and empty for a while, which the screen has seen; and all the rest before it looks again.
+    await ctlOk("player", "clear");
+    await ctlOk("player", "open");
+    await Bun.sleep(600);
+    expect((await state()).player).toMatchObject({ shown: true, current: null });
+    expect(await surface()).toBe("home");
+    await ctlOk("player", "leave");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", "0");
+    await plays("lineaplay01");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
+  }, 120_000);
+
+  test("a_form_asked_for_at_home_comes_at_its_own_size", async () => {
+    const sized = async () => {
+      const { width, height } = (await ctlOk("window")) as { width: number; height: number };
+      return [width, height].join("x");
+    };
+    const home = async () => {
+      await ctlOk("click", "[data-action=home]");
+      await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    };
+    // A border dragged before the way there or back is no size of the next screen's: that one takes its own.
+    await home();
+    await ctlOk("window", "--drag", "1000x650");
+    await ctlOk("click", "[data-action=oneColumn]");
+    await until("one column, from a Home dragged bigger", async () => (await surface()) === "column" && (await sized()) === "600x600", 10_000);
+    await ctlOk("window", "--drag", "500x540");
+    await home();
+    await until("Home whole, from a column dragged smaller", async () => (await sized()) === [HOME_SIZE.width, HOME_SIZE.height].join("x"), 10_000);
+    await ctlOk("click", "[data-action=backToSong]");
+    await until("the column as it was dragged", async () => (await surface()) === "column" && (await sized()) === "500x540", 10_000);
+    await ctlOk("window", "--drag", "600x600");
+    // Let go of, and kept.
+    const saved = join(process.env.LINEA_CONFIG_DIR!, "settings.json");
+    await until("the column's size kept", async () => JSON.stringify(JSON.parse(readFileSync(saved, "utf8")).lastColumnSize) === "[600,600]", 10_000);
+    await ctlOk("click", "[data-action=twoColumns]");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
+    await home();
+    // The bar, lower than Home may be.
+    await ctlOk("click", "[data-action=dock]");
+    await until("the bar", async () => (await surface()) === "bar" && (await sized()).endsWith("x70"));
+    await ctlOk("click", "[data-action=expand]");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
+    // With nothing playing it is the mini-player; and a song that comes while the window still takes that size, slowly,
+    // has its own screen, not a column squeezed in there.
+    await home();
+    await ctlOk("player", "clear");
+    await until("nothing playing", async () => (await evaluate("document.getElementById('linea').dataset.lyricsState")) === "idle");
+    await ctlOk("hold", "--after");
+    await ctlOk("click", "[data-action=oneColumn]");
+    await until("the window is asked", async () => ((await ctlOk("hold")) as { resizeHeld: boolean }).resizeHeld);
+    expect(await sized()).toBe("320x300");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", "0");
+    await plays("lineaplay01");
+    await Bun.sleep(1_000); // past the mini-player's debounce
+    await ctlOk("hold", "--end");
+    await until("one column", async () => (await surface()) === "column" && (await sized()) === "600x600", 10_000);
+    await ctlOk("click", "[data-action=twoColumns]");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
+  }, 120_000);
+
+  test("a_search_has_the_shelves_place_until_it_is_cleared_and_a_result_plays", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    // The field is the only search there, and there is no cover to change for the clip; the forms and the queue stay.
+    const buttons = await evaluate("JSON.stringify([...document.querySelectorAll('[data-regular-chrome] button')].map((b) => b.dataset.action ?? b.dataset.playerTab ?? b.dataset.view))");
+    expect(JSON.parse(buttons)).toEqual(["hideWindow", "minimize", "oneColumn", "twoColumns", "dock", "queue"]);
+    const query = (text: string) =>
+      evaluate(`(() => { const field = document.querySelector('[data-home-search]'); field.value = ${JSON.stringify(text)}; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()`);
+    const scrolled = () => evaluate("(() => { const home = document.querySelector('[data-home]'); return JSON.stringify([getComputedStyle(home).visibility, home.scrollTop]); })()");
+    const found = () => evaluate("String(document.querySelectorAll('[data-home-found] [data-result-index]').length)");
+    await evaluate("(document.querySelector('[data-home]').scrollTo(0, 60), '')");
+    const apart = "(() => { const field = document.querySelector('form[data-in-bar]').getBoundingClientRect(); return String(field.width > 100 && [...document.querySelectorAll('[data-optic=top-bar] button')].every((b) => { const r = b.getBoundingClientRect(); return r.right <= field.left || field.right <= r.left; })); })()";
+    await until("the field is between the bar's buttons", async () => (await evaluate(apart)) === "true", 2_000);
+    const [dir, display] = [process.env.LINEA_FORMS_SHOTS, process.env.DISPLAY];
+    if (dir && display) Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "1280x800", "-i", display, "-frames:v", "1", `${dir}/home-8-bar.png`]);
+    await query("linea player");
+    expect(await found()).toBe("0"); // typing alone asks for nothing
+    await ctlOk("click", "[data-action=homeSearch]");
+    await until("the results", async () => Number(await found()) >= 2);
+    expect(await scrolled()).toBe('["hidden",60]');
+    await ctlOk("click", "[data-action=clearHomeSearch]");
+    await until("the shelves", async () => (await found()) === "0");
+    expect(await scrolled()).toBe('["visible",60]');
+    await query("linea player one");
+    await ctlOk("click", "[data-action=homeSearch]");
+    await until("the result", async () => (await found()) === "1");
+    await ctlOk("click", "[data-home-found] [data-action=resultPlay]");
+    await plays("lineaplay01");
+    // The two columns the window had, with the clip: the result is one.
+    await until("the form the window had", async () => (await surface()) === "youtube");
+    expect(log()).not.toContain("linea player one");
+  }, 120_000);
+
+  // On a Mac a page that keeps nothing (`Storage::Apart`) shares nothing with the sheet's: an account needs a store.
+  const shares = process.platform !== "darwin" || process.env.LINEA_YTMUSIC_STORED === "1";
+  const signIn = () => evaluate("document.querySelector('[data-sign-in]')?.dataset.signIn ?? 'closed'");
+  const sheet = async () => (await ctlOk("player", "sheet", "document.querySelector('h1')?.textContent ?? ''")) as { value: string; at: { x: number; y: number; width: number; height: number } };
+  /** The invitation, and Google's page in its place in the sheet. */
+  async function sheetOpens() {
+    await ctlOk("click", "[data-action=signIn]");
+    await until("Google's page", async () => (await signIn()) === "open");
+    await until("in its place", async () => (await sheet()).at.x > 0);
+    expect((await sheet()).value).toContain("Fazer login");
+    // Right under the sheet's head, once the sheet and the window are still.
+    await until("under its head", async () => {
+      const { at } = await sheet();
+      const head = JSON.parse(await evaluate("(() => { const r = document.querySelector('[data-sign-in] header').getBoundingClientRect(); return JSON.stringify([r.left, r.bottom, r.width]); })()")) as number[];
+      return at.height >= 419 && [at.x, at.y, at.width].every((side, i) => Math.abs(side - head[i]) <= 1.5);
+    }, 5_000);
+  }
+
+  test("the_sign_in_is_a_sheet_that_cancel_closes", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    const before = (await ctlOk("window")) as { width: number; height: number };
+    const from = (await state()).positionMs ?? 0;
+    await sheetOpens();
+    expect(((await ctlOk("window")) as typeof before).height).toBeGreaterThanOrEqual(538);
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+    expect((await run(["player", "sheet", "1"], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) })).code).not.toBe(0);
+    await until("the window as it was", async () => ((await ctlOk("window")) as typeof before).height === before.height);
+    // The music went on under it.
+    expect((await state()).positionMs ?? 0).toBeGreaterThan(from);
+  }, 120_000);
+
+  test("an_ad_waits_for_the_sheet_to_be_closed_to_be_seen", async () => {
+    const at = async () => ((await ctlOk("player", "page", "1")) as { at: { x: number; width: number } }).at;
+    await sheetOpens();
+    await ctlOk("player", "add", "--id", "lineaadlong", "--title", "Linea long ad", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadlong")));
+    await until("the ad", async () => (await state()).player?.ad === true);
+    await Bun.sleep(600); // two readings of the page
+    expect((await at()).x).toBeLessThan(-1000);
+    expect(await signIn()).toBe("open");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("the ad in the corner", async () => (await at()).x > 0 && (await at()).width === 320);
+    // The song the next test finds.
+    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaplay01")));
+    await plays("lineaplay01");
+  }, 120_000);
+
+  test.if(shares)("a_sign_in_that_leaves_no_account_says_so", async () => {
+    ytmusic.options.signInLost = true;
+    await sheetOpens();
+    await ctlOk("player", "sheet", "document.querySelector('form').submit()");
+    await until("it failed", async () => (await signIn()) === "failed");
+    ytmusic.options.signInLost = false;
+    await ctlOk("click", "[data-action=signInRetry]");
+    await until("Google's page again", async () => (await signIn()) === "open");
+  }, 120_000);
+
+  test.if(shares)("signed_in_the_home_is_the_persons_and_the_music_is_where_it_was", async () => {
+    await plays((await state()).nowPlaying!.videoId!);
+    const before = await state();
+    await ctlOk("player", "sheet", "document.querySelector('form').submit()");
+    const ms = await until("closed", async () => (await signIn()) === "closed");
+    const shelves = await until("the person's shelves", async () => (await titles()).includes("Ouça de novo"));
+    // What it is made of is said in types and counts.
+    const made = (await ctlOk("home")) as { signedIn: boolean; shelves: number[]; parts: number[]; sections: { section: string; cards: Record<string, number> }[] };
+    expect([made.signedIn, made.parts.reduce((sum, n) => sum + n, 0)]).toEqual([true, made.shelves.length]);
+    expect(made.sections.map(({ section }) => section)).toEqual(expect.arrayContaining(["musicGridCarouselShelfViewModel", "musicCarouselShelfRenderer"]));
+    expect(JSON.stringify(made)).not.toContain("unknown");
+    expect((await titles())[0]).toBe(GRID_TITLE);
+    expect(JSON.stringify(made)).not.toMatch(/Ouça|Linea|lineaplay|PLlinea|RDlinea/i);
+    console.log(`MEASURE signed in after ${ms} ms, the person's Home ${shelves} ms later`);
+    expect(await evaluate("String(document.querySelector('[data-home-invite]'))")).toBe("null");
+    // The way out is the last of the window's bar.
+    expect(await evaluate("[...document.querySelectorAll('[data-optic=top-bar] button')].at(-1)?.dataset.action ?? ''")).toBe("account");
+    // The page leaves its first asks with no answer: the clips of the queue's songs are asked for again soon.
+    const clips = await until("the queue's clips", async () => log().includes("the songs' other recordings came"), 20_000);
+    expect(ytmusic.calls().filter((call) => call.endpoint === "get_queue").length).toBeGreaterThan(1);
+    console.log(`MEASURE the queue's clips ${clips} ms later`);
+    await plays(before.nowPlaying!.videoId!);
+    await until("from there on", async () => ((await state()).positionMs ?? 0) > (before.positionMs ?? 0));
+    expect(await surface()).toBe("home");
+    signedInLog();
+    // The background goes with the Home: with no song it is the first cover of the person's, wherever else it has the last one's.
+    await ctlOk("player", "clear");
+    await until("the first cover behind", () => behind(FIRST));
+    // A card of the grid says no artist: the page does, and the lyrics are looked for with it.
+    await ctlOk("click", `[data-home] section [aria-label$="Linea song one"]`);
+    await plays("lineasong01");
+    await until("its lyrics", async () => (await state()).lyrics.status === "found");
+    expect((await state()).nowPlaying).toMatchObject({ title: "Linea song one", artist: "Linea E2E" });
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+  }, 120_000);
+
+  test.if(shares)("a_song_goes_on_in_its_clip_and_back_from_the_same_point", async () => {
+    await until("the album", async () => (await evaluate(`String(document.querySelector('[data-home] section [aria-label$="Linea album"]') !== null)`)) === "true");
+    await ctlOk("click", `[data-home] section [aria-label$="Linea album"]`);
+    // The test before leaves this same song playing: the album is the queue when its songs come with their clips.
+    const inAlbum = async () => (await state()).player!.queue.findIndex((item) => item.videoId === "lineasong02" && item.pair?.videoId === CLIPS.lineasong02);
+    await until("the album in the queue", async () => (await inAlbum()) >= 0);
+    await plays("lineasong01");
+    await ctlOk("player", "play", String(await inAlbum()));
+    await plays("lineasong02");
+    await until("a while of it", async () => ((await state()).positionMs ?? 0) > 3_000 && (await state()).lyrics.status === "found");
+    // What the page draws of the lyrics while the recordings change, looked at every 10 ms.
+    const watch = () => evaluate(`(() => {
+      const seen = (window.__lyrics = { states: [], least: Infinity, lines: [] });
+      const add = (list, one) => list.at(-1) === one || list.push(one);
+      seen.timer = setInterval(() => {
+        add(seen.states, document.getElementById("linea").dataset.lyricsState);
+        seen.least = Math.min(seen.least, document.querySelectorAll("[data-lyrics-scroller] [data-line]").length);
+        const now = document.querySelector("[data-lyrics-scroller] [data-active=true]")?.textContent.match(/line (\\d+)/);
+        add(seen.lines, now ? Number(now[1]) : null);
+      }, 10);
+      return "watching";
+    })()`);
+    const seen = async () => JSON.parse(await evaluate("(() => { clearInterval(window.__lyrics.timer); return JSON.stringify(window.__lyrics); })()")) as { states: string[]; least: number; lines: (number | null)[] };
+    const turns = async (view: string, id: string, openingMs: number) => {
+      const lookups = lyrics.hits() + lyrics.neteaseHits();
+      await until(`the choice of ${view}`, async () => (await evaluate(`String(document.querySelector('[data-view=${view}]') !== null)`)) === "true");
+      await watch();
+      const [from, at] = [(await state()).positionMs!, Date.now()];
+      // Right before a line, one every 2 s: the screen, told late that the song stopped to turn, gets to it. In the page, as
+      // `linea-ctl click` does it: asked from outside, the line may be another by the time it lands.
+      await evaluate(`(() => { const now = () => document.querySelector("[data-lyrics-scroller] [data-active=true]")?.dataset.line; const [first, button] = [now(), document.querySelector("[data-view=${view}]")]; window.__turned = false; const wait = setInterval(() => { if (now() === first) return; clearInterval(wait); setTimeout(() => { button.click(); window.__turned = true; }, 1_800); }, 10); return "on"; })()`);
+      await until("the choice, right before a line", async () => (await evaluate("String(window.__turned)")) === "true");
+      await plays(id);
+      const now = (await state()).positionMs! - openingMs;
+      expect((await state()).artwork.url).toEndWith("/yt3/lineasong02=w1200-h1200-l90-rj");
+      expect(now).toBeGreaterThanOrEqual(from);
+      expect(now - from).toBeLessThanOrEqual(Date.now() - at + 500);
+      // Heard, and nothing else with it.
+      expect(ytmusic.sounds().filter((sound) => sound.toMs === null).map((sound) => sound.videoId)).toEqual([id]);
+      // One song, one text: nobody is asked for it again, it never goes, and it stays at its line.
+      expect(lyrics.hits() + lyrics.neteaseHits()).toBe(lookups);
+      const drawn = await seen();
+      expect([drawn.states, drawn.least >= 10]).toEqual([["found"], true]);
+      expect(drawn.lines).not.toContain(null);
+      const inOrder = drawn.lines.map((_, i) => drawn.lines[0]! + i);
+      expect(drawn.lines).toEqual(inOrder);
+      return (await state()).player!.queue.length;
+    };
+    // The album left the page in its mode for songs, where it does not draw the video's place.
+    type Look = { mode: string; box: [number, number]; window: [number, number]; hiddenBy: string | null; opacity: number; frames: number; timeS: number; paused: boolean; at: Box };
+    const look = async () => (await ctlOk("player", "look")) as [Look, Look];
+    /** The clip is all of its place in the window, and moves. */
+    const clipShows = (form: string) =>
+      until(`the clip in ${form}`, async () => {
+        const [a, b] = await look();
+        const place = JSON.parse(await evaluate("JSON.stringify((() => { const r = document.querySelector('[data-yt-place]')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round) : null; })())")) as number[] | null;
+        const whole = b.box[0] === b.window[0] && b.box[1] === b.window[1] && place !== null && [b.at.x, b.at.y, b.at.width, b.at.height].every((v, i) => Math.abs(v - place[i]) <= 1);
+        return b.mode === "ATV_PREFERRED" && b.hiddenBy === null && b.opacity === 1 && whole && b.box[0] >= 300 && !b.paused && b.frames > a.frames && b.timeS > a.timeS;
+      });
+    const songs = (await state()).player!.queue.length;
+    expect(await turns("video", CLIPS.lineasong02, CLIP_OPENING_MS)).toBe(songs);
+    expect((await state()).nowPlaying!.title).toBe("Linea song two");
+    await clipShows("two columns");
+    // Where there is no place for it the clip goes on out of sight, and it is there again after.
+    for (const [action, form] of [["oneColumn", "column"], ["dock", "bar"]] as const) {
+      await ctlOk("click", `[data-action=${action}]`);
+      await until(form, async () => (await surface()) === form);
+      const [a, b] = await look();
+      expect([b.at.x < -1000, b.paused, b.timeS > a.timeS]).toEqual([true, false, true]);
+      // The recording that plays stays lit where its picture has no place (the bar has no such choice).
+      if (form === "column") expect(await evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? ''")).toBe("video");
+      await ctlOk("click", `[data-action=${form === "bar" ? "expand" : "twoColumns"}]`);
+      await clipShows(`two columns, from ${form}`);
+    }
+    // Back in what the song has too, which is 20 s long.
+    const rewind = async () => {
+      await ctlOk("action", "seek", String(CLIP_OPENING_MS + 3_000));
+      await until("the seek", async () => Math.abs(((await state()).positionMs ?? 0) - CLIP_OPENING_MS - 3_000) < 2_000);
+      await Bun.sleep(600); // the screen has it at the next state, 4 a second
+    };
+    await rewind();
+    expect(await turns("music", "lineasong02", -CLIP_OPENING_MS)).toBe(songs);
+    await until("the cover, with the page out of sight", async () => (await surface()) === "wide" && (await look())[1].at.x < -1000);
+    expect(await turns("video", CLIPS.lineasong02, CLIP_OPENING_MS)).toBe(songs);
+    await clipShows("two columns, again");
+    await rewind();
+    expect(await turns("music", "lineasong02", -CLIP_OPENING_MS)).toBe(songs);
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+  }, 120_000);
+
+  test.if(shares)("a_song_that_came_with_no_clip_is_given_it_and_plays_on_until_the_button_is_pressed", async () => {
+    const described = () => ytmusic.calls().filter((call) => call.endpoint === "get_queue");
+    const before = described().length;
+    const sounds = ytmusic.sounds().length;
+    await ctlOk("player", "add", "--id", "lineasong02", "--title", "Linea song two", "--channel", "Linea E2E", "--duration", "20000", "--song", "--next");
+    const at = (await state()).player!.current! + 1;
+    const ms = await until("its clip", async () => (await state()).player!.queue[at]?.pair?.videoId === CLIPS.lineasong02);
+    console.log(`MEASURE the clip of a song added known ${ms} ms later`);
+    // One request, with the account: nothing was heard of it, and what played plays on.
+    expect(described().slice(before).map((call) => [call.id.split(",").includes("lineasong02"), call.signedIn])).toEqual([[true, true]]);
+    expect(ytmusic.sounds()).toHaveLength(sounds);
+    await ctlOk("player", "play", String(at));
+    await plays("lineasong02");
+    const lit = () => evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? 'none'");
+    if ((await surface()) === "home") await ctlOk("click", "[data-action=backToSong]");
+    await until("the choice, with the song lit", async () => (await lit()) === "music");
+    await ctlOk("click", "[data-view=video]");
+    await plays(CLIPS.lineasong02);
+    await until("the clip", async () => (await surface()) === "youtube" && (await lit()) === "video");
+    // Video is the choice now. A song whose clip comes once it plays goes on as the song, and says so, until it is pressed.
+    await ctlOk("player", "clear");
+    const heard = ytmusic.sounds().length;
+    await ctlOk("player", "choose", "--id", "lineasong02", "--title", "Linea song two", "--channel", "Linea E2E", "--duration", "20000", "--song");
+    await plays("lineasong02");
+    await until("its clip, once it plays", async () => (await state()).player!.queue[0]?.pair?.videoId === CLIPS.lineasong02);
+    await until("the cover, with the song lit", async () => (await surface()) === "wide" && (await lit()) === "music");
+    await Bun.sleep(1_000);
+    expect(ytmusic.sounds().slice(heard).map((sound) => sound.videoId)).toEqual(["lineasong02"]);
+    await ctlOk("click", "[data-view=video]");
+    await plays(CLIPS.lineasong02);
+    await until("the clip, pressed", async () => (await surface()) === "youtube" && (await lit()) === "video");
+    await ctlOk("click", "[data-view=music]");
+    await plays("lineasong02");
+    await until("the cover again", async () => (await surface()) === "wide" && (await lit()) === "music");
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+  }, 120_000);
+
+  test.if(shares)("signed_out_the_music_stops_and_the_home_is_nobodys", async () => {
+    const kept = () => readFileSync(join(process.env.LINEA_CACHE_DIR!, "home.json"), "utf8");
+    await until("the person's Home on the disk", async () => kept().includes("Ouça de novo"));
+    await ctlOk("click", "[data-action=account]");
+    await ctlOk("click", "[data-action=signOut]");
+    await until("silence", async () => ytmusic.sounds().every((sound) => sound.toMs !== null) && (await state()).player?.status.status === "paused");
+    await until("signed out", async () => log().includes("signed out of YouTube Music"));
+    const calls = ytmusic.calls().length; // the page before may have asked until it closed
+    const ms = await until("the invitation", async () => (await evaluate("String(document.querySelector('[data-home-invite]') !== null)")) === "true");
+    console.log(`MEASURE signed out, a Home of nobody's ${ms} ms later`);
+    expect(await titles()).toContain("Músicas para começar");
+    expect(await titles()).not.toContain("Ouça de novo");
+    expect(kept()).not.toContain("Ouça de novo");
+    // The song waits where it was, and plays with no account.
+    const sounds = ytmusic.sounds().length;
+    await ctlOk("action", "play");
+    await until("it plays again", async () => ytmusic.sounds().length > sounds);
+    // Shelves are asked for near the end, and with no account.
+    await evaluate("(() => { const home = document.querySelector('[data-home]'); home?.scrollTo(0, home.scrollHeight); return ''; })()");
+    await until("asked for something", async () => ytmusic.calls().length > calls);
+    expect(ytmusic.calls().slice(calls).filter((call) => call.signedIn || call.endpoint === "get_queue")).toEqual([]);
+    signedInLog();
+  }, 120_000);
+
+  // Where nothing is shared there is no account to leave, but the system's own calls are the same.
+  test.if(!shares)("signing_out_with_nothing_kept_answers", async () => {
+    await evaluate("(window.__TAURI_INTERNALS__.invoke('music_sign_out'), '')");
+    await until("signed out", async () => log().includes("signed out of YouTube Music"));
+    await until("a Home of nobody's", async () => (await titles()).length >= 2);
+  }, 120_000);
+
+  const invokes = (command: string, args = "{}") => evaluate(`(window.__TAURI_INTERNALS__.invoke('${command}', ${args}), '')`);
+  /** What a list opened from Home came to, in the page. */
+  const opens = () => evaluate(`(window.__opened = "on its way", window.__TAURI_INTERNALS__.invoke('music_open', ${album}).then((player) => (window.__opened = player === null ? "not wanted" : "opened"), (error) => (window.__opened = error)), '')`);
+  const said = (what: string) => log().split(what).length - 1;
+  const album = JSON.stringify({ item: { opens: { type: "collection", id: "OLAK5uy_lineaalbum" }, title: "Linea album", detail: "", thumbnailUrl: null } });
+  /** Nobody plays, and there is no page. */
+  async function nobody() {
+    await ctlOk("player", "clear");
+    await ctlOk("player", "leave");
+    if ((await run(["player", "page", "1"], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) })).code === 0) await ctlOk("player", "crash");
+    await until("no page", async () => (await run(["player", "page", "1"], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) })).code !== 0);
+  }
+
+  test("signed_out_twice_in_a_row_both_are_done", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    const [LEFT, STAYED] = ["signed out of YouTube Music", "what YouTube Music keeps did not go"];
+    const [left, stayed] = [said(LEFT), said(STAYED)];
+    await evaluate("(['', '', ''].forEach(() => window.__TAURI_INTERNALS__.invoke('music_sign_out')), '')");
+    await until("all of them", async () => said(LEFT) + said(STAYED) >= left + stayed + 3);
+    expect(said(STAYED)).toBe(stayed);
+    await until("a Home of nobody's", async () => (await titles()).length >= 2);
+  }, 120_000);
+
+  test("signed_out_the_accounts_cover_is_not_left_behind_the_empty_home", async () => {
+    await nobody();
+    await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
+    const covers = async () => Number(await evaluate("String(document.querySelectorAll('[data-home-backdrop] img').length)"));
+    await until("a cover behind", async () => (await surface()) === "home" && (await covers()) > 0);
+    ytmusic.options.documentMs = 8_000; // the next Home takes a while
+    try {
+      await invokes("music_sign_out");
+      await until("an empty Home", async () => (await titles()).length === 0, 5_000);
+      await until("nothing behind it", async () => (await covers()) === 0, 2_000);
+      expect(await titles()).toEqual([]);
+    } finally {
+      ytmusic.options.documentMs = 0;
+    }
+    await until("the next Home", async () => (await titles()).length >= 2 && (await covers()) > 0);
+  }, 120_000);
+
+  test("a_page_whose_document_is_slow_to_come_is_waited_for", async () => {
+    await nobody();
+    ytmusic.options.documentMs = 15_000; // 26 s was the slowest opening measured
+    try {
+      const openings = ytmusic.openings();
+      await opens();
+      const ms = await until("the album", async () => (await state()).player?.status.status === "playing", 40_000);
+      console.log(`MEASURE an album opened with a page whose document takes 15 s plays ${ms} ms later`);
+      expect(ytmusic.openings()).toBe(openings + 1);
+      expect(await evaluate("window.__opened")).toBe("opened");
+    } finally {
+      ytmusic.options.documentMs = 0;
+    }
+  }, 120_000);
+
+  test("the_window_closed_while_a_list_is_read_stays_closed_and_nothing_plays", async () => {
+    await ctlOk("player", "clear");
+    await ctlOk("player", "leave");
+    const visible = async () => ((await ctlOk("window")) as { visible: boolean }).visible;
+    ytmusic.options.listMs = 3_000;
+    try {
+      // With nothing playing, as it is when Linea is opened: hiding has nothing to stop.
+      for (const close of [["window", "--hide"], ["player", "leave"]]) {
+        const [lists, sounds] = [ytmusic.calls().filter((call) => call.endpoint === "next").length, ytmusic.sounds().length];
+        await opens();
+        await until("the list is asked for", async () => ytmusic.calls().filter((call) => call.endpoint === "next").length > lists);
+        await ctlOk(...close);
+        await Bun.sleep(5_000);
+        expect([close[0], await visible(), ytmusic.sounds().length - sounds, (await state()).player?.shown]).toEqual([close[0], close[0] === "player", 0, false]);
+        expect(await evaluate("window.__opened")).toBe("not wanted");
+        await ctlOk("window", "--show");
+        await until("the window", visible);
+      }
+      // Another song asked for meanwhile plays on.
+      const lists = ytmusic.calls().filter((call) => call.endpoint === "next").length;
+      await opens();
+      await until("the list is asked for", async () => ytmusic.calls().filter((call) => call.endpoint === "next").length > lists);
+      await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+      await ctlOk("player", "play", "0");
+      await until("the list is there", async () => (await evaluate("window.__opened")) !== "on its way");
+      const { queue, current } = (await state()).player!; // the similar songs may be there already, after it
+      expect([await evaluate("window.__opened"), current, queue[0]?.videoId]).toEqual(["not wanted", 0, "lineaplay01"]);
+    } finally {
+      ytmusic.options.listMs = 0;
+    }
+  }, 120_000);
+
+  test("the_shelves_go_on_when_the_page_that_gave_them_is_gone", async () => {
+    await nobody();
+    await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
+    ytmusic.options.noMore = true;
+    try {
+      await invokes("music_sign_out"); // a new Home, whose next part does not come
+      await until("the first shelves", async () => (await surface()) === "home" && (await titles()).length === 2);
+      await until("more is asked for, in vain", async () => said("no more of the Home came") > 0);
+    } finally {
+      ytmusic.options.noMore = false;
+    }
+    const first = await titles();
+    await nobody();
+    const failed = said("no more of the Home came");
+    await until("the last shelves", async () => {
+      await evaluate("(() => { const home = document.querySelector('[data-home]'); home?.scrollTo(0, home.scrollHeight); return ''; })()");
+      return (await titles()).includes("Para relaxar");
+    }, 30_000);
+    expect(said("no more of the Home came") - failed).toBeLessThanOrEqual(1);
+    expect((await titles()).slice(0, 2)).toEqual(first); // what was there is where it was, once
+    expect(new Set(await titles()).size).toBe((await titles()).length);
+  }, 120_000);
+
+  /** Nothing said of it has the account, its shelves or an address. */
+  function signedInLog() {
+    for (const secret of ["fake-account", "Pessoa Inventada", "Ouça de novo", "signin?", "ServiceLogin"]) expect(log()).not.toContain(secret);
+  }
+});

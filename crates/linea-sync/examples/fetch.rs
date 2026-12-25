@@ -1,5 +1,6 @@
-//! Finds and downloads the audio of a track with the real yt-dlp, provisioned as the app does it
-//! (pinned binary in `$LINEA_CACHE_DIR/bin`), and decodes it with `audio::decode`.
+//! Finds the audio of a track as the app does it (`SearchedAudio`: YouTube's video search and the
+//! equivalent rule), downloads it with the real yt-dlp, provisioned as the app does it (pinned binary
+//! in `$LINEA_CACHE_DIR/bin`), and decodes it with `audio::decode`.
 //!
 //! Usage:
 //!   `fetch app|browser <title> <artist> <duration_ms>`: find, download, decode; prints the id, the
@@ -16,7 +17,10 @@ use std::process::Command;
 use std::time::Instant;
 
 use linea_sync::audio::decode;
-use linea_sync::fetch::{AudioFetcher, SourceKind, YtDlp};
+use std::sync::Arc;
+
+use linea_core::youtube::{YouTubeVideos, YOUTUBE_BASE_URL};
+use linea_sync::fetch::{AudioDownload, AudioFetcher, SearchedAudio, SourceKind, YtDlp};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -56,8 +60,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mode = args.next().ok_or("usage: fetch app|browser <title> <artist> <duration_ms> | fetch clips <tracks.json>")?;
     let cache = PathBuf::from(std::env::var_os("LINEA_CACHE_DIR").ok_or("set LINEA_CACHE_DIR")?);
     let started = Instant::now();
-    let ytdlp = YtDlp::new(&cache).await?;
+    let ytdlp = Arc::new(YtDlp::new(&cache).await?);
     eprintln!("yt-dlp ready in {:.1} s: {}", started.elapsed().as_secs_f32(), ytdlp.binary().display());
+    let audio = SearchedAudio::new(Arc::new(YouTubeVideos::new(YOUTUBE_BASE_URL.to_string(), None)), ytdlp.clone());
 
     if mode == "clips" {
         let path = args.next().ok_or("fetch clips <tracks.json>")?;
@@ -71,7 +76,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .output()?;
             let meta: Meta = serde_json::from_slice(&output.stdout)?;
             let artist = meta.channel.or(meta.uploader).unwrap_or_default();
-            let found = ytdlp.find(SourceKind::Browser, &meta.title, &artist, (meta.duration * 1000.0).round() as u64).await?;
+            let found = audio.find(SourceKind::Browser, &meta.title, &artist, (meta.duration * 1000.0).round() as u64).await?;
             total += 1;
             let hit = found.as_deref() == Some(expected.as_str());
             ok += usize::from(hit);
@@ -87,7 +92,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let id = args.next().ok_or("fetch drop <video_id> <wait_ms>")?;
         let wait_ms: u64 = args.next().ok_or("fetch drop <video_id> <wait_ms>")?.parse()?;
         let dir = tempfile::tempdir()?;
-        let ytdlp = std::sync::Arc::new(ytdlp);
         let task = tokio::spawn({
             let (ytdlp, dir) = (ytdlp.clone(), dir.path().to_path_buf());
             async move { ytdlp.download(&id, &dir).await }
@@ -111,7 +115,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let artist = args.next().ok_or("missing artist")?;
     let duration_ms: u64 = args.next().ok_or("missing duration_ms")?.parse()?;
     let started = Instant::now();
-    let id = ytdlp.find(kind, &title, &artist, duration_ms).await?.ok_or("no equivalent track")?;
+    let id = audio.find(kind, &title, &artist, duration_ms).await?.ok_or("no equivalent track")?;
     println!("picked {id} in {:.1} s", started.elapsed().as_secs_f32());
     let dir = tempfile::tempdir()?;
     let started = Instant::now();

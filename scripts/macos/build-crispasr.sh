@@ -19,6 +19,7 @@ git -C "$SRC" submodule update -q --init --recursive
 # then dies with SIGILL on an M1 (i8mm). Without it the compiler's arm64 default (apple-m1) runs on every Apple Silicon.
 cmake -S "$SRC" -B "$SRC/build" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
   -DGGML_NATIVE=OFF \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DBUILD_SHARED_LIBS=OFF \

@@ -1,8 +1,8 @@
-// Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/types.rs (+ timestamp_types.rs, document_wire.rs),
-//         360b4df9:src-tauri/src/sync_pipeline/calibration/types.rs, 360b4df9:src-tauri/src/audio/audio_types.rs
-// Shared types: kept in their own module to break the old lyrics <-> calibration <-> audio cycle.
+// Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/types.rs (+ timestamp_types.rs, document_wire.rs)
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+
+use crate::text::words;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -36,7 +36,7 @@ pub struct PlainLyricLine {
     pub text: String,
 }
 
-/// Only a trusted audio fit may promote provider timing. Persist this with
+/// Only a trusted fit to the video itself, its audio or its captions, may promote provider timing. Persist this with
 /// the timestamps so warm cache/resend cannot lose the upgrade's provenance.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -72,6 +72,13 @@ pub struct LyricDocument {
     pub calibration_offset_ms: i64,
 }
 
+impl LyricDocument {
+    /// All of its lines, one on each line.
+    pub fn text(&self) -> String {
+        self.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LyricLine {
@@ -96,28 +103,6 @@ pub struct WordTimestamp {
     pub text: String,
     pub start_ms: u64,
     pub end_ms: u64,
-}
-
-/// One ASR/caption match between a lyric line and a position in the audio.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncCalibrationAnchor {
-    pub video_position_ms: u64,
-    pub lyric_position_ms: u64,
-    pub offset_ms: i64,
-    pub score: f64,
-    pub sample_id: String,
-    pub lyric_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpeechTranscriptionSegment {
-    pub start_ms: u64,
-    pub end_ms: u64,
-    pub text: String,
-    #[serde(default)]
-    pub words: Vec<WordTimestamp>,
 }
 
 /// Derive identity at the wire boundary, including old cache replays: clients compare
@@ -159,44 +144,6 @@ fn is_zero_offset(value: &i64) -> bool {
 }
 
 
-/// Ordered token overlap between two strings.
-/// Each string is normalized (lowercased, split on whitespace) and the
-/// intersection size is divided by the max of the two set sizes.
-/// Also accepts when the smaller set is entirely contained in the larger
-/// set (subset check) — handles YouTube titles with noise tokens like
-/// "(Official Video)" that inflate the token count.
-pub fn normalized_tokens_overlap(left: &str, right: &str) -> bool {
-    let left_set = normalized_token_set(left);
-    let right_set = normalized_token_set(right);
-    if left_set.is_empty() || right_set.is_empty() {
-        return false;
-    }
-    let intersection = left_set.intersection(&right_set).count();
-    let ratio = intersection as f64 / left_set.len().max(right_set.len()) as f64;
-    if ratio >= 0.5 {
-        return true;
-    }
-    // Subset check: if all tokens of the smaller set are in the larger set,
-    // accept. Catches "Bring Your Love" vs "Madonna & Sabrina Carpenter -
-    // Bring Your Love (Official Video)" where the cached title is a clean
-    // subset of the noisy YouTube title.
-    let (smaller, larger) = if left_set.len() <= right_set.len() {
-        (&left_set, &right_set)
-    } else {
-        (&right_set, &left_set)
-    };
-    smaller.iter().all(|token| larger.contains(token))
-}
-
-fn normalized_token_set(value: &str) -> HashSet<String> {
-    value
-        .to_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .collect()
-}
-
 /// Normalize a YouTube artist/channel name into a clean artist name.
 ///
 /// Mirrors `normalizeYouTubeArtistName` from the browser extension
@@ -207,87 +154,9 @@ fn normalized_token_set(value: &str) -> HashSet<String> {
 ///
 /// Returns `None` if the result is empty.
 pub fn normalize_youtube_artist(artist: &str) -> Option<String> {
-    let trimmed = artist.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    // Strip channel suffixes (case-insensitive), matching the JS regexes:
-    //   .replace(/\s+[-\u2013\u2014]\s+topic$/i, "")
-    //   .replace(/musicvevo$/i, "")
-    //   .replace(/vevo$/i, "")
-    let lower = trimmed.to_ascii_lowercase();
-    let without_suffix = if lower.ends_with(" - topic")
-        || lower.ends_with(" – topic")
-        || lower.ends_with(" — topic")
-    {
-        // Find the dash position (could be ASCII -, en-dash –, or em-dash —).
-        let dash_pos = trimmed[..trimmed.len() - 6] // strip " topic" (6 chars = " topic")
-            .rfind(['-', '\u{2013}', '\u{2014}'])
-            .unwrap_or(0);
-        &trimmed[..dash_pos]
-    } else if lower.ends_with("musicvevo") {
-        &trimmed[..trimmed.len() - 9]
-    } else if lower.ends_with("vevo") {
-        &trimmed[..trimmed.len() - 4]
-    } else {
-        trimmed
-    };
-    let without_suffix = without_suffix.trim();
-
-    // Insert space before uppercase that follows lowercase: "OliviaRodrigo" → "Olivia Rodrigo"
-    let mut normalized = String::with_capacity(without_suffix.len() + 4);
-    let mut chars = without_suffix.chars().peekable();
-    while let Some(c) = chars.next() {
-        normalized.push(c);
-        if let Some(&next) = chars.peek() {
-            if c.is_ascii_lowercase() && next.is_ascii_uppercase() {
-                normalized.push(' ');
-            }
-        }
-    }
-    let result = normalized.trim().to_string();
-    if result.is_empty() {
-        None
-    } else {
-        Some(result)
-    }
-}
-
-/// Sanitize YouTube title for lookup/search to avoid matching wrong uploads
-/// and reduce cache mismatches from noisy extension metadata.
-/// Strips common suffixes and normalizes "feat." etc.
-pub fn sanitize_youtube_title(title: &str) -> String {
-    // Strip reaction / live-stream PREFIXES some uploads prepend (do not strip
-    // core title words like "symphony" that are part of the actual song).
-    let mut t = title.trim().to_string();
-    let prefixes = [
-        "músicos reagem a ",
-        "react to ",
-        "reage a ",
-        "l i v e on ",
-        "live on ",
-        "músicos reagem ",
-        "react ",
-        "reage ",
-    ];
-    for p in prefixes {
-        if t.to_lowercase().starts_with(p) {
-            t = t[p.len()..].to_string();
-            break;
-        }
-    }
-    // Canonical noise / video-suffix / live-session removal — single source of
-    // truth shared with relevance scoring and the artwork lookup. Replaces the
-    // old hand-maintained suffix list (which was weaker than this cleaner and
-    // carried per-track debug residue).
-    let cleaned = crate::track_normalization::clean_youtube_title(&t);
-    // Normalize feature credits and strip stray quotes for the lookup key.
-    let cleaned = cleaned
-        .replace(" feat. ", " ")
-        .replace(" ft. ", " ")
-        .replace(" featuring ", " ");
-    cleaned.replace(['\'', '"'], "").trim().to_string()
+    // The channel suffixes and the words run together, by the one rule `track_normalization` keeps for them.
+    let name = crate::track_normalization::strip_channel_suffix(artist.trim()).trim();
+    (!name.is_empty()).then(|| crate::track_normalization::split_camel_case_artist(name))
 }
 
 pub fn looks_like_ttml_url(url: &str) -> bool {
@@ -296,26 +165,6 @@ pub fn looks_like_ttml_url(url: &str) -> bool {
         || lower.contains("ttml+xml")
         || lower.contains("ttml%2bxml")
         || lower.contains("/ttml/")
-}
-
-/// Normalize text into lowercased alphanumeric tokens for comparison.
-/// Apostrophes JOIN rather than split: "Nobody's" must tokenize as "nobodys"
-/// so it matches an apostrophe-less video title ("Nobodys Son") — treating
-/// the apostrophe as a separator split it into {nobody, s} and the relevance
-/// gate discarded a correct LRCLIB doc over exactly this (2026-07-02,
-/// videoId 7ixW54J6bEo).
-pub fn normalized_tokens(value: &str) -> Vec<String> {
-    let apostrophe_free: String = value
-        .chars()
-        .filter(|character| !matches!(character, '\'' | '\u{2019}' | '\u{02BC}' | '`'))
-        .collect();
-    apostrophe_free
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter_map(|token| {
-            let token = token.trim().to_ascii_lowercase();
-            (!token.is_empty()).then_some(token)
-        })
-        .collect()
 }
 
 /// Compute a relevance score [0,1] between a search request (title+artist) and a LyricDocument.
@@ -334,16 +183,13 @@ pub fn doc_relevance_score(request_title: &str, request_artist: &str, doc: &Lyri
     } else {
         format!("{} {}", song_title, request_artist)
     };
-    let req_toks: std::collections::HashSet<_> = normalized_tokens(&req).into_iter().collect();
+    let req_toks: HashSet<_> = words(&req).into_iter().collect();
     if req_toks.is_empty() {
         return 1.0;
     }
 
-    let doc_title_toks: std::collections::HashSet<_> =
-        normalized_tokens(&doc.track_title).into_iter().collect();
-    let doc_text: String = doc.lines.iter().map(|l| l.text.as_str()).collect();
-    let doc_text_toks: std::collections::HashSet<_> =
-        normalized_tokens(&doc_text).into_iter().collect();
+    let doc_title_toks: HashSet<_> = words(&doc.track_title).into_iter().collect();
+    let doc_text_toks: HashSet<_> = words(&doc.text()).into_iter().collect();
 
     let title_jaccard = if req_toks.is_empty() && doc_title_toks.is_empty() {
         0.0
@@ -368,11 +214,6 @@ pub fn doc_relevance_score(request_title: &str, request_artist: &str, doc: &Lyri
     (title_jaccard * 0.7 + text_recall * 0.3).min(1.0)
 }
 
-/// Recall of the *clean song-title* tokens within the document's lyric text.
-/// A correct lyric document contains the song-title words; a wrong-song match
-/// usually does not. Returns 1.0 when the request has no usable title tokens
-/// (cannot judge → do not discard). Shared by the fast resolver and the
-/// background LRCLIB upgrade so both apply the same wrong-match filter.
 /// Remove parenthetical/bracketed feature credits — "(feat. X)", "(ft. X)",
 /// "(featuring X)" — that `clean_youtube_title` leaves in place. They pollute
 /// title-recall with guest-artist tokens that never appear in the lyric text.
@@ -408,29 +249,16 @@ pub(crate) fn strip_parenthetical_feature(title: &str) -> String {
     out.trim().to_string()
 }
 
+/// How much of the *clean song title* is sung in the document's text ([`crate::text::recall`]): a wrong song's usually does
+/// not say it. 1 when the title has no letters ("10:35"): it cannot be judged, and is not refused for it.
 pub fn song_title_recall(request_title: &str, doc: &LyricDocument) -> f64 {
     let cleaned = crate::track_normalization::clean_youtube_title(request_title);
     let song_title = crate::track_normalization::split_artist_title_parts(&cleaned)
         .map(|(_, t)| t.to_string())
         .unwrap_or(cleaned);
-    // Drop parenthetical guest-artist credits, then keep only lyric-bearing
-    // (alphabetic) title tokens. A numeric or abstract title ("10:35") yields none —
-    // return 1.0 and defer to the metadata relevance gate rather than falsely
-    // rejecting a correct doc whose title simply isn't sung in the lyrics.
-    let song_title = strip_parenthetical_feature(&song_title);
-    let req_tokens: std::collections::HashSet<_> = normalized_tokens(&song_title)
-        .into_iter()
-        .filter(|t| t.chars().any(|c| c.is_ascii_alphabetic()))
-        .collect();
-    if req_tokens.is_empty() {
-        return 1.0;
-    }
-    let doc_text: String = doc.lines.iter().map(|l| l.text.as_str()).collect();
-    let doc_toks: std::collections::HashSet<_> = normalized_tokens(&doc_text).into_iter().collect();
-    let inter = req_tokens.intersection(&doc_toks).count();
-    inter as f64 / req_tokens.len() as f64
+    // Without the guests' credit, which is never sung.
+    crate::text::recall(&strip_parenthetical_feature(&song_title), &doc.text())
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -552,10 +380,10 @@ mod tests {
             .map(|(_, t)| t.to_string())
             .unwrap_or(cleaned);
         let req_toks: std::collections::HashSet<_> =
-            normalized_tokens(&song_title).into_iter().collect();
+            words(&song_title).into_iter().collect();
         let doc_text: String = doc.lines.iter().map(|l| l.text.as_str()).collect();
         let doc_toks: std::collections::HashSet<_> =
-            normalized_tokens(&doc_text).into_iter().collect();
+            words(&doc_text).into_iter().collect();
         let recall = if req_toks.is_empty() {
             1.0
         } else {
@@ -620,47 +448,15 @@ mod tests {
     fn normalized_tokens_treat_apostrophes_as_joiners() {
         // "Nobody's" (curly or ASCII) and "Nobodys" must produce the same token.
         assert_eq!(
-            normalized_tokens("Nobody\u{2019}s Son"),
+            words("Nobody\u{2019}s Son"),
             vec!["nobodys", "son"]
         );
-        assert_eq!(normalized_tokens("Nobody's Son"), vec!["nobodys", "son"]);
-        assert_eq!(normalized_tokens("Nobodys Son"), vec!["nobodys", "son"]);
+        assert_eq!(words("Nobody's Son"), vec!["nobodys", "son"]);
+        assert_eq!(words("Nobodys Son"), vec!["nobodys", "son"]);
         // Non-apostrophe separators still split.
         assert_eq!(
-            normalized_tokens("don't stop-me now"),
+            words("don't stop-me now"),
             vec!["dont", "stop", "me", "now"]
-        );
-    }
-
-    #[test]
-    fn sanitize_strips_live_lounge_session_suffix() {
-        // Real log case (videoId LJTZXZWxEAY vs BBCRadio1): the studio "the cure"
-        // resolves on LRCLIB, but "the cure in the Live Lounge" returned none because
-        // the session suffix polluted the search title.
-        assert_eq!(
-            sanitize_youtube_title("Olivia Rodrigo - the cure in the Live Lounge"),
-            "Olivia Rodrigo - the cure"
-        );
-    }
-
-    #[test]
-    fn sanitize_strips_live_on_show_session_suffix() {
-        // Real log case class (e.g. "RAYE LIVE on The Late Show"): a live-TV session
-        // suffix must not pollute the LRCLIB/Netease search title.
-        assert_eq!(
-            sanitize_youtube_title("RAYE - Genesis LIVE on The Late Show"),
-            "RAYE - Genesis"
-        );
-    }
-
-    #[test]
-    fn sanitize_strips_official_lyric_video_suffix() {
-        // Real log case (videoId OuxKGJA5HAM): sanitize_youtube_title previously lacked
-        // the "(Official Lyric Video)" suffix that the canonical clean_youtube_title
-        // already strips — the live search path used the weaker cleaner.
-        assert_eq!(
-            sanitize_youtube_title("Reneé Rapp - Poison Poison (Official Lyric Video)"),
-            "Reneé Rapp - Poison Poison"
         );
     }
 
@@ -855,7 +651,7 @@ mod youtube_noise_tests {
 
     #[test]
     fn normalization_strips_youtube_noise() {
-        let title = sanitize_youtube_title("Olivia Rodrigo - the cure (Official Video)").to_lowercase();
+        let title = crate::track_normalization::clean_youtube_title("Olivia Rodrigo - the cure (Official Video)").to_lowercase();
         assert!(title.contains("the cure"), "{title}");
         assert!(!title.contains("official"), "{title}");
         assert_eq!(normalize_youtube_artist("OliviaRodrigoVEVO"), Some("Olivia Rodrigo".into()));

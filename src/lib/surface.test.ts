@@ -1,16 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { lyricsPhaseFor, surfaceFor } from "./surface";
+import {
+  compactFor,
+  fixWindowAt,
+  lyricsPhaseFor,
+  playerSizeToKeep,
+  surfaceFor,
+} from "./surface";
+import { PLAYER_MIN_SIZE, playerLayout, playerMinSize } from "../player/layout";
 import { toControl } from "./surfaceAction";
 
-const found = { phase: "found" as const, hasTrack: true, dockLocked: false };
+const found = { phase: "found" as const, hasTrack: true, dockLocked: false, clip: false, home: false };
 
 describe("surface", () => {
   test("surface_for covers every surface", () => {
     expect(surfaceFor({ ...found, hasTrack: false, width: 600, height: 600 })).toBe("idle");
+    // Home is where the person went, whatever plays and in whatever size.
+    for (const now of [{}, { hasTrack: false }, { clip: true }]) expect(surfaceFor({ ...found, ...now, home: true, width: 712, height: 200 })).toBe("home");
     expect(surfaceFor({ ...found, width: 420, height: 640 })).toBe("column");
     expect(surfaceFor({ ...found, width: 820, height: 480 })).toBe("wide");
     expect(surfaceFor({ ...found, width: 600, height: 90 })).toBe("bar");
-    expect(surfaceFor({ ...found, phase: "none", width: 320, height: 590 })).toBe("nolyrics");
+    expect(surfaceFor({ ...found, phase: "none", width: 320, height: 528 })).toBe("nolyrics");
   });
 
   test("the bar wins when locked, even tall; no lyrics in the bar stays a bar", () => {
@@ -18,9 +27,78 @@ describe("surface", () => {
     expect(surfaceFor({ ...found, phase: "none", width: 600, height: 90 })).toBe("bar");
   });
 
-  test("the morph flips to wide past its midpoint", () => {
-    expect(surfaceFor({ ...found, width: 700, height: 600 })).toBe("column");
-    expect(surfaceFor({ ...found, width: 760, height: 600 })).toBe("wide");
+  test("a_locked_bar_stays_a_bar_with_nothing_playing", () => {
+    const nothing = { ...found, hasTrack: false, phase: "idle" as const, width: 420, height: 70 };
+    expect(surfaceFor({ ...nothing, dockLocked: true })).toBe("bar");
+    expect(surfaceFor({ ...nothing, dockLocked: false })).toBe("idle");
+    expect(surfaceFor({ ...nothing, dockLocked: true, clip: true })).toBe("bar");
+  });
+
+  test("side_by_side_starts_at_640", () => {
+    expect(surfaceFor({ ...found, width: 639, height: 600 })).toBe("column");
+    expect(surfaceFor({ ...found, width: 640, height: 600 })).toBe("wide");
+  });
+
+  test("the_clip_shows_in_two_columns_only", () => {
+    const clip = { ...found, clip: true };
+    expect(surfaceFor({ ...clip, width: 960, height: 480 })).toBe("youtube");
+    expect(surfaceFor({ ...clip, phase: "none", width: 960, height: 480 })).toBe("youtube");
+    expect(surfaceFor({ ...clip, width: 600, height: 600 })).toBe("column");
+    expect(surfaceFor({ ...clip, width: 960, height: 70 })).toBe("bar");
+    expect(surfaceFor({ ...clip, dockLocked: true, width: 960, height: 480 })).toBe("bar");
+    expect(surfaceFor({ ...clip, phase: "none", width: 320, height: 528 })).toBe("nolyrics");
+    expect(surfaceFor({ ...clip, hasTrack: false, width: 960, height: 480 })).toBe("idle");
+  });
+
+  test("the_mini_player_rule_leaves_the_clip_alone", () => {
+    expect(compactFor("youtube", "none", true)).toBeNull();
+    expect(compactFor("youtube", "found", true)).toBeNull();
+    expect(compactFor("attached", "none", true)).toBeNull();
+    expect(compactFor("column", "none", true)).toBe(true);
+    expect(compactFor("column", "found", true)).toBe(false);
+    expect(compactFor("bar", "none", true)).toBe(false);
+  });
+
+  test("nothing_playing_is_the_mini_player", () => {
+    // Nothing playing compacts the window as no lyrics does (spec 5.2, item 5); the locked bar stays a bar.
+    expect(compactFor("idle", "idle", true)).toBe(true);
+    expect(compactFor("bar", "idle", true)).toBe(false);
+  });
+
+  test("while_the_lyrics_resolve_the_window_keeps_its_size", () => {
+    // From nothing playing to a song: no decision until the lyrics' outcome is known, so the window
+    // changes once (found: the size before the mini-player; none: the mini-player), never back and forth.
+    expect(compactFor("column", "resolving", true)).toBeNull();
+    expect(compactFor("wide", "resolving", true)).toBeNull();
+    expect(compactFor("column", "found", true)).toBe(false);
+    expect(compactFor("nolyrics", "none", true)).toBe(true);
+  });
+
+  test("no_compact_decision_before_the_saved_settings", () => {
+    // Before the saved settings arrive, a locked bar still reads as unlocked: deciding then could pin a
+    // bar inside the mini-player's 320 × 528.
+    expect(compactFor("idle", "idle", false)).toBeNull();
+    expect(compactFor("nolyrics", "none", false)).toBeNull();
+    expect(compactFor("column", "found", false)).toBeNull();
+    expect(compactFor("idle", "idle", true)).toBe(true);
+  });
+
+  test("where_the_window_cannot_follow_a_drag_its_minimum_keeps_the_panel_usable", () => {
+    // Wayland: nothing brings a window dragged to 480 × 423 back, and its panel would be 33 px tall.
+    const min = playerMinSize(false);
+    expect(min).toEqual({ width: 480, height: 536 });
+    for (let width = min.width; width <= 1920; width += 1) expect(playerLayout(width, min.height).panel.height, String(width)).toBeGreaterThanOrEqual(146);
+    expect(playerMinSize(true)).toEqual(PLAYER_MIN_SIZE);
+    expect(playerSizeToKeep({ width: 960, height: 480 }, min)).toEqual([960, 536]);
+  });
+
+  test("the_player_size_kept_is_never_below_its_minimum", () => {
+    expect(playerSizeToKeep({ width: 1100.4, height: 639.6 }, PLAYER_MIN_SIZE)).toEqual([1100, 640]);
+    expect(playerSizeToKeep({ width: 320, height: 54 }, PLAYER_MIN_SIZE)).toEqual([480, 423]);
+    expect(playerSizeToKeep({ width: 900, height: 300 }, PLAYER_MIN_SIZE)).toEqual([900, 423]);
+    // Beside the video the height that hugs the content is kept, never raised.
+    expect(playerSizeToKeep({ width: 960, height: 480 }, PLAYER_MIN_SIZE)).toEqual([960, 480]);
+    expect(PLAYER_MIN_SIZE).toEqual({ width: 480, height: 423 });
   });
 
   test("lyrics status maps to the ported phases", () => {
@@ -39,5 +117,30 @@ describe("surface action", () => {
     expect(toControl({ kind: "next" }, true)).toEqual({ action: "next" });
     expect(toControl({ kind: "previous" }, true)).toEqual({ action: "previous" });
     expect(toControl({ kind: "seek", positionMs: 61_234.6 }, true)).toEqual({ action: "seek", positionMs: 61_235 });
+  });
+});
+
+describe("the mini-player's fixed window", () => {
+  const recorder = () => {
+    const calls: string[] = [];
+    const call = (name: string) => async (size: { width: number; height: number }) => void calls.push(`${name} ${size.width}x${size.height}`);
+    return { calls, ops: { setMinSize: call("min"), setMaxSize: call("max"), setSize: call("size") } };
+  };
+
+  test("a_free_window_takes_the_size_then_the_limits", async () => {
+    const { calls, ops } = recorder();
+    await fixWindowAt(ops, null, { width: 320, height: 300 });
+    expect(calls).toEqual(["size 320x300", "min 320x300", "max 320x300"]);
+  });
+
+  test("from_one_fixed_size_to_another_the_limits_open_first", async () => {
+    // Fixed at 300 high the window could not grow to 528, nor shrink back: the limits hold both on the way.
+    const { calls, ops } = recorder();
+    await fixWindowAt(ops, { width: 320, height: 300 }, { width: 320, height: 528 });
+    await fixWindowAt(ops, { width: 320, height: 528 }, { width: 320, height: 300 });
+    expect(calls).toEqual([
+      "min 320x300", "max 320x528", "size 320x528", "min 320x528", "max 320x528",
+      "min 320x300", "max 320x528", "size 320x300", "min 320x300", "max 320x300",
+    ]);
   });
 });

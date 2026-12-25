@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use linea_proc::{restart_delay, spawn_guarded, Guarded};
@@ -77,7 +77,7 @@ fn drain_lines(
         on_end();
     });
     if let Err(error) = spawned {
-        tracing::warn!(%error, "cannot read the speech server's log");
+        tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot read the speech server's log");
     }
 }
 
@@ -227,7 +227,7 @@ impl CrispServer {
     fn crashed(&self, state: &mut State, why: &str) {
         self.crashes.fetch_add(1, Ordering::SeqCst);
         let tail = state.running.as_ref().map(|running| running.tail.text()).unwrap_or_default();
-        tracing::warn!(why, %tail, "speech server failed; it will restart");
+        tracing::warn!(at_ms = crate::timeline::at_ms(), why, %tail, "speech server failed; it will restart");
         drop(state.running.take()); // stops in the background
         state.backoff.failed(Instant::now());
     }
@@ -337,41 +337,44 @@ async fn request(client: &reqwest::Client, port: u16, wav: Vec<u8>, language: &s
         .collect())
 }
 
-/// The startup log (stderr) of `bin`, read until it listens, exits or 90 s pass; then it is stopped.
+/// The startup log (stderr) of `bin`, read until it listens or exits; then it is stopped, as it is when the caller goes.
 /// A process that starts and then exits still gives its log (a Vulkan build without a loader or a
-/// device ends at once); a program that cannot be started at all is an error.
-pub(crate) async fn startup_log(bin: &Path, model: &Path) -> Result<String, AsrError> {
+/// device ends at once). A program that cannot be started at all is an error, and so is one that has done neither in
+/// `wait`: a log cut short tells nothing of the devices.
+pub(crate) async fn startup_log(bin: &Path, model: &Path, wait: Duration) -> Result<String, AsrError> {
     check_windows_runtime()?;
-    let (bin, model) = (bin.to_path_buf(), model.to_path_buf());
-    tokio::task::spawn_blocking(move || startup_log_blocking(&bin, &model))
-        .await
-        .map_err(|error| AsrError::Start(format!("the probe stopped: {error}")))?
+    let process = spawn_guarded(&mut server_command(bin, model, free_port()?), Stdio::null(), Stdio::piped())
+        .map_err(|error| AsrError::Start(format!("cannot start {}: {error}", bin.display())))?;
+    let mut process = Probe(Some(process));
+    let (lines, mut received) = tokio::sync::mpsc::unbounded_channel();
+    if let Some(stderr) = process.0.as_mut().and_then(Guarded::take_stderr) {
+        drain_lines(stderr, move |line| drop(lines.send(line)), || {});
+    }
+    let read = async {
+        let mut log = String::new();
+        while let Some(line) = received.recv().await {
+            log.push_str(&line);
+            log.push('\n');
+            if line.contains("listening on") {
+                break;
+            }
+        }
+        log
+    };
+    let log = tokio::time::timeout(wait, read).await;
+    // Gone before this returns: the server started next loads the same model.
+    let process = process.0.take();
+    let _ = tokio::task::spawn_blocking(move || drop(process)).await;
+    log.map_err(|_| AsrError::Start(format!("the probe is not ready after {wait:?}")))
 }
 
-fn startup_log_blocking(bin: &Path, model: &Path) -> Result<String, AsrError> {
-    let port = free_port()?;
-    let mut process = spawn_guarded(&mut server_command(bin, model, port), Stdio::null(), Stdio::piped())
-        .map_err(|error| AsrError::Start(format!("cannot start {}: {error}", bin.display())))?;
-    let (lines, received) = mpsc::channel();
-    if let Some(stderr) = process.take_stderr() {
-        drain_lines(
-            stderr,
-            move |line| {
-                let _ = lines.send(line);
-            },
-            || {},
-        );
-    }
-    let deadline = std::time::Instant::now() + HEALTH_WAIT;
-    let mut log = String::new();
-    // Ends on "listening", on the end of stderr (it exited) or at the deadline.
-    while let Ok(line) = received.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-        log.push_str(&line);
-        log.push('\n');
-        if line.contains("listening on") {
-            break;
+/// A process started only for its log. Dropped with it, when its caller goes, it is stopped in the background.
+struct Probe(Option<Guarded>);
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        if let Some(process) = self.0.take() {
+            stop_in_background(process);
         }
     }
-    drop(process);
-    Ok(log)
 }
