@@ -56,7 +56,8 @@ on:
 
 # A push cancels the previous push's run, never a manual (workflow_dispatch) run of the real YouTube.
 concurrency:
-  group: player-${{ github.event_name }}-${{ github.ref }}
+  # A push and the mark of ready come together, in any order: the draft's run never cancels the whole one.
+  group: player-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'whole' }}
   cancel-in-progress: true
 
 defaults:
