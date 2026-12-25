@@ -19,7 +19,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: extension-gate-${{ github.ref }}
+  # A push and the mark of ready come together, in any order: the draft's run never cancels the whole one.
+  group: extension-gate-${{ github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'whole' }}
   cancel-in-progress: true
 
 defaults:

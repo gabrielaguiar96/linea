@@ -392,7 +392,7 @@ pub fn start_ticker(app: &AppHandle) {
         loop {
             crate::player::window::watch_main(&app);
             let state = hub.tick(now_ms()).await;
-            crate::attached::refresh(&app);
+            crate::attached::refresh_with(&app, &state);
             let _ = app.emit_to("main", STATE_EVENT, &state);
             tokio::time::sleep(TICK).await;
         }

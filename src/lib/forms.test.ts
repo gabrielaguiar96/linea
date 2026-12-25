@@ -70,8 +70,8 @@ describe("the window's forms", () => {
 
   const [asSong, asClip]: QueueItem[] = [{ ...song, videoId: "a", pair: { videoId: "b", kind: "video" } }, { ...clipItem, videoId: "b", pair: { videoId: "a", kind: "song" } }];
   /** What is lit at each state after a press, and whether something is still to come at the end. */
-  const lit = (from: QueueItem, view: "music" | "video", states: QueueItem[]) => {
-    let turning = turnTo(from, view) as ReturnType<typeof stillTurning>;
+  const lit = (from: QueueItem, view: "music" | "video", states: QueueItem[], before: ReturnType<typeof stillTurning> = null) => {
+    let turning = turnTo(from, view, before) as ReturnType<typeof stillTurning>;
     const shown = states.map((item) => {
       if (turning) turning = stillTurning(turning, { item, current: 0, hasTrack: true });
       return turning?.view ?? recordingOf(item, undefined);
@@ -92,8 +92,16 @@ describe("the window's forms", () => {
     expect(lit(asClip, "video", Array(6).fill(asClip))).toEqual(["video video video video video video", false]);
   });
 
+  test("pressed_there_back_and_there_again_it_waits_for_the_last_one", () => {
+    // The state has none of the three yet: the first clip goes by, and the song after it.
+    const before = turnTo(asSong, "music", turnTo(asSong, "video", null));
+    expect(lit(asSong, "video", [asClip, asSong, asClip], before)).toEqual(["video video video", false]);
+    // What was still to come of another song says nothing of this one.
+    expect(turnTo(asSong, "video", { ids: ["c"], view: "music", mayPass: 2 }).mayPass).toBe(0);
+  });
+
   test("a_recording_asked_for_is_forgotten_with_its_song", () => {
-    const turning = turnTo(asSong, "video");
+    const turning = turnTo(asSong, "video", null);
     const at = (item: QueueItem | null, current: number | null, hasTrack: boolean) => stillTurning(turning, { item, current, hasTrack }) !== null;
     expect([at(asSong, 0, true), at({ ...asSong, videoId: "c", pair: undefined }, 0, true)]).toEqual([true, false]);
     // The queue was cleared and the same clip plays alone, all between two states: there is no other to turn to.

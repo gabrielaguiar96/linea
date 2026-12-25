@@ -376,11 +376,12 @@ person wrote for the video, only correct their timing.
 - **Keys**: the public half of the owner's updater key goes in `tauri.conf.json` (not there yet: with none, no build looks for new
   versions, and `release.yml` refuses to run); the private one and its password are the
   repository's secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which only `release.yml` reads.
-  Every other build signs with a key made for the run (`scripts/release/updater-key.sh`).
+  Every other build signs with a key made for the run (`scripts/release/updater-key.sh`). Only the build itself is given
+  one (`scripts/release/signed.sh`): no step after it finds it.
 - **A release**: the version is `src-tauri/Cargo.toml`'s (and `package.json`'s, the same), its notes are
   `docs/releases/v<version>.md`, and the tag `v<version>`, with no suffix, makes a draft (`release.yml`). The owner alone
-  tags and publishes. The repository's variable `LINEA_MAC_SIGNING` says how the Mac's is signed: `adhoc` or
-  `developer-id`.
+  tags and publishes. The repository's variable `LINEA_MAC_SIGNING` says how the Mac's is signed: `adhoc`, or
+  `developer-id`, refused until the notarization is written (the plan's Task 8).
 
 ## Under each line of the lyrics
 

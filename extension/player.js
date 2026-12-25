@@ -31,12 +31,16 @@
     );
   }
 
+  /** The player tells a video's length in whole seconds: closer than this, the media is the video. */
+  const SAME_LENGTH_MS = 2_000;
+
   /** Whether what plays in the place of `videoId` is an ad, by its length too: the player may leave its mark of an ad
-   *  behind when the ad is over. */
+   *  behind when the ad is over, and an ad may be as long as the video, or longer. */
   function isAd(videoId, mediaMs) {
     const videoMs = detailsOf(videoId)?.durationMs;
     if (!videoMs || !(mediaMs > 0)) return isAdShowing();
-    return videoMs - mediaMs >= 10_000 && mediaMs < videoMs * 0.75;
+    if (videoMs - mediaMs >= 10_000 && mediaMs < videoMs * 0.75) return true;
+    return Math.abs(videoMs - mediaMs) >= SAME_LENGTH_MS && isAdShowing();
   }
 
   linea.player = { handlePageMessage, detailsOf, playingId, isAdShowing, isAd };

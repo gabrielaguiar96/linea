@@ -95,6 +95,8 @@
     if (!home || (first && home.shelves[first.shelf]?.items[first.item]?.thumbnailUrl === first.url)) return;
     const shelf = untrack(() => rows[0]?.[0] ?? 0);
     const items = home.shelves[shelf]?.items ?? [];
+    // Signed out, the Home is empty until another comes: nothing of the account's stays behind it.
+    if (items.length === 0) first = null;
     let cancelled = false;
     void (async () => {
       for (const [item, { thumbnailUrl: url }] of items.entries()) {
@@ -102,6 +104,7 @@
         if (cancelled) return;
         if (url && cover) return void (first = { url, shelf, item, cover });
       }
+      first = null;
     })();
     return () => {
       cancelled = true;
@@ -110,6 +113,7 @@
   /** The list whose songs are on their way, and the one that did not open. */
   let opening = $state<string | null>(null);
   let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
+  let presses = 0;
 
   /** The person asked again: it is being looked for, until there is an answer. */
   let again = $state(false);
@@ -176,11 +180,13 @@
   async function play(item: HomeItem) {
     if (offline) return;
     const key = keyOf(item);
+    if (opening === key) return; // its songs are on their way
+    const press = ++presses;
     failed = null;
     opening = key;
     // `null`: something else was asked for while its songs came, and that plays.
     const player = await invoke<WirePlayer | null>("music_open", { item }).catch(() => "failed" as const);
-    if (opening !== key) return; // another one was pressed since
+    if (press !== presses) return; // another one was pressed since
     opening = null;
     if (player === "failed") failed = item;
     else if (player !== null) onPlayed(player.queue[player.current ?? -1]?.videoId ?? null);
