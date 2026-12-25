@@ -219,6 +219,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_CONFIG_DIR`), `LINEA_YTMUSIC_STORED=1` (macOS: that page keeps its things in a store of
   its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above), `LINEA_UPDATER_URL` and `LINEA_UPDATER_POLICY` (below, "Packages, updates and
   releases"),
+  `LINEA_ONE_INSTANCE=1` (one Linea at a time, as the release: `src-tauri/src/instance.rs`),
   `LINEA_FAKE_TRACK` (the fake player's track, already playing when the app starts) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection

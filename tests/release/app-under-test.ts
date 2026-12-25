@@ -82,6 +82,8 @@ export class AppUnderTest {
       LINEA_CONFIG_DIR: join(this.folder, "config"),
       LINEA_CACHE_DIR: join(this.folder, "cache"),
       LINEA_CONTROL_PORT: String(PORT),
+      // As the release: whoever takes the app's place finds it free.
+      LINEA_ONE_INSTANCE: "1",
       LINEA_SYNC_OFFLINE: "1",
       LINEA_YTMUSIC_URL: NOWHERE,
       LINEA_INNERTUBE_URL: NOWHERE,
@@ -118,6 +120,18 @@ export class AppUnderTest {
       if (!this.running().includes(pid)) throw new Error(`the port is of another app (${pid})`);
       return pid !== otherThan && pid;
     }, 90_000);
+  }
+
+  /** A second start of the same program, with a port of its own to be told apart: the code it ends with. */
+  async startedAgain(): Promise<number> {
+    const own = platform === "linux" ? { TMPDIR: join(this.folder, "tmp"), APPIMAGE_EXTRACT_AND_RUN: "1" } : {};
+    const second = Bun.spawn([this.program], { env: { ...process.env, ...this.env, ...own, LINEA_CONTROL_PORT: String(PORT + 1) }, stdio: ["ignore", "ignore", "ignore"] });
+    const late = setTimeout(() => second.kill("SIGKILL"), 60_000);
+    try {
+      return await second.exited;
+    } finally {
+      clearTimeout(late);
+    }
   }
 
   /** Every process whose program is in this folder. */

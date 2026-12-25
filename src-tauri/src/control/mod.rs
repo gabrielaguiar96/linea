@@ -234,6 +234,22 @@ mod tests {
         assert!(error.to_string().starts_with(&format!("the control server cannot listen on 127.0.0.1:{port}: ")), "{error}");
     }
 
+    /// "Restart now" opens the next app with this process still there: it must find the port free.
+    #[test]
+    fn a_stopped_server_has_left_its_port() {
+        use std::io::{Read, Write};
+        let server = super::server::listen_on(0).unwrap();
+        let address = server.server_addr().to_ip().unwrap();
+        super::server::serve(server, |request| drop(request.respond(tiny_http::Response::from_string("here"))));
+        // Who asked still holds its connection, as a client that keeps it alive.
+        let mut client = std::net::TcpStream::connect(address).unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        assert!(client.read(&mut [0; 64]).unwrap() > 0);
+        assert!(super::server::listen_on(address.port()).is_err(), "it is still there");
+        super::server::stop();
+        assert!(super::server::listen_on(address.port()).is_ok());
+    }
+
     /// The answer goes first: the route only says how the app leaves, and the server does it after.
     #[test]
     fn quit_responds_before_exiting() {

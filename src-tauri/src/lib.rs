@@ -168,6 +168,7 @@ pub fn run() {
         #[cfg(feature = "control")]
         if matches!(event, tauri::RunEvent::Exit) {
             control::log::exit_reached();
+            control::server::stop();
         }
     });
 }

@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 use linea_core::player::QueueOp;
@@ -265,23 +265,53 @@ pub(super) fn listen_on(port: u16) -> std::io::Result<tiny_http::Server> {
     tiny_http::Server::http(("127.0.0.1", port)).map_err(|error| std::io::Error::other(format!("the control server cannot listen on 127.0.0.1:{port}: {error}")))
 }
 
+/// The server that answers, until [`stop`].
+static SERVING: Mutex<Option<Arc<tiny_http::Server>>> = Mutex::new(None);
+/// More than a server with nothing at hand takes to leave its port.
+const LEAVES_WITHIN: Duration = Duration::from_secs(1);
+
 /// Answers `server`'s requests in its own thread.
-pub fn start(app: AppHandle, server: tiny_http::Server) {
+pub(super) fn serve(server: tiny_http::Server, mut answer: impl FnMut(tiny_http::Request) + Send + 'static) {
+    let server = Arc::new(server);
+    *SERVING.lock().unwrap_or_else(|e| e.into_inner()) = Some(server.clone());
     std::thread::spawn(move || {
-        for mut request in server.incoming_requests() {
-            let mut body = String::new();
-            let _ = request.as_reader().read_to_string(&mut body);
-            let asked = route(request.method().as_str(), request.url(), &body);
-            let leaving = leaves(&asked);
-            let (status, payload) = handle(&app, asked);
-            let mut response = tiny_http::Response::from_string(payload).with_status_code(status);
-            if let Ok(header) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
-                response.add_header(header);
-            }
-            let _ = request.respond(response);
-            if let Some(leaving) = leaving {
-                leave(&app, leaving);
-            }
+        for request in server.incoming_requests() {
+            answer(request);
+        }
+    });
+}
+
+/// The port is free as this returns. The app is ending, and the one that takes its place ("Restart now") is opened before
+/// this process is gone: on the Mac the two lived 23 ms together, and the new one ended with its port taken (2026-12-25).
+pub fn stop() {
+    let Some(server) = SERVING.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let address = server.server_addr().to_ip();
+    server.unblock();
+    // The last one to let it go closes it: this, or its thread.
+    drop(server);
+    let from = Instant::now();
+    while address.is_some_and(|address| std::net::TcpListener::bind(address).is_err()) {
+        if from.elapsed() > LEAVES_WITHIN {
+            return tracing::warn!("the control server keeps its port as the app ends");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+pub fn start(app: AppHandle, server: tiny_http::Server) {
+    serve(server, move |mut request| {
+        let mut body = String::new();
+        let _ = request.as_reader().read_to_string(&mut body);
+        let asked = route(request.method().as_str(), request.url(), &body);
+        let leaving = leaves(&asked);
+        let (status, payload) = handle(&app, asked);
+        let mut response = tiny_http::Response::from_string(payload).with_status_code(status);
+        if let Ok(header) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
+            response.add_header(header);
+        }
+        let _ = request.respond(response);
+        if let Some(leaving) = leaving {
+            leave(&app, leaving);
         }
     });
 }
