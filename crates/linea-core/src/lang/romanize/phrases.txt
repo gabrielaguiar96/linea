@@ -1242,6 +1242,7 @@
 干哭: gān kū
 干嘛: gàn má
 干嚎: gān háo
+干坤: qián kūn
 干城: gān chéng
 干姜: gān jiāng
 干娘: gān niáng
@@ -4639,7 +4640,6 @@
 出将入相: chū jiàng rù xiàng
 出手得卢: chū shǒu dé lú
 击排冒没: jī pái mào mò
-函盖干坤: hán gài qián kūn
 凿坏以遁: záo pī yǐ dùn
 凿坏而遁: záo pī ér dùn
 凿龟数策: záo guī shǔ cè
@@ -4993,7 +4993,6 @@
 壮发冲冠: zhuàng fā chōng guàn
 声应气求: shēng yìng qì qiú
 声求气应: shēng qiú qì yìng
-壶里干坤: hú lǐ qián kūn
 处之泰然: chǔ zhī tài rán
 处在瓶颈: chǔ zài píng jǐng
 处堂燕雀: chǔ táng yàn què
@@ -5490,6 +5489,7 @@
 扬风扢雅: yáng fēng jié yǎ
 扭亏为盈: niǔ kuī wéi yíng
 扭直作曲: niǔ zhí zuò qū
+扭转干坤: niǔ zhuǎn gàn kūn
 扯纤拉烟: chě qiàn lā yān
 批吭捣虚: pī háng dǎo xū
 批砉导窾: pī huā dǎo kuǎn
@@ -5663,6 +5663,7 @@
 数黑论黄: shǔ hēi lùn huáng
 敲骨剥髓: qiāo gǔ bāo suǐ
 整躬率物: zhěng gōng shuài wù
+整顿干坤: zhěng dùn gàn kūn
 文似其人: wén sì qí rén
 文子同升: wén zǐ tóng shēng
 文子文孙: wén zǐ wén sūn
@@ -5704,6 +5705,7 @@
 方领圆冠: fāng lǐng yuán guàn
 旋干转坤: xuán qián zhuǎn kūn
 旋得旋失: xuán dé xuán shī
+旋转干坤: xuán zhuǎn gàn kūn
 无下箸处: wú xià zhù chǔ
 无与为比: wú yǔ wéi bǐ
 无了无休: wú le wú xiū
@@ -5823,7 +5825,6 @@
 有求必应: yǒu qiú bì yìng
 有的放矢: yǒu dì fàng shǐ
 朋比为奸: péng bǐ wéi jiān
-朗朗干坤: lǎng lǎng qián kūn
 望阙谢恩: wàng què xiè ēn
 望风响应: wàng fēng xiǎng yīng
 望风而靡: wàng fēng ér mǐ
@@ -7104,6 +7105,7 @@
 预防接种: yù fáng jiē zhòng
 额手相庆: é shǒu xiāng qìng
 颠三倒四: diān sān dǎo sì
+颠倒干坤: diān dǎo gàn kūn
 颠倒衣裳: diān dǎo yī cháng
 颠唇簸嘴: diān chún bò zuǐ
 颠干倒坤: diān qián dǎo kūn
