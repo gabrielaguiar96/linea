@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startAttachGate, type AttachGate, type Foreground } from "./attach-gate";
 import { PROBE_DIR, record, startGateServer, type GateServer, type Geometry, type Rect } from "./gate-server";
 import { launchWithExtension, type ExtBrowser } from "./harness";
-import { boxOf, capture, green, magenta } from "./screen";
+import { boxOf, capture, green, magenta, painted } from "./screen";
 import { startWatchFake, type WatchFake } from "./watch-fake";
 
 /** Where the page's content starts in the browser's window, by each way to guess it, in CSS pixels. */
@@ -86,7 +86,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
 
   for (const scale of SCALES) {
     for (const bookmarks of [false, true]) {
-      test(`the_aroundlies_on_the_video_at_${scale ?? "the_systems"}x${bookmarks ? "_with_the_bookmarks_bar" : ""}`, async () => {
+      test(`the_strip_lies_on_the_video_at_${scale ?? "the_systems"}x${bookmarks ? "_with_the_bookmarks_bar" : ""}`, async () => {
         const browser = await opened(scale, bookmarks, [...OPENS]);
         const errors: Record<string, number[]> = { strip: [], ...Object.fromEntries(Object.keys(FORMULAS).map((name) => [name, []])) };
         try {
@@ -106,13 +106,12 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
               const taken = (g: Geometry) => Math.abs(g.outerWidth - window.width) <= 2;
               const { geometry: g } = await settled(`the video is ${width} wide in its window`, (g) => g.video?.width === width && taken(g));
               const placed = await strip.place(stripOver(onScreen(g, EXACT), g.devicePixelRatio));
-              const seen = capture();
               const around = windowOf(g);
-              const [video, over] = [boxOf(seen, magenta, height * g.devicePixelRatio * 0.4, around), boxOf(seen, green, 40, around)];
+              const { boxes: { video, over }, captures } = await painted((seen) => ({ video: boxOf(seen, magenta, height * g.devicePixelRatio * 0.4, around), over: boxOf(seen, green, 40, around) }));
               const found = video !== null && over !== null;
               const off = found ? Object.fromEntries(Object.keys(FORMULAS).map((name) => [name, apart(onScreen(g, name), video)])) : null;
               const stripOff = found ? Math.max(Math.abs(over.x - video.x), Math.abs(over.y + over.height - video.y - video.height)) : null;
-              record("coordinates", { scale: g.devicePixelRatio, bookmarks, video: [width, height], at: [left, top], geometry: g, seen: video, off, placed, over, stripOff });
+              record("coordinates", { scale: g.devicePixelRatio, bookmarks, video: [width, height], at: [left, top], geometry: g, captures, seen: video, off, placed, over, stripOff });
               expect(found).toBe(true);
               for (const name of Object.keys(FORMULAS)) errors[name].push(off![name]);
               errors.strip.push(stripOff!);

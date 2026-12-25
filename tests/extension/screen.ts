@@ -63,6 +63,17 @@ export function readBmp(file: Buffer): Screen {
   };
 }
 
+/** What `look` finds on the screen, by the first capture that has all of it, and how many were taken: a browser says its page's
+ *  size before the system has drawn its window. Past `limitMs`, what the last one had. */
+export async function painted<K extends string>(look: (screen: Screen) => Record<K, Rect | null>, limitMs = 10_000, take = capture): Promise<{ boxes: Record<K, Rect | null>; captures: number }> {
+  const deadline = Date.now() + limitMs;
+  for (let captures = 1; ; captures += 1) {
+    const boxes = look(take());
+    if (Object.values(boxes).every((box) => box !== null) || Date.now() > deadline) return { boxes, captures };
+    await Bun.sleep(50);
+  }
+}
+
 type Color = (rgb: [number, number, number]) => boolean;
 // Wide: a screen's color profile moves them.
 export const magenta: Color = ([r, g, b]) => r > 180 && g < 120 && b > 180;

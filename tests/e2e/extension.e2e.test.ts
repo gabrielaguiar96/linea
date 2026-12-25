@@ -743,7 +743,11 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
         await page.evaluate("typeof window.__lineaPageState"),
       ];
       const asking = await askingPage(page.address, EXTENSION);
+      // Chrome loads no media in a tab that is behind when it comes to it, and this page may have opened over it before that:
+      // the song starts with its tab in front, as the one of who installs the extension with YouTube open did.
+      await page.send("Page.bringToFront");
       await until("the system shows its track", (s) => s.nowPlaying?.title === ONE.title && s.nowPlaying.playing);
+      await asking.send("Page.bringToFront");
       expect((await during(4_000)).filter((s) => s.browser?.tabs !== 0 || s.nowPlaying?.videoId)).toEqual([]);
       expect([await inThePage(), sent()]).toEqual([[0, "undefined"], 0]);
       // Its button in the toolbar opens the same page, which asks the same.
@@ -751,8 +755,10 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
       await asking.evaluate("(document.getElementById('decline').click(), true)", true);
       expect(await asking.evaluate(shown)).toBe("off");
       await asking.evaluate("(location.reload(), true)");
-      await Bun.sleep(500);
-      expect(await asking.evaluate(shown)).toBe("ask");
+      // It shows nothing until it has read what the person said.
+      let now = await asking.evaluate(shown);
+      for (const since = Date.now(); now !== "ask" && Date.now() - since < 5_000; now = await asking.evaluate(shown)) await Bun.sleep(50);
+      expect(now).toBe("ask");
       expect([await inThePage(), sent()]).toEqual([[0, "undefined"], 0]);
 
       await asking.evaluate("(document.getElementById('agree').click(), true)", true);
