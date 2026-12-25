@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   compactFor,
   fixWindowAt,
+  isWindowSize,
   lyricsPhaseFor,
   playerSizeToKeep,
   surfaceFor,
@@ -25,6 +26,12 @@ describe("surface", () => {
   test("the bar wins when locked, even tall; no lyrics in the bar stays a bar", () => {
     expect(surfaceFor({ ...found, dockLocked: true, width: 600, height: 600 })).toBe("bar");
     expect(surfaceFor({ ...found, phase: "none", width: 600, height: 90 })).toBe("bar");
+  });
+
+  test("the_stub_of_a_window_minimized_on_windows_is_no_size_of_it", () => {
+    for (const [width, height] of [[160, 28], [144, 0], [0, 0], [600, 28]]) expect(isWindowSize({ width, height })).toBe(false);
+    // The smallest bar, exact and rounded down by a screen's scale, and the usual ones.
+    for (const [width, height] of [[320, 54], [319, 53], [600, 90], [600, 600]]) expect(isWindowSize({ width, height })).toBe(true);
   });
 
   test("a_locked_bar_stays_a_bar_with_nothing_playing", () => {
