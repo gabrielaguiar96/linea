@@ -190,7 +190,7 @@
 
   const adTold = $derived(player?.shown === true && player.ad);
   // svelte-ignore state_referenced_locally
-  const page = new PagePlace(() => adTold, fixture);
+  const page = new PagePlace(() => player?.shown === true && player.ad, fixture);
 
   const currentLine = $derived(currentIndex >= 0 ? (lines[currentIndex] ?? null) : null);
   /** The bar's middle: the current line, the title with none, or that nothing plays. What the player has to say goes there too. */
