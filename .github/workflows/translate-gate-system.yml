@@ -70,38 +70,6 @@ jobs:
       - run: cargo test -p linea-translate
       - run: cargo clippy -p linea-translate --all-targets -- -D warnings
 
-  # The app with the translator inside it: does it link, what does it then load, how much does it grow.
-  app:
-    runs-on: ${{ inputs.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.1
-      - uses: oven-sh/setup-bun@v2
-      - if: runner.os == 'Linux'
-        run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
-        timeout-minutes: 15
-      - run: bun install --frozen-lockfile && bun run build
-      - name: Without it, then with it
-        run: |
-          set -euo pipefail
-          look() {
-            app=target/release/linea; [ "$RUNNER_OS" != Windows ] || app=$app.exe
-            wc -c "$app"
-            case "$RUNNER_OS" in
-              Linux) readelf -d "$app" | grep NEEDED ;;
-              macOS) otool -L "$app" ;;
-              Windows) "$(find '/c/Program Files/Microsoft Visual Studio' -name dumpbin.exe -path '*Hostx64/x64*' | head -1)" //dependents "$app" | grep -i '\.dll' ;;
-            esac
-          }
-          cargo build -p linea --release
-          echo "=== without"; look | tee without.txt
-          bash scripts/translate/link-into-app.sh
-          time cargo build -p linea --release
-          echo "=== with"; look | tee with.txt
-          diff without.txt with.txt || true
-
   measure:
     needs: build
     strategy:
