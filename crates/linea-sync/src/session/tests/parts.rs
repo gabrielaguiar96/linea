@@ -442,7 +442,7 @@ async fn audio_past_the_end_known_is_not_heard_for_ever() {
     let whole = whole_file().await.2;
     let words: Vec<Word> = whole.words.iter().filter(|w| w.start_ms < 100_000).cloned().collect();
     let before = cache::Heard { duration_ms: 189_000, covered: Coverage::from_spans(&[(0, 100_000)]), words, ..Default::default() };
-    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &before).unwrap();
+    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), IN_ENGLISH, &before).unwrap();
     let all = collect(rig.start(synced_lines())).await;
     assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Corrected]);
     let own = kept(rig.cache.path());
@@ -498,7 +498,7 @@ async fn a_page_with_only_what_was_heard_shows_no_transcribing() {
     let mut rig = rig(FakeFetcher { robot: true, ..Default::default() }, Some(page(stream(1, &[(0.0, 0, 60)]), false)));
     rig.progress = vec![0, 100];
     let before = cache::Heard { duration_ms: 199_993, covered: Coverage::from_spans(&[(0, 90_000)]), ..Default::default() };
-    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &before).unwrap();
+    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), IN_ENGLISH, &before).unwrap();
     let all = collect(rig.start(synced_lines())).await;
     assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::DownloadingAudio, unavailable("robot")]);
     assert_eq!(kept(rig.cache.path()), before);
@@ -510,7 +510,7 @@ async fn a_page_with_only_what_was_heard_shows_no_transcribing() {
 async fn the_end_is_kept_even_with_nothing_left_to_hear() {
     let rig = rig(FakeFetcher::default(), None);
     let whole = whole_file().await.2;
-    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &cache::Heard { duration_ms: 0, quiet: None, ..whole.clone() }).unwrap();
+    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), IN_ENGLISH, &cache::Heard { duration_ms: 0, quiet: None, ..whole.clone() }).unwrap();
     collect(rig.start(synced_lines())).await;
     assert_eq!((rig.fetcher.downloads(), rig.chunks()), (1, vec![]));
     assert_eq!(kept(rig.cache.path()), whole);
@@ -522,7 +522,7 @@ async fn the_end_is_kept_even_with_nothing_left_to_hear() {
 async fn the_end_kept_gives_way_to_the_one_of_the_audio_there_is() {
     let whole = whole_file().await.2;
     let rig = rig(hanging(), Some(page(stream(1, &[(0.0, 0, 200)]), true)));
-    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &cache::Heard { duration_ms: 200_020, ..whole.clone() }).unwrap();
+    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), IN_ENGLISH, &cache::Heard { duration_ms: 200_020, ..whole.clone() }).unwrap();
     collect(rig.start(synced_lines())).await;
     assert_eq!(rig.chunks(), []);
     assert_eq!(kept(rig.cache.path()), whole);
@@ -559,7 +559,7 @@ async fn a_page_in_the_wrong_place_leaves_the_words_kept_before() {
         let gate = Arc::new(Notify::new());
         let ready = Arc::new(Notify::new());
         let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(late(1_000.0, stream(1, &[(0.0, 0, 120)])), true)));
-        cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &before).unwrap();
+        cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), IN_ENGLISH, &before).unwrap();
         if !heard_first {
             // The speech server is ready only after the download.
             rig.model_gate = Some(ready.clone());
@@ -686,18 +686,17 @@ async fn a_failure_after_the_kept_correction_is_logged() {
     }
 }
 
-/// What the version before this one wrote.
+/// What the version before this one wrote: it does not say as what language it was heard, nor by what model.
 #[tokio::test(start_paused = true)]
-async fn the_words_of_an_earlier_version_are_still_read() {
-    let json = r#"{"duration_ms":199993,"covered":[[0,60000]],"words":[{"text":"river","start_ms":1000,"end_ms":1250},{"text":"and","start_ms":1300,"end_ms":1550}],"quiet":[[120000,124000]]}"#;
+async fn the_words_of_an_earlier_version_are_heard_again() {
+    let json = r#"{"duration_ms":199993,"covered":[[0,199993]],"words":[{"text":"river","start_ms":1000,"end_ms":1250},{"text":"and","start_ms":1300,"end_ms":1550}],"quiet":[[120000,124000]]}"#;
     let rig = rig(FakeFetcher::default(), None);
     let file = cache::words_file(rig.cache.path(), "vid-a").unwrap();
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, json).unwrap();
-    let heard = kept(rig.cache.path());
-    assert_eq!((heard.duration_ms, heard.covered.spans(), heard.words.len(), heard.quiet.as_deref()), (199_993, &[(0, 60_000)][..], 2, Some(&[(120_000, 124_000)][..])));
+    assert!(cache::load(&file, IN_ENGLISH).is_none());
     collect(rig.start(synced_lines())).await;
-    assert!(rig.chunks().iter().all(|&(start, _)| start >= 58_000), "{:?}", rig.chunks());
+    assert_eq!(rig.chunks()[0].0, 58_000, "the first is where the song is, as with nothing kept");
     assert!(kept(rig.cache.path()).complete());
 }
 
