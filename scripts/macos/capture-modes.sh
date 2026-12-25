@@ -173,6 +173,17 @@ for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; d
   ctl window --size 420x70 >/dev/null; shoot "bar-$tone"
   ctl window --size 600x600 >/dev/null
 done
+# How the lines read, under them: Japanese, Chinese and Korean, in one column and in two. The screen needs fonts for them
+# (Ubuntu: fonts-noto-cjk).
+for track in "夜の海|リネア|ja" "城市的雨|林内亚|zh" "밤바람|리네아|ko"; do
+  title="${track%%|*}"; rest="${track#*|}"; artist="${rest%%|*}"; lang="${rest#*|}"
+  ctl fake --title "$title" --artist "$artist" --duration 214000 --position 34000 --paused >/dev/null
+  ctl wait --state found --timeout 10000 >/dev/null
+  waitFor "[data-lyrics-scroller] [data-aux]"
+  ctl window --size 380x600 >/dev/null; shoot "column-$lang"
+  ctl window --size 820x560 >/dev/null; shoot "wide-$lang"
+  ctl window --size 600x600 >/dev/null
+done
 # The regular window's bar (✕, —, the dock; 🔍): its search, as a person types it, in the lyrics'
 # place, in one column and in two (where it owns the glass column and the cover darkens).
 ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null

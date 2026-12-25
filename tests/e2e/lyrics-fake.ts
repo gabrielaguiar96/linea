@@ -105,6 +105,42 @@ export const ROWS_SONG: FakeLyrics = {
 /** A song without lyrics whose lookup is slow (1.5 s, past the mini-player's 600 ms debounce): ui.e2e. */
 export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", artist: "Olivia Rodrigo", durationMs: 214_000, lrc: "", delayMs: 1_500, absent: true };
 
+/** Lyrics written for the tests, one line every 4 s from 5 s on, the verse over and over: `lines`, of 96 s. */
+function readSong(title: string, artist: string, cover: FakeLyrics["cover"], verse: string[]): FakeLyrics {
+  const lines = Array.from({ length: 24 }, (_, i) => {
+    const s = 5 + 4 * i;
+    return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] ${verse[i % verse.length]}`;
+  });
+  return { title, artist, durationMs: 214_000, cover, lrc: lines.join("\n") };
+}
+
+/** The three languages whose lines have how they read under them. The Chinese one has words whose characters read otherwise
+ *  alone (银行, 长大, 音乐, 重来), and the Korean one sounds that change where syllables meet (밤바람, 같이, 좋아, 달님). */
+export const JAPANESE_SONG: FakeLyrics = readSong("夜の海", "リネア", [[38, 74, 128], [12, 20, 48]], [
+  "夜の海を歩いていた",
+  "君の声が聞こえるまで",
+  "東京の空に星はなくて",
+  "それでも僕は手を伸ばす",
+  "ラジオから流れるメロディー",
+  "明日もきっと会えるから",
+]);
+export const CHINESE_SONG: FakeLyrics = readSong("城市的雨", "林内亚", [[122, 48, 56], [40, 16, 28]], [
+  "银行门口的雨还在下",
+  "我们都已经长大了",
+  "音乐停在最后一个字",
+  "如果可以重来一次",
+  "我会慢慢走到你身边",
+  "告诉你什么是快乐",
+]);
+export const KOREAN_SONG: FakeLyrics = readSong("밤바람", "리네아", [[44, 104, 92], [14, 36, 36]], [
+  "밤바람이 불어오면",
+  "우리 같이 걸을까",
+  "나는 네가 정말 좋아",
+  "달님에게 물어봤어",
+  "꽃잎이 떨어지는 길에서",
+  "내일도 너를 만나고 싶어",
+]);
+
 /** A test video of the YouTube player's fakes: a line every 2 s. */
 export function lineaE2ELyrics(title: string, durationS: number, artist = "Linea E2E"): FakeLyrics {
   const lines = [];
@@ -135,6 +171,9 @@ export const CAPTURE_TRACKS: FakeLyrics[] = [
   lineaE2ELyrics("Linea player long", 120),
   lineaE2ELyrics("Linea player two", 20),
   PLAIN_SYNC_FIXTURE,
+  JAPANESE_SONG,
+  CHINESE_SONG,
+  KOREAN_SONG,
 ];
 
 /** Starts the fake where the app reads its lyrics; throws when the app was not pointed at one. */
@@ -144,5 +183,5 @@ export function startLyricsFake(): { hits: () => number; release: (title: string
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG, INTERLUDE_SONG]);
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG, INTERLUDE_SONG, JAPANESE_SONG, CHINESE_SONG, KOREAN_SONG]);
 }
