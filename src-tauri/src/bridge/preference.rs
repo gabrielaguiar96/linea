@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::settings::write_atomic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Preferences {
     pub attach_to_video: bool,
 }

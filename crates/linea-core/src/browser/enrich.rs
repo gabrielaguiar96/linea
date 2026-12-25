@@ -80,6 +80,8 @@ fn told(np: NowPlaying, seen: &Seen) -> NowPlaying {
 /// How long what the system says first waits for the word of the tab that has the track: it speaks within 100 ms of a
 /// change, and twice a second anyway.
 pub(super) const AHEAD_MS: u64 = 700;
+/// A page that goes may come back, as one that is loaded again: until then its track is only held, as at any blank.
+pub(super) const LEFT_MS: u64 = 1_000;
 /// The system's own clock, read again and again, strays less than this: more is a seek.
 const JUMP_MS: u64 = 1_000;
 
@@ -94,6 +96,10 @@ pub(super) struct Ahead {
     last: Option<NowPlaying>,
     /// When it last changed.
     since: Option<u64>,
+    /// Since when the tab says it plays, or that it stopped, and the system does not yet.
+    tab_first: Option<u64>,
+    /// The tab that had the track last, and by what names of the system's: it may be gone by now.
+    had: Option<(Names, u32)>,
 }
 
 impl Ahead {
@@ -103,8 +109,14 @@ impl Ahead {
         let (Some(np), Some(last)) = (source, last.filter(|last| source_of(&self.last) == Some(&last.source))) else {
             return self.agree(now);
         };
+        let tab_first = self.tab_first.take();
+        if let Some(kept) = self.goes_by_the_tab(&now, &np, seen, tab_first.unwrap_or(now_ms), now_ms) {
+            self.tab_first = tab_first.or(Some(now_ms));
+            return kept;
+        }
         if changed(&last, &np, now_ms) {
-            self.since = Some(now_ms);
+            // What the tab said already is no news.
+            self.since = (tab_first.is_none() || now.matched.is_none()).then_some(now_ms);
         }
         let waits = self.since.filter(|since| now_ms.saturating_sub(*since) < AHEAD_MS);
         let (Some(since), Some((names, before))) = (waits, &self.agreed) else { return self.agree(now) };
@@ -122,10 +134,34 @@ impl Ahead {
         Enriched { now_playing: on_its_clock, matched: before.matched.clone() }
     }
 
+    /// The tab too may be first: a press on its page is known here before the system is read again. The two then disagree on
+    /// whether it plays, and the track would be nobody's until they do. For as long as the system may take, it is still the
+    /// tab's, by the tab's own word.
+    fn goes_by_the_tab(&self, now: &Enriched, np: &NowPlaying, seen: &[Seen], since: u64, now_ms: u64) -> Option<Enriched> {
+        let (names, before) = self.agreed.as_ref().filter(|_| now.matched.is_none() && now_ms.saturating_sub(since) < AHEAD_MS)?;
+        let tab = before.matched.as_ref()?;
+        let same_system = Names::new(&np.title, &np.artist) == *names && np.playing == tab.playing;
+        let turned = seen.iter().find(|seen| seen.report.tab_id == tab.tab_id && seen.report.playing != tab.playing)?;
+        let same_video = turned.report.video_id == tab.video_id && !tab.ad && !turned.report.ad;
+        (same_system && same_video).then(|| Enriched { now_playing: Some(told(np.clone(), turned)), matched: Some(turned.report.clone()) })
+    }
+
+    /// The track's tab went, and nobody speaks of the track any more: whatever the system still has of it is of a page that is
+    /// not there.
+    fn is_over(&mut self, np: Option<&NowPlaying>, cell: &BrowserCell, now_ms: u64) -> bool {
+        self.had.take_if(|(names, _)| np.is_none_or(|np| Names::new(&np.title, &np.artist) != *names));
+        let Some((names, tab_id)) = &self.had else { return false };
+        let gone = cell.last(*tab_id).is_some_and(|report| report.left && now_ms.saturating_sub(report.position_at_ms) >= LEFT_MS);
+        gone && !cell.fresh(now_ms).iter().any(|seen| !seen.report.left && seen.video.as_ref() == Some(names))
+    }
+
     /// Nobody is ahead: `now` is what there is.
     fn agree(&mut self, now: Enriched) -> Enriched {
         self.since = None;
         let names = self.last.as_ref().map(|np| Names::new(&np.title, &np.artist));
+        if let (Some(names), Some(report)) = (&names, &now.matched) {
+            self.had = Some((names.clone(), report.tab_id));
+        }
         self.agreed = names.filter(|_| now.matched.is_some()).map(|names| (names, now.clone()));
         now
     }
@@ -162,13 +198,21 @@ impl NowPlayingSource for EnrichedSource {
     fn current(&self) -> Option<NowPlaying> {
         let now_ms = now_ms();
         let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
-        let Enriched { now_playing, matched } = ahead.settle(self.inner.current(), &self.cell.fresh(now_ms), now_ms);
+        let mut np = self.inner.current();
+        if ahead.is_over(np.as_ref(), &self.cell, now_ms) && self.inner.release() {
+            np = self.inner.current();
+        }
+        let Enriched { now_playing, matched } = ahead.settle(np, &self.cell.fresh(now_ms), now_ms);
         self.cell.set_matched(matched);
         now_playing
     }
 
     fn answered(&self) -> bool {
         self.inner.answered()
+    }
+
+    fn release(&self) -> bool {
+        self.inner.release()
     }
 
     fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {

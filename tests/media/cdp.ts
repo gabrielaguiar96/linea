@@ -95,7 +95,8 @@ export async function launchChrome(url: string, { headless = false, script, size
     ...(headless ? ["--headless=new"] : []),
     // No keyring prompts: a private D-Bus session can make Chrome wait for the secret service.
     ...(process.platform === "linux" ? ["--disable-audio-output", "--password-store=basic"] : []),
-    ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
+    // Nor does it look for devices to cast to: macOS would ask the person for the local network.
+    ...(process.platform === "darwin" ? ["--use-mock-keychain", "--disable-features=MediaRouter"] : []),
     ...(unpacked ? ["--remote-debugging-pipe", "--enable-unsafe-extension-debugging"] : []),
     ...more,
     "about:blank",

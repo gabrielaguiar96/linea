@@ -165,6 +165,17 @@ fn a_big_body_is_refused() {
     assert_eq!(bridge.raw(&chunked).status, 413);
 }
 
+/// The stores and the app update each at its own pace.
+#[test]
+fn a_newer_extension_is_heard_and_its_news_ignored() {
+    let bridge = bridge();
+    let mut newer = report();
+    (newer["mood"], newer["geometry"]) = ("blue".into(), json!({ "shape": "of another day" }));
+    assert_eq!(bridge.post("/v1/report", &newer.to_string()).status, 200);
+    assert_eq!(bridge.cell.state(linea_core::playback::now_ms()).tabs, 1);
+    assert_eq!(bridge.post("/v1/preferences", r#"{"attachToVideo":false,"size":2}"#).json(), json!({ "attachToVideo": false }));
+}
+
 #[test]
 fn a_bad_report_is_422() {
     let bridge = bridge();
@@ -173,7 +184,7 @@ fn a_bad_report_is_422() {
         report[name] = value;
         bridge.post("/v1/report", &report.to_string()).status
     };
-    assert_eq!((with("videoId", "../x".into()), with("v", 2.into()), with("url", "https://x".into())), (422, 422, 422));
+    assert_eq!((with("videoId", "../x".into()), with("v", 2.into()), with("playing", Value::Null)), (422, 422, 422));
     assert_eq!(bridge.post("/v1/report", "{not json").status, 422);
     assert_eq!(bridge.cell.state(linea_core::playback::now_ms()).tabs, 0);
 }
@@ -186,7 +197,7 @@ fn the_preference_is_the_apps() {
     assert_eq!(ask(r#"{"attachToVideo":false}"#).json(), json!({ "attachToVideo": false }));
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": false }));
     assert!(!PreferenceStore::open(bridge.dir.path()).get().attach_to_video, "the next run has it");
-    assert_eq!((ask(r#"{"attachToVideo":true,"x":1}"#).status, ask(r#"{"attachToVideo":"yes"}"#).status), (422, 422));
+    assert_eq!(ask(r#"{"attachToVideo":"yes"}"#).status, 422);
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": false }));
 }
 

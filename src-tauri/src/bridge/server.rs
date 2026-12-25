@@ -192,9 +192,9 @@ pub fn take_report(report: BrowserReport, served: &Served) -> Option<Reply> {
     Some((served.reply)(&report))
 }
 
-/// `{}` only asks.
+/// `{}` only asks. A preference of a newer extension's is not one of this app's.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Asked {
     #[serde(default)]
     attach_to_video: Option<bool>,

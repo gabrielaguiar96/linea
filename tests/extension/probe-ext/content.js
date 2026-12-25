@@ -13,6 +13,7 @@
       kind: "report",
       path: location.pathname + location.search,
       atMs: Date.now(),
+      loadedAtMs: Math.round(performance.timeOrigin),
       // As this world sees the same object: is the page's own world needed for it?
       session: metadata ? { title: metadata.title, artist: metadata.artist } : null,
       page,

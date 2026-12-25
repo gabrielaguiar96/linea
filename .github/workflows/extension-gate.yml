@@ -100,6 +100,9 @@ jobs:
           ditto "$MRA/MediaRemoteAdapter.framework" gate-bin/mra/MediaRemoteAdapter.framework
           cp "$MRA/mediaremote-adapter.pl" gate-bin/mra/
           tar -czf gate-bin-macos.tgz -C gate-bin .
+      - name: The script for a person's Mac, whole and interrupted (macOS)
+        if: runner.os == 'macOS' && !cancelled()
+        run: LINEA_OWNER_MAC_GATE=gate-bin-macos.tgz bun test tests/extension/owner-mac.e2e.test.ts
       - uses: actions/upload-artifact@v6
         if: runner.os == 'macOS' && !cancelled()
         with:

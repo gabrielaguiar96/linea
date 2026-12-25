@@ -96,6 +96,11 @@ pub trait NowPlayingSource: Send + Sync {
     fn answered(&self) -> bool {
         true
     }
+    /// The page that had the track is gone. A track that is only held, the system having said that nothing plays, goes now;
+    /// one the system still names stays, whoever is gone. Whether one went.
+    fn release(&self) -> bool {
+        false
+    }
     /// Ask the player to act at `now_ms`. `false` when nothing is playing or the player can't.
     fn act(&self, _action: PlaybackAction, _now_ms: u64) -> bool {
         false

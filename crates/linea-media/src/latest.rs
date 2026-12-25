@@ -19,6 +19,8 @@ struct State {
     /// held for `hold_ms` from then.
     blank_since: Option<u64>,
     hold_ms: u64,
+    /// The hold is of a track the system said is not there any more, and not of a source that does not answer.
+    named_none: bool,
     /// What replaces the held track once the grace runs out (a paused player, or nothing).
     after_grace: Option<NowPlaying>,
     failing: bool,
@@ -49,6 +51,7 @@ impl State {
         self.current = current;
         self.blank_since = None;
         self.after_grace = None;
+        self.named_none = false;
     }
 }
 
@@ -127,7 +130,10 @@ impl Latest {
         };
         let owner = state.current.as_ref().map(|np| np.source.clone());
         match choose(sessions, owner.as_deref()) {
-            Some(chosen) if owner_blanked(state.current.as_ref(), &chosen) => state.hold(Some(chosen), now_ms, EMPTY_GRACE_MS),
+            Some(chosen) if owner_blanked(state.current.as_ref(), &chosen) => {
+                state.hold(Some(chosen), now_ms, EMPTY_GRACE_MS);
+                state.named_none = state.blank_since.is_some();
+            }
             Some(chosen) => state.settle(Some(chosen)),
             None if state.current.is_some() && self.event_driven => {
                 if state.current.as_ref().is_some_and(|np| np.playing) {
@@ -137,8 +143,12 @@ impl Latest {
                 // running keeps what replaces the track after it. A report with no track is news.
                 let replacement = state.after_grace.take().filter(|_| only_own);
                 state.hold(replacement, now_ms, QUIET_LIMIT_MS);
+                state.named_none = state.blank_since.is_some() && (state.named_none || !only_own);
             }
-            None if state.current.is_some() => state.hold(None, now_ms, EMPTY_GRACE_MS),
+            None if state.current.is_some() => {
+                state.hold(None, now_ms, EMPTY_GRACE_MS);
+                state.named_none = state.blank_since.is_some();
+            }
             None => {}
         }
     }
@@ -153,6 +163,20 @@ impl Latest {
             tracing::info!(source = ?state.current.as_ref().map(|np| &np.source), "media player gone: its track goes at once");
         }
         state.settle(None);
+    }
+
+    /// The browser's page that had the track says it is gone: the hold of a track the system no longer names ends now, for what
+    /// replaces it. A track the system still names stays, and so does one held for a source that does not answer. Whether one
+    /// went.
+    pub(crate) fn release(&self) -> bool {
+        let mut state = self.lock();
+        let goes = state.named_none && state.blank_since.is_some();
+        if goes {
+            tracing::info!(source = ?state.current.as_ref().map(|np| &np.source), "the page of a held track is gone: given up");
+            let replacement = state.after_grace.take();
+            state.settle(replacement);
+        }
+        goes
     }
 
     /// The source did not answer at `now_ms` (the Mac's adapter stopped): its track is held as it

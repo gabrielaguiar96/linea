@@ -110,6 +110,10 @@ impl NowPlayingSource for GsmtcSource {
         self.latest.answered()
     }
 
+    fn release(&self) -> bool {
+        self.latest.release()
+    }
+
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
         let Some(current) = self.current() else { return false };
         perform(&current, action).unwrap_or_else(|error| {

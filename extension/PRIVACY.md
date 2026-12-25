@@ -16,7 +16,7 @@ Só nas páginas de `www.youtube.com` e `music.youtube.com`, e só enquanto há 
 
 - o código do vídeo, o título, o artista ou canal e a duração;
 - a posição, a velocidade, se está tocando ou parado, e se o que passa é um anúncio;
-- o tamanho e o lugar da janela do navegador, da área útil da tela e do vídeo, o zoom da página se ela está à frente ou em tela cheia e se os controles do player aparecem;
+- o tamanho e o lugar da janela do navegador, da área útil da tela e do vídeo, o zoom da página se ela está à frente ou em tela cheia, se os controles do player aparecem e se a página está sendo fechada ou trocada por outra;
 - o último movimento do mouse sobre a página, só para calcular onde a página começa dentro da janela. O lugar do mouse não sai do navegador, só o resultado dessa conta.
 
 ## Para onde vai
@@ -62,7 +62,7 @@ Only on the pages of `www.youtube.com` and `music.youtube.com`, and only while t
 
 - the video's code, title, artist or channel, and length;
 - its position, its speed, whether it plays, and whether what is on is an ad;
-- the size and place of the browser's window, of the screen's usable area and of the video, the page's zoom, whether the page is in front or in full screen, and whether the player's controls show;
+- the size and place of the browser's window, of the screen's usable area and of the video, the page's zoom, whether the page is in front or in full screen, whether the player's controls show, and whether the page is being closed or left for another;
 - the mouse's last move over the page, only to work out where the page starts in the window. The mouse's place never leaves the browser, only the result of that sum does.
 
 ## Where it goes

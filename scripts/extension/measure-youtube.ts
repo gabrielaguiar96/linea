@@ -88,6 +88,16 @@ export function clipFacts(clip: Clip, untilMs: number, reports: ProbeReport[], s
   };
 }
 
+/** The last clip's page, loaded again at `atMs`: how long from its last word to the new one's first with a video, and how long
+ *  the system had nothing playing. The app gives a page that goes 1 s to come back (`LEFT_MS`, crates/linea-core/src/browser/enrich.rs). */
+export function reloadFacts(atMs: number, reports: ProbeReport[], system: SystemLine[]) {
+  const [before, back] = [reports.filter((r) => r.loadedAtMs <= atMs).at(-1), reports.find((r) => r.loadedAtMs > atMs && r.video !== null)];
+  const after = system.filter((line) => line.wallMs > atMs);
+  const stopped = after.findIndex((line) => line.nowPlaying?.playing !== true);
+  const again = stopped < 0 ? undefined : after.slice(stopped).find((line) => line.nowPlaying?.playing);
+  return { awayMs: before && back ? back.atMs - before.atMs : null, silentMs: again ? again.wallMs - after[stopped].wallMs : null };
+}
+
 async function main(out: string): Promise<number> {
   if (!mayOpen()) {
     console.error("measure-youtube: it opens a browser and plays YouTube: under run-media-linux.sh, or with LINEA_ALLOW_WINDOWS=1");
@@ -123,6 +133,7 @@ async function main(out: string): Promise<number> {
   const watch = (id: string) => `https://www.youtube.com/watch?v=${id}`;
   let browser: ExtBrowser | undefined;
   let robot = false;
+  let reloadedAt = Infinity;
   try {
     for (const [index, { id, label }] of videos.entries()) {
       const how = index % 2 === 1 ? "spa" : "load";
@@ -145,17 +156,24 @@ async function main(out: string): Promise<number> {
       if (how === "spa" && !(await browser.page.evaluate("window.lineaSame === true"))) clip.how = "load";
       console.log(`${index + 1}/${videos.length} ${id} ${clip.how} ${asked ? "plays" : "does not play"}`);
     }
+    if (browser && !robot) {
+      reloadedAt = Date.now();
+      await browser.page.send("Page.reload");
+      // An ad is a player that plays too.
+      await gate.until("the last clip's page is loaded again", (r) => r.loadedAtMs > reloadedAt && r.video?.playing === true, PLAYS_MS).catch((error) => console.error(String(error).slice(0, 600)));
+      await Bun.sleep(1_000);
+    }
   } finally {
     await browser?.close();
     void watcher.stdin.end();
     await watcher.exited;
     gate.stop();
   }
-  const facts = clips.map((clip, i) => clipFacts(clip, clips[i + 1]?.startedAtMs ?? Infinity, reports, system));
+  const facts = clips.map((clip, i) => clipFacts(clip, clips[i + 1]?.startedAtMs ?? reloadedAt, reports, system));
   writeFileSync(join(out, "clips.json"), `${JSON.stringify(facts, null, 1)}\n`);
   for (const fact of facts) if (!fact.match || fact.ad) console.log(JSON.stringify(fact));
   const lags = (key: "sessionLagMs" | "systemLagMs") => facts.filter((f) => f.how === "spa").map((f) => f[key]);
-  console.log(JSON.stringify({ robot, clips: facts.length, played: facts.filter((f) => f.played).length, match: facts.filter((f) => f.match).length, ads: facts.filter((f) => f.ad).length, spaSessionLagMs: lags("sessionLagMs"), spaSystemLagMs: lags("systemLagMs"), skewMs: facts.map((f) => f.skewMs) }));
+  console.log(JSON.stringify({ robot, clips: facts.length, played: facts.filter((f) => f.played).length, match: facts.filter((f) => f.match).length, ads: facts.filter((f) => f.ad).length, spaSessionLagMs: lags("sessionLagMs"), spaSystemLagMs: lags("systemLagMs"), skewMs: facts.map((f) => f.skewMs), reload: reloadFacts(reloadedAt, reports, system) }));
   return robot ? 3 : 0;
 }
 

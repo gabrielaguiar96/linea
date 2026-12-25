@@ -469,6 +469,38 @@ mod quiet_sources {
         assert!(latest.current_at(20_001 + QUIET_LIMIT_MS).is_none(), "no report within the limit: given up");
     }
 
+    /// The page that had the track is gone (the browser's extension said so): the hold ends, if it is one of a track the system
+    /// does not name any more.
+    #[test]
+    fn a_track_whose_page_is_gone_is_released_only_once_the_system_names_none() {
+        let begun = || {
+            let latest = Latest::event_driven(linux());
+            latest.update(Ok(vec![np("mediaremote:com.google.Chrome", "Song", true, 1_000)]), 1_000);
+            latest
+        };
+        let latest = begun();
+        assert!(!latest.release() && latest.current_at(1_100).is_some(), "the system names it");
+        latest.unanswered(2_000);
+        assert!(!latest.release() && latest.current_at(2_100).is_some(), "the system does not answer");
+        let own = "mpris:org.webkit.app-9c4e05720764a308b53150d54fed17c15b33f9610b29daefb07f24cd7b8b130c";
+        latest.update(Ok(vec![np(own, "Video", true, 2_200)]), 2_200);
+        assert!(!latest.release(), "nor is Linea's own session news of the others");
+        latest.update(Ok(vec![]), 2_500);
+        assert!(latest.release() && latest.current_at(2_600).is_none());
+        assert!(!latest.release(), "there is nothing left to go");
+        // The paused player the system named meanwhile is what is left.
+        let latest = begun();
+        latest.update(Ok(vec![np("mediaremote:com.spotify.client", "Other", false, 2_000)]), 2_000);
+        assert!(latest.release());
+        assert_eq!(latest.current_at(2_100).unwrap().title, "Other");
+        // One that came back is nobody's to release.
+        let latest = begun();
+        latest.update(Ok(vec![]), 2_000);
+        latest.update(Ok(vec![np("mediaremote:com.google.Chrome", "Song", true, 2_500)]), 2_500);
+        latest.unanswered(3_000);
+        assert!(!latest.release());
+    }
+
     /// The polled readers keep the 1 s grace for a blank: their listing owns presence.
     #[test]
     fn a_polled_reader_still_gives_a_blank_up_after_the_grace() {
