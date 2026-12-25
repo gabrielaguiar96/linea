@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adBox, arrowTo, begins, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, invitation, rowsOf, SHEET, sheetBox } from "./home";
+import { adBox, arrowTo, begins, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, invitation, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
 
 test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   const at = (hour: number) => homeTitle(true, hour);
@@ -87,6 +87,10 @@ test("the_pill_says_one_thing_the_new_version_first", () => {
   expect(invitation(null, update, false)).toBe("ready");
   expect(invitation(home({ stillIn: true }), update, false)).toBeNull(); // the account that did not go is said there
   for (const signedIn of [true, false]) expect(invitation(home({ signedIn }), update, true)).toBeNull();
+});
+
+test("a_home_that_does_not_come_is_asked_for_less_and_less_often", () => {
+  expect([1, 2, 3, 4, 5, 6, 60].map(retryAfterMs)).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000]);
 });
 
 describe("the arrows", () => {

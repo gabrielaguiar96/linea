@@ -13,8 +13,9 @@ use linea_core::youtube::{radio, SearchResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::oneshot;
 
-use super::{Engine, READ_MS};
+use super::{Engine, Event, Order, READ_MS};
 use crate::app_state::AppContext;
 
 /// A [`HomeState`], only to `main`, at every change.
@@ -299,13 +300,26 @@ pub async fn songs_of(engine: &Engine, collection_id: &str) -> Result<Vec<QueueI
 }
 
 impl Engine {
-    /// Opens the page if it is not there, and waits for it: whether somebody is signed in to it. `None`: it did not come up,
-    /// and one with nothing in it is gone, so that the next try is another.
+    /// The page, opened if it is not there: whether somebody is signed in to it. `None`: it did not come up. It is asked for
+    /// once: whether another opens in its place is the driver's to say, and only the next ask tries again.
     pub(super) async fn up(&self) -> Option<bool> {
+        let (waits, closed) = oneshot::channel();
+        let _ = self.orders.send(Order::Wait(waits));
+        let account = tokio::select! {
+            account = self.comes_up() => account,
+            _ = closed => None,
+        };
+        if account.is_none() {
+            self.event(Event::GivenUp);
+        }
+        account
+    }
+
+    /// Waits for the page for as long as it may take.
+    async fn comes_up(&self) -> Option<bool> {
         let from = Instant::now();
         let mut begun = false;
         while from.elapsed() < if begun { COMES_UP } else { BEGINS } {
-            self.prepare();
             let page = tokio::time::timeout(ONE_ANSWER, self.ask(&super::of_the_page("snapshot()"))).await.ok().flatten();
             begun |= page.as_ref().is_some_and(Value::is_object);
             if let Some(page) = page.filter(|page| page["ready"] == true) {
@@ -313,7 +327,6 @@ impl Engine {
             }
             tokio::time::sleep(Duration::from_millis(READ_MS)).await;
         }
-        self.event(super::Event::GivenUp);
         None
     }
 
