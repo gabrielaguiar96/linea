@@ -223,7 +223,12 @@ pub struct Way {
 #[tauri::command]
 pub async fn stretch_window(window: Window, content: Size, to: Size) -> Result<Way, String> {
     #[cfg(feature = "control")]
-    crate::control::hold::pause(crate::control::hold::At::Before).await;
+    {
+        crate::control::hold::pause(crate::control::hold::At::Before).await;
+        if crate::control::hold::refused() {
+            return Err("refused".into());
+        }
+    }
     let way = stretch(&window, content, to).await.map_err(|error| error.to_string());
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;

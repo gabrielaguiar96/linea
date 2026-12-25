@@ -13,7 +13,7 @@
 //     (--at: the window's top left corner there, as the person moving it does)
 //     (--hide: the close button's path; --show: the tray's; --minimize: as the person's minimize, which the app only sees
 //     by watching the window)
-//   linea-ctl hold [--before | --after | --end]
+//   linea-ctl hold [--before | --after | --refuse | --end]
 //     (the app's next resize of the window waits, before it touches the window or before it answers the page, until
 //     --end; alone: whether one is waiting)
 //   linea-ctl click SELECTOR
@@ -209,7 +209,7 @@ export function buildRequest(argv: string[]): ControlRequest {
     case "hold": {
       if (rest.length === 0) return { method: "GET", path: `${PREFIX}hold` };
       const [at] = rest;
-      if (rest.length !== 1 || !["--before", "--after", "--end"].includes(at)) throw new Error("hold takes one of --before, --after and --end");
+      if (rest.length !== 1 || !["--before", "--after", "--refuse", "--end"].includes(at)) throw new Error("hold takes one of --before, --after, --refuse and --end");
       return { method: "POST", path: `${PREFIX}hold`, body: at === "--end" ? null : at.slice(2) };
     }
     case "eval": {

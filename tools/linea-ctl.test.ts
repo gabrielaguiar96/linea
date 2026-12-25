@@ -70,6 +70,7 @@ describe("buildRequest", () => {
     expect(buildRequest(["hold"])).toEqual({ method: "GET", path });
     expect(buildRequest(["hold", "--before"])).toEqual({ method: "POST", path, body: "before" });
     expect(buildRequest(["hold", "--after"])).toEqual({ method: "POST", path, body: "after" });
+    expect(buildRequest(["hold", "--refuse"])).toEqual({ method: "POST", path, body: "refuse" });
     expect(buildRequest(["hold", "--end"])).toEqual({ method: "POST", path, body: null });
     for (const wrong of [["--during"], ["--before", "--after"], ["--before", "--now"], ["--after", "5"]]) expect(() => buildRequest(["hold", ...wrong])).toThrow();
   });
