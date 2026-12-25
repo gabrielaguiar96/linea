@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use super::active_line::active_line_index;
-use super::auxiliary::{read, AuxPrefs, Reading};
+use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use crate::artwork::{song_art, ArtworkProvider};
 use crate::browser::{BrowserCell, BrowserState};
-use crate::lang::romanize::Romanization;
+use crate::lang::romanize::{romanize_lines, Romanization};
 use crate::lyrics::{Resolution, ResolutionOrigin, Resolver};
 use crate::player::{HeardLines, PlayerState, YouTubePlayer};
 use crate::types::{LyricDocument, LyricLine, LyricsTrackRequest};
@@ -403,6 +403,7 @@ struct Shared {
     captions: Option<Arc<dyn CaptionTimes>>,
     player: Option<Arc<YouTubePlayer>>,
     browser: Option<BrowserCell>,
+    reader: Reader,
     current: Mutex<Current>,
 }
 
@@ -421,9 +422,13 @@ pub struct PlaybackHub {
 
 impl PlaybackHub {
     pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
+        Self::with_reader(source, resolver, options, Arc::new(romanize_lines))
+    }
+
+    pub(super) fn with_reader(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions, reader: Reader) -> Self {
         let HubOptions { artwork, sync, captions, player, browser } = options;
         let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None };
-        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, current: Mutex::new(current) }) }
+        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, reader, current: Mutex::new(current) }) }
     }
 
     /// Asks the player, so never under the hub's lock.
@@ -613,7 +618,7 @@ impl PlaybackHub {
         };
         tracing::info!(epoch = lookup.epoch, "lyrics retried now");
         let resolution = self.shared.resolver.resolve(&request).await;
-        let reading = read_with(&self.shared, &resolution).await;
+        let reading = read_with(&self.shared, lookup, &resolution).await;
         let live = self.shared.source.current();
         apply_resolution_to(&self.shared, lookup, resolution, reading, live.as_ref());
         let current = self.shared.current();
@@ -660,7 +665,7 @@ async fn resolve_with_retry(shared: Weak<Shared>, lookup: Lookup, request: Lyric
             }
         };
         let resolution = strong.resolver.resolve_foreseen(&request, foreseen).await;
-        let reading = read_with(&strong, &resolution).await;
+        let reading = read_with(&strong, lookup, &resolution).await;
         // The duration the sync needs is read now: players often report it after the title.
         let live = strong.source.current();
         let retry = apply_resolution_to(&strong, lookup, resolution, reading, live.as_ref());
@@ -734,11 +739,15 @@ fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolut
     retry
 }
 
-/// How the lyrics of `resolution` read, before they land: the two are shown at once. Never under the hub's lock.
-async fn read_with(shared: &Shared, resolution: &Resolution) -> Reading {
-    let wanted = shared.current().aux.romanize;
+/// How the lyrics of `resolution`, of `lookup`, read, before they land: the two are shown at once. Only for who wants it and
+/// for lyrics that would land now ([`Current::takes`]). Never under the hub's lock.
+async fn read_with(shared: &Shared, lookup: Lookup, resolution: &Resolution) -> Reading {
+    let wanted = {
+        let current = shared.current();
+        current.aux.romanize && current.takes(lookup, resolution)
+    };
     match &resolution.document {
-        Some(document) if wanted => Reading::Read(read(&document.lines).await),
+        Some(document) if wanted => Reading::Read(read(&shared.reader, &document.lines).await),
         _ => Reading::Unread,
     }
 }
@@ -746,11 +755,11 @@ async fn read_with(shared: &Shared, resolution: &Resolution) -> Reading {
 /// Reads lyrics that came while the person had the romanization off, now that it is on.
 fn start_reading(shared: &Arc<Shared>, current: &mut Current) {
     let Some(original) = current.original.as_ref().filter(|_| current.aux.romanize && matches!(current.reading, Reading::Unread)) else { return };
-    let (lines, text) = (original.lines.clone(), current.text);
+    let (reader, lines, text) = (shared.reader.clone(), original.lines.clone(), current.text);
     current.reading = Reading::Asked;
     let shared = Arc::downgrade(shared);
     tokio::spawn(async move {
-        let lines = read(&lines).await;
+        let lines = read(&reader, &lines).await;
         let Some(shared) = shared.upgrade() else { return };
         let mut current = shared.current();
         if current.text == text {

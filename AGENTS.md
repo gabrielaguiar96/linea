@@ -391,7 +391,8 @@ person wrote for the video, only correct their timing.
   (`LyricsState.romanization`), in every form but the bar and the strip on a video, which are one line.
 - The dictionaries are files of the repository, made by `scripts/dictionaries/` (`make-ipadic.sh`, `make-pinyin.ts`): never edit
   them by hand. A reading that is wrong is put right in the tables of those scripts, or in `ja.rs`. To read some lines:
-  `cargo run -p linea-core --release --example romanize -- FILE`.
+  `cargo run -p linea-core --release --example romanize -- FILE`. The letters of pinyin that the interface's font does not have
+  are a file of their own (`scripts/fonts/make-inter-pinyin.sh`).
 - What the person wants there is `aux-lines.json` (`src-tauri/src/aux_settings.rs`), changed by the tray and by
   `linea-ctl aux --romanize on|off` through the same `set_aux`. No file may be called `aux.*`: Windows takes none by that name.
 
