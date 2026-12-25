@@ -61,6 +61,20 @@ export interface ChromeOptions {
   unpacked?: string;
 }
 
+/** Chrome's own processes outlive it by a moment, and still write in its profile: the folder goes once they let go of it. Asked
+ *  again here because Bun's `rmSync` takes `maxRetries` and does not try again (Windows, `EBUSY`). */
+export async function gone(folder: string, withinMs = 10_000): Promise<void> {
+  const deadline = Date.now() + withinMs;
+  for (;;) {
+    try {
+      return rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await Bun.sleep(100);
+    }
+  }
+}
+
 /** Start Chrome on `url`. On Linux it gets no audio output (spec 7.4: the owner's speakers stay silent).
  *  With a `script` or not, `url` is what the page shows when this returns, or is about to. */
 export async function launchChrome(url: string, { headless = false, script, size = [800, 600], args: more = [], preferences, unpacked }: ChromeOptions = {}): Promise<Browser> {
@@ -97,8 +111,7 @@ export async function launchChrome(url: string, { headless = false, script, size
     await chrome.exited;
     process.off("exit", kill);
     for (const signal of ENDS) process.off(signal, ended);
-    // Its own processes may still be writing there for a moment.
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await gone(profile);
   };
   try {
     const address = await listening(chrome);
