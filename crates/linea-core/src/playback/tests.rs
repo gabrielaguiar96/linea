@@ -1,4 +1,5 @@
 mod romanization;
+mod translation;
 
 use super::hub::ARTIST_WAIT;
 use super::*;

@@ -11,8 +11,10 @@ use linea_core::lyrics::{LrclibProvider, LyricsCache, LyricsProvider, NetEasePro
 #[cfg(feature = "control")]
 use crate::control::local_audio::{audio_source, sync_fetcher, video_subtitles, AudioSlot, AudioSource, CaptionSlot};
 #[cfg(feature = "control")]
+use crate::control::translate::FakeTranslator;
+#[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
-use linea_core::playback::{HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use linea_core::playback::{HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, TranslationEvent, TranslationProvider, TranslationRequest};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
 use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
@@ -22,6 +24,9 @@ use linea_sync::fetch::SearchedAudio;
 use linea_sync::fetch::{AudioFetcher, OnDemandYtDlp, Subtitles};
 use linea_sync::page::{NoPage, PageAudio, PagePart};
 use linea_sync::session::{self, SyncRequest, SyncUpdate};
+use linea_translate::cache::TranslationCache;
+use linea_translate::provision::Pins;
+use linea_translate::{Local, Translator};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 
@@ -72,6 +77,9 @@ pub struct AppContext {
     /// The captions a video has with `LINEA_SYNC_OFFLINE=1`; set by the control CLI (`captions`).
     #[cfg(feature = "control")]
     pub captions: CaptionSlot,
+    /// With `LINEA_TRANSLATE_FAKE`, who translates; the control CLI holds it (`translate-fake`).
+    #[cfg(feature = "control")]
+    pub fake_translator: Option<Arc<FakeTranslator>>,
 }
 
 /// Where the player and the searches go: YouTube's own, and in the control build the fakes its tests name.
@@ -220,17 +228,25 @@ impl AppContext {
             Some(engine) => Arc::new(PlayersPage { player: player.clone(), engine: engine.clone() }),
             None => Arc::new(NoPage),
         };
+        #[cfg(feature = "control")]
+        let fake_translator = FakeTranslator::of_env(std::env::var("LINEA_TRANSLATE_FAKE").ok().as_deref()).map(Arc::new);
+        let translation = AuxTranslation::new(&cache);
+        #[cfg(feature = "control")]
+        let translation = match &fake_translator {
+            Some(fake) => AuxTranslation { translator: fake.clone(), cache: TranslationCache::new(cache.join("translations-fake")) },
+            None => translation,
+        };
         let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, page, cache));
         #[cfg(feature = "control")]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::with_base_url(local_itunes().map_or(ITUNES_SEARCH_URL.to_string(), |url| format!("{url}/search"))));
         #[cfg(not(feature = "control"))]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
         let browser = BrowserCell::default();
-        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), player: Some(player.clone()), browser: Some(browser.clone()) };
+        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), translation: Some(Arc::new(translation)), player: Some(player.clone()), browser: Some(browser.clone()) };
         // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
         let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
         let (hub, aux) = (PlaybackHub::with_options(followed, Arc::new(resolver), options), AuxStore::open(config));
-        hub.set_aux_prefs(aux.get());
+        hub.set_aux_prefs(aux.prefs());
         Self {
             hub,
             aux,
@@ -248,6 +264,8 @@ impl AppContext {
             sync_audio,
             #[cfg(feature = "control")]
             captions: given_captions,
+            #[cfg(feature = "control")]
+            fake_translator,
         }
     }
 
@@ -363,6 +381,25 @@ impl SyncProvider for AudioSync {
             }
         });
         rx
+    }
+}
+
+/// The hub's translation: one `linea_translate::session` per lyrics, with one translator for the app's whole life.
+struct AuxTranslation {
+    translator: Arc<dyn Translator>,
+    cache: TranslationCache,
+}
+
+impl AuxTranslation {
+    /// Starts nothing and downloads nothing: the first lyrics to translate do, each engine when it is needed.
+    fn new(cache: &Path) -> Self {
+        Self { translator: Arc::new(Local::new(cache, Pins::default())), cache: TranslationCache::new(cache.join("translations")) }
+    }
+}
+
+impl TranslationProvider for AuxTranslation {
+    fn start(&self, request: TranslationRequest) -> mpsc::Receiver<TranslationEvent> {
+        linea_translate::session::run(request, self.translator.clone(), self.cache.clone())
     }
 }
 

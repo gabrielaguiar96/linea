@@ -1,7 +1,8 @@
 //! How the lyrics read comes with them, follows their track, and holds as the person turns it off and on.
+use super::translation::FakeTranslation;
 use super::*;
 
-const JA: [&str; 3] = ["夜の海を歩く", "君の声が聞こえる", "明日もきっと"];
+pub(super) const JA: [&str; 3] = ["夜の海を歩く", "君の声が聞こえる", "明日もきっと"];
 
 /// Lyrics in the words of `lines`, for any track but "a miss"; the first `failures` calls fail.
 struct Words {
@@ -34,24 +35,25 @@ impl LyricsProvider for Words {
     }
 }
 
-struct Stage {
-    hub: PlaybackHub,
-    fake: Arc<FakeSource>,
-    sync: Arc<FakeSync>,
+pub(super) struct Stage {
+    pub hub: PlaybackHub,
+    pub fake: Arc<FakeSource>,
+    pub sync: Arc<FakeSync>,
+    pub translation: Arc<FakeTranslation>,
     _dir: tempfile::TempDir,
 }
 
-fn stage(lines: [&'static str; 3], failures: usize) -> Stage {
+pub(super) fn stage(lines: [&'static str; 3], failures: usize) -> Stage {
     let dir = tempfile::tempdir().unwrap();
     let words = Words { lines: lines.to_vec(), failures, calls: Default::default() };
     let resolver = Resolver::new(Arc::new(words), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
-    let (fake, sync) = (Arc::new(FakeSource::default()), Arc::new(FakeSync::default()));
-    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { sync: Some(sync.clone()), ..HubOptions::default() });
+    let (fake, sync, translation) = (Arc::new(FakeSource::default()), Arc::new(FakeSync::default()), Arc::new(FakeTranslation::default()));
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { sync: Some(sync.clone()), translation: Some(translation.clone()), ..HubOptions::default() });
     fake.set(Some(now_playing("umi", 15_000, 0, false)));
-    Stage { hub, fake, sync, _dir: dir }
+    Stage { hub, fake, sync, translation, _dir: dir }
 }
 
-fn read_of(state: &AppState) -> Vec<&str> {
+pub(super) fn read_of(state: &AppState) -> Vec<&str> {
     let lines = state.lyrics.document.iter().flat_map(|document| &document.lines);
     lines.filter_map(|line| Some(state.lyrics.romanization.as_ref()?.get(&line.id)?.as_str())).collect()
 }
@@ -111,10 +113,10 @@ async fn try_again_brings_it_too() {
 async fn it_goes_and_comes_back_with_the_person() {
     let stage = stage(JA, 0);
     found(&stage.hub).await;
-    stage.hub.set_aux_prefs(AuxPrefs { romanize: false });
+    stage.hub.set_aux_prefs(AuxPrefs { romanize: false, translate: None });
     assert_eq!(stage.hub.state(0).lyrics.romanization, None, "at once");
     assert_eq!(stage.hub.tick(0).await.lyrics.romanization, None);
-    stage.hub.set_aux_prefs(AuxPrefs { romanize: true });
+    stage.hub.set_aux_prefs(AuxPrefs { romanize: true, translate: None });
     assert_eq!(read_of(&stage.hub.state(0)), READ, "read already: at once");
 }
 
@@ -122,10 +124,10 @@ async fn it_goes_and_comes_back_with_the_person() {
 #[tokio::test(start_paused = true)]
 async fn turned_on_in_the_middle_the_lyrics_are_read_then() {
     let stage = stage(JA, 0);
-    stage.hub.set_aux_prefs(AuxPrefs { romanize: false });
+    stage.hub.set_aux_prefs(AuxPrefs { romanize: false, translate: None });
     assert_eq!(found(&stage.hub).await.lyrics.romanization, None);
     let hub = stage.hub.clone();
-    std::thread::spawn(move || hub.set_aux_prefs(AuxPrefs { romanize: true })).join().expect("no runtime is needed");
+    std::thread::spawn(move || hub.set_aux_prefs(AuxPrefs { romanize: true, translate: None })).join().expect("no runtime is needed");
     stage.hub.tick(0).await;
     tokio::time::sleep(Duration::from_millis(10)).await;
     assert_eq!(read_of(&stage.hub.tick(0).await), READ);
@@ -134,18 +136,12 @@ async fn turned_on_in_the_middle_the_lyrics_are_read_then() {
 #[tokio::test(start_paused = true)]
 async fn what_was_read_for_a_track_that_is_gone_never_lands() {
     let stage = stage(JA, 0);
-    stage.hub.set_aux_prefs(AuxPrefs { romanize: false });
+    stage.hub.set_aux_prefs(AuxPrefs { romanize: false, translate: None });
     found(&stage.hub).await;
-    stage.hub.set_aux_prefs(AuxPrefs { romanize: true });
+    stage.hub.set_aux_prefs(AuxPrefs { romanize: true, translate: None });
     stage.hub.tick(0).await; // asked
     stage.fake.set(Some(now_playing("a miss", 0, 0, true)));
     stage.hub.tick(0).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(stage.hub.tick(0).await.lyrics.romanization, None);
-}
-
-#[test]
-fn a_preference_left_out_is_as_nobody_chose_it() {
-    assert_eq!(serde_json::from_str::<AuxPrefs>("{}").unwrap(), AuxPrefs { romanize: true });
-    assert_eq!(serde_json::from_str::<AuxPrefs>(r#"{"romanize":false,"later":1}"#).unwrap(), AuxPrefs { romanize: false });
 }

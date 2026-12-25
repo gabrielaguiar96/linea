@@ -17,29 +17,10 @@ pub mod session;
 mod tests;
 
 use linea_runtime::RuntimeError;
-use serde::{Deserialize, Serialize};
 
+pub use linea_core::playback::Target;
 pub use local::Local;
 pub use route::{route, Engine};
-
-/// The language the lyrics are translated into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Target {
-    /// Brazilian Portuguese.
-    Pt,
-    En,
-}
-
-impl Target {
-    /// ISO-639-1, as the lyrics' language comes.
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::Pt => "pt",
-            Self::En => "en",
-        }
-    }
-}
 
 /// 0–100 of a download.
 pub type Progress = Box<dyn Fn(u8) + Send + Sync>;

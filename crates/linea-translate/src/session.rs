@@ -1,11 +1,10 @@
 //! One track's translation: from the line being sung to the end, then from the top to it, in batches, each shown as it
 //! comes.
 
-use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use serde::Serialize;
+pub use linea_core::playback::{TranslationEvent, TranslationRequest, TranslationStatus};
 use tokio::sync::mpsc;
 
 use crate::cache::{Lines, TranslationCache};
@@ -14,40 +13,6 @@ use crate::{route, Done, Engine, Target, Translator};
 
 /// Events that wait to be read; a session goes on only as they are.
 const EVENTS: usize = 32;
-
-/// The lyrics to translate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TranslationRequest {
-    /// ISO-639-1, by the one detector (`language_of`). `None`: none of its languages.
-    pub language: Option<&'static str>,
-    pub target: Target,
-    /// The id and the text of each line with something to translate: no instrumental ones, no empty ones.
-    pub lines: Vec<(String, String)>,
-    /// The line being sung, by its place in `lines`. `None` (nothing is being sung, or the lyrics have no times): from the top.
-    pub playhead_line: Option<usize>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "status", rename_all = "kebab-case")]
-pub enum TranslationStatus {
-    /// The engine's model is downloading (first use), then loading.
-    Preparing { percent: u8 },
-    /// `done` of the `total` lines went through the engine.
-    Translating { done: usize, total: usize },
-    Done,
-    /// There will be no translation. `reason`:
-    /// - `language`: the lyrics are in none of the languages the engines know;
-    /// - `same-language`: they are in the person's already;
-    /// - `model`, `runtime`, `windows-runtime`, `unsupported`: [`TranslateError::reason`](crate::TranslateError::reason).
-    Unavailable { reason: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TranslationEvent {
-    Status(TranslationStatus),
-    /// All the translations so far, by line id. A line whose translation says the same as it does has none.
-    Lines(HashMap<String, String>),
-}
 
 /// Starts the session and returns at once. It ends when the receiver is dropped, a batch in hand included. A `Status` is
 /// always the first event, and `Done` or `Unavailable` the last one, but for a translation made before: that is `Done` and

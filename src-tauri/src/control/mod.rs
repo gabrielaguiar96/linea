@@ -6,6 +6,7 @@ pub mod local_audio;
 pub mod log;
 pub mod seen;
 pub mod server;
+pub mod translate;
 
 #[cfg(test)]
 mod tests {
@@ -66,9 +67,14 @@ mod tests {
 
     #[test]
     fn routes_what_goes_under_the_lyrics() {
-        let change = |romanize| Ok(ControlRequest::Aux(crate::aux_settings::AuxChange { romanize }));
-        assert_eq!(route("POST", "/__linea_control/aux", r#"{"romanize":false}"#), change(Some(false)));
-        assert_eq!(route("POST", "/__linea_control/aux", "{}"), change(None));
+        use crate::aux_settings::{AuxChange, TargetChoice};
+        let change = |change| Ok(ControlRequest::Aux(change));
+        assert_eq!(route("POST", "/__linea_control/aux", r#"{"romanize":false}"#), change(AuxChange { romanize: Some(false), ..Default::default() }));
+        let translated = AuxChange { translate: Some(true), target: Some(TargetChoice::System), ..Default::default() };
+        assert_eq!(route("POST", "/__linea_control/aux", r#"{"translate":true,"target":"system"}"#), change(translated));
+        assert_eq!(route("POST", "/__linea_control/aux", "{}"), change(AuxChange::default()));
+        assert_eq!(route("POST", "/__linea_control/translate-fake", r#"{"hold":true}"#), Ok(ControlRequest::TranslateFake { hold: true }));
+        assert!(route("POST", "/__linea_control/translate-fake", "{}").is_err());
         assert!(route("POST", "/__linea_control/aux", r#"{"romanize":"no"}"#).is_err());
     }
 

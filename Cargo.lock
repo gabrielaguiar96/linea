@@ -2354,6 +2354,7 @@ dependencies = [
  "linea-core",
  "linea-media",
  "linea-sync",
+ "linea-translate",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

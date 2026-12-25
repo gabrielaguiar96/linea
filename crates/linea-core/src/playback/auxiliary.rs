@@ -1,21 +1,21 @@
 //! The lines under the lyrics' own: what the person wants of them, and how the lyrics of the current track read. The hub
 //! (`hub.rs`) says when.
-use serde::{Deserialize, Serialize};
-
+use super::translation::Target;
 use crate::lang::romanize::{applies, romanize_lines, Romanization};
 use crate::types::LyricLine;
 
-/// Which auxiliary lines the person wants. One that a file or a caller leaves out is as nobody chose it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// Which auxiliary lines the person wants (the app keeps the choice: its `aux_settings`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuxPrefs {
     /// How a line in Japanese, Chinese or Korean reads, in Latin letters.
     pub romanize: bool,
+    /// The language the lines are translated into; `None`, they are not. Nothing is downloaded before there is one.
+    pub translate: Option<Target>,
 }
 
 impl Default for AuxPrefs {
     fn default() -> Self {
-        Self { romanize: true }
+        Self { romanize: true, translate: None }
     }
 }
 
