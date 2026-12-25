@@ -69,7 +69,7 @@ pub enum ControlRequest {
     /// Minimizes the window as the person's minimize does: nothing tells the player, which learns it
     /// from the ticker's watch of the window, as for any change the OS makes.
     WindowMinimize,
-    /// Whether `resize_window` is held, and the hold itself (`hold.rs`); `None` lets go.
+    /// Whether `resize_window` is held, or a refusal is still to be given, and the hold itself (`hold.rs`); `None` lets go.
     HoldGet,
     HoldSet(Option<super::hold::At>),
     /// The YouTube Music search (`player_search`).
@@ -311,7 +311,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             Some(Ok(())) => (204, String::new()),
             _ => (500, r#"{"error":"window not minimized"}"#.into()),
         },
-        Ok(ControlRequest::HoldGet) => (200, serde_json::json!({ "resizeHeld": super::hold::held() }).to_string()),
+        Ok(ControlRequest::HoldGet) => (200, serde_json::json!({ "resizeHeld": super::hold::held(), "refuses": super::hold::refuses() }).to_string()),
         Ok(ControlRequest::HoldSet(at)) => {
             super::hold::set(at);
             (204, String::new())
