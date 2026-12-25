@@ -32,8 +32,9 @@
 // dir's models/ and bin/ are linked into the fresh cache. On the Mac, CrispASR is LINEA_CRISPASR_BIN.
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { killAll, startWatch } from "./macos/watch";
+import { webviewsEnd } from "./windows/webviews";
 
 const command = process.argv.slice(2);
 const background = process.env.LINEA_BACKGROUND !== undefined;
@@ -286,6 +287,8 @@ function cleanup(): Promise<void> {
         console.error(`run-app.ts: ${link} not unlinked: ${error}`);
       }
     }
+    // The page's processes let go of their files in the config a moment after the app.
+    if (process.platform === "win32") console.error(`run-app.ts: the config's WebView2 processes: ${await webviewsEnd(basename(config))}`);
     // A link still there would take the runtime dir with the cache: the cache stays instead.
     for (const dir of linked ? [config] : [cache, config]) {
       try {

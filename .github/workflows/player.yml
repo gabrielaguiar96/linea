@@ -18,6 +18,7 @@ on:
       - tests/**
       - tools/**
       - scripts/run-app.ts
+      - scripts/windows/**
       - scripts/headless/**
       # CrispASR and the mediaremote-adapter of the `youtube-bin-macos` job.
       - scripts/macos/**
@@ -38,6 +39,7 @@ on:
       - tests/**
       - tools/**
       - scripts/run-app.ts
+      - scripts/windows/**
       - scripts/headless/**
       # CrispASR and the mediaremote-adapter of the `youtube-bin-macos` job.
       - scripts/macos/**
@@ -204,6 +206,10 @@ jobs:
       - run: cargo build -p linea --features control,tauri/custom-protocol
       - id: ready
         run: cargo build -p linea-media --example probe
+      - name: The runner's wait for WebView2's processes
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        timeout-minutes: 2
+        run: bun test scripts/windows/webviews.test.ts
       # A CI machine: the app's window may open here (never on a developer's desktop).
       - name: Player end-to-end (the app's window on the CI machine, fake page and searches)
         timeout-minutes: 20

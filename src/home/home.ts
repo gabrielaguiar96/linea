@@ -46,9 +46,11 @@ export const HOME = {
   ad: { width: 320, margin: 16 },
   /** Within this much of the end, the next shelves are asked for. */
   near: 600,
-  /** After no answer, asked again this often. */
-  retryMs: 5_000,
 } as const;
+
+/** How long after the Home failed for the `failures`th time in a row it is asked for again: a page or two open for each
+ *  ask, so a computer long without a network is left alone, for a minute at most. */
+export const retryAfterMs = (failures: number): number => Math.min(5_000 * 2 ** (failures - 1), 60_000);
 
 /** Where an ad goes in a Home of this size. */
 export function adBox(of: { width: number; height: number }) {
