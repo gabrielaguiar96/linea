@@ -655,6 +655,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await covered()).toBe("false");
     await evaluate("(window.__old = true, setTimeout(() => location.reload(), 0), '')");
     expect(await until(async () => (await evaluate("String(window.__old)")) === "undefined" && (await place()) !== null)).toBe(true);
+    await preferMotion(evaluate, "full"); // it went with the page
     expect(await until(async () => (await covered()) === "false")).toBe(true);
     expect(await inPlace()).toBe(true);
     expect(sounds()).toHaveLength(1);
