@@ -31,6 +31,7 @@
   import {
     compactFor,
     fixWindowAt,
+    isWindowSize,
     lyricsPhaseFor,
     playerSizeToKeep,
     surfaceFor,
@@ -947,7 +948,9 @@
         });
     const onResize = () => {
       if (!still || attached) return; // the window's, on the way or on the video: not a size of anyone's
-      size = { width: window.innerWidth, height: window.innerHeight };
+      const has = { width: window.innerWidth, height: window.innerHeight };
+      if (!fixture && !isWindowSize(has)) return; // minimized on Windows: it comes back with the size it had
+      size = has;
       // During a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && !atHome) inWindow(look);
     };

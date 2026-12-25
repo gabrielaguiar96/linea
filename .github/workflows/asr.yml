@@ -86,8 +86,10 @@ jobs:
           cargo run -p linea-sync --example transcribe -- speech.wav en | tee words.txt
           test "$(sed -n 's/^words: //p' words.txt)" -ge 5
 
+  # Not on a pull request: GitHub has few Macs, and one that waited for them was stuck. Before the merge it runs on a Mac of
+  # ours (scripts/macos/here.sh), and here on what was merged.
   asr-macos:
-    if: ${{ !github.event.pull_request.draft }}
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     defaults:
       run:
