@@ -615,7 +615,7 @@ impl Driver {
         let reading = self.reader.read(&page, asked, now.ms);
         self.played(reading.report.as_ref(), now);
         fx.extend(reading.report.map(Effect::Report));
-        let offline = !page.online;
+        let (offline, has_player) = (!page.online, page.ready);
         self.last = Some(page);
         if asked != self.load {
             return; // another song was asked for since: what is wrong was of the one before
@@ -635,7 +635,7 @@ impl Driver {
                 return fx.push(Effect::Reload(load));
             }
             // A page that cannot be used as it is is opened anew; one that only lacks the network or a stream is not.
-            let anew = self.page != Page::Ready || failure == Failure::Changed && !offline;
+            let anew = self.page != Page::Ready || !has_player || failure == Failure::Changed && !offline;
             self.fail(failure.reason(), anew, now, fx);
             self.adrift = offline && !anew;
         }
@@ -1057,6 +1057,21 @@ mod tests {
         assert_eq!(rig.on(Event::Prepare), []);
         let fx = rig.reads(Some(snapshot()));
         assert!(fx.contains(&Effect::Up(true)), "{fx:?}");
+    }
+
+    /// It answers, so it is not silent, and it has no player: that has an end too, whatever the network.
+    #[test]
+    fn who_waits_for_a_page_that_never_has_a_player_is_told_that_it_did_not_come_up() {
+        for online in [true, false] {
+            for page in [Page::Rising, Page::Ready, Page::Called] {
+                let mut rig = Rig::new();
+                rig.now.waited = true;
+                rig.driver.page = page;
+                rig.driver.listens = true;
+                let told = (0..=NOT_OPEN).find_map(|_| rig.reads(Some(Snapshot { online, ..rising().unwrap() })).into_iter().find(|e| matches!(e, Effect::Close | Effect::Up(_))));
+                assert_eq!(told, Some(Effect::Close), "{page:?}, online: {online}");
+            }
+        }
     }
 
     #[test]
@@ -1647,14 +1662,18 @@ mod tests {
                     }
                 }
                 if fx.iter().any(|e| matches!(e, Effect::Fail(..))) {
-                    break;
+                    // The player waits no more. Who waits for the page itself is not told by its failure.
+                    (rig.now.wants.plays, rig.now.wants.loading, rig.now.wants.awaits) = (false, false, None);
+                    if !rig.now.waited {
+                        break;
+                    }
                 }
                 rig.now.waited &= !fx.iter().any(|e| matches!(e, Effect::Close | Effect::Up(_)));
                 fx.extend(rig.tick());
             }
             let told = fx.iter().any(|e| matches!(e, Effect::Fail(..)));
             assert_eq!(told, is_due, "{case}: {fx:?}");
-            assert!(!waited || told || fx.iter().any(|e| matches!(e, Effect::Close | Effect::Up(_))), "{case}: {fx:?}");
+            assert!(!waited || fx.iter().any(|e| matches!(e, Effect::Close | Effect::Up(_))), "{case}: {fx:?}");
             assert!(fx.iter().filter(|e| matches!(e, Effect::Open)).count() <= 3, "{case}: {fx:?}");
             if !is_due {
                 assert!(!rig.driver.listens(), "{case}: for ever");
