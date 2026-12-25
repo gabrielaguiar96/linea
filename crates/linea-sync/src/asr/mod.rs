@@ -115,7 +115,7 @@ struct BackendChoice {
 /// - no Vulkan loader on the machine (`vulkan_loader_present` false, Windows only): the CPU build,
 ///   without starting the Vulkan build;
 /// - otherwise `probe` gives the Vulkan build's startup log and [`choose_backend`] decides. A probe
-///   that could not run the build is an error, and nothing is written.
+///   that could not run the build, or saw no end of its start, is an error, and nothing is written.
 pub(crate) async fn load_or_choose<F, Fut>(models_dir: &Path, vulkan_loader_present: bool, probe: F) -> Result<Backend, AsrError>
 where
     F: FnOnce() -> Fut,
@@ -127,9 +127,8 @@ where
         return Ok(choice.backend);
     }
     let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
-    std::fs::create_dir_all(models_dir)?;
     let json = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other)?;
-    std::fs::write(&path, json)?;
+    linea_core::disk::write_whole(&path, &json)?;
     Ok(backend)
 }
 
@@ -142,7 +141,7 @@ pub async fn start_for_machine(cache: &Path, model: PathBuf) -> Result<CrispServ
     }
     let backend = load_or_choose(&cache.join("models"), system::vulkan_loader_present(), || async {
         let vulkan = ensure_crispasr(cache, Backend::Vulkan).await?;
-        crisp::startup_log(&vulkan, &model).await
+        crisp::startup_log(&vulkan, &model, crisp::HEALTH_WAIT).await
     })
     .await?;
     CrispServer::start(ensure_crispasr(cache, backend).await?, model).await
