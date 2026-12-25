@@ -23,9 +23,13 @@ export type Followed = {
   readonly nowTop: number | null;
 };
 
+/** Where the person left the queue, kept by who opens it; `null`, it goes with the music. */
+export type Kept = { queueAt: number | null };
+
 /** `place` after anything that moves the rows or the room; `scrolled` on every scroll, the person's and its own. */
-export function follower(list: Followed): { place(): void; scrolled(): void } {
-  let following = true;
+export function follower(list: Followed, kept: Kept = { queueAt: null }): { place(): void; scrolled(): void } {
+  let following = kept.queueAt === null;
+  if (kept.queueAt !== null) list.scrollTop = kept.queueAt;
   /** Where this one left the list; `null` before the first time. */
   let left: number | null = null;
   const target = () => (list.nowTop === null ? null : nowScrollTop(list.nowTop, list.clientHeight, list.scrollHeight));
@@ -38,6 +42,7 @@ export function follower(list: Followed): { place(): void; scrolled(): void } {
       const end = list.scrollHeight - list.clientHeight;
       const moved = left !== null && Math.abs(list.scrollTop - Math.min(left, end)) > 1;
       if (moved) following = Math.abs(list.scrollTop - top) <= 1;
+      kept.queueAt = following ? null : list.scrollTop;
       if (!following) return;
       list.scrollTop = top;
       left = list.scrollTop;
@@ -48,12 +53,13 @@ export function follower(list: Followed): { place(): void; scrolled(): void } {
       if (top === null) return;
       following = Math.abs(list.scrollTop - top) <= 1;
       left = following ? list.scrollTop : null;
+      kept.queueAt = following ? null : list.scrollTop;
     },
   };
 }
 
 /** A Svelte action on the queue's scroller, which is the offset parent of its sections. */
-export function queueFollow(node: HTMLElement): { destroy(): void } {
+export function queueFollow(node: HTMLElement, kept?: Kept): { destroy(): void } {
   const { place, scrolled } = follower({
     get scrollTop() {
       return node.scrollTop;
@@ -70,7 +76,7 @@ export function queueFollow(node: HTMLElement): { destroy(): void } {
     get nowTop() {
       return node.querySelector<HTMLElement>("[data-queue-section=now]")?.offsetTop ?? null;
     },
-  });
+  }, kept);
   // Only this one moves the list for rows that come and go above the song, not the webview too.
   node.style.setProperty("overflow-anchor", "none");
   const resize = new ResizeObserver(place);
