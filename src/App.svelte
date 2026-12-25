@@ -105,7 +105,7 @@
   /** The other recording, just asked for of the item `videoId`: the player turns to it in a moment, or once its ad is over. */
   let turning = $state<{ videoId: string; view: PlayerView } | null>(null);
   /** The recording that plays, or is to; `null` for another player's track. */
-  const recording = $derived(playerItem === null ? null : turning?.videoId === playerItem.videoId ? turning.view : recordingOf(playerItem));
+  const recording = $derived(playerItem === null ? null : turning?.videoId === playerItem.videoId ? turning.view : recordingOf(playerItem, player?.clip));
   /** What two columns show of this track. */
   const two = $derived<TwoColumns>(recording === "video" ? "clip" : "cover");
   $effect(() => {
