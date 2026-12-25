@@ -42,7 +42,7 @@ fn matches(np: &NowPlaying, seen: &Seen, now_ms: u64) -> bool {
     names == *video && (report.ad || together())
 }
 
-fn position_now(report: &BrowserReport, now_ms: u64) -> u64 {
+pub(super) fn position_now(report: &BrowserReport, now_ms: u64) -> u64 {
     let moved = if report.playing { advanced_ms(now_ms.saturating_sub(report.position_at_ms), report.rate_permille) } else { 0 };
     report.position_ms + moved
 }

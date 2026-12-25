@@ -164,10 +164,32 @@ fn an_ad_freezes_the_position() {
     let ad = BrowserReport { ad: true, position_ms: 3_000, duration_ms: None, position_at_ms: NOW + 500, ..report(7) };
     let np = told(vec![report(7), ad.clone()], NOW + 500).now_playing.unwrap();
     assert!(!np.playing);
-    assert_eq!((np.position_ms, np.position_now(NOW + 1_000)), (60_300, 60_300));
+    assert_eq!((np.position_ms, np.position_now(NOW + 1_000)), (60_800, 60_800), "it played until the ad");
     assert_eq!(np.duration_ms, None, "the system's may be the ad's");
     // Before any content there is none to freeze.
     assert_eq!(told(vec![ad], NOW + 500).now_playing.unwrap().position_ms, 0);
+}
+
+#[test]
+fn an_ad_never_takes_the_position_back() {
+    // The system tells first that the video stopped, and where; the tab's last word of it is of half a second before.
+    let cell = BrowserCell::default();
+    let mut ahead = Ahead::default();
+    cell.accept(report(7));
+    ahead.settle(Some(system()), &cell.fresh(NOW), NOW);
+    let stopped = NowPlaying { playing: false, position_ms: 60_750, position_at_ms: NOW + 450, ..system() };
+    assert_eq!(ahead.settle(Some(stopped.clone()), &cell.fresh(NOW + 460), NOW + 460).now_playing.unwrap().position_ms, 60_750);
+    [ad_report(500), ad_report(1_000)].into_iter().for_each(|ad| cell.accept(ad));
+    waits_at(&ahead.settle(Some(stopped), &cell.fresh(NOW + 1_000), NOW + 1_000).now_playing.unwrap(), 60_800);
+}
+
+#[test]
+fn an_ad_moves_only_a_video_that_played_and_no_more_than_a_tab_may_be_silent() {
+    let paused = BrowserReport { playing: false, ..report(7) };
+    waits_at(&told_of(system_in_ad(), vec![paused, ad_report(500)], NOW + 500).now_playing.unwrap(), 60_300);
+    let twice = BrowserReport { rate_permille: Some(2_000), ..report(7) };
+    waits_at(&told_of(system_in_ad(), vec![twice, ad_report(500)], NOW + 500).now_playing.unwrap(), 61_300);
+    waits_at(&told_of(system_in_ad(), vec![report(7), ad_report(60_000)], NOW + 60_000).now_playing.unwrap(), 60_300 + BROWSER_FRESH_MS);
 }
 
 #[test]
@@ -176,7 +198,7 @@ fn a_mid_roll_ad_still_matches() {
     let ad = BrowserReport { ad: true, position_ms: 3_000, position_at_ms: NOW + 500, ..report(7) };
     let paused = NowPlaying { playing: false, position_ms: 200, ..system() };
     let np = told_of(paused, vec![at_90, ad], NOW + 500).now_playing.unwrap();
-    assert_eq!((np.playing, np.position_ms, np.video_id.as_deref()), (false, 90_000, Some(ONE)));
+    assert_eq!((np.playing, np.position_ms, np.video_id.as_deref()), (false, 90_500, Some(ONE)));
 }
 
 #[test]
@@ -209,13 +231,13 @@ fn an_ad_before_the_video_shows_the_video_waiting_at_its_start() {
 fn an_ad_amid_the_video_keeps_the_names_its_session_had() {
     // The page's player has the original title where the session has the translated one.
     let original = |report| BrowserReport { video_title: Some("la cura".into()), ..report };
-    waits_at(&told_of(system_in_ad(), vec![original(report(7)), original(ad_report(500))], NOW + 500).now_playing.unwrap(), 60_300);
+    waits_at(&told_of(system_in_ad(), vec![original(report(7)), original(ad_report(500))], NOW + 500).now_playing.unwrap(), 60_800);
 }
 
 #[test]
 fn the_system_a_step_behind_an_ad_still_shows_the_video() {
     // As it starts, the system still has the video's names; as it ends, still the ad's.
-    waits_at(&told_of(system(), vec![report(7), ad_report(500)], NOW + 500).now_playing.unwrap(), 60_300);
+    waits_at(&told_of(system(), vec![report(7), ad_report(500)], NOW + 500).now_playing.unwrap(), 60_800);
     let back = BrowserReport { position_ms: 60_400, position_at_ms: NOW + 1_000, ..report(7) };
     let np = told_of(system_in_ad(), vec![report(7), ad_report(500), back], NOW + 1_000).now_playing.unwrap();
     assert_eq!((np.title.as_str(), np.playing, np.position_ms, np.duration_ms), ("the cure", true, 60_400, Some(214_340)));
@@ -276,7 +298,7 @@ fn the_system_a_step_ahead_of_the_tab_waits_for_its_word() {
     // The word: an ad.
     let cell = BrowserCell::default();
     [report(7), ad_report(300)].into_iter().for_each(|report| cell.accept(report));
-    waits_at(&ahead.settle(Some(system_in_ad()), &cell.fresh(NOW + 300), NOW + 300).now_playing.unwrap(), 60_300);
+    waits_at(&ahead.settle(Some(system_in_ad()), &cell.fresh(NOW + 300), NOW + 300).now_playing.unwrap(), 60_600);
 }
 
 #[test]
@@ -342,9 +364,9 @@ fn an_ad_waits_whatever_the_systems_clock_does() {
     let cell = BrowserCell::default();
     [report(7), ad_report(300)].into_iter().for_each(|report| cell.accept(report));
     let seen = cell.fresh(NOW + 300);
-    waits_at(&ahead.settle(Some(system_in_ad()), &seen, NOW + 300).now_playing.unwrap(), 60_300);
+    waits_at(&ahead.settle(Some(system_in_ad()), &seen, NOW + 300).now_playing.unwrap(), 60_600);
     let again = NowPlaying { position_ms: 0, position_at_ms: NOW + 400, playing: false, ..system_in_ad() };
-    waits_at(&ahead.settle(Some(again), &seen, NOW + 400).now_playing.unwrap(), 60_300);
+    waits_at(&ahead.settle(Some(again), &seen, NOW + 400).now_playing.unwrap(), 60_600);
 }
 
 #[test]

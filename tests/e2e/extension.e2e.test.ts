@@ -370,11 +370,16 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     const { page } = await open(watch.url(ONE.id, ONE));
     await until("it plays, with its lyrics", (s) => s.nowPlaying?.videoId === ONE.id && s.lyrics.status === "found" && (s.positionMs ?? 0) > 1_500);
     await page.evaluate("(fake.ad(5_000), true)");
+    // By the system or by the tab, whichever is first: on a Mac it is the system as often as not.
     await until("the ad is told", (s) => s.nowPlaying?.playing === false);
     const seen = await during(3_000);
     // The video's own names, stopped where it was, and its lyrics there.
     expect(seen.filter((s) => s.nowPlaying?.title !== ONE.title || s.nowPlaying.playing || s.lyrics.status !== "found")).toEqual([]);
-    expect(new Set(seen.map((s) => s.positionMs)).size).toBe(1);
+    const places = [...new Set(seen.map((s) => s.positionMs!))];
+    console.log(`in the ad the song waits at ${places.join(", then ")} ms`);
+    // The two do not see it at the same moment (the page looks for an ad every 100 ms): 93 ms apart at most in 13 ads of the CI's Mac.
+    expect(places.length).toBeLessThanOrEqual(2);
+    expect(Math.max(...places) - Math.min(...places)).toBeLessThanOrEqual(200);
     const back = await until("the video is back", (s) => s.nowPlaying?.playing === true);
     expect(back.nowPlaying).toMatchObject({ title: ONE.title, videoId: ONE.id });
     expect((await during(3_000)).filter((s) => s.nowPlaying?.title !== ONE.title || s.lyrics.status !== "found")).toEqual([]);

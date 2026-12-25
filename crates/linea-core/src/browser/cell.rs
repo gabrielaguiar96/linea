@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 
+use super::enrich::position_now;
 use super::report::{BrowserReport, Names};
 
 /// The extension reports every 500 ms: a tab silent for three of them says nothing any more.
@@ -18,7 +19,7 @@ pub struct Seen {
     pub report: BrowserReport,
     /// Its title is still the previous video's: the page has gone to another one, and its session has not followed yet.
     pub stale_title: bool,
-    /// Where the video itself was last seen, out of any ad.
+    /// Where the video itself is, or where it was when an ad took its place.
     pub content_ms: u64,
     /// What the video is called: by its session, once it was seen out of any ad; in an ad before that, by the page's player.
     pub video: Option<Names>,
@@ -110,7 +111,7 @@ impl BrowserCell {
         let (pair, last) = before.map_or((None, None), |tab| (tab.pair, Some(tab.seen)));
         let stale_title = pair.as_ref().is_some_and(|(video_id, title)| *video_id != report.video_id && report.session_title.as_ref() == Some(title));
         let same_video = last.filter(|seen| seen.report.video_id == report.video_id);
-        let (last_ms, video, mut ads) = same_video.map_or((0, None, vec![]), |seen| (seen.content_ms, seen.video, seen.ads));
+        let (last_ms, video, mut ads) = same_video.map_or((0, None, vec![]), |seen| (left_at(&seen, at), seen.video, seen.ads));
         let content_ms = if report.ad { last_ms } else { report.position_ms };
         let session = report.session().filter(|_| !stale_title);
         let video = match &session {
@@ -181,6 +182,15 @@ impl BrowserCell {
             attach_blocked: inner.attach_blocked,
         }
     }
+}
+
+/// Where the video of `seen` was at `at_ms`, when the tab speaks again and it is of an ad. It played on since its last word, up
+/// to 500 ms before: left there, the lyrics would go back as the ad comes.
+fn left_at(seen: &Seen, at_ms: u64) -> u64 {
+    if seen.report.ad {
+        return seen.content_ms;
+    }
+    position_now(&seen.report, at_ms.min(seen.report.position_at_ms + BROWSER_FRESH_MS))
 }
 
 fn is_fresh(report: &BrowserReport, now_ms: u64) -> bool {
