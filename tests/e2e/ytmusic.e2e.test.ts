@@ -197,6 +197,105 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await showTheClip();
   }, TEST_LIMIT);
 
+  // YouTube chooses the picture by the size the page has then.
+  test("a_song_is_loaded_with_the_page_at_the_size_of_its_clip_wherever_the_page_is", async () => {
+    await reset();
+    await play("lineaplong1");
+    await showTheClip();
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+    const large = async () => {
+      await ctlOk("window", "--size", "1280x780");
+      expect(await until(async () => (await inPlace()) && (await place())!.box.width > 640)).toBe(true);
+      await Bun.sleep(1_200); // the size of the clip is the one it rests at
+    };
+    await large();
+    const { width, height } = (await place())!.box;
+    const loaded = async (id: string) => {
+      expect(await playerIs("playing", id)).toBe(true);
+      const size = (await page<number[]>(`window.ytmusicFake.calls.findLast((call) => call.videoId === "${id}").size`)).value;
+      expect([id, Math.abs(size[0] - width) <= 1, Math.abs(size[1] - height) <= 1, size]).toEqual([id, true, true, size]);
+    };
+    // Out of sight until its first frame, as every song is.
+    await add("lineaplay01");
+    await ctlOk("player", "play", "1");
+    await loaded("lineaplay01");
+    await ctlOk("click", "[data-action=dock]");
+    expect(await until(async () => (await surface()) === "bar" && (await outOfSight()))).toBe(true);
+    await ctlOk("player", "play", "0");
+    await loaded("lineaplong1");
+    // In a page that comes anew too.
+    await noPage();
+    await ctlOk("player", "play", "1");
+    await loaded("lineaplay01");
+    await ctlOk("click", "[data-action=expand]");
+    expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
+    // An ad's place in one column is smaller, and no clip's. The song that is asked for over it may be loaded before the
+    // page has left it (its size comes to the page by another way than what it is told), and has its picture as it is seen.
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
+    await add("lineaadlong");
+    await ctlOk("player", "play", "2");
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-ad-place]'))")) === "true" && !(await outOfSight()))).toBe(true);
+    expect((await page("1")).at.width).toBeLessThan(width - 1);
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await ctlOk("player", "play", "1");
+    await loaded("lineaplay01");
+    await ctlOk("player", "play", "2");
+    expect(await until(async () => !(await outOfSight()))).toBe(true);
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
+    await large();
+    expect(await until(async () => (await page<string>("document.getElementById('movie_player').getPlaybackQuality()")).value === "large")).toBe(true);
+    // From a song to its clip.
+    await add("lineaplong1", "song", "lineaplay01");
+    await ctlOk("player", "play", "3");
+    expect(await playerIs("playing")).toBe(true);
+    if ((await state()).nowPlaying?.videoId === "lineaplay01") await ctlOk("click", "[data-view=music]");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await ctlOk("click", "[data-view=video]");
+    await loaded("lineaplay01");
+    expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
+    await ctlOk("window", "--size", "960x530");
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_clip_that_grows_as_it_plays_gets_a_better_picture_and_the_page_keeps_no_choice", async () => {
+    await reset();
+    await play("lineaplong1");
+    await showTheClip();
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+    await Bun.sleep(1_200); // the size of the clip is the one it rests at
+    await noPage(); // one that opens at that size
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await until(inPlace)).toBe(true);
+    const picture = async () => (await page<{ quality: string; best: string; asked: string[]; kept: string | null }>(`((player) => ({ quality: player.getPlaybackQuality(), best: player.getStatsForNerds().resolution.split(" / ")[1], asked: window.ytmusicFake.calls.filter((call) => call.name === "setPlaybackQualityRange").map((call) => call.range[1]), kept: localStorage.getItem("yt-player-quality") }))(document.getElementById("movie_player"))`)).value;
+    await Bun.sleep(1_500);
+    expect(await picture()).toEqual({ quality: "medium", best: "640x360@30", asked: [], kept: null });
+    const [before, soundsBefore] = [(await state()).positionMs ?? 0, sounds().length];
+    await ctlOk("window", "--size", "1280x780");
+    expect(await until(async () => (await picture()).asked.length === 2)).toBe(true);
+    const { kept, ...after } = await picture();
+    expect(after).toEqual({ quality: "large", best: "853x480@30", asked: ["large", "auto"] });
+    expect(JSON.parse(JSON.parse(kept!).data).quality).toBe(0);
+    // The song went on: one load, and no other sound.
+    expect((await state()).positionMs ?? 0).toBeGreaterThan(before);
+    expect((await page<number>("window.ytmusicFake.calls.filter((call) => call.name === 'loadVideoById').length")).value).toBe(1);
+    expect(sounds()).toHaveLength(soundsBefore);
+    // The page dies with one asked for: the next one finds nothing.
+    await page(`(localStorage.setItem("yt-player-quality", JSON.stringify({ data: JSON.stringify({ quality: 144 }) })), 1)`);
+    await noPage();
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await picture()).toMatchObject({ quality: "large", kept: null });
+    await ctlOk("window", "--size", "960x530");
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+  }, TEST_LIMIT);
+
   test("the_music_plays_on_through_every_form_of_the_window", async () => {
     await reset();
     await play("lineaplong1");
@@ -1140,6 +1239,35 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     }, TEST_LIMIT);
   }
 
+  // Before the song sounds: it was due already as the page last spoke, and a silent one has its 20 s then, idle or not.
+  for (const name of ["with_nothing_playing", "over_another_song"] as const) {
+    test(`a_page_that_hangs_as_it_is_given_a_song_${name}_is_replaced_and_the_song_plays`, async () => {
+      await reset();
+      if (name === "over_another_song") {
+        await play("lineaplay01");
+        expect(await playerIs("playing", "lineaplay01")).toBe(true);
+      }
+      expect(await until(async () => (await ctl("player", "page", "window.__linea.snapshot().ready")).code === 0)).toBe(true);
+      const before = ytmusic!.openings();
+      await page("((player) => { const load = player.loadVideoById; player.loadVideoById = (...args) => { load(...args); setTimeout(() => { for (;;); }, 0); }; return 1; })(document.getElementById('movie_player'))");
+      await add("lineaplay02");
+      const from = Date.now();
+      await ctlOk("player", "play", name === "over_another_song" ? "1" : "0");
+      const seen = new Set<string>();
+      expect(
+        await until(async () => {
+          const { status } = (await state()).player!.status;
+          seen.add(status);
+          return status === "playing" && ((await state()).positionMs ?? 0) > 500 && ytmusic!.openings() > before;
+        }),
+      ).toBe(true);
+      const tookMs = Date.now() - from;
+      console.log(`MEASURE hung as it was given a song, ${name}: it plays ${tookMs} ms after the press, by ${[...seen]}`);
+      expect([seen.has("failed"), ytmusic!.openings(), (await state()).nowPlaying?.videoId]).toEqual([false, before + 1, "lineaplay02"]);
+      expect(tookMs).toBeLessThan(27_000);
+    }, TEST_LIMIT);
+  }
+
   // With nothing playing the system may stop the page's process, or take it: nobody is told, and the song stays.
   for (const [name, end] of [
     ["hangs", () => page("(setTimeout(() => { for (;;); }, 0), 1)")],
@@ -1479,6 +1607,24 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("playing", second)).toBe(true);
     expect(sounds().map((sound) => sound.videoId)).toEqual(["lineasong01", second]);
     expect(oneAtATime()).toBe(true);
+  }, TEST_LIMIT);
+
+  test("similar_songs_needed_as_the_page_comes_back_are_asked_for_once_it_is_there", async () => {
+    await reset();
+    await play("lineaplong1");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    ytmusic!.options.playerAtMs = 3_000;
+    try {
+      await ctlOk("player", "crash");
+      await ctlOk("player", "autoplay", "on");
+      // One that failed is asked for again after 30 s.
+      const from = Date.now();
+      expect(await until(async () => (await state()).player!.queue.length > 1, 15_000)).toBe(true);
+      console.log(`MEASURE the similar songs came ${Date.now() - from} ms after the page went`);
+    } finally {
+      ytmusic!.options.playerAtMs = 0;
+      await ctlOk("player", "autoplay", "off");
+    }
   }, TEST_LIMIT);
 
   test("the_page_comes_with_the_search_and_never_for_who_only_follows_another_player", async () => {

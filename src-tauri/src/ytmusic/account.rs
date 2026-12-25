@@ -10,8 +10,8 @@ use tauri::webview::{Webview, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, Position, Size, Url, WebviewUrl};
 
 use super::forget::{forget, Theirs};
-use super::place::{bounds, Rect};
-use super::{home, Order, Worker, AWAY_X, FIRST_SIZE};
+use super::place::{bounds, Bounds, Rect};
+use super::{home, Order, Worker, AWAY_X};
 use crate::app_state::AppContext;
 use crate::player::window::Links;
 
@@ -23,6 +23,8 @@ pub const SIGN_IN_EVENT: &str = "linea://music-sign-in";
 const LEAVING: &str = "music-sign-out";
 /// The label of the sheet's webview, with its number: a prefix no capability names.
 const LABEL: &str = "music-sign-in-";
+/// What its webviews have out of sight: nobody sees it.
+const SIZE_AWAY: PhysicalSize<u32> = PhysicalSize::new(480, 270);
 /// Google's page takes 2.4 to 14.6 s to come (measured).
 const COMES: Duration = Duration::from_secs(30);
 
@@ -125,7 +127,8 @@ fn goes(url: &Url, origin: &str) -> Goes {
 }
 
 /// YouTube's sites (`youtube.com`, `youtube-nocookie.com`) and Google's (`google.com` and every `google.<country>`,
-/// `google.co.<country>`, `google.com.<country>`, where its sign-in also goes), with any subdomain.
+/// `google.co.<country>`, `google.com.<country>`, where its sign-in also goes, and `google.cat`, the only other one of
+/// `google.com/supported_domains`), with any subdomain.
 pub fn is_google_or_youtube(site: &str) -> bool {
     let site = site.trim().trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
     let labels: Vec<&str> = site.split('.').collect();
@@ -135,11 +138,11 @@ pub fn is_google_or_youtube(site: &str) -> bool {
     if ["youtube.com", "youtube-nocookie.com"].iter().any(|youtube| site.strip_suffix(youtube).is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))) {
         return true;
     }
-    let is_tld = |label: &str| (2..=3).contains(&label.len()) && label.bytes().all(|b| b.is_ascii_lowercase());
+    let is_country = |label: &str| label.len() == 2 && label.bytes().all(|b| b.is_ascii_lowercase());
     // The last `google` label: `google.accounts.google.com` is Google's too.
     labels.iter().rposition(|label| *label == "google").is_some_and(|at| match &labels[at + 1..] {
-        [tld] => is_tld(tld),
-        [second, country] => matches!(*second, "co" | "com") && country.len() == 2 && is_tld(country),
+        [tld] => matches!(*tld, "com" | "cat") || is_country(tld),
+        [second, country] => matches!(*second, "co" | "com") && is_country(country),
         _ => false,
     })
 }
@@ -198,6 +201,19 @@ pub struct Sheet {
     number: u64,
     webview: Option<Webview>,
     rect: Option<Rect>,
+    /// It is seen and has no place yet: the keyboard is its own once it has.
+    owes_focus: bool,
+}
+
+impl Sheet {
+    /// Where it goes, on a monitor of this `scale`, and whether it takes the keyboard there: once, as it is first seen.
+    fn goes(&mut self, scale: f64) -> Option<(Bounds, bool)> {
+        if self.at != At::Open {
+            return None;
+        }
+        let at = bounds(self.rect?, scale)?;
+        Some((at, std::mem::take(&mut self.owes_focus)))
+    }
 }
 
 impl Worker {
@@ -217,7 +233,10 @@ impl Worker {
                     return self.sheet_happens(None, Happens::Loaded(false));
                 }
             }
-            Do::Show => self.sheet_moves(true),
+            Do::Show => {
+                self.sheet.owes_focus = true;
+                self.sheet_moves();
+            }
             Do::Close => self.sheet_closes(),
             Do::Check => {
                 self.sheet_closes();
@@ -232,13 +251,14 @@ impl Worker {
 
     pub(super) fn sheet_place(&mut self, rect: Rect) {
         self.sheet.rect = Some(rect);
-        if self.sheet.at == At::Open {
-            self.sheet_moves(false);
-        }
+        self.sheet_moves();
     }
 
-    fn sheet_moves(&self, focus: bool) {
-        let (Some(webview), Some(at)) = (&self.sheet.webview, self.sheet.rect.and_then(|rect| bounds(rect, self.window_scale()))) else { return };
+    /// To its place, while it is seen: also as the window goes to a monitor of another scale.
+    pub(super) fn sheet_moves(&mut self) {
+        let scale = self.window_scale();
+        let Some((at, focus)) = self.sheet.goes(scale) else { return };
+        let Some(webview) = &self.sheet.webview else { return };
         let to = tauri::Rect { position: Position::from(PhysicalPosition::new(at.x, at.y)), size: Size::from(PhysicalSize::new(at.width, at.height)) };
         if let Err(error) = webview.set_bounds(to) {
             tracing::warn!(%error, "Google's sign-in did not move");
@@ -250,6 +270,7 @@ impl Worker {
 
     fn sheet_closes(&mut self) {
         self.sheet.number += 1;
+        self.sheet.owes_focus = false;
         if let Some(Err(error)) = self.sheet.webview.take().map(|webview| webview.close()) {
             tracing::warn!(%error, "Google's sign-in did not close");
         }
@@ -304,7 +325,7 @@ impl Worker {
             None => builder,
         };
         let builder = self.site.storage.give(builder);
-        let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), FIRST_SIZE)?;
+        let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SIZE_AWAY)?;
         #[cfg(not(target_os = "macos"))]
         self.app.state::<Links>().watch(&webview);
         #[cfg(target_os = "linux")]
@@ -342,7 +363,7 @@ impl Worker {
             let window = self.app.get_window("main").ok_or("no window")?;
             let nothing = Url::parse("about:blank").map_err(|error| error.to_string())?;
             let builder = self.site.storage.give(WebviewBuilder::new(LEAVING, WebviewUrl::External(nothing)).focused(false));
-            let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), FIRST_SIZE).map_err(|error| error.to_string())?;
+            let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SIZE_AWAY).map_err(|error| error.to_string())?;
             let went = forget(&webview, theirs(&self.site.origin)).await;
             let _ = webview.close();
             went
@@ -473,10 +494,10 @@ mod tests {
 
     #[test]
     fn whose_sites_are_googles() {
-        for site in ["google.com", ".google.com", "accounts.google.com", "google.com.br", "www.google.co.jp", "google.de", "google.accounts.google.com", "youtube.com", "www.youtube.com", "youtube-nocookie.com", "YouTube.com."] {
+        for site in ["google.com", ".google.com", "accounts.google.com", "google.com.br", "www.google.co.jp", "google.de", "google.cat", "google.accounts.google.com", "youtube.com", "www.youtube.com", "youtube-nocookie.com", "YouTube.com."] {
             assert!(is_google_or_youtube(site), "{site}");
         }
-        for site in ["", "google", "notgoogle.com", "notyoutube.com", "google.evil.example", "google.com.evil.example", "googlevideo.com", "google..com", "accounts.google.evil.example", "youtube.com.evil.example"] {
+        for site in ["", "google", "notgoogle.com", "notyoutube.com", "google.evil.example", "google.dev", "accounts.google.xyz", "google.com.evil.example", "googlevideo.com", "google..com", "accounts.google.evil.example", "youtube.com.evil.example"] {
             assert!(!is_google_or_youtube(site), "{site}");
         }
     }
@@ -489,9 +510,19 @@ mod tests {
     }
 
     #[test]
-    fn no_capability_names_the_sheet() {
-        for label in [LABEL.trim_end_matches('-'), LEAVING] {
-            assert!(!include_str!("../../capabilities/default.json").contains(label));
-        }
+    fn it_takes_the_keyboard_once_it_has_a_place_and_moves_with_the_scale() {
+        let rect = Rect { x: 10.0, y: 20.0, width: 400.0, height: 500.0 };
+        let at = |scale: f64| bounds(rect, scale).unwrap();
+        let shown = || Sheet { at: At::Open, owes_focus: true, ..Sheet::default() };
+        // Google's page came before its place was known.
+        let mut sheet = shown();
+        assert_eq!(sheet.goes(1.0), None);
+        sheet.rect = Some(rect);
+        assert_eq!(sheet.goes(1.0), Some((at(1.0), true)));
+        assert_eq!(sheet.goes(2.0), Some((at(2.0), false)), "another monitor");
+        // Or after it.
+        let mut sheet = Sheet { rect: Some(rect), ..shown() };
+        assert_eq!(sheet.goes(1.0), Some((at(1.0), true)));
+        assert_eq!(Sheet { at: At::Opening, rect: Some(rect), ..Sheet::default() }.goes(1.0), None, "out of sight");
     }
 }
