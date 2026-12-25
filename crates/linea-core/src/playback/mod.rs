@@ -14,4 +14,4 @@ pub use fake_source::FakeSource;
 pub use hub::{AppState, ArtworkState, ArtworkStatus, HubOptions, LyricsState, LyricsStatus, PlaybackHub};
 pub use now_playing::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 pub use router::SourceRouter;
-pub use sync::{SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+pub use sync::{CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};

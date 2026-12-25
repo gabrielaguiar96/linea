@@ -36,7 +36,7 @@ pub struct PlainLyricLine {
     pub text: String,
 }
 
-/// Only a trusted audio fit may promote provider timing. Persist this with
+/// Only a trusted fit to the video itself, its audio or its captions, may promote provider timing. Persist this with
 /// the timestamps so warm cache/resend cannot lose the upgrade's provenance.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]

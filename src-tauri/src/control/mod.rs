@@ -144,6 +144,11 @@ mod tests {
             route("POST", "/__linea_control/player/audio", r#"{"videoId":"lineasyncfx","file":"/fixtures/sync-fixture.m4a"}"#),
             Ok(ControlRequest::PlayerAudio { video_id: "lineasyncfx".into(), file: std::path::PathBuf::from("/fixtures/sync-fixture.m4a") })
         );
+        assert_eq!(
+            route("POST", "/__linea_control/captions", r#"{"videoId":"lineaextcc1","lang":"en","file":"/x.json3"}"#),
+            Ok(ControlRequest::Captions { video_id: "lineaextcc1".into(), lang: "en".into(), file: std::path::PathBuf::from("/x.json3") })
+        );
+        assert!(matches!(route("POST", "/__linea_control/captions", r#"{"videoId":"lineaextcc1","file":"/x.json3"}"#), Err(RouteError::BadRequest(_))));
         assert_eq!(route("POST", "/__linea_control/player/crash", ""), Ok(ControlRequest::PlayerCrash));
         assert_eq!(route("POST", "/__linea_control/player/autoplay", r#"{"on":false}"#), Ok(ControlRequest::PlayerAutoplay(false)));
         assert_eq!(route("POST", "/__linea_control/player/page", r#"{"expression":"1 + 1"}"#), Ok(ControlRequest::PlayerPage("1 + 1".into())));

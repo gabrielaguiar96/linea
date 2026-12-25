@@ -1,4 +1,4 @@
-use super::ytdlp::{check_video_id, download_args, robot_pause, update_due, ytdlp_asset};
+use super::ytdlp::{check_video_id, download_args, robot_pause, subtitles_args, update_due, ytdlp_asset};
 use super::*;
 
 fn cand(id: &str, title: &str, channel: &str, seconds: u64) -> Candidate {
@@ -132,6 +132,12 @@ fn a_robot_refusal_pauses_the_downloads_for_half_an_hour() {
     assert!(robot_pause(Some(1_000_000), 1_000_000 + 30 * 60 - 1));
     assert!(!robot_pause(Some(1_000_000), 1_000_000 + 30 * 60));
     assert!(!robot_pause(Some(2_000_000), 1_000_000), "a mark from the future must not hold the downloads");
+}
+
+#[test]
+fn only_captions_somebody_wrote_in_the_lyrics_language_are_asked_for() {
+    let args = subtitles_args("OA2YUsJyQI0", "en", Path::new("/tmp/x")).join(" ");
+    assert_eq!(args, "--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs en,en-.* --no-js-runtimes --no-warnings -o /tmp/x/OA2YUsJyQI0 https://www.youtube.com/watch?v=OA2YUsJyQI0");
 }
 
 #[test]
@@ -585,6 +591,38 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
         }
     }
 
+    /// A fake that writes `files`, each with its own name in it, where `-o` says.
+    fn writes_subtitles(files: &[&str]) -> String {
+        let each: String = files.iter().map(|file| format!("echo '{file}' > \"$out.{file}\"; ")).collect();
+        format!("while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done; {each}true")
+    }
+
+    #[tokio::test]
+    async fn the_captions_are_every_file_yt_dlp_wrote_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), &writes_subtitles(&["en-US.json3", "en.json3", "en.vtt"]));
+        assert_eq!(ytdlp.subtitles("abc", "en").await.unwrap(), ["en-US.json3\n", "en.json3\n"]);
+        // Nobody wrote any: yt-dlp ends well, with no file.
+        let ytdlp = fake_ytdlp(dir.path(), "true");
+        assert_eq!(ytdlp.subtitles("abc", "en").await.unwrap(), [""; 0]);
+        assert!(matches!(ytdlp.subtitles("../x", "en").await, Err(FetchError::BadVideoId(_))));
+    }
+
+    #[tokio::test]
+    async fn a_robot_refusal_of_the_captions_pauses_everything_and_another_failure_only_ends_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), "echo 'ERROR: Unable to download video subtitles for en: HTTP Error 429' >&2; exit 1");
+        assert!(matches!(ytdlp.subtitles("abc", "en").await, Err(FetchError::Failed(_))));
+        assert_eq!((calls(dir.path()).len(), ytdlp.paused().await), (1, false), "no second try");
+        let ytdlp = fake_ytdlp(dir.path(), &format!("echo \"{}\" >&2; exit 1", ROBOT[0]));
+        assert!(matches!(ytdlp.subtitles("abc", "en").await, Err(FetchError::Robot)));
+        let asked = calls(dir.path()).len();
+        assert!(matches!(ytdlp.subtitles("abc", "en").await, Err(FetchError::Robot)));
+        assert!(matches!(ytdlp.download("abc", out.path()).await, Err(FetchError::Robot)));
+        assert_eq!(calls(dir.path()).len(), asked, "paused, nothing is asked");
+    }
+
     #[tokio::test]
     async fn the_on_demand_ytdlp_knows_of_the_pause_without_provisioning() {
         let cache = tempfile::tempdir().unwrap();
@@ -597,6 +635,8 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
         let out = tempfile::tempdir().unwrap();
         // Outside the test's limit it would be downloading the binary.
         let refused = tokio::time::timeout(HANG, ytdlp.download("OA2YUsJyQI0", out.path())).await.expect("it did not end at once");
+        assert!(matches!(refused, Err(FetchError::Robot)), "{refused:?}");
+        let refused = tokio::time::timeout(HANG, ytdlp.subtitles("OA2YUsJyQI0", "en")).await.expect("it did not end at once");
         assert!(matches!(refused, Err(FetchError::Robot)), "{refused:?}");
         assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 1, "nothing provisioned");
     }

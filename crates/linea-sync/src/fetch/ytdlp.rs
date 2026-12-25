@@ -11,7 +11,7 @@ use linea_proc::{spawn_guarded, Guarded};
 
 use linea_core::youtube::is_video_id;
 
-use super::{AudioDownload, FetchError};
+use super::{AudioDownload, FetchError, Subtitles};
 use crate::asr::provision::{download_verified, lock_target};
 use crate::on_demand::OnDemand;
 
@@ -110,6 +110,18 @@ fn audio_paths(dir: &Path, video_id: &str) -> Vec<PathBuf> {
 pub(crate) fn download_args(video_id: &str, dir: &Path) -> Vec<String> {
     let mut args: Vec<String> = ["-f", "251/140", "--no-js-runtimes", "--no-warnings", "-o"].into_iter().map(String::from).collect();
     args.push(dir.join(format!("{video_id}.%(ext)s")).display().to_string());
+    args.push(format!("https://www.youtube.com/watch?v={video_id}"));
+    args
+}
+
+/// The captions somebody wrote for the video in `lang` or in one of its kinds (`en-US`, or a named one), never the automatic
+/// ones, each in a file `<id>.<lang>.json3`. Nothing is asked in another language.
+pub(crate) fn subtitles_args(video_id: &str, lang: &str, dir: &Path) -> Vec<String> {
+    let flags = ["--skip-download", "--write-subs", "--no-write-auto-subs", "--sub-format", "json3", "--sub-langs"];
+    let mut args: Vec<String> = flags.into_iter().map(String::from).collect();
+    args.push(format!("{lang},{lang}-.*"));
+    args.extend(["--no-js-runtimes", "--no-warnings", "-o"].map(String::from));
+    args.push(dir.join(video_id).display().to_string());
     args.push(format!("https://www.youtube.com/watch?v={video_id}"));
     args
 }
@@ -295,7 +307,7 @@ fn read_to_end(pipe: Option<impl Read + Send + 'static>) -> Result<tokio::sync::
 #[derive(Clone)]
 pub struct YtDlp {
     bin: PathBuf,
-    /// How long a download may run: `DOWNLOAD_TIMEOUT`.
+    /// How long a download may run, the captions' too: `DOWNLOAD_TIMEOUT`.
     limit: Duration,
 }
 
@@ -394,6 +406,12 @@ impl YtDlp {
             }
             output = self.run(args, limit, partials).await?;
         }
+        self.heed(&output).await;
+        Ok(output)
+    }
+
+    /// What a run's failure asks for, whatever it was asked: the pause of a robot, the update of an extractor out of date.
+    async fn heed(&self, output: &Output) {
         if output.robot() {
             tracing::warn!(at_ms = crate::timeline::at_ms(), pause_s = ROBOT_PAUSE_SECS, "YouTube takes us for a robot: downloads paused");
             let _only_caller = lock_target(&self.dir().join(ROBOT_STAMP)).await;
@@ -405,7 +423,6 @@ impl YtDlp {
             let ytdlp = self.clone();
             tokio::spawn(async move { ytdlp.update().await });
         }
-        Ok(output)
     }
 
     /// `yt-dlp -U`, at most once per 24 h, on a copy: the binary itself is only ever replaced whole, by
@@ -488,6 +505,29 @@ impl YtDlp {
 }
 
 #[async_trait::async_trait]
+impl Subtitles for YtDlp {
+    async fn subtitles(&self, video_id: &str, lang: &str) -> Result<Vec<String>, FetchError> {
+        check_video_id(video_id)?;
+        if self.paused().await {
+            return Err(FetchError::Robot);
+        }
+        let dir = tempfile::tempdir()?;
+        let output = self.run(&subtitles_args(video_id, lang, dir.path()), self.limit, &[]).await?;
+        self.heed(&output).await;
+        if output.robot() {
+            return Err(FetchError::Robot);
+        }
+        if output.failed() {
+            return Err(FetchError::Failed(output.error_text()));
+        }
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.path())?.filter_map(|entry| Some(entry.ok()?.path())).collect();
+        files.retain(|file| file.extension().is_some_and(|ext| ext == "json3"));
+        files.sort();
+        Ok(files.iter().map(std::fs::read_to_string).collect::<Result<_, _>>()?)
+    }
+}
+
+#[async_trait::async_trait]
 impl AudioDownload for YtDlp {
     fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
         known_youtube_video(video_id)
@@ -550,6 +590,16 @@ impl OnDemandYtDlp {
             })
         });
         Self { ytdlp, dir }
+    }
+}
+
+#[async_trait::async_trait]
+impl Subtitles for OnDemandYtDlp {
+    async fn subtitles(&self, video_id: &str, lang: &str) -> Result<Vec<String>, FetchError> {
+        if self.paused().await {
+            return Err(FetchError::Robot);
+        }
+        self.ytdlp.get().await?.subtitles(video_id, lang).await
     }
 }
 

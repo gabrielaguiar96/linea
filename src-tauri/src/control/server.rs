@@ -14,7 +14,7 @@ use linea_core::youtube::SearchResult;
 use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
-use crate::control::local_audio::GivenAudio;
+use crate::control::local_audio::{GivenAudio, GivenCaptions};
 use crate::player::commands::{add_result, choose, queue, search, set_mode};
 use crate::window_size::Size;
 
@@ -96,6 +96,8 @@ pub enum ControlRequest {
     PlayerAutoplay(bool),
     /// The sync's audio for the player's video `video_id` (with `LINEA_SYNC_OFFLINE=1`).
     PlayerAudio { video_id: String, file: PathBuf },
+    /// The captions of the video `video_id` in `lang`, a file in YouTube's `json3` (with `LINEA_SYNC_OFFLINE=1`).
+    Captions { video_id: String, lang: String, file: PathBuf },
     /// A report of a browser's tab, as the bridge takes it from the extension.
     ExtensionReport(Box<BrowserReport>),
     /// Click the first element matching a CSS selector (spec 7.4: drive the UI without a mouse).
@@ -169,6 +171,14 @@ struct AudioBody {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptionsBody {
+    video_id: String,
+    lang: String,
+    file: PathBuf,
+}
+
+#[derive(Deserialize)]
 struct ClickBody {
     selector: String,
 }
@@ -226,6 +236,9 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("player/autoplay")) => serde_json::from_str::<AutoplayBody>(body).map(|b| ControlRequest::PlayerAutoplay(b.on)).map_err(bad),
         ("POST", Some("player/audio")) => {
             serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
+        }
+        ("POST", Some("captions")) => {
+            serde_json::from_str::<CaptionsBody>(body).map(|b| ControlRequest::Captions { video_id: b.video_id, lang: b.lang, file: b.file }).map_err(bad)
         }
         ("POST", Some("extension/report")) => serde_json::from_str(body).map(|report| ControlRequest::ExtensionReport(Box::new(report))).map_err(bad),
         ("POST", Some("eval")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::Eval(b.expression)).map_err(bad),
@@ -362,6 +375,13 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Ok(ControlRequest::PlayerAudio { video_id, file }) => match player_audio(&video_id, file) {
             Some(audio) => {
                 *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
+                (204, String::new())
+            }
+            None => (400, serde_json::json!({ "error": format!("{video_id} is not a YouTube video id") }).to_string()),
+        },
+        Ok(ControlRequest::Captions { video_id, lang, file }) => match GivenCaptions::for_video(file, &video_id, &lang) {
+            Some(captions) => {
+                *context.captions.lock().unwrap_or_else(|e| e.into_inner()) = Some(captions);
                 (204, String::new())
             }
             None => (400, serde_json::json!({ "error": format!("{video_id} is not a YouTube video id") }).to_string()),

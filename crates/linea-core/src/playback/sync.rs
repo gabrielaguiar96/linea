@@ -67,9 +67,32 @@ pub trait SyncProvider: Send + Sync {
     fn start(&self, request: SyncRequestCore, playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>) -> mpsc::Receiver<SyncEvent>;
 }
 
+/// Times for the found lyrics from the captions a person wrote for the very video that plays: there before the audio's,
+/// which put them right.
+#[async_trait::async_trait]
+pub trait CaptionTimes: Send + Sync {
+    /// One entry per line of `lines`, whose own times are the ones they are shown at. `None`: the video has no captions in
+    /// their language, or none that say what they say.
+    async fn times(&self, video_id: &str, lines: Vec<LyricLine>) -> Option<Vec<Option<u64>>>;
+}
+
+/// The times `heard`, and the `written` ones for the lines that were not: each between the heard ones around it, so that
+/// the lines stay in order.
+pub(crate) fn filled(mut heard: Vec<Option<u64>>, written: &[Option<u64>]) -> Vec<Option<u64>> {
+    let mut before = 0;
+    for i in 0..heard.len() {
+        if heard[i].is_none() {
+            let after = heard[i..].iter().flatten().next().copied().unwrap_or(u64::MAX);
+            heard[i] = written.get(i).copied().flatten().map(|at| at.clamp(before, after.max(before)));
+        }
+        before = heard[i].unwrap_or(before);
+    }
+    heard
+}
+
 /// The found lyrics `original` with the line times of one `Times`, always recomputed from the
-/// original: each line takes its time (a line without one has no time), the times are the audio's
-/// (`calibration_offset_ms = 0`, `Calibrated`), and the lyrics are synced, lyrics without timing
+/// original: each line takes its time (a line without one has no time), the times are the video's own, by its audio or
+/// its captions (`calibration_offset_ms = 0`, `Calibrated`), and the lyrics are synced, lyrics without timing
 /// included: the session only sends times that can be shown (`SyncEvent::Times`), so there is no
 /// threshold here. A line's word times move with it by the same amount;
 /// a line that had no time or gets none has no word times to move, so it loses them. `None` when

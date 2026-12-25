@@ -12,6 +12,7 @@ mod zh;
 mod tests;
 
 pub use anchors::{align_unsynced, word_anchors};
+pub(crate) use anchors::lines_said;
 pub use chunks::{chunk_plan, merge_words};
 pub use gate::{early_offset_gate, line_times};
 pub use tokenize::tokenize;

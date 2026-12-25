@@ -5,6 +5,8 @@
 //   LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
 //     LINEA_INNERTUBE_URL=http://127.0.0.1:17914 CHROME=<path> sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { idOf, launchWithExtension, type ExtBrowser } from "../extension/harness";
@@ -29,14 +31,26 @@ interface State {
 }
 const state = async () => (await ctlOk("state")) as State;
 
-const [ONE, TWO, THREE, FOUR] = [
+const [ONE, TWO, THREE, FOUR, FIVE, SIX] = [
   { id: "lineaext001", title: "Linea extension one", artist: "Linea E2E" },
   { id: "lineaext002", title: "Linea extension two", artist: "Linea E2E" },
   // Only YouTube Music has its lyrics.
   { id: "lineaext003", title: "Linea extension three", artist: "Linea E2E" },
   // LRCLIB is down for it until the test lets it up; YouTube Music has its lyrics too, with no times.
   { id: "lineaext004", title: "Linea extension four", artist: "Linea E2E" },
+  // Only YouTube Music has their lyrics, the same; somebody wrote captions for the first one's video.
+  { id: "lineaextcc1", title: "Linea extension five", artist: "Linea E2E" },
+  { id: "lineaextcc2", title: "Linea extension six", artist: "Linea E2E" },
 ];
+const SUNG = ["The morning came over the water", "And nobody said a word to me", "We carried the boats to the shore", "Until the evening took them away", "The lights went out one by one", "And I went home with the tide"];
+/** Those lines as somebody wrote them in the captions: one every 4 s, from the video's start. */
+const CAPTIONS = {
+  wireMagic: "pb3",
+  events: [
+    ...SUNG.map((line, i) => ({ tStartMs: 500 + i * 4_000, dDurationMs: 3_500, segs: [{ utf8: `♪ ${line.toLowerCase()} ♪` }] })),
+    { tStartMs: 500 + SUNG.length * 4_000, dDurationMs: 30_000, segs: [{ utf8: "[applause]" }] },
+  ],
+};
 const LRC = Array.from({ length: 200 }, (_, i) => `[${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.00] line ${i + 1}`).join("\n");
 
 /** The app's state once it is `wanted`, looked at every 50 ms; what it was last, if it never is. */
@@ -110,7 +124,10 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await ctlOk("fake", "--clear");
     lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [ONE, TWO, FOUR].map((track) => ({ title: track.title, artist: track.artist, durationMs: 240_000, lrc: LRC, down: track === FOUR })));
     watch = startWatchFake();
-    music = startYouTubeFake(Number(new URL(process.env.LINEA_INNERTUBE_URL!).port), Object.fromEntries([THREE, FOUR].map(({ id }) => [id, "invented line one\ninvented line two\ninvented line three"])));
+    music = startYouTubeFake(Number(new URL(process.env.LINEA_INNERTUBE_URL!).port), {
+      ...Object.fromEntries([THREE, FOUR].map(({ id }) => [id, "invented line one\ninvented line two\ninvented line three"])),
+      ...Object.fromEntries([FIVE, SIX].map(({ id }) => [id, SUNG.join("\n")])),
+    });
   }, 60_000);
   afterEach(async () => {
     await browser?.close();
@@ -167,6 +184,29 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     const timed = await until("the source answers", (s) => s.lyrics.origin === "lrclib", 32_000);
     expect(timed.lyrics.document!.synced).toBe(true);
     await until_attached(true, 1_000);
+  }, 90_000);
+
+  test("the_captions_somebody_wrote_time_the_lyrics_and_never_are_them", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "linea-captions-"));
+    const file = join(dir, "captions.json3");
+    writeFileSync(file, JSON.stringify(CAPTIONS));
+    try {
+      await ctlOk("captions", FIVE.id, "en", file);
+      await open(watch.url(SIX.id, SIX));
+      await until("the lyrics are there", (s) => s.nowPlaying?.videoId === SIX.id && s.lyrics.status === "found");
+      expect((await during(1_500)).filter((s) => s.lyrics.document!.synced || s.browser?.attached)).toEqual([]);
+      await browser!.close();
+      await until("the track is gone with its browser", (s) => s.nowPlaying === null && s.browser?.tabs === 0);
+      await open(watch.url(FIVE.id, FIVE));
+      await until("the tab reports", (s) => s.browser?.tabs === 1);
+      await prefers(true);
+      const timed = await until("the lyrics have the captions' times", (s) => s.nowPlaying?.videoId === FIVE.id && s.lyrics.document?.synced === true);
+      expect(timed.lyrics.origin).toBe("ytm");
+      expect(timed.lyrics.document!.lines.map((line) => [line.timestampMs, line.text])).toEqual(SUNG.map((line, i) => [500 + i * 4_000, line]));
+      await until_attached(true, 3_000);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   }, 90_000);
 
   test("a_short_seek_made_in_linea_is_never_undone", async () => {
