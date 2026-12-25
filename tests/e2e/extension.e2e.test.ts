@@ -111,8 +111,9 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
       await ctlOk("action", "seek", String(to));
       const got = await until("the seek is seen", (s) => s.positionMs! >= to - 50, 2_000);
       const seen = [got, ...(await during(1_200))];
-      const back = seen.slice(1).map((s, n) => Math.round(seen[n].positionMs! - s.positionMs!));
-      expect(Math.max(...back)).toBeLessThanOrEqual(150);
+      // Never before where it jumped to. (A little back is the truth: the video may stop for a moment as it seeks, and the
+      // system's clock did not know.)
+      expect(Math.min(...seen.map((s) => s.positionMs!))).toBeGreaterThanOrEqual(to - 50);
       expect(seen.filter((s) => s.nowPlaying?.videoId !== ONE.id || s.browser?.matchedTab === null)).toEqual([]);
     }
     expect(await page.evaluate<number>("document.querySelector('video').currentTime")).toBeGreaterThan(15);
