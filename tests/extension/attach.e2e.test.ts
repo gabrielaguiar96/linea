@@ -148,6 +148,11 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
       // First on its own, with the strip still: what a browser does by itself as it opens is not the strip's.
       await strip.place(home);
       const alone = await watched(8_000, () => Bun.sleep(200));
+      // Edge says, 3 s after it opens, that it has an extension of a folder, in a balloon that takes the focus.
+      if (alone.length > 0) {
+        await browser.page.send("Page.bringToFront");
+        await gate.until("the page is in front again", (r) => r.focused);
+      }
       // Then with the strip moved all along, as one that follows its video.
       const lost = await watched(3_000, (n) => strip.place({ ...home, x: home.x + (n % 2) }));
       record("focus-kept", { alone, lost, browser: await strip.foreground() });
