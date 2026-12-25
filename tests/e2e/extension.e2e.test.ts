@@ -613,6 +613,9 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
       if (panel) {
         await until_attached(true, 5_000);
         await openPanel(browser!);
+      } else {
+        // The page came back from behind the consent's tab, and the browser told it then where the pointer is: a new one knows nothing.
+        await page.send("Page.reload");
       }
       await until("no place is known", (s) => s.browser?.attached === false && s.browser.attachBlocked === "place", 5_000);
       await is_back(home);
