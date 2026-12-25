@@ -127,6 +127,18 @@ fn untied<'a>(runs: &[&'a Run], stamp: f64, around: [Option<f64>; 2]) -> Option<
     (fits(first) && !others.iter().any(|run| elsewhere(run) && fits(run))).then_some(first)
 }
 
+/// The words of the lyrics times the words heard that are compared, at most: a byte each. Twenty minutes (the longest track
+/// that is synced) of seven words a second, with no pause, are 70 million; what is over this is no song's lyrics.
+const MAX_CELLS: usize = 100_000_000;
+
+/// Where the best matching goes from a word of the lyrics and one heard.
+#[derive(Clone, Copy)]
+enum Way {
+    Match,
+    SkipLyric,
+    SkipHeard,
+}
+
 /// `stamps[i]` is the time of line `i`; lines without one take no part in the matching. `timed`: they
 /// are the lyrics' own, so they tell the pace of each line, and only the words sung [`together`] count.
 fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penalty_per_ms: f64, timed: bool) -> Vec<RawAnchor> {
@@ -166,7 +178,6 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
     }
 
     let (n, m) = (lyric_tokens.len(), heard.len());
-    let width = m + 1;
     let gain = |i: usize, j: usize| -> f64 {
         if close_enough_units(&lyric_tokens[i].units, &heard[j].units) {
             1.0 - tie_penalty_per_ms * (heard[j].time_ms - lyric_tokens[i].time_ms).abs()
@@ -174,33 +185,47 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
             f64::NEG_INFINITY
         }
     };
-    let mut best = vec![0.0f64; (n + 1) * width];
+    if n.saturating_mul(m) > MAX_CELLS {
+        tracing::warn!(at_ms = crate::timeline::at_ms(), lyric = n, heard = m, "too many words to compare");
+        return Vec::new();
+    }
+    // The best score from each place on, a row of lyric words at a time, and which way it goes from there, by the
+    // reference's rule order: match, then skip lyric, then skip heard.
+    let mut below = vec![0.0f64; m + 1];
+    let mut row = vec![0.0f64; m + 1];
+    let mut ways = vec![Way::SkipHeard; n * m];
     for i in (0..n).rev() {
+        row[m] = 0.0;
         for j in (0..m).rev() {
-            let skip_lyric = best[(i + 1) * width + j];
-            let skip_heard = best[i * width + j + 1];
-            let take = gain(i, j) + best[(i + 1) * width + j + 1];
-            best[i * width + j] = skip_lyric.max(skip_heard).max(take);
+            let take = gain(i, j) + below[j + 1];
+            let best = below[j].max(row[j + 1]).max(take);
+            row[j] = best;
+            ways[i * m + j] = if take > f64::NEG_INFINITY && best == take {
+                Way::Match
+            } else if best == below[j] {
+                Way::SkipLyric
+            } else {
+                Way::SkipHeard
+            };
         }
+        std::mem::swap(&mut below, &mut row);
     }
 
-    // Backtrack with the same rule order as the reference: match, then skip lyric, then skip heard.
     let mut matched_by_line: Vec<(usize, Vec<(usize, f64)>)> = Vec::new();
     let (mut i, mut j) = (0, 0);
     while i < n && j < m {
-        let g = gain(i, j);
-        if g > f64::NEG_INFINITY && best[i * width + j] == g + best[(i + 1) * width + j + 1] {
-            let token = &lyric_tokens[i];
-            if matched_by_line.last().map(|(line, _)| *line) != Some(token.line) {
-                matched_by_line.push((token.line, Vec::new()));
+        match ways[i * m + j] {
+            Way::Match => {
+                let token = &lyric_tokens[i];
+                if matched_by_line.last().map(|(line, _)| *line) != Some(token.line) {
+                    matched_by_line.push((token.line, Vec::new()));
+                }
+                matched_by_line.last_mut().expect("just pushed").1.push((token.pos, heard[j].time_ms));
+                i += 1;
+                j += 1;
             }
-            matched_by_line.last_mut().expect("just pushed").1.push((token.pos, heard[j].time_ms));
-            i += 1;
-            j += 1;
-        } else if best[i * width + j] == best[(i + 1) * width + j] {
-            i += 1;
-        } else {
-            j += 1;
+            Way::SkipLyric => i += 1,
+            Way::SkipHeard => j += 1,
         }
     }
 

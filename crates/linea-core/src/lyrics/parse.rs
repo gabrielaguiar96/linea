@@ -62,6 +62,9 @@ fn parse_lrc_line(line: &str) -> Vec<TimedLyricLine> {
         .collect()
 }
 
+/// No song is longer than this: a time past it is no time.
+const MAX_TIME_MS: u64 = 24 * 60 * 60 * 1_000;
+
 fn parse_timestamp_ms(tag: &str) -> Option<u64> {
     let (minutes, rest) = tag.split_once(':')?;
     let (seconds, fraction) = rest.split_once('.').unwrap_or((rest, "0"));
@@ -74,7 +77,8 @@ fn parse_timestamp_ms(tag: &str) -> Option<u64> {
         _ => fraction.get(0..3)?.parse::<u64>().ok()?,
     };
 
-    Some(minutes * 60_000 + seconds * 1_000 + milliseconds)
+    let whole = minutes.checked_mul(60_000)?.checked_add(seconds.checked_mul(1_000)?)?;
+    whole.checked_add(milliseconds).filter(|time| *time <= MAX_TIME_MS)
 }
 
 pub fn parse_plain_lines(input: &str) -> Vec<PlainLyricLine> {
@@ -137,6 +141,13 @@ mod tests {
         // Two lines at 14 s: the file's order.
         assert_eq!(sung, [(2_000, "intro"), (10_000, "chorus"), (14_000, "answer"), (14_000, "echo"), (80_000, "chorus"), (84_000, "answer")]);
         assert_eq!(result[4].id, "80000-4-chorus", "the id counts the lines as they are sung");
+    }
+
+    #[test]
+    fn a_time_no_song_has_is_no_time() {
+        let absurd = format!("[{0}:00.00]minutes\n[00:{0}.00]seconds\n[1441:00.00]a day and a minute\n[02:00.00]sung", u64::MAX);
+        let lines: Vec<_> = parse_lrc_lines(&absurd).into_iter().map(|line| (line.timestamp_ms, line.text)).collect();
+        assert_eq!(lines, [(Some(120_000), "sung".to_string())]);
     }
 
     #[test]
