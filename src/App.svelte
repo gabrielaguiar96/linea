@@ -275,11 +275,12 @@
     });
   }
 
-  /** The window's own size again, `to`, once what it shows is there. */
-  async function landOn(to: Size, mine: number) {
+  /** The window's own size again, `to`, once what it shows is there. `straight`: with no way before it. */
+  async function landOn(to: Size, mine: number, straight = false) {
     if (still || mine !== turn) return;
-    // The person took the border on the way (`stretch_window` forgets any drag from before it): the size is theirs.
-    const now = await windowNow().catch(() => null);
+    // The person took the border on the way (`stretch_window` forgets any drag from before it): the size is theirs. With
+    // no way there was no time to: a drag the window still tells of is from before, and the form asked for takes its size.
+    const now = straight ? null : await windowNow().catch(() => null);
     const theirs = now !== null && now.drag !== null;
     const has = theirs ? now.size : await resize(to).catch(() => to);
     await pageIs(has);
@@ -324,7 +325,7 @@
     screen?.rest();
     size = to;
     mutate();
-    return landOn(to, mine);
+    return landOn(to, mine, true);
   }
   // Out of sight there are no frames to go by, and a screen that is no more goes nowhere: the window takes its size.
   $effect(() => {

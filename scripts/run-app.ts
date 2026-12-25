@@ -194,7 +194,12 @@ if (background) {
 
 
 const logFd = openSync(log, "a");
-const started = Bun.spawn([app], { cwd: root, env, stdin: "ignore", stdout: logFd, stderr: logFd });
+// On Windows, one folder for all of the app's webviews, as a person's app has: the page's (src-tauri/src/ytmusic/storage.rs).
+// WebView2 has a process for each folder, which ends with its last webview. In a folder without Linea's own page, signing in
+// closes both that are there, and the page that opens next can come before the account's cookie is on the disk (measured: 9
+// of 25). Not the command's: an app that a suite opens has a config of its own.
+const webviews = process.platform === "win32" ? { WEBVIEW2_USER_DATA_FOLDER: join(config, "youtube-music-page") } : {};
+const started = Bun.spawn([app], { cwd: root, env: { ...env, ...webviews }, stdin: "ignore", stdout: logFd, stderr: logFd });
 child = started;
 
 function tail(): string {
