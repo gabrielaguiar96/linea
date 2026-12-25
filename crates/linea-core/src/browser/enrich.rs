@@ -120,18 +120,21 @@ impl Ahead {
         }
         let waits = self.since.filter(|since| now_ms.saturating_sub(*since) < AHEAD_MS);
         let (Some(since), Some((names, before))) = (waits, &self.agreed) else { return self.agree(now) };
+        // A page's last word may come after the system's, and be of a moment earlier: no other comes, and it is the tab's word.
+        let last_word = seen.iter().map(|seen| &seen.report).find(|report| report.left && before.matched.as_ref().is_some_and(|tab| tab.tab_id == report.tab_id));
+        let before = Enriched { matched: last_word.cloned().or_else(|| before.matched.clone()), ..before.clone() };
         let Some(tab) = before.matched.as_ref().filter(|tab| !seen.iter().any(|seen| seen.report.tab_id == tab.tab_id && seen.report.position_at_ms > since)) else {
             return self.agree(now);
         };
         if Names::new(&np.title, &np.artist) != *names {
             // The tab may have said it already: then nothing is ahead of it.
-            return if now.matched.is_some() { self.agree(now) } else { before.clone() };
+            return if now.matched.is_some() { self.agree(now) } else { before };
         }
         if tab.ad {
             return self.agree(now);
         }
-        let on_its_clock = before.now_playing.clone().map(|track| NowPlaying { playing: np.playing, position_ms: np.position_ms, position_at_ms: np.position_at_ms, ..track });
-        Enriched { now_playing: on_its_clock, matched: before.matched.clone() }
+        let on_its_clock = before.now_playing.map(|track| NowPlaying { playing: np.playing, position_ms: np.position_ms, position_at_ms: np.position_at_ms, ..track });
+        Enriched { now_playing: on_its_clock, matched: before.matched }
     }
 
     /// The tab too may be first: a press on its page is known here before the system is read again. The two then disagree on

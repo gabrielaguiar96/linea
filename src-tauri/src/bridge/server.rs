@@ -159,6 +159,9 @@ struct Told {
 pub fn take_report(report: BrowserReport, served: &Served) -> Option<Reply> {
     validate(&report).ok()?;
     served.preferences.meet();
+    if report.left {
+        tracing::info!(late_ms = linea_core::playback::now_ms().saturating_sub(report.position_at_ms), "a page's last word came");
+    }
     served.cell.accept(report.clone());
     served.tell();
     Some((served.reply)(&report))

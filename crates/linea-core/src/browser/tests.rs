@@ -353,6 +353,25 @@ fn a_tab_with_no_more_word_holds_the_new_track_for_a_moment_at_most() {
     assert_eq!(ahead.settle(Some(other.clone()), &seen, NOW + 100 + AHEAD_MS).now_playing.unwrap().title, "drivers license");
 }
 
+/// The browser may tell the system that its page went before the page's last word comes, which is of a moment earlier: no other
+/// comes after it, and the lyrics are not to stay on a video that is not there.
+#[test]
+fn a_page_that_went_is_not_waited_for() {
+    let blank = NowPlaying { playing: false, position_ms: 60_100, position_at_ms: NOW + 100, ..system() };
+    let other = NowPlaying { title: "drivers license".into(), ..system() };
+    for np in [blank, other] {
+        let (mut ahead, seen) = agreed();
+        let has_left = |now: &Enriched| now.matched.as_ref().map(|report| (report.tab_id, report.left));
+        assert_eq!(has_left(&ahead.settle(Some(np.clone()), &seen, NOW + 100)), Some((7, false)), "it may yet speak");
+        let cell = BrowserCell::default();
+        [report(7), BrowserReport { left: true, position_at_ms: NOW + 60, ..report(7) }].into_iter().for_each(|report| cell.accept(report));
+        let now = ahead.settle(Some(np), &cell.fresh(NOW + 150), NOW + 150);
+        assert_eq!(has_left(&now), Some((7, true)));
+        // Its song is only held meanwhile, as at any blank.
+        assert_eq!(now.now_playing.unwrap().video_id.as_deref(), Some(ONE));
+    }
+}
+
 #[test]
 fn only_another_name_from_the_same_player_waits() {
     let at = |np: Option<NowPlaying>| {
