@@ -20,6 +20,7 @@ import { STRINGS } from "../../src/lib/i18n";
 import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
 import { startYtmusicFake } from "../media/ytmusic-fake";
 import { SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
+import { preferMotion } from "./line-step";
 import { cornerAt, insets, placedOnScreen } from "./screen-place";
 
 const chosen = process.env.LINEA_E2E === "1" && process.env.LINEA_E2E_OPENING === "1";
@@ -262,6 +263,9 @@ describe.skipIf(!chosen)("the opening", () => {
   test("a_last_home_half_a_day_old_gives_way_once_unless_a_person_is_at_it", async () => {
     const alone = start({ home: lastHome(13 * HOUR_MS) });
     expect(await record(alone)).toBe(true);
+    // With the motion whole, whatever the machine asks for.
+    const asked = await preferMotion(async (expression) => ((await alone.ctl("eval", expression)).output as { value: string }).value, "full");
+    console.log(`MEASURE motion ${process.platform}: the machine asks for ${asked}`);
     expect(await until(async () => (await titlesOf(alone))[0] === "Vídeos em alta")).toBe(true);
     await Bun.sleep(500);
     const states = await drawn(alone);
