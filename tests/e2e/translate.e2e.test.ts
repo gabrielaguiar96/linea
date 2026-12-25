@@ -41,7 +41,7 @@ const spoken = (round: string): FakeLyrics => ({ title: `Linea sync fixture es $
 /** What the sync has beside it: nothing, Opus-MT (Spanish into Portuguese) or Qwen (into English). */
 const BESIDE = mode === "alone" ? [null] : ["pt", "en"];
 const SPOKEN = BESIDE.flatMap((target) => Array.from({ length: ROUNDS }, (_, round) => ({ target, track: spoken(`${target ?? "alone"} ${round}`) })));
-const median = (all: number[]) => all.toSorted((a, b) => a - b)[Math.floor(all.length / 2)];
+const median = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)];
 const CORRECTED_WITHIN_MS = 60_000;
 
 const play = (track: FakeLyrics, ...more: string[]) => ctlOk("fake", "--title", track.title, "--artist", track.artist, "--duration", String(track.durationMs), "--position", "0", "--paused", ...more);
@@ -92,12 +92,37 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
     }, 420_000);
   }
 
+  // Where the person takes the song, the lyrics and how they read are there at once; what they say comes after the lines
+  // under way, however many are left before it.
+  test.if(mode === "beside")("after_a_skip_to_the_end_the_line_there_comes_next", async () => {
+    const track = SONGS.find(({ language }) => language === "ko")!;
+    rmSync(join(process.env.LINEA_CACHE_DIR!, "translations"), { recursive: true, force: true });
+    await ctlOk("aux", "--translate", "on", "--target", "pt");
+    await play(track);
+    const until = async (passes: (now: State) => boolean) => {
+      const from = Date.now();
+      for (;;) {
+        const now = await state();
+        if (passes(now)) return { now, tookMs: Date.now() - from };
+        if (now.lyrics.translation?.status.status === "unavailable" || Date.now() - from > 60_000) throw new Error(JSON.stringify(now.lyrics.translation));
+        await Bun.sleep(50);
+      }
+    };
+    await until(({ lyrics: { document, translation } }) => document?.trackTitle === track.title && Object.keys(translation?.lines ?? {}).length > 0);
+    const line = (await state()).lyrics.document!.lines.length - 3;
+    await ctlOk("action", "seek", String(4_000 * line + 5_000));
+    const { now, tookMs } = await until(({ activeLine, lyrics: { document, translation } }) => activeLine === line && translation?.lines[document!.lines[line].id] !== undefined);
+    const said = Object.keys(now.lyrics.translation!.lines).length;
+    console.log(`MEASURE ko after a skip to line ${line + 1} of ${line + 3}: said ${tookMs} ms later, with ${said} lines said in all`);
+    expect(said).toBeLessThan(line);
+  }, 150_000);
+
   for (const target of BESIDE) {
     test(`the_sync_comes_in_its_time ${target ?? "alone"}`, async () => {
       const waits: number[] = [];
       for (const { track } of SPOKEN.filter((one) => one.target === target)) {
-        // Translated again each time.
-        rmSync(join(process.env.LINEA_CACHE_DIR!, "translations"), { recursive: true, force: true });
+        // Heard and translated again each time: the words of a track's audio are kept too.
+        for (const kept of ["translations", "sync/words"]) rmSync(join(process.env.LINEA_CACHE_DIR!, kept), { recursive: true, force: true });
         await ctlOk("aux", "--translate", target === null ? "off" : "on", "--target", target ?? "system");
         await play(track, "--audio", join(FIXTURES, "sync-fixture-es.m4a"));
         await ctlOk("wait", "--state", "found", "--timeout", "3000");

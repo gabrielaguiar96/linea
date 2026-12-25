@@ -204,8 +204,8 @@
    - Testes `latin_segments_pass_through`, `a_latin_only_line_has_no_romanization` (Task 3); `a_translation_equal_to_the_line_is_dropped` (Task 6).
 3. **Troca de faixa no meio do download do modelo ou de um lote.** Nada da faixa anterior aparece na seguinte. O download continua do `.part` na próxima faixa que precisar (comportamento de `download_verified`, `provision.rs:99`).
    - Testes `a_late_translation_never_lands_on_the_next_track` e `romanization_follows_the_epoch` (Task 4); `a_dropped_session_leaves_the_part_for_the_next` (Task 6).
-4. **O tradutor disputa a GPU ou a CPU com o ASR**, e a 1ª correção da sincronia atrasa. Um pedaço do ASR esperando passa antes do próximo lote.
-   - Teste `a_waiting_asr_chunk_goes_before_the_next_batch` (Task 2).
+4. **O tradutor disputa a GPU ou a CPU com o ASR**, e a 1ª correção da sincronia atrasa. Um pedaço do ASR não espera lote nenhum, nem o que já corre.
+   - Teste `a_chunk_waits_for_no_batch_and_the_next_batch_waits_for_every_chunk` (Task 2).
    - A espera de um pedido do ASR atrás de um lote do Qwen, os dois residentes no Vulkan, é medida no portão (Task 1, Step 4).
    - No e2e real (Task 8), `sync_is_not_delayed_by_translation` põe o Qwen e o CrispASR na mesma faixa: um fixture falado em espanhol com destino `En`, que a `route` manda ao Qwen. O fixture inglês da sincronia não serve para isso: com destino `Pt` ele vai ao Opus-MT, na CPU, e com destino `En` não há o que traduzir.
 5. **O modelo devolve um número errado de linhas, ou lixo.** O `json_schema` força N strings. Uma string vazia ou igual à original deixa a linha sem tradução. Nunca há troca de índice nem nova tentativa.
@@ -717,8 +717,14 @@ Feita antes da tradução, em um PR só dela: a Task 1 no Step 6, a Task 3, e da
 - **`LINEA_TRANSLATE_FAKE`** aceita também um arquivo JSON com o que dizer para cada linha, para as capturas terem frases de verdade (`tests/media/fixtures/translations-pt.json`).
 - **O e2e** é `tests/e2e/translation.e2e.test.ts`, na mesma instância do app e no mesmo passo do CI que os outros: desligada por padrão, a tradução não muda nada neles.
 - **Tamanho:** com o tradutor, o executável do Linux passa de 19,3 para 22,4 MB (sem LTO), e a única biblioteca a mais é a `libstdc++`.
-- **O AppImage não traz o que o `llama-server` lê do sistema** (`libgomp`, `libssl`): o `.deb` as pede; no AppImage, sem elas, a pílula diz que o tradutor não pôde ser preparado.
-- **Memória:** o `llama-server` fica residente até o app fechar, mesmo com a tradução desligada depois (decisão 6).
+- **O que o `llama-server` lê do sistema no Linux** (`libgomp`, `libssl` e `libcrypto`): o `.deb` as pede, e o AppImage as leva em `usr/lib/Linea/translator/`, com os avisos (`stage-linux.sh`). Ficam numa pasta só delas, dada só a esse processo: ele também carrega o driver de vídeo do sistema, que não pode receber as outras bibliotecas do AppImage. O CrispASR traz as suas. O contêiner limpo do `packages.yml` liga a tradução em cada pacote, com o `llama-server` de verdade e um modelo de 1 MB no lugar do Qwen, e confere de onde vieram as três (`tests/e2e/translator-ends.e2e.test.ts`).
+- **Memória, uma regra só** (`linea_runtime::WhileUsed`; revê a decisão 6, que deixava o `llama-server` residente até o app fechar): um motor, seja o `llama-server` ou um Opus-MT, está na memória só enquanto alguma letra precisa dele.
+  - Desligar a tradução o encerra na hora.
+  - Sem nenhum lote por **5 minutos**, ele encerra sozinho. A partida custa de 2 a 10 s, e uma letra inteira fica pronta no primeiro minuto da música; quem ouve uma música atrás da outra só pede o motor de novo no fim da que está tocando. Os 5 minutos são mais do que o resto de quase qualquer música, então nesse uso ele parte uma vez só. Com um tempo menor do que uma música (1 ou 2 minutos), partiria de novo a cada faixa, e a primeira linha de cada uma esperaria a partida.
+  - Sair do app, ou o app cair, leva o processo junto (`linea-proc`).
+  - Testes: `while_used.rs`, `the_server_ends_as_the_translation_is_turned_off_or_after_a_while_with_nothing_to_say` e, com o app inteiro, `tests/e2e/translator-ends.e2e.test.ts` (desligar, sair e matar o app).
+- **A sincronia não espera nem o lote que já corre.** Um trecho de áudio é atendido na hora; nenhum lote começa enquanto há um trecho correndo; e o `llama-server` roda com prioridade baixa (`nice` 19 no Unix, `BELOW_NORMAL` no Windows), então cede o processador a quem o quiser.
+- **Pular a música:** a sessão sabe a cada lote qual é a linha cantada, e o próximo lote é o de lá. O original e a romanização aparecem na hora; a tradução, quando o lote de lá volta.
 
 ## Decisões do dono
 
@@ -746,7 +752,7 @@ Todas decididas pelo dono em 2026-12-14. Duas situações voltam a ele, com os n
    - Se a amostra ES→PT da Task 1 sair em pt-PT (caso o `itc-itc` só tenha `>>por<<`), o ES→PT vai ao Qwen.
 6. **Só CPU e RAM.** Decidida pelo dono em 2026-12-14.
    - A máquina só com CPU traduz mesmo assim, lote a lote a partir da linha atual, com o aviso de progresso e o cache em disco.
-   - O `llama-server` fica residente como o servidor de ASR, com teto de 5 GB de pico junto com o CrispASR (`-c 4096`; Task 1, Step 7).
+   - O `llama-server` fica residente como o servidor de ASR (revisto em 2026-12-25: só enquanto uma letra precisa dele; ver "A tradução no app, como ficou"), com teto de 5 GB de pico junto com o CrispASR (`-c 4096`; Task 1, Step 7).
 7. **Padrões.** Decidida pelo dono em 2026-12-14.
    - Romanização ligada.
    - Tradução desligada até a pessoa ligar; o download só começa aí.

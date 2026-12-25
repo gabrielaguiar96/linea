@@ -602,6 +602,11 @@ the MIT license above ("Copyright (c) 2023-2026 The ggml authors"). It is the of
 downloaded on first use (sha256 pinned in `crates/linea-translate/src/provision.rs`) and kept as it comes, with the
 licenses it carries.
 
+On Linux it needs three libraries of the system. The AppImage carries Ubuntu 24.04's, unmodified, in
+`usr/lib/Linea/translator/`: `libgomp.so.1` (GCC's OpenMP, GNU GPL version 3 or later with the GCC Runtime Library Exception 3.1,
+https://www.gnu.org/licenses/gcc-exception-3.1.html), and `libssl.so.3` and `libcrypto.so.3` (OpenSSL 3, Apache License 2.0).
+Their notices and their source are where those of the other libraries are ("Inside the Linux AppImage").
+
 ## Qwen3 4B Instruct 2507
 
 The model that translates is [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) by the Qwen team

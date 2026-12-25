@@ -426,16 +426,26 @@ One model and one runtime, everywhere (decided 2026-12-07):
 ## Translation runtime
 
 Local, with no server (spec 4.6). The app reaches it by `AuxTranslation` (`src-tauri/src/app_state.rs`), one translator for its
-whole life; what is on the screen is in "Under each line of the lyrics".
+whole life, which starts and ends the engines; what is on the screen is in "Under each line of the lyrics".
 - **One table says which engine** (`crates/linea-translate/src/route.rs`): into Portuguese, English and Spanish go to Opus-MT and
   all else to Qwen; into English, all to Qwen. Lyrics in the person's language already are not translated.
 - **Opus-MT** (`opus-mt-tc-big-en-pt`, `opus-mt-tc-big-itc-itc`, CC-BY-4.0, ~200 MB each): CTranslate2 in int8, inside the
   process, on the CPU. Both take `>>pob<<`, or they write the Portuguese of Portugal. `scripts/translate/convert-opus.sh`
   makes the two archives, the same bytes every time; the app downloads them from the repository's release `translate-models-1`.
-- **Qwen3 4B Instruct 2507** (Q4_K_M, 2.5 GB, Apache-2.0): the official `llama-server` of llama.cpp b13368, resident. On Linux and
-  Windows it takes the build that `backend.json` names, one choice for it and for the speech server; the Mac's is Metal.
+- **Qwen3 4B Instruct 2507** (Q4_K_M, 2.5 GB, Apache-2.0): the official `llama-server` of llama.cpp b13368. On Linux and
+  Windows it takes the build that `backend.json` names, one choice for it and for the speech server; the Mac's is Metal. The
+  AppImage brings the libraries it needs and a desktop may lack, in a folder of their own (`stage-linux.sh`, `llama.rs`).
+- **An engine is in memory only while some lyrics need it** (`linea_runtime::WhileUsed`, `local.rs`): it goes as the translation is
+  turned off, after 5 minutes with nothing to translate, and with the app, however that ends. The app, end to end, with the real
+  server (`LINEA_E2E_TRANSLATOR` is a folder with a cache's `models/` and `bin/`; `verify-linux-clean.sh` makes one of 60 MB):
+  ```sh
+  LINEA_HEADLESS_ONLY=1 LINEA_E2E_TRANSLATOR=<dir> \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/translator-ends.e2e.test.ts"
+  ```
 - **Everything is pinned** by revision and sha256 (`provision.rs`) and downloaded on first use to `$LINEA_CACHE_DIR`.
-- **The sync goes first**: a chunk of audio that waits is served before the next batch of lines (`linea_runtime::Accelerator`).
+- **The sync goes first**: a chunk of audio waits for no batch of lines, no batch starts while there is a chunk
+  (`linea_runtime::Accelerator`), and `llama-server` runs at a low priority.
+- **The line being sung goes first too**: a session is told where the song is as it plays, and each batch starts there.
 - **On Windows every program of the workspace has the C++ runtime inside it** (`.cargo/config.toml`), as CTranslate2 asks; OpenMP's
   DLL stays outside, and the installer sees to it, as to those of the servers.
 - `translate_gate` translates files as the app would, and measures it:

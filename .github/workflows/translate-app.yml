@@ -1,6 +1,6 @@
 name: translate-app
 # The app with the real translators (tests/e2e/translate.e2e.test.ts): a song by each model, and the audio sync's time with
-# and without the translation beside it, on the same processor. By hand, or when what it measures changes in the branch that
+# and without the translation beside it, on the same processor; and its server gone as nobody needs it. By hand, or when what it measures changes in the branch that
 # makes it: the models are 3.5 GB.
 on:
   push:
@@ -8,6 +8,7 @@ on:
     paths:
       - scripts/ci/**
       - tests/e2e/translate.e2e.test.ts
+      - tests/e2e/translator-ends.e2e.test.ts
       - .github/workflows/translate-app.yml
   workflow_dispatch:
 
@@ -68,6 +69,13 @@ jobs:
         env:
           LINEA_E2E_TRANSLATE: beside
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/translate.e2e.test.ts"
+      - name: The memory of the translator's server is given back
+        if: ${{ !cancelled() }}
+        env:
+          LINEA_HEADLESS_ONLY: "1"
+          LINEA_E2E_TRANSLATOR: ${{ github.workspace }}/linea-cache
+          LINEA_E2E_RUNTIME_DIR: ""
+        run: sh scripts/headless/run-linux.sh "bun test tests/e2e/translator-ends.e2e.test.ts"
       - uses: actions/upload-artifact@v6
         if: ${{ !cancelled() }}
         with:
