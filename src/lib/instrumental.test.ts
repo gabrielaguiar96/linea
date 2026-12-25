@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_INSTRUMENTAL_THRESHOLD_MS,
+  dotsBetween,
   estimatedSungHoldMs,
   INSTRUMENTAL_DOT_GAP,
   INSTRUMENTAL_DOT_SIZE,
@@ -334,4 +335,11 @@ describe("fixture do rig (SnapshotRigTests.testInstrumentalIndicator)", () => {
     expect(instrumentalEndsAtMs(fixture, 3)).toBeNull();
     expect(instrumentalFillProgress(20000, 14000, null)).toBe(0);
   });
+});
+
+test("the_dots_go_from_the_lyrics_size_to_the_bars_and_never_past_either", () => {
+  expect(dotsBetween(0, 20)).toEqual({ size: INSTRUMENTAL_LYRIC_DOTS.size, gap: INSTRUMENTAL_LYRIC_DOTS.gap, down: 0 });
+  expect(dotsBetween(1, 20)).toEqual({ size: INSTRUMENTAL_DOT_SIZE, gap: INSTRUMENTAL_DOT_GAP, down: 5 });
+  expect(dotsBetween(0.5, 20)).toEqual({ size: 11.5, gap: 9.5, down: 2.5 });
+  expect(dotsBetween(1.02, 20)).toEqual(dotsBetween(1, 20));
 });

@@ -3,6 +3,7 @@
 //! The cover (or a video thumbnail) as a `data:` URL: the bytes come over IPC once per track, the
 //! disk keeps covers, and the CSP never opens to a remote host.
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -150,6 +151,21 @@ pub(crate) fn same_origin(url: &str, origin: &str) -> bool {
     }
 }
 
+/// One client for every picture, so a screen of covers shares its connections: one of its own for each cost a TLS
+/// handshake and the system's roots read again, 450 to 1100 ms a picture (24 of them, 2026-12-24).
+fn pictures_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(8))
+            .user_agent("Linea/0.1.0")
+            // No redirects: a hop would land on a host `allowed` never saw.
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("the picture client builds")
+    })
+}
+
 /// The download itself, without the host check (tests point it at a local server). Only a
 /// [`ImageKind::Cover`] reads and writes the disk cache.
 pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Result<String, ArtworkFetchError> {
@@ -163,14 +179,7 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Re
         }
     }
     let http = |e: reqwest::Error| ArtworkFetchError::Http(e.without_url().to_string());
-    // No redirects: a hop would land on a host `allowed` never saw.
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .user_agent("Linea/0.1.0")
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(http)?;
-    let mut response = client.get(url).send().await.map_err(http)?;
+    let mut response = pictures_client().get(url).send().await.map_err(http)?;
     if !response.status().is_success() {
         return Err(ArtworkFetchError::Http(format!("status {}", response.status())));
     }

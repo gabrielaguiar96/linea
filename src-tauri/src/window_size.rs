@@ -185,7 +185,12 @@ pub struct Way {
 /// back on the way, by the resize's own rule (`place_window`).
 #[tauri::command]
 pub async fn stretch_window(window: Window, content: Size, to: Size) -> Result<Way, String> {
-    stretch(&window, content, to).await.map_err(|error| error.to_string())
+    #[cfg(feature = "control")]
+    crate::control::hold::pause(crate::control::hold::At::Before).await;
+    let way = stretch(&window, content, to).await.map_err(|error| error.to_string());
+    #[cfg(feature = "control")]
+    crate::control::hold::pause(crate::control::hold::At::After).await;
+    way
 }
 
 async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way> {

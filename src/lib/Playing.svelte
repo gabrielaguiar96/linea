@@ -20,7 +20,7 @@
   import type { FormButtons } from "./forms";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
-  import type { LyricLine } from "./instrumental";
+  import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
   import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
   import LyricLines from "./LyricLines.svelte";
@@ -323,9 +323,10 @@
       if (flight === null) return;
       const now = performance.now();
       // A frame held up (the window's new size takes some) makes the way longer, never a jump.
-      clock += Math.min(LATE_FRAME_MS, now - last);
+      const passed = Math.min(LATE_FRAME_MS, now - last);
+      clock += passed;
       last = now;
-      slide = lyricLines?.slid() ?? 0;
+      slide = lyricLines?.slideOn(passed) ?? 0;
       const over = landed(flight, clock);
       if (goes) {
         const share = over ? 1 : 1 - away(flight, clock);
@@ -345,6 +346,7 @@
     cancelAnimationFrame(frame);
     flight = null;
     lyricLines?.wholeRows();
+    lyricLines?.slideAlone();
     beyond = { above: 0, below: 0 };
     resting = setTimeout(() => (moving = false), 400);
   }
@@ -397,7 +399,11 @@
   /** Where the bar's line is: on the way, over the current one, and it starts where that one's first row does, in the middle
    *  in one column. */
   const barLineY = $derived(at.lineY + (flight === null ? 0 : slide * drawn.scale * listAlpha(at.bar)));
-  const barTextX = $derived(at.textX + (flight === null ? 0 : (at.centre * (at.textW - firstRowEm * at.textPx)) / 2));
+  /** The instrumental's dots on the way, as drawn; and in what is drawn `scale` times as big. */
+  const dots = $derived(dotsBetween(at.bar ?? 0, DOCK.linePx * BAR_LINE.line));
+  const dotsIn = (scale: number) => ({ size: dots.size / scale, gap: dots.gap / scale, down: dots.down / scale });
+  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRowEm * at.textPx);
+  const barTextX = $derived(at.textX + (flight === null ? 0 : (at.centre * (at.textW - firstRowW)) / 2));
 
   const px = (value: number) => `${value}px`;
   const boxOf = (x: number, y: number, width: number, height: number) => `left:${x}px;top:${y}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`;
@@ -508,14 +514,14 @@
         <div class="lyrics__panel ptc__panel">
           {#if panels.panel === "queue"}
             <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
-              <QueuePanel {queue} {current} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
+              <QueuePanel {queue} {current} kept={panels} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
             </div>
           {:else}
             <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={placed.player?.mode === "below" ? "strip" : "bar"} />
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--centre:${at.centre};--measure:${at.textW / drawn.scale}px`}">
+        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--centre:${at.centre};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
@@ -535,10 +541,9 @@
             above={beyond.above}
             below={beyond.below}
             {moving}
+            dots={flight === null ? null : dotsIn(drawn.scale)}
             bare={flight !== null}
             end={lay.end}
-            keepNext={lay.end > 0}
-            fillAbove={lay.fillAbove}
             {aux}
             {stage}
             onSeekLine={canSeekLine ? seekLine : undefined}
@@ -565,8 +570,8 @@
     <div class="ptc__meta" style={boxOf(at.titleX, at.titleY, at.titleW, at.transportY + at.transportH / 2 - at.titleY)} data-tauri-drag-region></div>
   {/if}
 
-  <!-- The title and the artist: in the bar, the title only while there is no line in its place. -->
-  {#if shown !== "bar" || flight !== null || center !== "line"}
+  <!-- The title and the artist: in the bar, the title only while there is no line, nor the dots, in its place. -->
+  {#if shown !== "bar" || flight !== null || (center !== "line" && !currentLine?.isInstrumental)}
     <span class="text" dir="auto" style={text(at.titleX, at.titleY, at.titleW, at.titlePx, placed.at.titlePx)} style:font-weight={at.titleWeight} style:opacity={at.title < 1 ? Math.max(0, at.title) : undefined} data-contrast={shown === "bar" ? "current" : "meta"} data-content data-tauri-drag-region
       >{shown === "bar" && center === "idle" ? t("nothingPlaying") : shownTitle}</span
     >
@@ -615,7 +620,8 @@
         data-tauri-drag-region
       >
         {#if barNote === null && barLine === null && currentLine?.isInstrumental}
-          <span class="bar-line__dots" data-tauri-drag-region><InstrumentalDots startMs={currentLine.timestampMs ?? 0} endsAtMs={lineEndsAtMs} positionMs={positionMs - offsetMs} /></span>
+          {@const own = dotsIn(scale)}
+          <span class="bar-line__dots" style:padding-top="{own.down}px" data-tauri-drag-region><InstrumentalDots startMs={currentLine.timestampMs ?? 0} endsAtMs={lineEndsAtMs} positionMs={positionMs - offsetMs} size={own.size} gap={own.gap} /></span>
         {:else if words.length > 0}
           {#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={wordMark("current", piece.tone)} data-tauri-drag-region>{piece.text}</span>{/each}
         {:else}
@@ -795,9 +801,13 @@
     letter-spacing: -0.01em;
   }
   .bar-line__dots {
-    display: flex;
-    align-items: center;
-    min-height: 1.2em;
+    display: block;
+    box-sizing: border-box;
+    height: 1.2em;
+  }
+  /* Where the text would be, as in the lyrics: the line after it starts there too. */
+  .bar-line__dots :global(.instr) {
+    margin-inline: 0;
   }
   .progress-place {
     position: absolute;

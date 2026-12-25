@@ -63,11 +63,13 @@ impl NowPlaying {
         }
     }
 
+    /// What its lyrics are looked for with: its guests as the catalogs write them, whatever language the title came in.
     pub fn to_request(&self) -> LyricsTrackRequest {
+        let (title, featured_artists) = crate::guests::plain_guests(&self.title);
         LyricsTrackRequest {
-            title: self.title.clone(),
+            title,
             artist: self.artist.clone(),
-            featured_artists: vec![],
+            featured_artists,
             album: self.album.clone(),
             duration_ms: self.duration_ms,
             video_id: self.video_id.clone(),
