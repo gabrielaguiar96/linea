@@ -224,6 +224,18 @@ describe("when it goes", () => {
     expect(tab.time.due.size).toBe(running);
   });
 
+  test("a_page_that_goes_says_so_and_nothing_after_it", async () => {
+    const tab = page();
+    tab.load();
+    await tab.time.settle();
+    const before = tab.sent.length;
+    tab.window.fire("pagehide");
+    tab.window.fire("pagehide");
+    await tab.time.pass(2_000);
+    expect(tab.sent.length).toBe(before + 1);
+    expect(tab.sent.at(-1)).toMatchObject({ type: "LINEA_REPORT", report: { videoId: "lineaext001", pageVisible: false, windowFocused: false, geometry: null } });
+  });
+
   test("injected_again_the_newest_takes_the_place", async () => {
     const tab = page();
     tab.load();
