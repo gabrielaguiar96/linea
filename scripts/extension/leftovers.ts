@@ -83,10 +83,10 @@ export class Run {
   }
 
   /** The command's exit code. In a group of its own, so that a Ctrl-C reaches it through `end` alone; whatever it writes to the
-   *  temporary folder goes with the run. */
+   *  temporary folder, or downloads with `bun x`, goes with the run. */
   async run(argv: string[], { cwd, env = {}, quiet = false }: { cwd: string; env?: Record<string, string>; quiet?: boolean }): Promise<{ code: number; said: string }> {
     if (this.ending) return { code: 1, said: "" };
-    const child = Bun.spawn(argv, { cwd, detached: true, env: { ...process.env, TMPDIR: `${join(this.work, "t")}/`, ...env }, stdin: "ignore", stdout: quiet ? "pipe" : "inherit", stderr: "inherit" });
+    const child = Bun.spawn(argv, { cwd, detached: true, env: { ...process.env, TMPDIR: `${join(this.work, "t")}/`, BUN_INSTALL_CACHE_DIR: join(this.work, "bun"), ...env }, stdin: "ignore", stdout: quiet ? "pipe" : "inherit", stderr: "inherit" });
     this.children.add(child);
     const said = quiet ? await new Response(child.stdout as ReadableStream).text() : "";
     const code = await child.exited;
