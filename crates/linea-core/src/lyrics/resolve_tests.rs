@@ -870,6 +870,15 @@ mod resolver_tests {
         }
     }
 
+    /// The same as with NetEase's: lyrics on the screen end the retries, even if LRCLIB never answered.
+    #[tokio::test(start_paused = true)]
+    async fn ytm_found_while_lrclib_fails_is_the_answer_and_never_retries() {
+        let (out, _) = with_ytm(FailingProvider, StaticProvider("netease", None), (from_ytm(), 0), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.provider_failed), (ResolutionOrigin::Ytm, false));
+        let (out, _) = with_ytm(HangingProvider, StaticProvider("netease", None), (from_ytm(), 0), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.provider_failed, out.elapsed_ms), (ResolutionOrigin::Ytm, false, 2_800));
+    }
+
     /// Neither the title's words nor another song's name are looked for in them: they are the video's own.
     #[tokio::test(start_paused = true)]
     async fn ytm_skips_the_title_recall_and_is_not_cached() {
