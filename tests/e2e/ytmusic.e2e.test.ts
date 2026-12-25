@@ -135,6 +135,20 @@ async function shot(name: string) {
   await Bun.sleep(700);
   Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "1280x800", "-i", display, "-frames:v", "1", join(dir, `${name}.png`)]);
 }
+/** The recording the next song starts with, as a run starts: the song. The last one asked for stays, whoever asked. */
+async function musicFirst() {
+  const saved = () => {
+    const file = join(process.env.LINEA_CONFIG_DIR!, "settings.json");
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { playerView?: string }).playerView : undefined;
+  };
+  if (saved() !== "video") return;
+  await add("lineasonglg", "lineaplay01");
+  await ctlOk("player", "play", "0");
+  expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-view=music]'))")) === "true")).toBe(true);
+  await ctlOk("click", "[data-view=music]");
+  expect(await until(async () => saved() === "music")).toBe(true);
+  await ctlOk("player", "clear");
+}
 /** Nobody plays, and the window is in a tall form: a test that failed in the bar leaves the next ones a way on. */
 async function reset() {
   if ((await surface()) === "bar") {
@@ -145,6 +159,7 @@ async function reset() {
   await ctlOk("player", "clear");
   await ctlOk("player", "autoplay", "off"); // the queue is what the test puts in it
   await ctlOk("player", "open");
+  await musicFirst();
   await ctlOk("player", "leave");
   expect(await until(async () => (await state()).player?.shown === false)).toBe(true);
   expect(await until(async () => heard().every((sound) => sound.toMs !== null))).toBe(true);
@@ -178,6 +193,12 @@ async function noPage() {
   if ((await ctl("player", "page", "1")).code === 0) await ctlOk("player", "crash");
   expect(await until(async () => (await ctl("player", "page", "1")).code !== 0)).toBe(true);
 }
+/** The picture the clip has in two columns as they first are, and in a window of 1280 x 780: by the pixels of the screen, which
+ *  a Mac's own has twice of. */
+const pictures = async () =>
+  (await page<number>("window.devicePixelRatio")).value > 1
+    ? ([{ quality: "hd720", best: "1280x720@30" }, { quality: "hd1080", best: "1920x1080@30" }] as const)
+    : ([{ quality: "medium", best: "640x360@30" }, { quality: "large", best: "853x480@30" }] as const);
 /** Songs and ads, by turns: one is over when the next starts. */
 const oneAtATime = () => sounds().every((sound, i, all) => i === 0 || (all[i - 1].toMs !== null && all[i - 1].toMs! <= sound.fromMs));
 
@@ -250,7 +271,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
     await large();
-    expect(await until(async () => (await page<string>("document.getElementById('movie_player').getPlaybackQuality()")).value === "large")).toBe(true);
+    const [, bigger] = await pictures();
+    expect(await until(async () => (await page<string>("document.getElementById('movie_player').getPlaybackQuality()")).value === bigger.quality)).toBe(true);
     // From a song to its clip.
     await add("lineasonglg", "lineaplay01");
     await ctlOk("player", "play", "3");
@@ -276,12 +298,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await until(inPlace)).toBe(true);
     const picture = async () => (await page<{ quality: string; best: string; asked: string[]; kept: string | null }>(`((player) => ({ quality: player.getPlaybackQuality(), best: player.getStatsForNerds().resolution.split(" / ")[1], asked: window.ytmusicFake.calls.filter((call) => call.name === "setPlaybackQualityRange").map((call) => call.range[1]), kept: localStorage.getItem("yt-player-quality") }))(document.getElementById("movie_player"))`)).value;
     await Bun.sleep(1_500);
-    expect(await picture()).toEqual({ quality: "medium", best: "640x360@30", asked: [], kept: null });
+    const [first, bigger] = await pictures();
+    expect(await picture()).toEqual({ ...first, asked: [], kept: null });
     const [before, soundsBefore] = [(await state()).positionMs ?? 0, sounds().length];
     await ctlOk("window", "--size", "1280x780");
     expect(await until(async () => (await picture()).asked.length === 2)).toBe(true);
     const { kept, ...after } = await picture();
-    expect(after).toEqual({ quality: "large", best: "853x480@30", asked: ["large", "auto"] });
+    expect(after).toEqual({ ...bigger, asked: [bigger.quality, "auto"] });
     expect(JSON.parse(JSON.parse(kept!).data).quality).toBe(0);
     // The song went on: one load, and no other sound.
     expect((await state()).positionMs ?? 0).toBeGreaterThan(before);
@@ -292,7 +315,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await noPage();
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
-    expect(await picture()).toMatchObject({ quality: "large", kept: null });
+    expect(await picture()).toMatchObject({ quality: bigger.quality, kept: null });
     await ctlOk("window", "--size", "960x530");
     expect(await screenIs("youtube", 960, 530)).toBe(true);
   }, TEST_LIMIT);
@@ -380,10 +403,6 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await add("lineasonglg", "lineaplay01");
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing")).toBe(true);
-    if ((await lit()) === "video") {
-      await ctlOk("click", "[data-view=music]");
-      expect(await until(async () => (await state()).nowPlaying?.videoId === "lineasonglg")).toBe(true);
-    }
     expect(await lit()).toBe("music");
     // From one column straight to the clip, with nothing of the cover's two columns on the way.
     await evaluate("(() => { const seen = window.__surfaces = []; window.__recording = true; const step = () => { if (!window.__recording) return; const now = document.getElementById('linea').dataset.surface; if (seen.at(-1) !== now) seen.push(now); requestAnimationFrame(step); }; step(); return 'on'; })()");

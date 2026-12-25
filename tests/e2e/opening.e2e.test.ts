@@ -224,9 +224,9 @@ describe.skipIf(!chosen)("the opening", () => {
   const HOUR_MS = 3_600_000;
   type Drawn = { opacity: number; at: [string, number, number, number, number][] };
   /** Everything the Home shows in the window at each frame, each state once in a row, from now on. */
-  const record = (app: ReturnType<typeof start>) =>
+  const record = (app: ReturnType<typeof start>, first = "") =>
     until(async () => {
-      const on = await app.ctl("eval", `(() => { const home = document.querySelector("[data-home=shelves]"); if (!home) return "";
+      const on = await app.ctl("eval", `(() => { const home = document.querySelector("[data-home=shelves]"); if (!home) return ""; ${first}
         const seen = window.__home = []; const look = () => { if (document.hidden || innerWidth < 300) return void requestAnimationFrame(look); const now = document.querySelector("[data-home]"); const end = now?.getBoundingClientRect().bottom ?? 0;
           const at = [...(now?.querySelectorAll("h2, .card__cover, .card__title, .card__detail") ?? [])].map((e) => { const r = e.getBoundingClientRect(); return [e.textContent.trim(), r.x, r.y, r.width, r.height]; }).filter(([, x, y]) => y < end && x < innerWidth);
           const state = { opacity: now ? Number(getComputedStyle(now).opacity) : 0, at }; if (JSON.stringify(seen.at(-1)) !== JSON.stringify(state)) seen.push(state); requestAnimationFrame(look); }; look(); return "on"; })()`);
@@ -278,11 +278,13 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(states.at(-1)!.opacity).toBe(1);
 
     const watched = start({ home: lastHome(13 * HOUR_MS) });
-    expect(await record(watched)).toBe(true);
-    await watched.ctl("eval", "(window.dispatchEvent(new WheelEvent('wheel')), '')");
+    // At it from the very moment it is there: the new Home may come at any time after that.
+    expect(await record(watched, "window.dispatchEvent(new WheelEvent('wheel'));")).toBe(true);
     expect(await until(async () => (await homeOf(watched))?.fresh === true)).toBe(true);
     await Bun.sleep(1_000);
-    expect((await drawn(watched)).length).toBe(1);
+    const stayed = await drawn(watched);
+    // What differs is said: a state is all there is in the window.
+    expect(stayed.slice(1).map(({ opacity, at }) => ({ opacity, at: at.filter((one, i) => JSON.stringify(one) !== JSON.stringify(stayed[0].at[i])) }))).toEqual([]);
     expect((await titlesOf(watched))[0]).toBe("Kept");
   }, 2 * HANG);
 
