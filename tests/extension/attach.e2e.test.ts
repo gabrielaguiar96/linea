@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startAttachGate, type AttachGate, type Foreground } from "./attach-gate";
 import { PROBE_DIR, record, startGateServer, type GateServer, type Geometry, type Rect } from "./gate-server";
-import { launchWithExtension, type ExtBrowser } from "./harness";
+import { inFront, launchWithExtension, type ExtBrowser } from "./harness";
 import { boxOf, capture, green, magenta, painted } from "./screen";
 import { startWatchFake, type WatchFake } from "./watch-fake";
 
@@ -133,7 +133,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
   test("the_browser_keeps_the_focus_and_full_screen_is_told", async () => {
     const browser = await opened(null, false, [...OPENS]);
     try {
-      const { geometry } = await gate.until("the page is in front", (r) => r.focused && r.geometry.video !== null);
+      const { geometry } = await inFront(browser.page, (ms) => gate.until("the page is in front", (r) => r.focused && r.geometry.video !== null, ms));
       const home = stripOver(onScreen(geometry, EXACT), geometry.devicePixelRatio);
       /** Each moment of the next `ms` without the focus, and who had it, as `each` goes on. */
       const watched = async (ms: number, each: (n: number) => Promise<unknown>) => {

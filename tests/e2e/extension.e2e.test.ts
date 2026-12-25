@@ -5,7 +5,7 @@
 //   LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
 //     LINEA_INNERTUBE_URL=http://127.0.0.1:17914 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 CHROME=<path> sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
@@ -59,13 +59,15 @@ const CAPTIONS = {
 const SONG_MS = 240_000;
 /** Where the audio of the videos the sync has heard says each of those lines. */
 const heardAt = (line: number) => 2_000 + line * 5_000;
+/** The model the app hears with. */
+const MODEL = /MODEL_SHA256: &str = "(\w{64})"/.exec(readFileSync(join(import.meta.dir, "../../crates/linea-sync/src/asr/provision.rs"), "utf8"))![1];
 /** What was heard of a video, all of it, as a session of before left it (`crates/linea-sync/src/session/cache.rs`): the next
- *  one needs no audio and no model. */
+ *  one needs no audio and no model, as long as it hears with the same one, in the same language. */
 function heard(id: string): void {
   const words = SUNG.flatMap((line, i) => line.split(" ").map((text, n) => ({ text, start_ms: heardAt(i) + n * 300, end_ms: heardAt(i) + n * 300 + 250 })));
   const dir = join(process.env.LINEA_CACHE_DIR!, "sync", "words");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${id}.json`), JSON.stringify({ duration_ms: SONG_MS, covered: [[0, SONG_MS]], words, quiet: [] }));
+  writeFileSync(join(dir, `${id}.json`), JSON.stringify({ model: MODEL, language: "en", duration_ms: SONG_MS, covered: [[0, SONG_MS]], words, quiet: [] }));
 }
 const stamp = (ms: number) => `[${String(Math.floor(ms / 60_000)).padStart(2, "0")}:${(ms / 1000 % 60).toFixed(2).padStart(5, "0")}]`;
 const LATE_LRC = SUNG.map((line, i) => `${stamp(heardAt(i) + 3_000)}${line}`).join("\n");
@@ -639,7 +641,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
       const move = (x: number, y: number) => page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       await move(200, 200);
       await move(230, 220);
-      const took = await until_attached(true, 5_000);
+      // Windows takes the song of the page from before away only by then, and gives the new one's up to 5 s after it plays (measured).
+      const took = await until_attached(true, panel ? 5_000 : 15_000);
       await Bun.sleep(1_200);
       const { px } = await off();
       const at = await page.evaluate<string>("JSON.stringify([outerWidth, innerWidth])");
