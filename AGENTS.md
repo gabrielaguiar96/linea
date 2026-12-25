@@ -247,8 +247,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the window fits to the clip. None simulates input. `hold --before | --after | --end` makes the app's next
   resize of its window wait, as on a slow machine (`src-tauri/src/control/hold.rs`), for a test to act meanwhile, 60 s at
-  most: the
-  page reaches the app by `fetch` or by `postMessage`, so patching one of them holds nothing on the other.
+  most; `hold --refuse` makes its next `stretch_window` fail, once. Both are in the app: the
+  page reaches the app by `fetch` or by `postMessage`, so patching one of them does nothing on the other.
 - **On Windows the page reaches the app by `postMessage` only** (`tauri.windows.conf.json`: `connect-src 'none'`).
   Tauri's other channel, a `fetch` to `http://ipc.localhost`, breaks in WebView2 when a window is asked for (an ad's link): a request under way around that moment may go on to port 80 of the machine after the app
   ran it, its answer is lost and Tauri asks again, so the command runs twice.

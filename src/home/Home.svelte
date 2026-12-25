@@ -89,17 +89,18 @@
   const rows = $derived(home ? rowsOf(home.shelves.map((shelf) => shelf.items.length), home.parts, covers) : []);
   /** How many cards the first `shelves` of a row have. */
   const cards = (row: number[], shelves = row.length) => row.slice(0, shelves).reduce((sum, shelf) => sum + home!.shelves[shelf].items.length, 0);
-  /** With no song, the background is the first cover the screen shows: this one, for as long as it is in the Home that shows. */
-  let first = $state.raw<{ url: string; cover: string } | null>(null);
+  /** With no song, the background is the first cover the screen shows: this one, for as long as it is where it was, and until another has come. */
+  let first = $state.raw<{ url: string; shelf: number; item: number; cover: string } | null>(null);
   $effect(() => {
-    if (!home || (first && home.shelves.some((shelf) => shelf.items.some((item) => item.thumbnailUrl === first?.url)))) return;
-    const items = untrack(() => home?.shelves[rows[0]?.[0]]?.items ?? []);
+    if (!home || (first && home.shelves[first.shelf]?.items[first.item]?.thumbnailUrl === first.url)) return;
+    const shelf = untrack(() => rows[0]?.[0] ?? 0);
+    const items = home.shelves[shelf]?.items ?? [];
     let cancelled = false;
     void (async () => {
-      for (const { thumbnailUrl: url } of items) {
+      for (const [item, { thumbnailUrl: url }] of items.entries()) {
         const cover = url && (await artworkDataUrl(pictureAt(url, coverSide(untrack(() => width)))));
         if (cancelled) return;
-        if (url && cover) return void (first = { url, cover });
+        if (url && cover) return void (first = { url, shelf, item, cover });
       }
     })();
     return () => {

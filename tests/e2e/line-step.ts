@@ -8,7 +8,7 @@ export type Frame = [at: number, y: number, lit: number, before: number];
 export type Step = { frames: Frame[]; from: string; to: string; /** How the page went (`data-step`): `slid`, or why not. */ went: string; /** How many frames the page drew in the first half of the slide it asked for; `null`, it asked for none. */ drawn: number | null };
 
 /** Fixes the motion the page is asked for, in its code and in its styles, whatever the machine's own preference (GitHub's
- *  Macs ask for less); answers with the machine's. `null` gives it back. */
+ *  Macs and Windows ask for less); answers with the machine's. `null` gives it back. */
 export const preferMotion = (evaluate: (expression: string) => Promise<string>, motion: "full" | "reduced" | null) =>
   evaluate(`(() => {
     const own = window.__lineaMatch ??= window.matchMedia.bind(window);

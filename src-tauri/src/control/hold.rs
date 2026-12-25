@@ -1,5 +1,5 @@
 //! `linea-ctl hold`: the app's next `resize_window` or `stretch_window` waits, before it touches the window or before it answers, as on a
-//! slow machine. The e2e of the YouTube mode's window put the person's next gesture in that gap. It is in the app,
+//! slow machine; or the next `stretch_window` is refused, as by a window that would not take the size. The e2e of the YouTube mode's window put the person's next gesture in that gap. It is in the app,
 //! not in the page: the page reaches the app by `fetch` or by `postMessage` (all of Windows, and anywhere once a
 //! `fetch` failed), and patching one of them holds nothing on the other.
 use std::sync::{Mutex, MutexGuard};
@@ -15,6 +15,8 @@ pub enum At {
     Before,
     /// The window has its size, and the page does not know it yet.
     After,
+    /// Nowhere: `stretch_window` answers with an error, once, with nothing asked of the window.
+    Refuse,
 }
 
 /// A test that died never lets go: from there on the app goes on by itself.
@@ -36,6 +38,21 @@ pub fn set(at: Option<At>) {
 /// One is waiting.
 pub fn held() -> bool {
     hold().is_some_and(|(_, since)| since.is_some())
+}
+
+/// Is this `stretch_window` refused? Once: the next one is not.
+pub fn refused() -> bool {
+    let mut hold = hold();
+    let refused = matches!(*hold, Some((At::Refuse, _)));
+    if refused {
+        *hold = None;
+    }
+    refused
+}
+
+/// The refusal asked for was not given yet.
+pub fn refuses() -> bool {
+    matches!(*hold(), Some((At::Refuse, _)))
 }
 
 /// A resize is `at` this point `now`: does it wait?
@@ -78,5 +95,12 @@ mod tests {
         assert!(!waits(At::After, now + AT_MOST));
         assert!(!held());
         assert!(!waits(At::After, now));
+        // A refusal holds nothing, and is given once.
+        assert!(!refused());
+        set(Some(At::Refuse));
+        assert!(refuses());
+        assert!(!waits(At::Before, now) && !waits(At::After, now) && !held());
+        assert!(refused());
+        assert!(!refuses() && !refused());
     }
 }
