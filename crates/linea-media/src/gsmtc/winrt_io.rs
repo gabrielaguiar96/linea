@@ -9,7 +9,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 
-use super::{now_playing_from_fields, pick_session, poll, GsmtcFields, GsmtcStatus};
+use super::{now_playing_from_fields, pick_session, poll, GsmtcFields, GsmtcStatus, Held};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
 use crate::own::OwnIdentity;
 use crate::presence::Presence;
@@ -90,9 +90,9 @@ pub struct GsmtcSource {
 impl GsmtcSource {
     pub fn start(own: OwnIdentity) -> Arc<Self> {
         let latest = Latest::with_own(own);
-        let mut cached: Option<Manager> = None;
+        let mut held: Option<Held<Manager>> = None;
         let mut presence = Presence::new("gsmtc session");
-        let poller = spawn_poller("gsmtc", POLL, latest.clone(), move || poll(&mut cached, manager, sessions, &mut presence, now_ms));
+        let poller = spawn_poller("gsmtc", POLL, latest.clone(), move || poll(&mut held, manager, sessions, &mut presence, now_ms));
         Arc::new(Self { latest, _poller: poller })
     }
 }
