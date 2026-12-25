@@ -86,7 +86,7 @@ async function add(id: string, as?: "song", clip?: string) {
     return video;
   };
   const video = inCatalog(id);
-  const picture = (as ?? video.kind) === "song" ? ["--song", "--thumbnail", `${innertubeUrl}/yt3/${id}=w544-h544-l90-rj`] : [];
+  const picture = (as ?? video.kind) === "song" ? ["--song", "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`] : [];
   const pair = clip ? ["--pair", clip, "--pair-duration", String(inCatalog(clip).durationS * 1000)] : [];
   await ctlOk("player", "add", "--id", id, "--title", video.title, "--channel", video.channel, "--duration", String(video.durationS * 1000), ...picture, ...pair);
 }
@@ -134,7 +134,12 @@ async function shot(name: string) {
   await Bun.sleep(700);
   Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "1280x800", "-i", display, "-frames:v", "1", join(dir, `${name}.png`)]);
 }
+/** Nobody plays, and the window is in a tall form: a test that failed in the bar leaves the next ones a way on. */
 async function reset() {
+  if ((await surface()) === "bar") {
+    await ctlOk("click", "[data-action=expand]");
+    expect(await until(async () => (await surface()) !== "bar")).toBe(true);
+  }
   await ctlOk("fake", "--clear");
   await ctlOk("player", "clear");
   await ctlOk("player", "autoplay", "off"); // the queue is what the test puts in it
@@ -333,6 +338,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await Bun.sleep(100); // a frame or more with the window's own size
       return JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__frames))")) as Frame[];
     };
+    /** How far each piece goes from one form to the other, by side: turned back early it covers little of that, at the
+     *  speed of the whole. */
+    const ways: Record<string, number> = {};
     const goesSmoothly = (name: string, frames: Frame[]) => {
       const jumps: string[] = [];
       const seen: string[] = [];
@@ -342,7 +350,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         if (boxes.includes(null)) jumps.push(`${piece} is gone in ${boxes.filter((box) => box === null).length} of ${boxes.length} frames`);
         for (const side of [0, 1, 2, 3]) {
           const values = boxes.map((box) => box?.[side] ?? Number.NaN);
-          const way = Math.max(...values) - Math.min(...values);
+          const way = Math.max(ways[piece + side] ?? 0, Math.max(...values) - Math.min(...values));
+          ways[piece + side] = way;
           let most = 0;
           for (let i = 1; i < frames.length; i++) {
             // Another line is another place, and the list goes there by its own step.
@@ -469,28 +478,36 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await recorded("to-the-bar", "dock");
     await recorded("from-the-bar", "expand");
     expect(await screenIs("column", 600, 600)).toBe(true);
-    // To the bar while the list still goes to its new line: the bar's line is over that one all the way. Read after every
-    // piece has its place of the frame.
-    await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
-    await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false; const from = performance.now(); const step = () => {
-      const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
-      const rolls = !!document.querySelector('[data-stepping]');
-      if (!clicked && rolls && performance.now() - from > 1000) { clicked = true; dock.click(); }
-      if (clicked && bar && line && list && getComputedStyle(list).visibility !== 'hidden') seen.push({ rolls, line: line.dataset.line, apart: bar.getBoundingClientRect().top - line.getBoundingClientRect().top });
-      if (!clicked || document.querySelector('[data-form-moving]') || performance.now() - from < 9000) next(); else window.__rolled = true; }; const next = () => requestAnimationFrame(() => setTimeout(step)); window.__rolled = false; next(); return 'on'; })()`);
-    expect(await until(async () => (await evaluate("String(window.__rolled)")) === "true")).toBe(true);
-    const rolling = JSON.parse(await evaluate("JSON.stringify(window.__rolling)")) as { rolls: boolean; line: string; apart: number }[];
-    const furthest = Math.max(...rolling.map(({ apart }) => Math.abs(apart)));
-    console.log(`MEASURE bar over a rolling list ${process.platform}: ${rolling.length} frames, ${rolling.filter(({ rolls }) => rolls).length} of them rolling, at most ${furthest.toFixed(1)} px apart; ${JSON.stringify(rolling.map(({ apart }) => Math.round(apart)))}`);
-    expect(rolling.filter(({ rolls }) => rolls).length).toBeGreaterThan(3);
-    expect(furthest).toBeLessThan(6);
+    // To the bar while the list still goes to its new line: the bar's line is over that one all the way, on a machine
+    // whose every frame is late too. Read after every piece has its place of the frame.
+    for (const busyMs of [0, 60]) {
+      if (busyMs > 0) {
+        await ctlOk("click", "[data-action=expand]");
+        expect(await screenIs("column", 600, 600)).toBe(true);
+      }
+      await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
+      await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false; const from = performance.now(); const step = () => {
+        const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
+        const rolls = !!document.querySelector('[data-stepping]');
+        if (clicked) for (const until = performance.now() + ${busyMs}; performance.now() < until; );
+        if (!clicked && rolls && performance.now() - from > 1000) { clicked = true; dock.click(); }
+        if (clicked && bar && line && list && getComputedStyle(list).visibility !== 'hidden') seen.push({ rolls, line: line.dataset.line, apart: bar.getBoundingClientRect().top - line.getBoundingClientRect().top });
+        if (!clicked || document.querySelector('[data-form-moving]') || performance.now() - from < 9000) next(); else window.__rolled = true; }; const next = () => requestAnimationFrame(() => setTimeout(step)); window.__rolled = false; next(); return 'on'; })()`);
+      expect(await until(async () => (await evaluate("String(window.__rolled)")) === "true")).toBe(true);
+      const rolling = JSON.parse(await evaluate("JSON.stringify(window.__rolling)")) as { rolls: boolean; line: string; apart: number }[];
+      const furthest = Math.max(...rolling.map(({ apart }) => Math.abs(apart)));
+      console.log(`MEASURE bar over a rolling list ${process.platform} ${busyMs} ms busy: ${rolling.length} frames, ${rolling.filter(({ rolls }) => rolls).length} of them rolling, at most ${furthest.toFixed(1)} px apart; ${JSON.stringify(rolling.map(({ apart }) => Math.round(apart)))}`);
+      expect(rolling.filter(({ rolls }) => rolls).length).toBeGreaterThan(busyMs > 0 ? 1 : 3);
+      expect(furthest).toBeLessThan(6);
+    }
     // A line longer than the bar's place is cut at its own end, on the left for Arabic: its first word is there.
     const inBar = async () => JSON.parse(await evaluate(`JSON.stringify((() => { const bar = document.querySelector('.bar-line'); const text = [...bar.childNodes].find((node) => node.nodeType === 3 && node.data.trim() !== ''); const from = text.data.search(/\\S/); const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + 1); const [first, box] = [range.getBoundingClientRect(), bar.getBoundingClientRect()]; return { text: text.data.trim().slice(0, 5), cut: bar.scrollWidth > bar.clientWidth, first: [first.left - box.left, box.right - first.right], box: box.width }; })())`)) as { text: string; cut: boolean; first: [number, number]; box: number };
     const arabic = ROWS_SONG.lrc.split("\n").findIndex((line) => /[\u0600-\u06ff]/.test(line));
     const atMs = (([, m, s]) => (Number(m) * 60 + Number(s)) * 1000)(/\[(\d+):([\d.]+)\]/.exec(ROWS_SONG.lrc.split("\n")[arabic])!);
     await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", String(atMs + 300), "--paused");
     await ctlOk("window", "--size", "380x70");
-    expect(await until(async () => (await evaluate("String(innerWidth)")) === "380" && /[\u0600-\u06ff]/.test((await inBar()).text))).toBe(true);
+    // Laid out for it: the window's own width comes to the page before the bar is.
+    expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]')?.dataset.playerSize ?? ''")).startsWith("380x") && /[\u0600-\u06ff]/.test((await inBar()).text))).toBe(true);
     const long = await inBar();
     console.log(`MEASURE arabic in the bar ${process.platform}: ${JSON.stringify(long)}`);
     await shot("bar-arabic");
@@ -509,6 +526,26 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     }
     await ctlOk("window", "--size", "600x600");
     await ctlOk("fake", "--clear");
+  }, TEST_LIMIT);
+
+  test("the_bar_left_with_nothing_playing_says_so_and_opens_again", async () => {
+    await reset();
+    await play("lineaplay01");
+    await showTheClip();
+    await ctlOk("click", "[data-action=dock]");
+    expect(await until(async () => (await surface()) === "bar" && (await settled()))).toBe(true);
+    await ctlOk("player", "clear");
+    await ctlOk("player", "leave");
+    const says = () => evaluate("document.querySelector('.playing')?.innerText.trim() ?? ''");
+    expect(await until(async () => Object.values(STRINGS).map((words) => words.nothingPlaying).includes(await says()))).toBe(true);
+    expect(await surface()).toBe("bar");
+    await ctlOk("click", "[data-action=expand]");
+    // The mini-player of nothing playing, with its search, its queue and the way Home.
+    expect(await until(async () => (await surface()) === "idle")).toBe(true);
+    const buttons = await evaluate("JSON.stringify(['[data-player-tab=search]', '[data-player-tab=queue]', '[data-action=home]'].map((at) => !!document.querySelector(at)))");
+    expect(JSON.parse(buttons)).toEqual([true, true, true]);
+    await play("lineaplay01");
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
   }, TEST_LIMIT);
 
   test("the_window_follows_the_clip_when_the_next_song_has_none", async () => {
@@ -1282,7 +1319,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const ids = Array.from({ length: 24 }, (_, index) => (index % 2 === 0 ? "lineasong01" : "lineasong02"));
     for (const id of ids) {
       const { title, channel, durationS } = PAGE_CATALOG.videos.find((v) => v.videoId === id)!;
-      await ctlOk("player", "add", "--id", id, "--title", title, "--channel", channel, "--duration", String(durationS * 1000));
+      await ctlOk("player", "add", "--id", id, "--title", title, "--channel", channel, "--duration", String(durationS * 1000), "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`);
     }
     await ctlOk("player", "play", "6");
     expect(await playerIs("playing", "lineasong01")).toBe(true);
@@ -1299,6 +1336,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const nowIs = (index: number) => until(async () => { const seen = await now(); return seen?.index === index && seen.under === NOW_UNDER; });
     await ctlOk("click", "[data-player-tab=queue]");
     expect(await nowIs(6)).toBe(true);
+    // Its picture and its neighbours' are asked for, at the row's size; the far end's, once someone goes there.
+    const painted = async (index: number) => (await evaluate(`String(document.querySelector('[data-queue-index="${index}"] img')?.naturalWidth ?? 0)`));
+    expect(await until(async () => (await painted(6)) === "120" && (await painted(9)) === "120")).toBe(true);
+    expect(await painted(23)).toBe("0");
     await shot("queue-at-now");
     // The next song takes that place.
     await ctlOk("player", "play", "7");

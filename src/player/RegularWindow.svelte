@@ -74,7 +74,7 @@
 {#snippet body()}
   {#if panel === "queue"}
     <div class="queue-room" style:padding-bottom="{SEARCH_FIELD.bar.bottom}px">
-      <QueuePanel {queue} {current} onOp={onQueue} />
+      <QueuePanel {queue} {current} kept={panels} onOp={onQueue} />
     </div>
   {:else}
     <SearchPanel session={panels.search} onPlay={onChoose} onAdd={onAddResult} />

@@ -20,12 +20,8 @@ export function columnLayout(width: number, height: number): { lyrics: Rect; blo
 
 /**
  * How far above the bottom block the column's lyrics end: their scroller stops `gap` px short of the
- * lyrics' rectangle (`LyricLines`' `end`), and its bottom fade (two line boxes, the first 60% of it clear)
- * melts the lines past the next one out before the block, as the approved column draws it: the two lines
- * before the current, the current and the next, then only the darkening background down to the title
- * (`coluna-capa-nitida.png`: ~103 px of air between the next line's ink, 366 px from the window's top, and
- * the title's, 469). At 380 x 600 the scroller ends at 445: the next line (on two rows, to 376) stays whole
- * above the fade's ramp (374 to 402), and the line after it starts inside its clear zone. A column shorter
+ * lyrics' rectangle (`LyricLines`' `end`), and the lines that run on past it melt there, as in the other forms
+ * (`openEnd`; the owner's, 2026-12-24: the drawing's four lines and then ~100 px of air read as a hole). A column shorter
  * than `room` (the four drawn lines' span at the reference: two rows each for the current and the next,
  * one for each line before) gives the gap back first, so a wide window too low for the cover, which draws
  * the column at 75 px, keeps its whole height.

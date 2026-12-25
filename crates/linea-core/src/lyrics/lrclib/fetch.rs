@@ -1,7 +1,7 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/lrclib/fetch.rs
 use super::super::{LyricDocument, LyricsTrackRequest};
 use super::client::{fetch_exact_lyrics_for_title_and_artist, fetch_search_lyrics_for_query};
-use super::normalizer::{artist_candidates, search_query_candidates, title_candidates};
+use super::normalizer::{artist_candidates, artists_together, search_query_candidates, title_candidates};
 use super::types::LrcLibError;
 
 /// Top-level LRCLIB lookup. Tries exact-match requests with up to 3
@@ -66,15 +66,20 @@ pub async fn fetch_lyrics_with_match(
         // First candidate gets the full treatment (with duration flag);
         // subsequent candidates use the simplest variant to save latency.
         let include_duration = i == 0 && track.duration_ms.is_some();
-        let result = fetch_exact_lyrics_for_title_and_artist(
-            base_url,
-            track,
-            title,
-            &primary_artist,
-            include_duration,
-            false,
-        )
-        .await;
+        let ask = |artist: String| async move {
+            fetch_exact_lyrics_for_title_and_artist(base_url, track, title, &artist, include_duration, false).await
+        };
+        // A song of several is kept under its artist as it came, or under all of them: both are asked at once, before
+        // the title without its guests, which may be the song's version for one voice. The first one's answer wins.
+        let together = if i == 0 { artists_together(track, &primary_artist) } else { None };
+        let result = match together {
+            Some(all) => match tokio::join!(ask(primary_artist.clone()), ask(all)) {
+                (Ok(None) | Err(_), shared @ Ok(Some(_))) => shared,
+                (Ok(None), Err(error)) => Err(error),
+                (own, _) => own,
+            },
+            None => ask(primary_artist.clone()).await,
+        };
 
         match result {
             Ok(Some(document)) => return Ok(Some((document, LrclibMatchKind::Exact))),

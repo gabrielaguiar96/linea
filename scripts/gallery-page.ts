@@ -80,6 +80,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-queue-empty": YT_BELOW,
   "playing-wide-queue": YT_BELOW,
   "playing-three-rows": COLUMN,
+  "playing-square": COLUMN,
   "playing-wide-1280x800": WIDE,
   "playing-wide-1440x900": WIDE,
   "playing-wide-search-640": SEARCH,
@@ -91,6 +92,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   dock: BAR,
   "dock-long": BAR,
   "dock-wide": BAR,
+  "dock-instrumental": BAR,
   "dock-idle": BAR,
   // Linea's Home is drawn in the clickable prototype (docs/specs/assets/2026-12-23-youtube-music), not in a sheet.
   home: HOME,
