@@ -31,12 +31,13 @@ use tokio::sync::{mpsc, watch};
 pub use lang::language_of;
 
 use crate::align::{align_unsynced, line_times, word_anchors, HeardAudio, LyricLine, Word};
+use crate::asr::provision::MODEL_SHA256;
 use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
 use crate::audio::{add_levels, decode, is_silent, wav_bytes, AudioError, Levels, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher, FetchError};
 use crate::page::PageAudio;
 use crate::timeline;
-use cache::Heard;
+use cache::{Heard, Hearing};
 use coverage::{Available, Coverage};
 use supply::{Download, Failure, Supply};
 
@@ -174,7 +175,7 @@ pub(crate) fn run_with(
     let (tx, rx) = mpsc::channel(CHANNEL);
     let unsynced = request.lines.iter().all(|l| l.timestamp_ms.is_none());
     let detected_at = request.detected_at;
-    let session = Session { request, unsynced, playhead, fetcher, page, asr, cache, hooks, tx: tx.clone(), sent: None, astray: false, lost: false };
+    let session = Session { request, unsynced, playhead, fetcher, page, asr, cache, hooks, tx: tx.clone(), sent: None, astray: false, lost: false, hearing: None };
     tokio::spawn(timeline::scope(detected_at, async move {
         // Dropping the session future stops whatever it awaits (yt-dlp, the page, the transcriber,
         // the speech side) and removes its temporary directory.
@@ -202,6 +203,8 @@ struct Session {
     astray: bool,
     /// A chunk was lost to the speech server in this session.
     lost: bool,
+    /// What this session hears with; none until its language is known.
+    hearing: Option<Hearing>,
 }
 
 /// The speech side of a session ([`Session::start_speech`]): the model and the speech server, on a
@@ -293,6 +296,7 @@ impl Session {
         })
         .await;
         let language = language_of(&self.request.lines).ok_or("language")?;
+        self.hearing = Some(Hearing { model: MODEL_SHA256, language });
         if self.request.duration_ms > MAX_DURATION_MS {
             return Err("too-long".into());
         }
@@ -406,8 +410,8 @@ impl Session {
 
     /// The words already heard in `video_id`'s audio, kept from an earlier session (none if none).
     async fn heard(&self, video_id: &str) -> Heard {
-        match cache::words_file(&self.cache, video_id) {
-            Some(path) => blocking(move || Ok(cache::load(&path))).await.ok().flatten().unwrap_or_default(),
+        match cache::words_file(&self.cache, video_id).zip(self.hearing) {
+            Some((path, by)) => blocking(move || Ok(cache::load(&path, by))).await.ok().flatten().unwrap_or_default(),
             None => Heard::default(),
         }
     }
@@ -621,9 +625,9 @@ impl Session {
 
     /// Writes what was heard for a later session.
     async fn keep(&self, file: &Option<PathBuf>, heard: &Heard) {
-        let Some(path) = file.clone() else { return };
+        let Some((path, by)) = file.clone().zip(self.hearing) else { return };
         let snapshot = heard.clone();
-        if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
+        if let Err(error) = blocking(move || cache::store(&path, by, &snapshot)).await {
             tracing::warn!(at_ms = self.at_ms(), %error, "cannot keep the transcribed words");
         }
     }

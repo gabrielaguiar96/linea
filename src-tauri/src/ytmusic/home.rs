@@ -4,33 +4,37 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use linea_core::player::QueueItem;
 use linea_core::youtube::home::{sections, shelves, HomeShelf, Section};
-use linea_core::write_atomic;
+use linea_core::disk::write_whole;
 use linea_core::youtube::{radio, SearchResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
-use super::{Engine, Event, Order, READ_MS};
+use super::{Engine, Order};
 use crate::app_state::AppContext;
 
 /// A [`HomeState`], only to `main`, at every change.
 pub const HOME_EVENT: &str = "linea://music-home";
 /// Opened again after this long, new shelves are asked for.
 const STALE_MS: u64 = 30 * 60 * 1000;
-/// How long the page has for its first document (with no network there is none), and then to come up whole.
-const BEGINS: Duration = Duration::from_secs(12);
-const COMES_UP: Duration = Duration::from_secs(40);
+/// Shelves this old give their place to new ones even on the screen (`outdated`).
+const OLD_MS: u64 = 12 * 60 * 60 * 1000;
 /// The page's first asks with an account may be left with no answer (measured): each is waited for this long, this many times.
 pub(super) const ONE_ANSWER: Duration = Duration::from_secs(3);
 pub(super) const ASKS: u32 = 5;
 /// The next shelves are the page's own next ask, which it makes once.
 const MORE_ANSWER: Duration = Duration::from_secs(10);
-const MORE_AGAIN: Duration = Duration::from_secs(3);
+
+/// How long after the next shelves did not come for the `failures`th time in a row they may be asked for again: each ask
+/// may open a page or two.
+fn more_again_ms(failures: u32) -> u64 {
+    (3_000 << failures.saturating_sub(1).min(5)).min(60_000)
+}
 
 /// What the screen shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -48,6 +52,8 @@ pub struct HomeState {
     pub error: Option<&'static str>,
     /// The person signed out, and what the sites keep did not go: the account is still there.
     pub still_in: bool,
+    /// What shows is over [`OLD_MS`] old, and a new Home waits: a screen its person did nothing to yet shows it now.
+    pub outdated: bool,
 }
 
 /// Some shelves, as the page answered.
@@ -58,6 +64,8 @@ struct Came {
     sections: Vec<Section>,
     signed_in: bool,
     more: bool,
+    /// The first of the page's Home, and not what comes after them.
+    first: bool,
 }
 
 /// What is kept on disk: the first shelves alone.
@@ -66,11 +74,47 @@ struct Came {
 struct Kept {
     signed_in: bool,
     shelves: Vec<HomeShelf>,
+    /// When they came; `None`: an older Linea kept them.
+    #[serde(default)]
+    came_ms: Option<u64>,
+}
+
+/// A Home on the screen, or to be.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Shelves {
+    shelves: Vec<HomeShelf>,
+    parts: Vec<usize>,
+    /// How many of them another page gave, before the one that goes on with them.
+    before: usize,
+    came_ms: Option<u64>,
+}
+
+impl Shelves {
+    fn first(shelves: Vec<HomeShelf>, came_ms: Option<u64>) -> Self {
+        Self { parts: vec![shelves.len()], shelves, before: 0, came_ms }
+    }
+
+    /// The ones after them. `first`: of a page that is not the one those came from, which begins its Home again; what is
+    /// there already stays where it is.
+    fn add(&mut self, mut more: Vec<HomeShelf>, first: bool) {
+        if first {
+            self.before = self.shelves.len();
+        }
+        more.retain(|new| !self.shelves[..self.before].iter().any(|shelf| shelf.title == new.title));
+        self.parts.push(more.len());
+        self.shelves.extend(more);
+    }
 }
 
 #[derive(Default)]
 struct Inner {
+    /// What shows, but for its shelves, which are `shown`'s.
     state: HomeState,
+    shown: Shelves,
+    /// A newer Home than the one that shows: it waits for the next time the screen opens ([`Home::shows_next`]), or what
+    /// a person looks at would change under their eyes.
+    next: Option<Shelves>,
+    /// When the last Home came.
     came_ms: Option<u64>,
     /// What the Home that is there was made of, as it came.
     sections: Vec<Section>,
@@ -78,6 +122,9 @@ struct Inner {
     asking: bool,
     /// Whose Home it is: it goes up as the account changes, and what was asked for before then is not taken.
     turn: u64,
+    /// How many times in a row the next shelves did not come, and when they may be asked for again.
+    failures: u32,
+    more_from_ms: u64,
 }
 
 pub struct Home {
@@ -91,8 +138,8 @@ impl Home {
     /// With what `file` keeps from the last run, if that can be read.
     pub fn new(file: PathBuf) -> Self {
         let kept: Option<Kept> = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let state = kept.map_or_else(HomeState::default, |Kept { signed_in, shelves }| HomeState { parts: vec![shelves.len()], shelves, signed_in, ..HomeState::default() });
-        Self { file, inner: Mutex::new(Inner { state, ..Inner::default() }), lists: AtomicU64::new(0) }
+        let (state, shown) = kept.map_or_else(Default::default, |Kept { signed_in, shelves, came_ms }| (HomeState { signed_in, ..HomeState::default() }, Shelves::first(shelves, came_ms)));
+        Self { file, inner: Mutex::new(Inner { state, shown, ..Inner::default() }), lists: AtomicU64::new(0) }
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -109,15 +156,25 @@ impl Home {
     }
 
     pub fn state(&self) -> HomeState {
-        self.inner().state.clone()
+        let Inner { state, shown, .. } = &*self.inner();
+        HomeState { shelves: shown.shelves.clone(), parts: shown.parts.clone(), ..state.clone() }
     }
 
     /// What the Home is made of, in types and counts: `linea-ctl home`.
     #[cfg(feature = "control")]
     pub fn made_of(&self) -> Value {
-        let Inner { state, sections, asking, .. } = &*self.inner();
-        let shelves: Vec<usize> = state.shelves.iter().map(|shelf| shelf.items.len()).collect();
-        serde_json::json!({ "signedIn": state.signed_in, "fresh": state.fresh, "more": state.more, "asking": asking, "error": state.error, "shelves": shelves, "parts": state.parts, "sections": sections })
+        let Inner { state, shown, next, sections, asking, .. } = &*self.inner();
+        let shelves: Vec<usize> = shown.shelves.iter().map(|shelf| shelf.items.len()).collect();
+        serde_json::json!({ "signedIn": state.signed_in, "fresh": state.fresh, "more": state.more, "asking": asking, "error": state.error, "shelves": shelves, "parts": shown.parts, "next": next.is_some(), "sections": sections })
+    }
+
+    /// The screen opens: nobody saw what showed go, so the newer one shows.
+    fn shows_next(&self) {
+        let mut inner = self.inner();
+        if let Some(next) = inner.next.take() {
+            inner.shown = next;
+            inner.state.outdated = false;
+        }
     }
 
     /// The screen opens, or its person asks again: whether new shelves are to be asked for now. What went wrong before is
@@ -143,18 +200,20 @@ impl Home {
     fn forget(&self) {
         self.renew();
         self.unkept();
-        self.inner().state = HomeState::default();
+        let mut inner = self.inner();
+        (inner.state, inner.shown, inner.next) = Default::default();
     }
 
     fn stays(&self) {
         self.inner().state.still_in = true;
     }
 
-    fn wants_more(&self) -> Option<u64> {
+    /// The turn, and whose Home the next shelves are for.
+    fn wants_more(&self, now_ms: u64) -> Option<(u64, bool)> {
         let mut inner = self.inner();
-        let wants = !inner.asking && inner.state.fresh && inner.state.more;
+        let wants = !inner.asking && inner.state.fresh && inner.state.more && now_ms >= inner.more_from_ms;
         inner.asking |= wants;
-        wants.then_some(inner.turn)
+        wants.then_some((inner.turn, inner.state.signed_in))
     }
 
     /// Whose page it is, to the ask of this `turn`. What is there of somebody else goes at once, from the disk too.
@@ -163,7 +222,8 @@ impl Home {
         let another = inner.turn == turn && inner.state.signed_in != signed_in;
         if another {
             self.unkept();
-            inner.state = HomeState { signed_in, still_in: inner.state.still_in, ..HomeState::default() };
+            inner.state = HomeState { signed_in, still_in: signed_in && inner.state.still_in, ..HomeState::default() };
+            (inner.shown, inner.next) = Default::default();
         }
         another
     }
@@ -176,6 +236,8 @@ impl Home {
         }
     }
 
+    /// A new Home, for the disk and for the screen: at once where there is none, or somebody else's; what a person sees
+    /// stays, and it waits (`next`).
     fn came(&self, turn: u64, came: Result<Came, &'static str>, now_ms: u64) {
         let mut inner = self.inner();
         if inner.turn != turn {
@@ -183,14 +245,25 @@ impl Home {
         }
         inner.asking = false;
         match came {
-            Ok(Came { shelves, sections, signed_in, more }) => {
+            Ok(Came { shelves, sections, signed_in, more, .. }) => {
                 tracing::info!(shelves = shelves.len(), "a Home came");
                 inner.sections = sections;
-                let kept = Kept { signed_in, shelves };
-                if let Err(error) = serde_json::to_vec(&kept).map_err(std::io::Error::other).and_then(|bytes| write_atomic(&self.file, &bytes)) {
+                let kept = Kept { signed_in, shelves, came_ms: Some(now_ms) };
+                if let Err(error) = serde_json::to_vec(&kept).map_err(std::io::Error::other).and_then(|bytes| write_whole(&self.file, &bytes)) {
                     tracing::warn!(kind = ?error.kind(), "the Home was not kept");
                 }
-                inner.state = HomeState { parts: vec![kept.shelves.len()], shelves: kept.shelves, signed_in, fresh: true, more, error: None, still_in: inner.state.still_in };
+                let new = Shelves::first(kept.shelves, kept.came_ms);
+                let stays = !inner.shown.shelves.is_empty() && inner.state.signed_in == signed_in;
+                let outdated = stays && inner.shown.came_ms.is_none_or(|came| now_ms.saturating_sub(came) >= OLD_MS);
+                if stays {
+                    // What comes after the new one's first shelves goes under these, but for the ones there already.
+                    inner.shown.before = inner.shown.shelves.len();
+                    inner.next = Some(new);
+                } else {
+                    (inner.shown, inner.next) = (new, None);
+                }
+                inner.state = HomeState { signed_in, fresh: true, more, still_in: signed_in && inner.state.still_in, outdated, ..HomeState::default() };
+                (inner.failures, inner.more_from_ms) = (0, 0);
                 inner.came_ms = Some(now_ms);
             }
             Err(error) => {
@@ -200,29 +273,43 @@ impl Home {
         }
     }
 
-    /// The shelves after the ones that are there. With none, the ones there stay, and may be asked for again.
-    fn more_came(&self, turn: u64, came: Result<Came, &'static str>) {
+    /// The shelves after the ones that are there ([`Shelves::add`]), and after the ones that wait. With none, they may be asked for again after what is answered.
+    fn more_came(&self, turn: u64, came: Result<Came, &'static str>, now_ms: u64) -> Option<Duration> {
         let mut inner = self.inner();
         if inner.turn != turn {
-            return;
+            return None;
         }
         inner.asking = false;
         match came {
-            Ok(Came { shelves, sections, more, .. }) => {
+            Ok(Came { shelves, sections, more, first, .. }) => {
+                (inner.failures, inner.more_from_ms) = (0, 0);
                 tracing::info!(shelves = shelves.len(), more, "more of the Home came");
                 inner.sections.extend(sections);
-                inner.state.parts.push(shelves.len());
-                inner.state.shelves.extend(shelves);
+                if let Some(next) = &mut inner.next {
+                    next.add(shelves.clone(), first);
+                }
+                inner.shown.add(shelves, first);
                 inner.state.more = more;
+                None
             }
-            Err(error) => tracing::warn!(error, "no more of the Home came"),
+            Err(error) => {
+                tracing::warn!(error, "no more of the Home came");
+                inner.failures += 1;
+                let again_ms = more_again_ms(inner.failures);
+                inner.more_from_ms = now_ms + again_ms;
+                Some(Duration::from_millis(again_ms))
+            }
         }
     }
 }
 
-/// The Home as it is now. New shelves are on their way when they are due: [`HOME_EVENT`] says when they came.
+/// The Home as it is now. New shelves are on their way when they are due: [`HOME_EVENT`] says when they came. `opens`: the
+/// screen shows it from nothing, or may change all of it: with the newest there is.
 #[tauri::command]
-pub fn music_home(app: AppHandle) -> HomeState {
+pub fn music_home(app: AppHandle, opens: bool) -> HomeState {
+    if opens {
+        app.state::<AppContext>().home.shows_next();
+    }
     asks(&app);
     app.state::<AppContext>().home.state()
 }
@@ -268,15 +355,18 @@ pub(super) fn asks(app: &AppHandle) {
 pub fn music_home_more(app: AppHandle) {
     let context = app.state::<AppContext>();
     let Some(engine) = context.engine.clone() else { return };
-    let Some(turn) = context.home.wants_more() else { return };
+    let Some((turn, signed_in)) = context.home.wants_more(linea_core::playback::now_ms()) else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let came = engine.home_part("more()", MORE_ANSWER).await;
-        let failed = came.is_err();
-        app.state::<AppContext>().home.more_came(turn, came);
+        let came = match engine.up().await {
+            // The page came up with another account: none of what is there is theirs.
+            Some(account) if account != signed_in => return renew(&app),
+            Some(_) => engine.more(signed_in).await,
+            None => Err("network"),
+        };
         // The screen asks again as soon as it is told, for as long as the end is near.
-        if failed {
-            tokio::time::sleep(MORE_AGAIN).await;
+        if let Some(again) = app.state::<AppContext>().home.more_came(turn, came, linea_core::playback::now_ms()) {
+            tokio::time::sleep(again).await;
         }
         told(&app);
     });
@@ -301,46 +391,41 @@ pub async fn songs_of(engine: &Engine, collection_id: &str) -> Result<Vec<QueueI
 
 impl Engine {
     /// The page, opened if it is not there: whether somebody is signed in to it. `None`: it did not come up. It is asked for
-    /// once: whether another opens in its place is the driver's to say, and only the next ask tries again.
+    /// once: how long it may take, and whether another opens in its place, is the driver's to say, and only the next ask
+    /// tries again.
     pub(super) async fn up(&self) -> Option<bool> {
-        let (waits, closed) = oneshot::channel();
-        let _ = self.orders.send(Order::Wait(waits));
-        let account = tokio::select! {
-            account = self.comes_up() => account,
-            _ = closed => None,
-        };
-        if account.is_none() {
-            self.event(Event::GivenUp);
-        }
-        account
-    }
-
-    /// Waits for the page for as long as it may take.
-    async fn comes_up(&self) -> Option<bool> {
-        let from = Instant::now();
-        let mut begun = false;
-        while from.elapsed() < if begun { COMES_UP } else { BEGINS } {
-            let page = tokio::time::timeout(ONE_ANSWER, self.ask(&super::of_the_page("snapshot()"))).await.ok().flatten();
-            begun |= page.as_ref().is_some_and(Value::is_object);
-            if let Some(page) = page.filter(|page| page["ready"] == true) {
-                return page["signedIn"].as_bool();
-            }
-            tokio::time::sleep(Duration::from_millis(READ_MS)).await;
-        }
-        None
+        let (waits, up) = oneshot::channel();
+        self.orders.send(Order::Wait(waits)).ok()?;
+        up.await.ok()
     }
 
     /// The first shelves. `is_of` is told whose page it is before anything is asked of it.
     async fn home(&self, is_of: impl Fn(bool)) -> Result<Came, &'static str> {
         let account = self.up().await.ok_or("network")?;
         is_of(account);
+        self.first(account).await
+    }
+
+    /// The shelves after the ones Linea has, or the first of a page that gave none yet.
+    async fn more(&self, account: bool) -> Result<Came, &'static str> {
+        if self.gave_home.load(Ordering::SeqCst) {
+            self.home_part("more()", MORE_ANSWER).await
+        } else {
+            self.first(account).await
+        }
+    }
+
+    async fn first(&self, account: bool) -> Result<Came, &'static str> {
         // What the page came with is there without an ask, but it is only as new as the page.
         let mut last = "network";
         for ask in 0..ASKS {
-            let again = ask > 0 || self.gave_home.swap(true, Ordering::SeqCst);
+            let again = ask > 0 || self.gave_home.load(Ordering::SeqCst);
             match self.home_part(&format!("home({again})"), ONE_ANSWER).await {
                 // A Home of nobody's is not the person's, however well it came.
-                Ok(came) if came.signed_in == account && !came.shelves.is_empty() => return Ok(came),
+                Ok(came) if came.signed_in == account && !came.shelves.is_empty() => {
+                    self.gave_home.store(true, Ordering::SeqCst);
+                    return Ok(Came { first: true, ..came });
+                }
                 Ok(_) => last = "changed",
                 Err(error) => last = error,
             }
@@ -352,7 +437,7 @@ impl Engine {
         let part = self.answered(call, limit).await.ok_or("network")?;
         let answer = &part["answer"];
         let shelves = shelves(answer).map_err(|error| error.code())?;
-        Ok(Came { shelves, sections: sections(answer), signed_in: part["signedIn"] == true, more: part["more"] == true })
+        Ok(Came { shelves, sections: sections(answer), signed_in: part["signedIn"] == true, more: part["more"] == true, first: false })
     }
 }
 
@@ -361,12 +446,15 @@ mod tests {
     use super::*;
     use linea_core::youtube::home::{HomeItem, Opens};
 
+    /// Past every time these tests give.
+    const NOW: u64 = 100 * STALE_MS;
+
     fn shelf(title: &str) -> HomeShelf {
         let item = HomeItem { opens: Opens::Collection { id: "PLlinea".into() }, title: "Mix".into(), detail: String::new(), thumbnail_url: None };
         HomeShelf { title: title.into(), items: vec![item] }
     }
     fn came(titles: &[&str], signed_in: bool, more: bool) -> Result<Came, &'static str> {
-        Ok(Came { shelves: titles.iter().map(|title| shelf(title)).collect(), sections: Vec::new(), signed_in, more })
+        Ok(Came { shelves: titles.iter().map(|title| shelf(title)).collect(), sections: Vec::new(), signed_in, more, first: false })
     }
     fn titles(home: &Home) -> Vec<String> {
         home.state().shelves.into_iter().map(|shelf| shelf.title).collect()
@@ -379,10 +467,10 @@ mod tests {
         let home = Home::new(file.clone());
         let turn = home.opens(0).unwrap();
         home.came(turn, came(&["theirs"], true, true), 0);
-        let more = home.wants_more().unwrap();
+        let (more, _) = home.wants_more(0).unwrap();
         home.forget();
         assert_eq!((home.state(), file.exists()), (HomeState::default(), false));
-        home.more_came(more, came(&["theirs too"], true, false));
+        home.more_came(more, came(&["theirs too"], true, false), NOW);
         home.came(turn, came(&["theirs"], true, true), 1);
         assert_eq!((home.state(), file.exists()), (HomeState::default(), false));
         assert!(home.opens(1).is_some(), "a Home of nobody's is due at once");
@@ -390,6 +478,14 @@ mod tests {
         home.stays();
         home.came(1, came(&["theirs"], true, true), 2);
         assert_eq!((home.state().still_in, home.state().signed_in), (true, true));
+        // With nobody signed in there is no account that stayed.
+        let turn = home.opens(3 * STALE_MS).unwrap();
+        assert!(home.is_of(turn, false));
+        assert!(!home.state().still_in);
+        home.stays();
+        home.came(turn, came(&["anybody's"], false, true), 3 * STALE_MS);
+        assert_eq!((home.state().still_in, home.state().signed_in), (false, false));
+        home.stays();
         home.forget();
         assert!(!home.state().still_in);
     }
@@ -403,17 +499,64 @@ mod tests {
         assert!(home.opens(0).is_some());
         assert!(home.opens(0).is_none(), "one ask at a time");
         home.came(0, came(&["one"], false, true), 0);
-        assert!(home.wants_more().is_some());
-        assert!(home.wants_more().is_none());
-        home.more_came(0, came(&["two"], false, false));
-        assert_eq!((titles(&home), home.state().fresh, home.wants_more().is_some()), (vec!["one".into(), "two".into()], true, false));
+        assert!(home.wants_more(NOW).is_some());
+        assert!(home.wants_more(NOW).is_none());
+        home.more_came(0, came(&["two"], false, false), NOW);
+        assert_eq!((titles(&home), home.state().fresh, home.wants_more(NOW).is_some()), (vec!["one".into(), "two".into()], true, false));
         assert_eq!(home.state().parts, [1, 1]);
 
         let home = Home::new(file);
-        assert_eq!((titles(&home), home.state().fresh, home.wants_more().is_some()), (vec!["one".into()], false, false), "only the first shelves are kept");
+        assert_eq!((titles(&home), home.state().fresh, home.wants_more(NOW).is_some()), (vec!["one".into()], false, false), "only the first shelves are kept");
         assert!(home.opens(0).is_some());
         home.came(0, came(&["new"], false, false), 5);
+        assert_eq!((titles(&home), home.state().fresh), (vec!["one".into()], true), "what is on the screen stays");
+        home.shows_next();
         assert_eq!((titles(&home), home.state().fresh), (vec!["new".into()], true));
+    }
+
+    #[test]
+    fn what_is_on_the_screen_stays_and_what_comes_after_goes_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("home.json");
+        Home::new(file.clone()).came(0, came(&["one", "two"], true, true), 1_000);
+        let home = Home::new(file.clone());
+        let turn = home.opens(2_000).unwrap();
+        assert!(!home.is_of(turn, true));
+        home.came(turn, came(&["two", "new"], true, true), 2_000);
+        assert_eq!((titles(&home), home.state().outdated), (vec!["one".into(), "two".into()], false));
+        home.wants_more(NOW).unwrap();
+        home.more_came(turn, came(&["one", "last"], true, false), NOW);
+        assert_eq!((titles(&home), home.state().parts), (vec!["one".into(), "two".into(), "last".into()], vec![2, 1]));
+        // The next run has the new one, and so has the screen the next time it opens, with what came after.
+        assert_eq!(titles(&Home::new(file)), ["two", "new"]);
+        home.shows_next();
+        assert_eq!((titles(&home), home.state().parts), (vec!["two".into(), "new".into(), "one".into(), "last".into()], vec![2, 2]));
+        home.shows_next();
+        assert_eq!(home.state().parts, [2, 2]);
+        // Signed out, nothing of theirs waits.
+        home.came(turn, came(&["theirs"], true, true), 3_000);
+        home.forget();
+        home.shows_next();
+        assert_eq!(home.state(), HomeState::default());
+    }
+
+    #[test]
+    fn what_is_half_a_day_old_says_so_once_there_is_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("home.json");
+        let outdated = |now_ms: u64| {
+            let home = Home::new(file.clone());
+            assert!(!home.state().outdated, "nothing to change it for");
+            home.came(0, came(&["new"], false, true), now_ms);
+            let is = home.state().outdated;
+            home.shows_next();
+            assert!(!home.state().outdated);
+            is
+        };
+        std::fs::write(&file, r#"{"signedIn":false,"shelves":[{"title":"one","items":[]}]}"#).unwrap();
+        assert!(outdated(5_000), "nobody knows how old");
+        assert!(!outdated(5_000 + OLD_MS - 1));
+        assert!(outdated(5_000 + 2 * OLD_MS));
     }
 
     #[test]
@@ -428,10 +571,52 @@ mod tests {
         assert_eq!((titles(&home), home.state().error), (vec!["one".into()], Some("network")), "what was there stays");
         assert!(home.opens(1_000 + STALE_MS).is_some());
         home.came(0, came(&["two"], false, true), 2 * STALE_MS);
-        assert!(home.wants_more().is_some());
-        home.more_came(0, Err("network"));
+        home.shows_next();
+        assert!(home.wants_more(NOW).is_some());
+        home.more_came(0, Err("network"), NOW);
         assert_eq!((titles(&home), home.state().error), (vec!["two".into()], None));
-        assert!(home.wants_more().is_some(), "they may be asked for again");
+        assert!(home.wants_more(NOW + more_again_ms(1) - 1).is_none(), "not at once");
+        assert!(home.wants_more(NOW + more_again_ms(1)).is_some(), "they may be asked for again");
+    }
+
+    #[test]
+    fn the_next_shelves_that_do_not_come_are_asked_for_less_and_less_often() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path().join("home.json"));
+        let turn = home.opens(0).unwrap();
+        home.came(turn, came(&["one"], false, true), 0);
+        let mut now_ms = 0;
+        let mut again = || {
+            home.wants_more(now_ms).unwrap();
+            let again_ms = home.more_came(turn, Err("network"), now_ms).unwrap().as_millis() as u64;
+            assert!(home.wants_more(now_ms + again_ms - 1).is_none());
+            now_ms += again_ms;
+            again_ms
+        };
+        assert_eq!([(); 7].map(|()| again()), [3_000, 6_000, 12_000, 24_000, 48_000, 60_000, 60_000]);
+        home.wants_more(now_ms).unwrap();
+        assert_eq!(home.more_came(turn, came(&["two"], false, true), now_ms), None);
+        home.wants_more(now_ms).unwrap();
+        assert_eq!(home.more_came(turn, Err("network"), now_ms), Some(Duration::from_secs(3)), "counted from nothing");
+        // New shelves are asked for as ever, and what comes after them too.
+        assert!(home.opens(STALE_MS).is_some());
+        home.came(turn, came(&["one"], false, true), STALE_MS);
+        assert!(home.wants_more(now_ms).is_some());
+    }
+
+    /// The page that gave the shelves is gone, and the one there now begins its Home again.
+    #[test]
+    fn what_another_page_gives_again_stays_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path().join("home.json"));
+        let turn = home.opens(0).unwrap();
+        home.came(turn, came(&["one", "two"], false, true), 0);
+        for (gives, first, more) in [(&["two", "one", "new"] as &[&str], true, true), (&["one"], false, true), (&["last", "new"], false, false)] {
+            home.wants_more(NOW).unwrap();
+            home.more_came(turn, came(gives, false, more).map(|came| Came { first, ..came }), NOW);
+        }
+        assert_eq!(titles(&home), ["one", "two", "new", "last", "new"], "two of the same page are two");
+        assert_eq!((home.state().parts, home.state().more), (vec![2, 1, 0, 2], false));
     }
 
     #[test]
@@ -457,9 +642,9 @@ mod tests {
         assert_eq!(home.state(), HomeState::default());
         assert_eq!(home.opens(0), None, "the one after it is still on its way");
         home.came(after, came(&["one"], false, true), 0);
-        let more = home.wants_more().unwrap();
+        let (more, _) = home.wants_more(0).unwrap();
         home.renew();
-        home.more_came(more, came(&["theirs"], true, false));
+        home.more_came(more, came(&["theirs"], true, false), NOW);
         assert_eq!((titles(&home), Home::new(home.file.clone()).state().signed_in), (vec!["one".into()], false));
     }
 

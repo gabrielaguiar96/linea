@@ -7,6 +7,7 @@
  */
 
 import type { HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
+import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
 import { instrumentalDisplayLines } from "./instrumental";
 import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
@@ -219,7 +220,7 @@ export type PfbFixture = {
    */
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home" | "attached";
   /** O Início, sem rede. */
-  home?: HomeState & { search?: Partial<SearchView>; update?: UpdateNotice };
+  home?: HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice };
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -235,9 +236,9 @@ export type PfbFixture = {
     searching?: boolean;
     error?: "network" | "changed";
     /** The panel the regular window opens on (the search when `query` is given). */
-    panel?: "search" | "queue";
+    panel?: "search" | "queue" | "lyrics";
     /** Linea's queue, for the regular window's ≡ (its player is closed, so not `youtube`). */
-    queue?: { items: QueueItem[]; current: number | null };
+    queue?: { items: QueueItem[]; current: number | null; radio?: Partial<Radio> };
   };
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
   coverIsImage?: boolean;
@@ -257,6 +258,8 @@ export type YouTubeFixture = {
   queue: QueueItem[];
   current: number | null;
   status: PlayerStatus;
+  /** "Reprodução automática": quantas do fim são dela, e como vai a busca; sem isto, ligada e ainda sem nada. */
+  radio?: Partial<Radio>;
   query?: string;
   results?: SearchResult[];
   /** A busca começa buscando (o indicador), ou com o erro do comando. */
@@ -347,6 +350,20 @@ const YT_QUEUE_LIST: YouTubeFixture = {
   ],
 };
 
+/** A fila com a reprodução automática: uma escolhida depois da atual e, dela, as quatro músicas parecidas do fim. */
+const AUTOMATIC_QUEUE: QueueItem[] = [
+  YT_ITEM("lineaplay02", "Saboteurs", 20_000, { thumbnailUrl: songArt(COVERS.standardDeviations) }),
+  YT_ITEM("lineasong01", "Gravity", 20_000, { thumbnailUrl: songArt(COVERS.dark) }),
+  YT_ITEM("lineaplay03", "Let It In", 20_000, { thumbnailUrl: songArt(COVERS.ashes) }),
+  YT_ITEM("lineaauto01", "Space Camp", 184_000, { thumbnailUrl: songArt(COVERS.perAspera) }),
+  YT_ITEM("lineaauto02", "The Key", 201_000, { thumbnailUrl: songArt(COVERS.addressedToTheStars) }),
+  YT_ITEM("lineaauto03", "Orbit", 176_000, { thumbnailUrl: songArt(COVERS.light) }),
+  YT_ITEM("lineaauto04", "Ashes", 233_000, { thumbnailUrl: songArt(COVERS.ashes) }),
+];
+const automaticQueue = (radio: Partial<Radio>) => ({ panel: "queue" as const, queue: { items: AUTOMATIC_QUEUE.slice(0, 3 + (radio.automatic ?? 0)), current: 1, radio } });
+/** A música que toca, com o clipe dela: a barra tem "Música | Vídeo". */
+const WITH_CLIP = { panel: "lyrics" as const, queue: { items: [YT_ITEM("lineasong01", "Gravity", 20_000, { thumbnailUrl: songArt(COVERS.dark), pair: { videoId: "lineaplay01", kind: "video" } })], current: 0 } };
+
 /** Sem letra no modo YouTube (lote3-outras-telas.png): a atual e as três a seguir. */
 const YT_NO_LYRICS: YouTubeFixture = {
   ...YT_PLAYING,
@@ -381,6 +398,7 @@ const HOME_SHELVES: HomeState = {
   more: false,
   error: null,
   stillIn: false,
+  outdated: false,
   parts: [],
   shelves: [
     {
@@ -546,6 +564,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** O Início: as prateleiras, com uma música tocando, entrando, falhou e ainda sem nada. */
   home: { ...HOME_BASE, name: "home" },
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
+  "home-song-account": { ...HOME_BASE, name: "home-song-account", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true } },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
   "home-grid": { ...HOME_BASE, name: "home-grid", home: { ...HOME_SHELVES, signedIn: true, shelves: [HOME_GRID, ...HOME_SHELVES.shelves] } },
   "home-found": { ...HOME_BASE, name: "home-found", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, search: { query: "josh woodward", results: YT_RESULTS } } },
@@ -567,6 +586,10 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A versão nova (só no Linux): a do `.deb`, e a do AppImage num desktop sem bandeja. */
   "home-update": { ...HOME_BASE, name: "home-update", home: { ...HOME_SHELVES, signedIn: true, update: { kind: "available", version: "0.2.0" } } },
   "home-update-ready": { ...HOME_BASE, name: "home-update-ready", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true, update: { kind: "ready", version: "0.2.0" } } },
+  /** Uma lista que não abriu. */
+  "home-list-failed": { ...HOME_BASE, name: "home-list-failed", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
+  /** A fila aberta no Início: no lugar das prateleiras, sobre a barra da música. */
+  "home-queue": { ...HOME_BASE, name: "home-queue", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, regular: automaticQueue({ automatic: 4 }) },
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
   "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },
@@ -750,6 +773,16 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     coverIsImage: true,
     regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
   },
+  /** A reprodução automática: com músicas parecidas, e a seção sem nenhuma em cada situação. */
+  "queue-automatic": { ...BASE, name: "queue-automatic", cover: COVERS.dark, coverIsImage: true, regular: automaticQueue({ automatic: 4 }) },
+  "queue-automatic-loading": { ...BASE, name: "queue-automatic-loading", cover: COVERS.dark, coverIsImage: true, regular: automaticQueue({ radio: "loading" }) },
+  "queue-automatic-empty": { ...BASE, name: "queue-automatic-empty", cover: COVERS.dark, coverIsImage: true, regular: automaticQueue({ radio: "empty" }) },
+  "queue-automatic-failed": { ...BASE, name: "queue-automatic-failed", cover: COVERS.dark, coverIsImage: true, regular: automaticQueue({ radio: "failed" }) },
+  "queue-automatic-off": { ...BASE, name: "queue-automatic-off", cover: COVERS.dark, coverIsImage: true, regular: automaticQueue({ autoplay: false }) },
+  "youtube-queue-automatic": { ...BASE, name: "youtube-queue-automatic", cover: COVERS.dark, surface: "youtube", youtube: { ...YT_PLAYING, tab: "queue", queue: AUTOMATIC_QUEUE, current: 1, radio: { automatic: 4 } } },
+  /** "Música | Vídeo" na barra, com letra e sem. */
+  "playing-clip-choice": { ...BASE, name: "playing-clip-choice", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP },
+  "nolyrics-clip-choice": { ...BASE, name: "nolyrics-clip-choice", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none", regular: WITH_CLIP },
   /** A fila sem nada nela. */
   "playing-queue-empty": { ...BASE, name: "playing-queue-empty", cover: COVERS.dark, coverIsImage: true, regular: { panel: "queue", queue: { items: [], current: null } } },
   /** A mesma fila no lado a lado: dona da coluna da direita. */

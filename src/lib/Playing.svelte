@@ -9,7 +9,6 @@
   import PlayerLyrics from "../player/PlayerLyrics.svelte";
   import QueuePanel from "../player/QueuePanel.svelte";
   import SearchPanel from "../player/SearchPanel.svelte";
-  import { videoFits } from "../player/layout";
   import { PagePlace } from "../player/pagePlace.svelte";
   import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
@@ -22,13 +21,15 @@
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
-  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
+  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
-  import { BAR_LINE, type LyricsLay, META_LINE, type PlayingSurface, barLineAlpha, barOnlyAlpha, chromeAlpha, listAlpha, placesOf } from "./places";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, chromeAlpha, listAlpha, placesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
+  import { rowShare } from "./rows";
+  import { pictureAt } from "../player/thumb";
   import { type Stamp, stamped } from "./stamp";
   import StrokeIcon from "./StrokeIcon.svelte";
   import SyncPill from "./SyncPill.svelte";
@@ -91,6 +92,7 @@
     onNext,
     onSeek = undefined,
     onQueue,
+    onAutoplay,
     onChoose,
     onPlayResult,
     onAddResult,
@@ -152,6 +154,8 @@
     /** Absent, the progress only shows (R8). */
     onSeek?: (fraction: number) => void;
     onQueue: (op: QueueOp) => void;
+    /** The queue's "Autoplay" switch. */
+    onAutoplay: (on: boolean) => void;
     /** A result chosen in the search: beside the clip it is played and the search stays (`onPlayResult`). */
     onChoose: (result: SearchResult) => void;
     onPlayResult: (result: SearchResult) => void;
@@ -186,7 +190,7 @@
 
   const adTold = $derived(player?.shown === true && player.ad);
   // svelte-ignore state_referenced_locally
-  const page = new PagePlace(() => adTold, fixture);
+  const page = new PagePlace(() => player?.shown === true && player.ad, fixture);
 
   const currentLine = $derived(currentIndex >= 0 ? (lines[currentIndex] ?? null) : null);
   /** The bar's middle: the current line, the title with none, or that nothing plays. What the player has to say goes there too. */
@@ -275,11 +279,20 @@
     slide = listShown ? (lyricLines?.slid() ?? 0) : 0;
   }
   /** The current line's first row, in em: the bar's line is over it as they turn into each other. */
-  let firstRowEm = $state(0);
+  let firstRow = $state.raw({ em: 0, fromRight: false });
   function cutRows() {
     if (lyricLines === null || lay === null) return;
     lyricLines.cutRows();
-    firstRowEm = lyricLines.firstRow() / lay.fontPx;
+    const { width, fromRight } = lyricLines.firstRow();
+    firstRow = { em: width / lay.fontPx, fromRight };
+  }
+  /** The page off the clip's place, or the ad's, before the way there: `leave` says the window is no longer still. By the
+   *  place itself (`PagePlace`), or the page put away would read as the ad's end, and its box would go for a moment. */
+  export async function uncover(leave: () => void) {
+    const covers = clip || page.ad;
+    leave();
+    flushSync();
+    if (covers) await page.sent;
   }
   /** The content's own size now, which is not the window's on the way. */
   export const content = () => ({ width: at.w, height: at.h });
@@ -303,6 +316,7 @@
       };
       beyond = { above: 0, below: 0 };
       await settle();
+      if (flight === null || lyricLines === null) return onLanded();
       const from = flight.from;
       const scale = from.textPx / lay.fontPx;
       const top = lyricLines.lineTop();
@@ -312,6 +326,7 @@
       beyond = { above: Math.max(0, (body - from.lyricsY) / scale), below: Math.max(0, (from.lyricsY + from.lyricsH - body) / scale - lay.height) };
       flushSync();
       await settle();
+      if (flight === null) return onLanded();
     }
     // Cut anew, as the new form wraps them.
     cutRows();
@@ -357,7 +372,7 @@
 
   // --- The clip, and the ad wherever it goes ---
   $effect(() => {
-    const rect = still && flight === null && (!clip || (placed.ad !== null && videoFits(placed.ad))) ? placed.ad : null;
+    const rect = still && flight === null ? placed.ad : null;
     page.keep(rect, clip);
   });
   onDestroy(() => page.destroy());
@@ -368,7 +383,7 @@
 
   // The playing video's thumbnail, as a `data:` URL (the page's images are `'self' data:` only), stamped with the
   // thumbnail it came from so a new video never wears the last one's.
-  const thumbnailUrl = $derived(item?.thumbnailUrl ?? null);
+  const thumbnailUrl = $derived(pictureAt(item?.thumbnailUrl));
   let thumbnailLoad = $state<Stamp<string>>(null);
   const thumbnail = $derived(stamped(thumbnailLoad, thumbnailUrl));
   $effect(() => {
@@ -402,8 +417,8 @@
   /** The instrumental's dots on the way, as drawn; and in what is drawn `scale` times as big. */
   const dots = $derived(dotsBetween(at.bar ?? 0, DOCK.linePx * BAR_LINE.line));
   const dotsIn = (scale: number) => ({ size: dots.size / scale, gap: dots.gap / scale, down: dots.down / scale });
-  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRowEm * at.textPx);
-  const barTextX = $derived(at.textX + (flight === null ? 0 : (at.centre * (at.textW - firstRowW)) / 2));
+  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRow.em * at.textPx);
+  const barTextX = $derived(at.textX + (flight === null ? 0 : rowShare(at.centre, at.bar ?? 0, firstRow.fromRight) * (at.textW - firstRowW)));
 
   const px = (value: number) => `${value}px`;
   const boxOf = (x: number, y: number, width: number, height: number) => `left:${x}px;top:${y}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`;
@@ -514,14 +529,14 @@
         <div class="lyrics__panel ptc__panel">
           {#if panels.panel === "queue"}
             <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
-              <QueuePanel {queue} {current} kept={panels} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
+              <QueuePanel {queue} {current} kept={panels} radio={player} {onAutoplay} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
             </div>
           {:else}
             <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={placed.player?.mode === "below" ? "strip" : "bar"} />
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--centre:${at.centre};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
+        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
@@ -629,7 +644,7 @@
         {/if}
       </div>
     {/if}
-    {#if hasTrack && barNext !== null}
+    {#if hasTrack && barNext !== null && placed.next}
       {@const scale = at.textPx / DOCK.linePx}
       <!-- The next lyric line: it recedes as every line off the current one does (`inactive`). -->
       <div

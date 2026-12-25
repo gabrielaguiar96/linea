@@ -165,7 +165,13 @@ impl Reader {
             title: song.title.as_deref().map(short),
             author: song.author.as_deref().map(short),
             ad: song.ad,
+            clip: song.clip,
         })
+    }
+
+    /// The computer slept: what the page waits for has all its time from now on.
+    pub fn slept(&mut self) {
+        self.waiting = None;
     }
 
     fn failure(&mut self, page: &Snapshot, now_ms: u64) -> Option<Failure> {
@@ -272,6 +278,7 @@ pub(super) mod tests {
             title: Some("Linea player one".into()),
             author: Some("Linea E2E".into()),
             ad: false,
+            clip: Some(true),
         };
         assert_eq!(read(&mut Reader::default(), &snapshot(), 0), Reading { report: Some(expected), again: None, gone: false, failure: None });
     }

@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use directories::ProjectDirs;
 use linea_core::player::YouTubePlayer;
-use linea_core::write_atomic;
+use linea_core::disk::write_whole;
 use linea_core::youtube::ResultKind;
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,7 @@ pub fn load(path: &Path) -> Settings {
 }
 
 pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
-    write_atomic(path, &serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?)
+    write_whole(path, &serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?)
 }
 
 /// Reads, changes and saves as one: the page and the tray write the same file.

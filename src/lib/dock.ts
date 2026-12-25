@@ -101,9 +101,7 @@ export function nextLyricLine(lines: readonly LyricLine[], currentIndex: number)
  * Esta janela é a superfície DOCK?
  *
  * `PlayingSurfaceGeometry.make`: `if h <= heightCompactBar { return makeDock(...) }`.
- * Só a ALTURA decide — 900×150 é dock no app nativo, ainda que `currentPreset`
- * de `design.ts` (que copiou o resolvedor do chip, com 80 e mais um teste de
- * largura) classifique a mesma janela como duas colunas.
+ * Só a ALTURA decide: 900×150 é barra, por mais larga que seja.
  */
 export function isDockSurface(height: number, dockLocked = false): boolean {
   // Regra 1.5 do `ResolvedLayout.resolve`: com o dock TRAVADO o dono escolheu o
@@ -123,62 +121,6 @@ export function isDockSurface(height: number, dockLocked = false): boolean {
  */
 export function dockBarHeight(windowHeight: number): number {
   return Math.min(Math.max(0, windowHeight), HEIGHT_DOCK);
-}
-
-/**
- * Altura da Dock do macOS = a faixa entre o `frame` total e o `visibleFrame` na
- * borda INFERIOR da tela ONDE O PAINEL ESTÁ. `DockMetrics.bottomDockHeight`.
- *
- * Inset ≤ 1 significa que não há Dock embaixo (autohide, ou Dock na lateral) —
- * aí vale o fallback, não zero.
- *
- * NOTA DE FIAÇÃO: nada em Rust nem em JS expõe estes dois retângulos hoje. Sem
- * um comando novo a UI web só consegue usar o fallback de 70.
- */
-export function bottomDockHeight(
-  frameMinY: number,
-  visibleFrameMinY: number,
-  fallback: number = DOCK_DEFAULT_HEIGHT,
-): number {
-  const inset = visibleFrameMinY - frameMinY;
-  return inset > 1 ? inset : fallback;
-}
-
-/**
- * A altura com que a janela entra no dock: a medida, LIMITADA a 80.
- *
- * Uma Dock grande medindo mais de 80 deixava a janela em ~90pt, que é alto
- * demais para a faixa de vidro e virava 1-coluna na largura do dock — "estado
- * quebrado" (owner 2026-07-19).
- */
-export function dockEntryHeight(measuredHeight: number): number {
-  return Math.min(measuredHeight, HEIGHT_DOCK);
-}
-
-/**
- * O destino do botão de EXPANDIR do dock.
- *
- * GÊMEO: `DockExitPolicy.expandTarget` (Swift) e `dock_exit::expand_target`
- * (Rust) — a versão Rust também está sem chamador. As três precisam concordar.
- *
- * `null` = primeira sessão, sem memória de um modo alto. O botão de expandir da barra aparece
- * sempre; quem chama usa o tamanho padrão nesse caso. Chave presente mas vazia ou inválida cai em
- * `oneColumn`: 380×600 é o menor salto visual saindo do dock.
- */
-export type TallDestination = "oneColumn" | "twoColumn";
-
-export function expandTarget(lastTallPresetRaw: string | null | undefined): TallDestination | null {
-  if (lastTallPresetRaw === null || lastTallPresetRaw === undefined) return null;
-  if (lastTallPresetRaw === "") return "oneColumn";
-  return lastTallPresetRaw === "twoColumn" ? "twoColumn" : "oneColumn";
-}
-
-/**
- * Memorizar este modo como "último modo alto"? O dock NUNCA sobrescreve —
- * entrar nele preserva o destino de volta.
- */
-export function shouldRecordTallPreset(modeRaw: string): boolean {
-  return modeRaw === "oneColumn" || modeRaw === "twoColumn";
 }
 
 /**

@@ -1,6 +1,6 @@
 // Where the playing screen puts its pieces: the lyrics' rectangle between the top bar and the bottom
 // block, and the block itself. One rule, from the look's numbers (`look.ts`).
-import { BOTTOM_BLOCK, LYRICS, PROGRESS, TOP_BAR, WIDE_COVER, bottomBlockHeight } from "./look";
+import { BOTTOM_BLOCK, LYRICS, STACK_META, TOP_BAR, bottomBlockHeight } from "./look";
 import { SYNC_PILL_BAND } from "./syncPill";
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -121,7 +121,7 @@ export const WIDE_MIN_COVER = 96;
  * `lote3-outras-telas.png`) and the wide one's (820 and over, lote 1, frame 2), and in between it grows with
  * the width: from the left, between the cover and the lyrics, on the right. Under the top bar, at least 16
  * px to the cover; 21 from the cover to the title's line box (24 to its ink, the drawing's 23.5), and 119
- * the title, the artist, the progress and the transport (`WIDE_META`).
+ * the title, the artist, the progress and the transport (`STACK_META`).
  */
 const WIDE = {
   coverX: [36, 48],
@@ -162,18 +162,6 @@ export function wideList(cover: { x: number; size: number }, lyrics: Rect, width
   return { ...lyrics, x: lyrics.x - left, width: lyrics.width + left + right };
 }
 
-/** The title, the artist, the progress and the transport under the cover, at scale 1 (`places.ts`'s, from `WIDE_COVER` and `BOTTOM_BLOCK`). */
-export const WIDE_META =
-  WIDE_COVER.titlePx * WIDE_COVER.lineHeight +
-  WIDE_COVER.artistGap +
-  WIDE_COVER.artistPx * WIDE_COVER.lineHeight +
-  WIDE_COVER.progressGap +
-  PROGRESS.height +
-  BOTTOM_BLOCK.timeGap +
-  BOTTOM_BLOCK.timeRow +
-  BOTTOM_BLOCK.transportGap +
-  BOTTOM_BLOCK.transportRow;
-
 /** No empty band over the cover or under the transport is taller than this share of the window (spec 10.3). */
 export const WIDE_BAND_MAX = 0.1;
 /** Past this much left over in all, the cover grows, then the text and the controls: a third over the cover, two thirds under. */
@@ -202,7 +190,7 @@ export function wideLayout(
 } | null {
   let size = Math.min(height - WIDE.belowCover, Math.round(WIDE.widthShare * width));
   if (size < WIDE_MIN_COVER) return null;
-  const under = WIDE.metaGap + WIDE_META;
+  const under = WIDE.metaGap + STACK_META;
   /** What the cover and its block leave under the top bar. */
   const left = (cover: number, scale: number) => height - TOP_BAR.height - cover - under * scale;
   const spare = WIDE_SPARE * height;

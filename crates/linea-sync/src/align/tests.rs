@@ -1,5 +1,6 @@
 //! Synthetic texts only: no real lyrics.
 
+use super::gate::{best_per_line, gate_of, occurrences};
 use super::*;
 
 fn line(text: &str, ts: Option<u64>) -> LyricLine {
@@ -39,7 +40,7 @@ fn cjk_ranges_match_the_unicode_scripts() {
     let re = regex::Regex::new(r"^[\p{Han}\p{Hiragana}\p{Katakana}]$").unwrap();
     let mut buf = [0u8; 4];
     for ch in (0..=0x10FFFFu32).filter_map(char::from_u32) {
-        assert_eq!(super::tokenize::is_cjk(ch), re.is_match(ch.encode_utf8(&mut buf)), "U+{:04X}", ch as u32);
+        assert_eq!(linea_core::text::is_cjk(ch), re.is_match(ch.encode_utf8(&mut buf)), "U+{:04X}", ch as u32);
     }
 }
 
@@ -168,6 +169,26 @@ fn repeated_chorus_picks_the_nearest_repetition() {
 }
 
 #[test]
+fn lyrics_no_song_has_are_not_compared_and_a_long_one_is() {
+    // Six minutes of a word every 200 ms, sung as written: each line is where it was heard.
+    let text = |i: usize| (0..6).map(|w| format!("w{}x{}", (i * 6 + w) % 997, w)).collect::<Vec<_>>().join(" ");
+    let lines: Vec<LyricLine> = (0..300).map(|i| line(&text(i), Some(i as u64 * 1_200))).collect();
+    let words: Vec<Word> = (0..300)
+        .flat_map(|i| text(i).split(' ').map(str::to_string).enumerate().map(|(w, t)| word(&t, (i * 1_200 + w * 200) as u64 + 500)).collect::<Vec<_>>())
+        .collect();
+    let anchors = word_anchors(&lines, &words);
+    assert_eq!(anchors.len(), 300);
+    assert!(anchors.iter().all(|a| a.audio_ms == a.lyric_ms + 500));
+    // A file of no song: 72 thousand words.
+    let endless: Vec<LyricLine> = (0..40).flat_map(|_| lines.clone()).collect();
+    assert!(word_anchors(&endless, &words).is_empty());
+}
+
+fn gate_over(anchors: &[Anchor], lines: &[LyricLine]) -> Gate {
+    gate_of(&best_per_line(anchors, lines.len()), &occurrences(lines))
+}
+
+#[test]
 fn early_gate_needs_three_inliers_and_two_unique_lines() {
     let lines = vec![
         line("first unique line", Some(10_000)),
@@ -175,7 +196,7 @@ fn early_gate_needs_three_inliers_and_two_unique_lines() {
         line("third unique line", Some(18_000)),
     ];
     let anchors = vec![anchor(0, 10_000, 1_000), anchor(1, 14_000, 1_100), anchor(2, 18_000, 900)];
-    let gate = early_offset_gate(&anchors, &lines);
+    let gate = gate_over(&anchors, &lines);
     assert!(gate.trusted);
     assert_eq!(gate.offset_ms, Some(1_000));
     assert_eq!(gate.inliers, 3);
@@ -187,7 +208,7 @@ fn early_gate_needs_three_inliers_and_two_unique_lines() {
         line("one real line", Some(22_000)),
     ];
     let anchors = vec![anchor(0, 10_000, 1_000), anchor(1, 14_000, 1_000), anchor(2, 18_000, 1_000)];
-    let gate = early_offset_gate(&anchors, &repeated);
+    let gate = gate_over(&anchors, &repeated);
     assert!(!gate.trusted);
     assert_eq!(gate.reason, "repeated-lines-only");
 }
@@ -202,7 +223,7 @@ fn anchors_of_lines_the_lyrics_do_not_have_are_ignored() {
     let good = vec![anchor(0, 10_000, 1_000), anchor(1, 14_000, 1_100), anchor(2, 18_000, 900)];
     let mut stray = good.clone();
     stray.push(anchor(7, 14_000, 1_000));
-    assert_eq!(early_offset_gate(&stray, &lines), early_offset_gate(&good, &lines));
+    assert_eq!(gate_over(&stray, &lines), gate_over(&good, &lines));
     assert_eq!(line_times(&lines, &stray, &HeardAudio::default(), None), line_times(&lines, &good, &HeardAudio::default(), None));
 }
 
@@ -210,7 +231,7 @@ fn anchors_of_lines_the_lyrics_do_not_have_are_ignored() {
 fn small_offset_is_applied() {
     let lines = vec![line("aa bb", Some(10_000)), line("cc dd", Some(14_000)), line("ee ff", Some(18_000))];
     let anchors = vec![anchor(0, 10_000, -120), anchor(1, 14_000, -120), anchor(2, 18_000, -120)];
-    let gate = early_offset_gate(&anchors, &lines);
+    let gate = gate_over(&anchors, &lines);
     assert!(gate.trusted);
     assert_eq!(gate.offset_ms, Some(-120));
 }
@@ -260,11 +281,6 @@ fn unsynced_lines_are_interpolated_between_anchors() {
         align_unsynced(&lines, &words),
         vec![Some(10_000), Some(12_000), Some(14_000), Some(16_000), Some(18_000), None]
     );
-}
-
-#[test]
-fn chunk_plan_starts_at_the_playhead() {
-    assert_eq!(chunk_plan(60_000, 20_000), vec![(20_000, 35_000), (33_000, 48_000), (46_000, 60_000)]);
 }
 
 #[test]
@@ -511,10 +527,16 @@ fn stray_anchors_make_no_section() {
     }
 }
 
+/// 15 s chunks with 2 s of overlap, from `start` to `duration`.
+fn chunks(duration: u64, start: u64) -> Vec<(u64, u64)> {
+    let starts = (start..duration).step_by(13_000).take_while(|&at| at == start || at + 2_000 < duration);
+    starts.map(|at| (at, duration.min(at + 15_000))).collect()
+}
+
 /// The answers of a session that starts at `from` and transcribes ahead, then what is before.
 fn answers(lines: &[LyricLine], words: &[Word], duration: u64, from: u64) -> Vec<Vec<Option<u64>>> {
-    let mut plan = chunk_plan(duration, from);
-    plan.extend(chunk_plan(from + 2_000, 0).into_iter().filter(|_| from > 0));
+    let mut plan = chunks(duration, from);
+    plan.extend(chunks(from + 2_000, 0).into_iter().filter(|_| from > 0));
     let mut covered: Vec<(u64, u64)> = Vec::new();
     let mut answers: Vec<Vec<Option<u64>>> = Vec::new();
     for (start, end) in plan {

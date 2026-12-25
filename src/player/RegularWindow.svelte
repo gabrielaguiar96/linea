@@ -5,6 +5,7 @@
   import type { QueueItem, QueueOp, SearchResult } from "../lib/state";
   import type { Panels } from "./panels.svelte";
   import PlayerChrome from "./PlayerChrome.svelte";
+  import type { Radio } from "./queue";
   import QueuePanel from "./QueuePanel.svelte";
   import SearchPanel from "./SearchPanel.svelte";
   import { SEARCH_FIELD } from "./searchFit";
@@ -14,8 +15,8 @@
    * `Playing.svelte`): the 48 px top bar (`PlayerChrome`) across the window and, while its tab is lit, Linea's queue
    * or the YouTube Music search (`Panels`, the window's one).
    *
-   * Where the panel goes is one rule: in the place `content` gives it; on the idle screen, under the bar, in place of
-   * the idle text, which is not drawn while the panel is open (`idle`). The queue's list ends where the search's does,
+   * Where the panel goes is one rule: in the place `content` gives it (Home's shelves wait under it); on the idle screen,
+   * under the bar, in place of the idle text, which is not drawn while the panel is open (`idle`). The queue's list ends where the search's does,
    * 14 px above the panel's bottom (`SEARCH_FIELD.bar.bottom`), so the two panels share one frame.
    */
   let {
@@ -31,7 +32,10 @@
     onAddResult,
     queue,
     current,
+    radio,
     onQueue,
+    onAutoplay,
+    onSignOut,
     content,
   }: {
     panels: Panels;
@@ -52,8 +56,13 @@
     /** Linea's queue and its current item. */
     queue: QueueItem[];
     current: number | null;
+    /** The songs that go on after the chosen ones; `null` with no player of its own. */
+    radio: Radio | null;
     /** A queue row's play, move or remove (App's one `player_queue`). */
     onQueue: (op: QueueOp) => void;
+    onAutoplay: (on: boolean) => void;
+    /** Home's, with somebody signed in (`PlayerChrome`). */
+    onSignOut?: () => void;
     /** The window's surface, given the panel to show in the lyrics' place (`undefined`: the lyrics). */
     content: Snippet<[Snippet | undefined]>;
   } = $props();
@@ -68,13 +77,13 @@
 {/if}
 <!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
 <div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
-  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} />
+  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} {onSignOut} />
 </div>
 
 {#snippet body()}
   {#if panel === "queue"}
     <div class="queue-room" style:padding-bottom="{SEARCH_FIELD.bar.bottom}px">
-      <QueuePanel {queue} {current} kept={panels} onOp={onQueue} />
+      <QueuePanel {queue} {current} kept={panels} {radio} {onAutoplay} onOp={onQueue} />
     </div>
   {:else}
     <SearchPanel session={panels.search} onPlay={onChoose} onAdd={onAddResult} />

@@ -45,6 +45,7 @@ fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> Playe
         title: None,
         author: None,
         ad: false,
+        clip: None,
     }
 }
 
@@ -1927,6 +1928,27 @@ fn an_ad_holds_the_clock_where_the_song_is() {
     assert_eq!((np.playing, np.position_now(T + 3_250)), (true, 11_250));
 }
 
+/// Whether the song has a clip is the page's word, of the item that plays alone.
+#[test]
+fn the_state_says_whether_the_current_song_has_a_clip() {
+    let rig = playing(&["a", "b"], 0);
+    let clip = || rig.player.state().clip;
+    assert_eq!(clip(), None);
+    let song = |clip: Option<bool>, at_ms: u64| PlayerReport { clip, ..report("a", ReportedState::Playing, 10_000, at_ms) };
+    rig.player.report(song(Some(false), T + 250));
+    assert_eq!(clip(), Some(false));
+    // A reading before the page knows, as one right after a new load of the same song, takes nothing back; nor does an ad.
+    rig.player.report(song(None, T + 500));
+    rig.player.report(ad(ReportedState::Playing, 0, T + 750));
+    assert_eq!(clip(), Some(false));
+    // One of another load, or of another song, says nothing of this one.
+    rig.player.report(PlayerReport { load_id: 99, ..song(Some(true), T + 1_000) });
+    assert_eq!(clip(), Some(false));
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(clip(), None);
+    assert!(!serde_json::to_string(&rig.player.state()).unwrap().contains("clip"));
+}
+
 #[test]
 fn an_ads_end_is_not_the_songs() {
     let rig = playing(&["a", "b"], 0);
@@ -3096,6 +3118,32 @@ fn an_order_is_the_persons_or_the_queues_and_never_a_reload() {
     assert!(rig.player.wants().shown);
     rig.player.leave();
     assert!(!rig.player.wants().shown);
+}
+
+/// A list that is still being read plays unless the person moved on meanwhile.
+#[test]
+fn the_person_moves_on_with_an_order_a_closed_window_or_a_mode_left_and_never_by_the_queue() {
+    type Does = fn(&Rig);
+    let moves = |does: Does, rig: Rig| {
+        let before = rig.player.wants().moved_on;
+        does(&rig);
+        rig.player.wants().moved_on > before
+    };
+    // Nothing of the player is alive: closing the window stops nothing, and still says so.
+    let idle = || Rig::new(queue_of(&["a", "b"]));
+    for (does, name) in [(|rig: &Rig| rig.player.hide()) as Does, |rig| rig.player.set_window(false, false), |rig| rig.player.leave()].into_iter().zip(["hidden", "seen hidden", "left"]) {
+        assert!(moves(does, idle()), "{name}, idle");
+        assert!(moves(does, playing(&["a", "b"], 0)), "{name}, playing");
+    }
+    assert!(moves(|rig| drop(rig.player.queue(QueueOp::Play { index: 1 })), playing(&["a", "b"], 0)));
+    assert!(moves(|rig| assert!(rig.player.act(PlaybackAction::Play, T)), playing(&["a", "b"], 0)));
+    assert!(!moves(|rig| rig.player.set_window(true, true), playing(&["a", "b"], 0)), "minimized");
+    assert!(!moves(|rig| assert!(rig.player.act(PlaybackAction::Pause, T)), playing(&["a", "b"], 0)));
+    let ends: Does = |rig| {
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+        assert_eq!(rig.player.state().current, Some(1));
+    };
+    assert!(!moves(ends, playing(&["a", "b"], 0)), "the song ended, and the queue went on");
 }
 
 // The two recordings of a song: its own and its clip.

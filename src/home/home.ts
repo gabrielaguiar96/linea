@@ -1,5 +1,4 @@
 // The Home's rules: what Rust sends (`ytmusic/home.rs`), how many covers fit, and where the arrows go.
-import type { StringKey } from "../lib/i18n";
 import type { SearchView } from "../player/search";
 import { type ResultKind, transportPlaying, type ViewState } from "../lib/state";
 
@@ -27,6 +26,8 @@ export interface HomeState {
   error: "network" | "changed" | null;
   /** The person signed out, and the account did not go. */
   stillIn: boolean;
+  /** What shows is half a day old, and there is a newer one, which takes its place now if nobody did anything to it. */
+  outdated: boolean;
 }
 
 /** The window as it opens, and the least it may be there. */
@@ -35,10 +36,9 @@ export const HOME_MIN = { width: 360, height: 320 } as const;
 
 export const HOME = {
   sideX: 24,
-  top: 14,
+  top: 6,
   gap: 16,
   coverRadius: 9,
-  titlePx: 25,
   shelfPx: 15,
   /** The song's bar at the bottom, while there is one. */
   bar: 64,
@@ -123,6 +123,9 @@ export function coversIn(width: number): number {
   return width < 440 ? 2 : width < 600 ? 3 : 4;
 }
 
+/** How wide each of them is, in a shelf that scrolls: it shows as much of the next one as the margin. */
+export const coverSide = (width: number): number => (width - 4 * HOME.sideX - (coversIn(width) - 1) * HOME.gap) / coversIn(width);
+
 /** Which of `short` fill `room` columns best, in their order. */
 function fill(room: number, short: readonly number[], size: (shelf: number) => number): number[] {
   const width = (of: number[]) => of.reduce((sum, shelf) => sum + size(shelf), 0);
@@ -162,11 +165,6 @@ export function rowsOf(sizes: readonly number[], parts: readonly number[], cover
     rows.push(...shared.sort((a, b) => width(b) - width(a)));
   }
   return rows;
-}
-
-export function homeTitle(signedIn: boolean, hour: number): StringKey {
-  if (!signedIn) return "homeTitle";
-  return hour >= 5 && hour < 12 ? "goodMorning" : hour >= 12 && hour < 18 ? "goodAfternoon" : "goodEvening";
 }
 
 export const keyOf = (item: HomeItem): string => (item.opens.type === "video" ? item.opens.videoId : item.opens.id);

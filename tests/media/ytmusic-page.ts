@@ -8,7 +8,7 @@ import { innertubeAnswer, innertubeBody, PAGE_DEFAULTS, pageConfig, pageData, ty
 
 const sourceOf = (name: string) => readFileSync(join(import.meta.dir, "../../src-tauri/src/ytmusic", name), "utf8");
 /** Linea's script as the app injects it (`SCRIPT` in src-tauri/src/ytmusic/mod.rs). */
-export const PAGE_JS = `(() => {\n"use strict";\n${sourceOf("song.js")}${sourceOf("page.js")}${sourceOf("audio.js")}})();\n`;
+export const PAGE_JS = `(() => {\n"use strict";\n${sourceOf("song.js")}${sourceOf("picture.js")}${sourceOf("page.js")}${sourceOf("audio.js")}})();\n`;
 const FAKE_JS = readFileSync(join(import.meta.dir, "ytmusic-fake-page.js"), "utf8");
 export const ORIGIN = "https://music.youtube.com";
 export const POLL_MS = 250;
@@ -116,6 +116,15 @@ export interface PlayerCall {
   videoId?: string;
   startSeconds?: number;
   seconds?: number;
+  range?: [string, string];
+}
+
+/** The page's own store, as far as it is used: what one page leaves in it the next one finds. */
+export class FakeStorage {
+  readonly #kept = new Map<string, string>();
+  getItem = (key: string) => this.#kept.get(key) ?? null;
+  setItem = (key: string, value: string) => void this.#kept.set(key, value);
+  removeItem = (key: string) => void this.#kept.delete(key);
 }
 
 export interface Page {
@@ -259,7 +268,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
   }
   class ManagedMediaSource extends MediaSource {} // as in WebKit
   class MediaSourceHandle {}
-  const globals = { ...dom.globals(), MediaSource, ManagedMediaSource, SourceBuffer, MediaSourceHandle, navigator, MouseEvent: FakeEvent, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse, ...browser };
+  const globals = { ...dom.globals(), MediaSource, ManagedMediaSource, SourceBuffer, MediaSourceHandle, navigator, MouseEvent: FakeEvent, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse, innerWidth: 480, innerHeight: 270, devicePixelRatio: 1, localStorage: new FakeStorage(), ...browser };
   const window: Record<string, any> = {
     ...globals,
     location: { origin },

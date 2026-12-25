@@ -70,7 +70,37 @@ fn decodes_mono() {
 #[test]
 fn sixteen_khz_input_passes_through() {
     let samples: Vec<f32> = (0..5000).map(|i| (i as f32 * 0.01).sin()).collect();
-    assert_eq!(resample(samples.clone(), 16_000).unwrap(), samples);
+    assert_eq!(kept(16_000, None, &[&samples]).unwrap(), samples);
+}
+
+/// What is kept of a stream decoded in `pieces`.
+fn kept(rate: u32, trim: Option<EditTrim>, pieces: &[&[f32]]) -> Result<Vec<f32>, AudioError> {
+    let (mut kept, mut out) = (Kept::new(rate, trim.as_ref())?, Vec::new());
+    for piece in pieces {
+        kept.push(piece, &mut out)?;
+    }
+    kept.finish(&mut out)?;
+    Ok(out)
+}
+
+#[test]
+fn an_edit_list_cuts_the_same_however_the_stream_is_decoded() {
+    let samples: Vec<f32> = (0..16_000).map(|i| i as f32).collect();
+    let trim = || Some(EditTrim { skip_secs: 0.25, keep_secs: 0.5 });
+    let pieces: Vec<&[f32]> = samples.chunks(1024).collect();
+    assert_eq!(kept(16_000, trim(), &pieces).unwrap(), samples[4_000..12_000]);
+    let samples: Vec<f32> = (0..48_000).map(|i| (i as f32 * 0.05).sin()).collect();
+    let pieces: Vec<&[f32]> = samples.chunks(1024).collect();
+    let whole = kept(48_000, None, &[&samples[12_000..36_000]]).unwrap();
+    assert_eq!(whole.len(), 8_000);
+    assert_eq!(kept(48_000, trim(), &pieces).unwrap(), whole);
+}
+
+#[test]
+fn a_rate_no_aac_has_is_an_error_not_a_panic() {
+    for rate in [0, 1, 7_000, 1_000_000, u32::MAX] {
+        assert!(matches!(kept(rate, None, &[&[0.0; 64]]), Err(AudioError::Decode(_))), "{rate}");
+    }
 }
 
 #[test]

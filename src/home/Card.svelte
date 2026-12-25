@@ -4,22 +4,31 @@
   import { EMPTY_COVER } from "../lib/look";
   import { nearView } from "../lib/nearView";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
+  import { pictureAt } from "../player/thumb";
   import { HOME, type HomeItem } from "./home";
 
   /**
    * One cover of the Home, with its title and its second line: pressing it plays it. While a list's songs are on their
-   * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, and with none it is the
+   * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, for the `side` it is drawn at, and with none it is the
    * empty cover's note.
    */
-  let { item, opening, onPlay, onLit }: { item: HomeItem; opening: boolean; onPlay: () => void; onLit: (cover: string | null) => void } = $props();
+  let { item, side, opening, onPlay }: { item: HomeItem; side: number; opening: boolean; onPlay: () => void } = $props();
 
-  let cover = $state<string | null>(null);
+  /** `undefined`: its picture has not come yet, and its place is empty. */
+  let cover = $state<string | null | undefined>(undefined);
+  /** One that took a while comes in; one that was there, as when Home opens again, is there at once. */
+  let comes = $state(false);
+  const AT_ONCE_MS = 50;
   let near = $state(false);
+  const picture = $derived(pictureAt(item.thumbnailUrl, side));
   $effect(() => {
     if (!near) return;
     let cancelled = false;
-    void artworkDataUrl(item.thumbnailUrl).then((dataUrl) => {
-      if (!cancelled) cover = dataUrl;
+    const asked = performance.now();
+    void artworkDataUrl(picture).then((dataUrl) => {
+      if (cancelled) return;
+      comes = performance.now() - asked > AT_ONCE_MS;
+      cover = dataUrl;
     });
     return () => {
       cancelled = true;
@@ -37,11 +46,9 @@
   title={[item.title, item.detail].filter(Boolean).join(" · ")}
   data-action="homePlay"
   onclick={onPlay}
-  onpointerenter={() => onLit(cover)}
-  onfocus={() => onLit(cover)}
 >
-  <span class="card__cover" class:is-opening={opening} style:border-radius="{HOME.coverRadius}px" style:background={EMPTY_COVER.fill} style:color={EMPTY_COVER.note} data-cover={cover !== null}>
-    {#if cover}<img src={cover} alt="" draggable="false" />{:else}<StrokeIcon name="note" size={32} strokePx={EMPTY_COVER.strokePx} />{/if}
+  <span class="card__cover" class:is-opening={opening} style:border-radius="{HOME.coverRadius}px" style:background={EMPTY_COVER.fill} style:color={EMPTY_COVER.note} data-cover={!!cover}>
+    {#if cover}<img class:comes src={cover} alt="" draggable="false" />{:else if cover === null}<StrokeIcon name="note" size={32} strokePx={EMPTY_COVER.strokePx} />{/if}
     {#if opening}<i class="card__wait"></i>{/if}
   </span>
   <span class="card__title" data-contrast="meta">{item.title}</span>
@@ -91,6 +98,14 @@
     height: 100%;
     object-fit: cover;
   }
+  .comes {
+    animation: comes 180ms ease-out;
+  }
+  @keyframes comes {
+    from {
+      opacity: 0;
+    }
+  }
   .is-opening img {
     filter: brightness(0.5);
   }
@@ -130,8 +145,9 @@
     .card__cover {
       transition: none;
     }
-    .card__wait {
-      animation-duration: 2.4s;
+    .card__wait,
+    .comes {
+      animation: none;
     }
   }
 </style>

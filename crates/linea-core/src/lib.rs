@@ -2,19 +2,18 @@
 
 pub mod artwork;
 pub mod browser;
-pub mod calibration;
 mod diag;
+pub mod disk;
 mod guests;
+mod http;
 pub mod identity;
 pub mod lyrics;
 pub mod playback;
 pub mod player;
+pub mod text;
 pub mod track_normalization;
 pub mod types;
-mod whole;
 pub mod youtube;
-
-pub use whole::write_atomic;
 
 /// The folder the environment variable `name` gives: one that is there and empty gives none.
 pub fn given_dir(name: &str) -> Option<std::path::PathBuf> {
