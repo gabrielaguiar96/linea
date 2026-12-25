@@ -103,6 +103,8 @@ describe.if(mode !== undefined && mode !== "")("the real translators, in the bac
     expect(last.lyrics.sync).toEqual({ status: "corrected" });
     expect(corrected! - found).toBeLessThanOrEqual(CORRECTED_WITHIN_MS);
     if (translated) {
+      const resident = (name: string) => Math.round(Number(Bun.spawnSync(["ps", "-C", name, "-o", "rss="]).stdout.toString().trim().split("\n")[0]) / 1024);
+      console.log(`MEASURE resident: llama-server ${resident("llama-server")} MiB, crispasr ${resident("crispasr")} MiB`);
       expect(meanwhile.has("translating")).toBe(true);
       expect(last.lyrics.translation?.status).toEqual({ status: "done" });
       // The lines are the same ones after their times changed, and kept what they say.

@@ -58,3 +58,46 @@ EN→PT e ES→PT saem em pt-BR.
   Windows o ruy é seis vezes mais lento que o oneDNN, e a `VCOMP140.DLL` é das que o CrispASR já exige e o instalador já confere.
 - **O CRT estático vale para o workspace inteiro no Windows** (`.cargo/config.toml`), porque um programa só aceita um.
 - Só com a parte de inferência do oneDNN, a compilação a frio no Windows cai para 10 min 45 s.
+
+## Qwen3 4B no `llama-server`, só CPU
+
+Linux e Windows do GitHub, 4 CPUs virtuais. O tempo é do pedido até o primeiro lote e até a letra inteira (32 linhas), com o servidor já
+de pé; a partida dele leva 19 a 27 s no Linux e 16 s no Windows. Todas as respostas vieram com o número de linhas pedido, em lotes de 1, 4, 8 e 16.
+
+Para o inglês, no Linux, por tamanho de lote (primeiro lote / letra inteira, em segundos):
+
+| Origem | 1 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| ko | **3,0 / 62** | 5,9 / 50 | 11,6 / 46 | 20,9 / 44 |
+| ja | **2,4 / 38** | 2,7 / 28 | 5,8 / 25 | 11,1 / 25 |
+| zh | **3,6 / 57** | 4,1 / 41 | 7,8 / 36 | 15,6 / 35 |
+| es | **5,3 / 86** | 7,8 / 64 | 13,7 / 58 | 25,7 / 54 |
+| pt | **3,5 / 72** | 6,8 / 58 | 13,7 / 54 | 25,9 / 53 |
+
+Para o português, um lote por linha:
+
+| Origem | Linux | Windows |
+|---|---|---|
+| ko | 4,5 / 72 | 2,6 / 45 |
+| ja | 3,6 / 71 | 1,9 / 45 |
+| zh | 3,7 / 67 | não medido |
+
+As outras oito línguas (8 linhas) deram 3,9 a 4,9 s até a primeira para o português e 2,7 a 3,4 s para o inglês.
+
+- **Lote na CPU: 1 linha.** O de 4 passa do limite de 6 s em es e pt. A letra inteira de 32 linhas sai em 40 s a 1 min 30 s.
+- **Contexto:** mandar as linhas já traduzidas custa 0,8 s no primeiro lote de ko e 11 s na letra inteira (61 s sem, 72 s com; máquinas diferentes do mesmo tipo).
+- **Ao lado da sincronia, sem a trava do app** (dois programas, 20 pedidos de fala): a mediana vai de 0,53 para 7,8 s, e o pior de 1,2 para
+  10,8 s. É o que o `Accelerator` evita dentro do app.
+
+## No app, com os modelos reais
+
+`translate-app.yml`, Linux do GitHub, só CPU, uma rodada; o app de verdade sob o Xvfb, com os modelos já baixados (`tests/e2e/translate.e2e.test.ts`).
+
+| Letra (32 linhas, para o português) | Letra na tela | Primeiras linhas traduzidas, depois da letra | Letra inteira |
+|---|---|---|---|
+| en (Opus-MT) | 0,3 s | 2,0 s | 4,8 s |
+| es (Opus-MT) | 0,2 s | 2,8 s | 4,4 s |
+| ko (Qwen, com a partida do servidor) | 0,2 s | 5,5 s | 54,9 s |
+
+**A sincronia** da letra falada em espanhol acerta os tempos 1,6 s depois da letra sem tradução, e 3,5 s com o Qwen traduzindo a mesma
+faixa para o inglês, que terminou aos 14,5 s. A diferença, 1,8 s, cabe em um lote.

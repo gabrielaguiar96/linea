@@ -150,6 +150,7 @@ async fn lyrics_replaced_meanwhile_are_translated_anew() {
     stage.hub.set_aux_prefs(wants(Some(Target::Pt)));
     found(&stage.hub).await;
     stage.hub.tick(0).await;
+    settle().await;
     let session = stage.translation.session(0);
     assert_eq!(stage.translation.requests()[0].lines[0].1, OTHER[0]);
     say(&session, Done, &[("l0", "a noite de chuva")]).await;
