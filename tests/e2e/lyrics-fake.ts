@@ -44,6 +44,14 @@ export const QUICK_SONG: FakeLyrics = {
   lrc: Array.from({ length: 200 }, (_, i) => `[${String(Math.floor((5 + 0.3 * i) / 60)).padStart(2, "0")}:${((5 + 0.3 * i) % 60).toFixed(2).padStart(5, "0")}] quick line ${i + 1}`).join("\n"),
 };
 
+/** Three lines, then 27 s with nobody singing: the interlude's dots are a line of their own. */
+export const INTERLUDE_SONG: FakeLyrics = {
+  title: "interlude song",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  lrc: [5, 9, 13, 40, 44, 48].map((s, i) => `[00:${String(s).padStart(2, "0")}.00] interlude song line ${i + 1}`).join("\n"),
+};
+
 /** Lyrics without timing (LRCLIB gives only `plainLyrics`): the window says the sync's state. */
 export const PLAIN_SONG: FakeLyrics = {
   title: "plain song",
@@ -136,5 +144,5 @@ export function startLyricsFake(): { hits: () => number; release: (title: string
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG]);
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG, INTERLUDE_SONG]);
 }
