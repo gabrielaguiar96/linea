@@ -237,6 +237,24 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     for (const title of [...(await titles()), "Linea album", "Vídeos em alta"]) expect(log()).not.toContain(title);
   }, 120_000);
 
+  test("a_list_pressed_twice_opens_once_and_leaves_home", async () => {
+    // With a song in the player: only the answer to the press leaves Home.
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    const card = `[data-home] [aria-label*="Linea album"]`;
+    await until("the album", async () => (await evaluate(`String(!!document.querySelector(${JSON.stringify(card)}))`)) === "true");
+    ytmusic.options.listMs = 1_000;
+    try {
+      await evaluate(`(() => { const card = document.querySelector(${JSON.stringify(card)}); card.click(); setTimeout(() => card.click(), 150); return ''; })()`);
+      await Bun.sleep(400);
+      expect(await evaluate(`document.querySelector(${JSON.stringify(card)}).getAttribute('aria-busy')`)).toBe("true");
+      await plays("lineasong01");
+      await until("the song's screen", async () => (await surface()) !== "home", 5_000);
+    } finally {
+      ytmusic.options.listMs = 0;
+    }
+  }, 120_000);
+
   test("a_player_closed_opened_and_played_at_once_leaves_home", async () => {
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
@@ -613,6 +631,23 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("all of them", async () => said(LEFT) + said(STAYED) >= left + stayed + 3);
     expect(said(STAYED)).toBe(stayed);
     await until("a Home of nobody's", async () => (await titles()).length >= 2);
+  }, 120_000);
+
+  test("signed_out_the_accounts_cover_is_not_left_behind_the_empty_home", async () => {
+    await nobody();
+    await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
+    const covers = async () => Number(await evaluate("String(document.querySelectorAll('[data-home-backdrop] img').length)"));
+    await until("a cover behind", async () => (await surface()) === "home" && (await covers()) > 0);
+    ytmusic.options.documentMs = 8_000; // the next Home takes a while
+    try {
+      await invokes("music_sign_out");
+      await until("an empty Home", async () => (await titles()).length === 0, 5_000);
+      await until("nothing behind it", async () => (await covers()) === 0, 2_000);
+      expect(await titles()).toEqual([]);
+    } finally {
+      ytmusic.options.documentMs = 0;
+    }
+    await until("the next Home", async () => (await titles()).length >= 2 && (await covers()) > 0);
   }, 120_000);
 
   test("a_page_whose_document_is_slow_to_come_is_waited_for", async () => {

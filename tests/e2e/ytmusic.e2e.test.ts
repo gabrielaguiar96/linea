@@ -893,9 +893,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 600, 600)).toBe(true);
     type Seen = { place: Box | null; lyrics: boolean; words: string; field: Box | null };
+    // The list's own visibility, not a line's: a line's passes with the list's step, so it is still `visible` for a moment in a list that is gone.
     const seen = async () =>
       JSON.parse(await evaluate(`JSON.stringify((() => { const box = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
-        const list = document.querySelector('[data-line]'); return { place: box(document.querySelector('[data-ad-place], [data-yt-place]')), lyrics: !!list && getComputedStyle(list).visibility === 'visible', words: document.getElementById('linea').innerText, field: box(document.querySelector('[data-search-input]')) }; })())`)) as Seen;
+        const list = document.querySelector('[data-line]'); return { place: box(document.querySelector('[data-ad-place], [data-yt-place]')), lyrics: !!list && getComputedStyle(list.closest('.lyrics')).visibility === 'visible', words: document.getElementById('linea').innerText, field: box(document.querySelector('[data-search-input]')) }; })())`)) as Seen;
     /** The page is where the ad goes, and Linea says it is one. */
     const adIsThere = async () => {
       const now = await seen();

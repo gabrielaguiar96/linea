@@ -130,6 +130,19 @@ impl Updates {
         (self.told)(&self.state_of(status));
     }
 
+    /// Once the person has turned it off nothing more is said ([`Updates::turned_off`]).
+    fn while_wanted(&self, status: Status) {
+        {
+            // Asked with the state held: the word of the turning off comes after this one, and stays.
+            let mut now = self.lock();
+            if !(self.wanted)() {
+                return;
+            }
+            now.status = status.clone();
+        }
+        (self.told)(&self.state_of(status));
+    }
+
     /// The app's whole life.
     pub async fn keep_looking(&self) {
         if self.policy == UpdatePolicy::Off {
@@ -147,16 +160,20 @@ impl Updates {
     pub async fn look(&self) {
         let Some(source) = self.source.as_ref().filter(|_| self.policy != UpdatePolicy::Off && (self.wanted)()) else { return };
         let _one = self.looking.lock().await;
+        // It waited for another look, and may not be wanted any more.
+        if !(self.wanted)() {
+            return;
+        }
         let found = !matches!(self.lock().status, Status::Ready { .. } | Status::Available { .. });
         let say = |status| {
             if found {
-                self.become_(status);
+                self.while_wanted(status);
             }
         };
         say(Status::Checking);
         let offer = match source.check().await {
             Ok(Some(offer)) => offer,
-            Ok(None) => return self.drop_for(Status::UpToDate),
+            Ok(None) => return self.drop_for(if (self.wanted)() { Status::UpToDate } else { Status::Idle }),
             Err(reason) => return say(Status::Failed { reason }),
         };
         let version = offer.version();
@@ -417,6 +434,58 @@ mod tests {
         bench.wanted.store(true, Ordering::SeqCst);
         bench.updates.look().await;
         assert_eq!(bench.status(), ready("0.0.2"));
+    }
+
+    #[tokio::test]
+    async fn turned_off_amid_a_look_it_says_nothing_more() {
+        /// The person turns it off as the version starts to come, and it fails.
+        struct TurnsOff(Arc<AtomicBool>);
+        #[async_trait]
+        impl Offer for TurnsOff {
+            fn version(&self) -> String {
+                "0.0.2".into()
+            }
+            fn notes(&self) -> Option<String> {
+                None
+            }
+            async fn download(&self, percent: &(dyn Fn(u8) + Send + Sync)) -> Result<Vec<u8>, Failure> {
+                percent(50);
+                self.0.store(false, Ordering::SeqCst);
+                percent(100);
+                Err(Failure::Network)
+            }
+            fn install(&self, _: &[u8], _: bool) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        struct Finds(Arc<AtomicBool>);
+        #[async_trait]
+        impl Source for Finds {
+            async fn check(&self) -> Result<Option<Arc<dyn Offer>>, Failure> {
+                Ok(Some(Arc::new(TurnsOff(self.0.clone()))))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let wanted = Arc::new(AtomicBool::new(true));
+        let wants = wanted.clone();
+        let updates = Updates::new("0.0.1".into(), UpdatePolicy::SelfUpdate, dir.path().join("updates"), Some(Box::new(Finds(wanted.clone()))), move || wants.load(Ordering::SeqCst), |_| ());
+        updates.look().await;
+        assert_eq!(updates.state().status, Status::Downloading { version: "0.0.2".into(), percent: Some(50) }, "the word that is left is the turning off's");
+        updates.turned_off();
+        assert_eq!(updates.state().status, Status::Idle);
+    }
+
+    #[tokio::test]
+    async fn a_look_that_waited_for_another_asks_again_whether_it_is_wanted() {
+        let bench = bench(UpdatePolicy::SelfUpdate, &[NEW]);
+        let other = bench.updates.looking.lock().await;
+        let look = bench.updates.look();
+        tokio::pin!(look);
+        assert!(tokio::time::timeout(Duration::ZERO, look.as_mut()).await.is_err());
+        bench.wanted.store(false, Ordering::SeqCst);
+        drop(other);
+        look.await;
+        assert!(bench.told.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -3255,6 +3255,31 @@ fn an_ad_is_not_skipped_and_the_song_turns_after_it() {
     assert!(rig.player.current().unwrap().playing);
 }
 
+/// The ad that held the turn back came after the song's end, which is read again when it is over.
+#[test]
+fn a_song_that_ended_before_the_ad_turns_after_it_too() {
+    let rig = playing_paired(&["a"]);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 250));
+    rig.player.report(ad(ReportedState::Playing, 1_000, T + 500));
+    rig.player.set_recording(ResultKind::Video);
+    rig.player.report(ad(ReportedState::Playing, 1_250, T + 750));
+    assert_eq!(rig.take(), []);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 1_000));
+    assert_eq!(rig.take(), [load("a-clip", false, 0)]);
+}
+
+/// The engine fails amid the ad: nothing else will say that it is over.
+#[test]
+fn a_failure_amid_an_ad_leaves_the_song_in_the_recording_chosen() {
+    let rig = playing_paired(&["a"]);
+    rig.player.report(ad(ReportedState::Playing, 1_000, T + 250));
+    rig.player.set_recording(ResultKind::Video);
+    rig.player.fail(Some(rig.last_id()), "ytmusic-offline");
+    let state = rig.player.state();
+    assert_eq!(state.queue[state.current.unwrap()].video_id, "a-clip");
+    assert!(matches!(state.status, PlayerStatus::Failed { .. }) && !state.ad);
+}
+
 /// The mode left over an ad: what opens it again has the recording chosen by then.
 #[test]
 fn a_choice_an_ad_held_back_is_kept_when_the_mode_closes() {

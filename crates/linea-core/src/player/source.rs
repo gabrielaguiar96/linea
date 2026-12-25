@@ -395,6 +395,14 @@ impl Inner {
         self.save(fx);
     }
 
+    /// The turn an ad held back ([`turn`](Self::turn)), once nothing says there is one: also over an end or a failure, which
+    /// say nothing else of the song.
+    fn turn_after_ad(&mut self, fx: &mut Effects) {
+        if self.turns_after_ad {
+            self.by_itself(|inner| inner.turn(fx));
+        }
+    }
+
     /// `kind` is the recording chosen: the current song goes on in it, and the next ones start in it.
     fn choose(&mut self, kind: ResultKind, fx: &mut Effects) {
         self.recording = Some(kind);
@@ -1034,7 +1042,7 @@ impl YouTubePlayer {
                 _ => false,
             };
             if stopped && report.error.is_none() && (report.ad || report.state != ReportedState::Playing) {
-                return; // it lasts until the next `Load`, or until the song plays
+                return inner.turn_after_ad(fx); // it lasts until the next `Load`, or until the song plays
             }
             let author = report.author.as_deref().map(str::trim).filter(|a| !a.is_empty());
             if let Some(code) = report.error {
@@ -1054,10 +1062,10 @@ impl YouTubePlayer {
                     }
                     ErrorRule::Stop(reason) => inner.status = PlayerStatus::Failed { reason },
                 }
-                return;
+                return inner.turn_after_ad(fx);
             }
             if !inner.counts(&report) {
-                return; // the end already gone by, read once more
+                return inner.turn_after_ad(fx); // the end already gone by, read once more
             }
             inner.intent.report(&report);
             report.rate_permille = report.rate_permille.filter(|&rate| rate > 0);
@@ -1108,9 +1116,7 @@ impl YouTubePlayer {
                         && report.position_at_ms >= last.position_at_ms + STALL_GAP_MS
                 }));
             inner.last = Some(report);
-            if inner.turns_after_ad {
-                inner.by_itself(|inner| inner.turn(fx));
-            }
+            inner.turn_after_ad(fx);
         })
     }
 
@@ -1240,6 +1246,7 @@ impl YouTubePlayer {
             if let Some(PlayerCommand::Load { start_ms, .. }) = inner.pending.take() {
                 inner.queue.position_ms = start_ms;
             }
+            inner.turn_after_ad(fx);
             inner.save(fx);
         });
     }

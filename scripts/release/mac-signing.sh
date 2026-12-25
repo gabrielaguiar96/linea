@@ -3,7 +3,8 @@
 # LINEA_MAC_SIGNING). Nothing is guessed from the secrets that happen to be there: a release never goes out signed in
 # another way than the one chosen.
 #   adhoc: no Apple secret at all.
-#   developer-id: all six, and the key's file for the notarization (APPLE_API_KEY_PATH, for the next steps).
+#   developer-id: not yet. The .dmg's notarization comes with the owner's Apple account (docs/plans/2026-12-14-fase1-empacotamento.md,
+#     Task 8), and without it a release would go out signed by halves.
 set -eu
 SECRETS="APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8"
 fail() { echo "mac-signing: $1" >&2; exit 1; }
@@ -13,11 +14,6 @@ case "${1:-}" in
   adhoc)
     for name in $SECRETS; do ! given "$name" || fail "adhoc, and $name is set"; done
     ;;
-  developer-id)
-    for name in $SECRETS; do given "$name" || fail "developer-id needs $name"; done
-    key="${RUNNER_TEMP:?}/AuthKey.p8"
-    (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$key")
-    echo "APPLE_API_KEY_PATH=$key" >> "${GITHUB_ENV:?}"
-    ;;
+  developer-id) fail "developer-id waits for the notarization (Task 8 of the packaging plan)" ;;
   *) fail "set the repository variable LINEA_MAC_SIGNING to adhoc or developer-id" ;;
 esac

@@ -22,12 +22,16 @@
 !macro NSIS_HOOK_POSTINSTALL
   Push $0
   !insertmacro LINEA_COUNT_MISSING $0
+  ; Who said no as they installed it is not asked again at each new version, which comes by itself.
   ${If} $0 > 0
+  ${AndIf} $UpdateMode <> 1
     ; It asks for the administrator, which this installer is not: only "runas" shows the question. No exit code comes back,
     ; so what counts is whether the DLLs are there now, the app's own rule.
     ExecShellWait "runas" "$INSTDIR\vc_redist.x64.exe" "/install /quiet /norestart"
     !insertmacro LINEA_COUNT_MISSING $0
+    ; (/SD answers for a silent install, /S. A passive one, /P, would wait for a hand.)
     ${If} $0 > 0
+    ${AndIf} $PassiveMode <> 1
       MessageBox MB_OK|MB_ICONINFORMATION "Linea is installed, but the Microsoft Visual C++ runtime is not. Lyrics will show; only their audio sync needs it." /SD IDOK
     ${EndIf}
   ${EndIf}

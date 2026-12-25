@@ -61,14 +61,16 @@ export interface Turning {
   /** The song asked it of, by the ids of its two recordings: the item has the one that plays. */
   ids: readonly string[];
   view: PlayerView;
-  /** Pressed back before the state had what was pressed first: it shows the one asked for, and may still show the other
-   *  before the player is back in it. This many more states are given to that. */
+  /** Pressed again before the state had what was pressed first: it shows the one asked for, or will on the way, and may
+   *  still show the other before the player is back in it. This many more states are given to that. */
   mayPass: number;
 }
 
-export function turnTo(item: QueueItem, view: PlayerView): Turning {
+/** `before`: what was still to come as this was pressed. */
+export function turnTo(item: QueueItem, view: PlayerView, before: Turning | null): Turning {
   const ids = [item.videoId, ...(item.pair ? [item.pair.videoId] : [])];
-  return { ids, view, mayPass: recordingOf(item, undefined) === view ? HOLD_SCANS : 0 };
+  const again = before !== null && before.ids.includes(item.videoId);
+  return { ids, view, mayPass: again || recordingOf(item, undefined) === view ? HOLD_SCANS : 0 };
 }
 
 /** What is still to come at the next state: nothing once the item plays in the recording asked for, is another song or has

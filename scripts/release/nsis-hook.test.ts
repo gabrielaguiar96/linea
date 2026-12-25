@@ -44,6 +44,15 @@ test("nsis_hook_never_blocks_a_silent_install", () => {
   expect(boxes.filter((line) => !line.includes("/SD "))).toEqual([]);
 });
 
+// The updater runs the installer with /P /UPDATE: nobody is there to answer.
+test("nsis_hook_asks_nothing_of_a_new_version_that_comes_by_itself", () => {
+  const post = macro("NSIS_HOOK_POSTINSTALL");
+  expect(post).toMatch(/\$\{If\} \$0 > 0\n  \$\{AndIf\} \$UpdateMode <> 1\n\s*ExecShellWait/);
+  expect(post).toMatch(/\$\{AndIf\} \$PassiveMode <> 1\n\s*MessageBox/);
+  // It goes whatever was asked.
+  expect(post).toMatch(/\n  Delete "\$INSTDIR\\vc_redist\.x64\.exe"/);
+});
+
 test("uninstall_with_the_data_box_takes_the_cache", () => {
   const taken = macro("NSIS_HOOK_POSTUNINSTALL");
   expect(taken.trim()).toStartWith("${If} $DeleteAppDataCheckboxState = 1\n  ${AndIf} $UpdateMode <> 1\n");
