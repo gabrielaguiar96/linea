@@ -1,5 +1,5 @@
-// Linea's side of the YouTube Music page: runs at the start of every document of the page's webview, after song.js and
-// in one function with it (`SCRIPT` in mod.rs), and does something only in the page itself (`window.__LINEA_ORIGIN`,
+// Linea's side of the YouTube Music page: runs at the start of every document of the page's webview, after song.js
+// and picture.js and in one function with them (`SCRIPT` in mod.rs), and does something only in the page itself (`window.__LINEA_ORIGIN`,
 // which the Rust side sets first). The page has no way into Linea: the Rust side evaluates `window.__linea.*`, and
 // takes only what `snapshot` and `answers` return.
 //
@@ -29,6 +29,13 @@
 // The queue is Linea's: from the end of a song to the next `load`, and before the first one, whatever the page
 // starts is stopped before it sounds. All numbers here were measured: docs/spikes/ytmusic/results.md.
 if (window.top !== window || window.location.origin !== window.__LINEA_ORIGIN) return;
+
+// The player keeps what it was last asked for (`picture.js`) for every page to come, and one that ends before it is asked
+// for "auto" again leaves it there: a picture was once held at 144p by it. Nobody chooses one in Linea, so it goes before
+// the player reads it.
+try {
+  window.localStorage.removeItem("yt-player-quality");
+} catch {} // a page with no store has none
 
 const NO_CLIP = "MUSIC_VIDEO_TYPE_ATV";
 /** How long the page is given to answer; signed in, it leaves some of its first asks with no answer at all. */
@@ -108,6 +115,35 @@ const tick = (event = {}) => {
   if (watching || document.hidden || !awaitsFrame(now.song)) return;
   watching = true;
   setTimeout(() => ((watching = false), tick()), FRAME_MS);
+};
+
+/** Whether a screen of Linea's shows the clip, the last one that kept a place for it. */
+let clipGoes = false;
+const ASKED_EVERY_MS = 250;
+let shows = null;
+let looksAgain = false;
+/** What becomes of the picture (picture.js). While a better one is asked for it is looked at whoever reads the page: the
+ *  player goes back to "auto" even so. */
+const seePicture = () => {
+  const { song } = now;
+  const [width, height] = [window.innerWidth, window.innerHeight].map((side) => Math.round(side * (window.devicePixelRatio || 1)));
+  const { range, ...next } = picture(
+    shows,
+    {
+      load: song ? song.loadId : null,
+      px: width * height,
+      plays: Boolean(clipGoes && song && song.phase === "on" && song.state === PLAYING && !song.ad && song.frame && song.clip !== false),
+      ad: Boolean(player()?.classList.contains("ad-showing")),
+      fetched: ask("getPlaybackQuality"),
+      best: () => bestOf(ask("getStatsForNerds")?.resolution),
+    },
+    Date.now(),
+  );
+  shows = next;
+  if (range) ask("setPlaybackQualityRange", ...range);
+  if (!next.asked || looksAgain) return;
+  looksAgain = true;
+  setTimeout(() => ((looksAgain = false), seePicture()), ASKED_EVERY_MS);
 };
 
 const THERE = "ytmusic-you-there-renderer yt-button-renderer button";
@@ -431,6 +467,7 @@ window.__linea = {
   snapshot() {
     isolate();
     tick();
+    seePicture();
     return {
       atMs: Date.now(),
       ready: Boolean(player() && typeof player().loadVideoById === "function"),
@@ -444,6 +481,7 @@ window.__linea = {
   load(id, play, startMs, loadId) {
     if (asks.open) asks.open.loaded = true;
     tick({ load: { id, play, atS: startMs / 1000, loadId } });
+    seePicture();
     if (play) answerThere();
   },
   again: (loadId) => tick({ again: { loadId } }),
@@ -457,6 +495,7 @@ window.__linea = {
 
   only(on, radius, clip) {
     isolates = on;
+    clipGoes = on && clip;
     keepOnly();
     root().classList.toggle("linea-video", on);
     root().classList.toggle("linea-cover", on && !clip);

@@ -36,7 +36,7 @@ pub use storage::Storage;
 
 /// What runs at the start of every document of the page, after `window.__LINEA_ORIGIN` is set: the song's rules, the
 /// page's script and its audio's, in one function, so that nothing but `window.__linea` is left in the page.
-const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), include_str!("audio.js"), "})();\n");
+const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("picture.js"), include_str!("page.js"), include_str!("audio.js"), "})();\n");
 
 /// The page's own webview, which no capability names: this and its number (`Worker::pages`). One that goes may still have
 /// something to say as the next one comes, and is told apart.
@@ -45,8 +45,8 @@ const LABEL: &str = "youtube-music-";
 pub const SEEN_EVENT: &str = "linea://video-seen";
 /// The video's corners: `VIDEO_RADIUS` of `src/player/layout.ts`.
 const RADIUS: u32 = 10;
-/// The page's size before Linea's screen has a place for it: the smallest that YouTube takes.
-const FIRST_SIZE: PhysicalSize<u32> = PhysicalSize::new(480, 270);
+/// The first size of the window with the clip (`PLAYER_DEFAULT_SIZE` in src/player/layout.ts), in its page's pixels.
+const CLIP_WINDOW: [u32; 2] = [960, 530];
 /// Out of the window, where the page plays on.
 const AWAY_X: f64 = -4000.0;
 /// The page gives up on an ask of its own after 10 s, and says so; one that says nothing at all is given up here.
@@ -74,7 +74,7 @@ pub struct Site {
 pub struct Engine {
     orders: mpsc::UnboundedSender<Order>,
     video_seen: Arc<AtomicBool>,
-    /// This page was asked for its Home before: the one it came with was given.
+    /// The document that is there gave its Home: another ask for it is for a newer one, and what comes after it can be asked for.
     gave_home: Arc<AtomicBool>,
 }
 
@@ -85,8 +85,8 @@ enum Order {
     /// The account's things go, with the page closed and nothing else done meanwhile (`account::music_sign_out`).
     SignOut,
     Event(Event),
-    /// Somebody waits for the page itself (`Engine::up`), until they drop the other end. Dropped here, the page closed.
-    Wait(oneshot::Sender<()>),
+    /// Somebody waits for the page itself (`Engine::up`): whether somebody is signed in to it. Dropped, the page closed.
+    Wait(oneshot::Sender<bool>),
     /// Of the page's webview `n`: of one that is gone it says nothing.
     Of(u64, Event),
     Ask(String, oneshot::Sender<String>),
@@ -101,7 +101,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -223,13 +223,13 @@ struct Worker {
     /// How many there have been: the number of the one there now.
     pages: u64,
     times: Times,
-    /// The size the page has: it keeps it out of sight.
+    /// The page's, out of sight ([`Effect::Stays`]).
     size: PhysicalSize<u32>,
     scale: f64,
     audio: Audio,
     sheet: account::Sheet,
     /// Who waits for the page itself ([`Order::Wait`]).
-    waiting: Vec<oneshot::Sender<()>>,
+    waiting: Vec<oneshot::Sender<bool>>,
     /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
     #[cfg(target_os = "linux")]
     apart: bool,
@@ -316,14 +316,17 @@ impl Worker {
             };
             let app = self.app.clone();
             let Some(context) = app.try_state::<AppContext>() else { continue }; // the app is starting
-            if matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
+            // One about to open has its size by it.
+            if self.page.is_none() || matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
-            self.waiting.retain(|who| !who.is_closed());
             let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
             self.times.event(&event);
             if event == Event::Tick {
-                radio::keep(&app, &self.engine);
+                // One asked of a page on its way would fail, and wait for the next time it may be asked.
+                if self.driver.hears() {
+                    radio::keep(&app, &self.engine);
+                }
                 #[cfg(target_os = "macos")]
                 self.asks_whether_anything_comes();
                 if self.driver.has_account() {
@@ -333,8 +336,14 @@ impl Worker {
             match &event {
                 Event::Command(PlayerCommand::Load { video_id, load_id, .. }) => self.audio.plays(Some((*load_id, video_id))),
                 Event::Command(PlayerCommand::Stop) => self.audio.plays(None),
-                Event::Document(_) => self.audio.another_page(),
+                Event::Document(_) => {
+                    self.audio.another_page();
+                    self.engine.gave_home.store(false, Ordering::SeqCst);
+                }
                 _ => {}
+            }
+            if event == Event::Rescaled {
+                self.sheet_moves();
             }
             let (ticked, leaves) = (event == Event::Tick, event == Event::Leaves);
             for effect in self.driver.on(event, now) {
@@ -403,10 +412,20 @@ impl Worker {
                 if let Some(Err(error)) = self.page.as_ref().map(|page| page.set_bounds(self.rect_at(bounds))) {
                     tracing::warn!(%error, "the YouTube Music page did not move");
                 }
-                self.size = bounds.map_or(self.size, |at| PhysicalSize::new(at.width, at.height));
+            }
+            Effect::Stays(size) => {
+                self.size = size;
+                if let Some(Err(error)) = self.page.as_ref().filter(|_| !self.engine.video_seen()).map(|page| page.set_bounds(self.rect_at(None))) {
+                    tracing::warn!(%error, "the YouTube Music page has not the clip's size");
+                }
             }
             Effect::Browse(url) => self.app.state::<Links>().open(&self.app, &url),
             Effect::Ready(session) => context.player.frame_ready(session),
+            Effect::Up(signed_in) => {
+                for who in self.waiting.drain(..) {
+                    let _ = who.send(signed_in); // who no longer waits is not told
+                }
+            }
             Effect::Report(report) => context.player.report(report),
             Effect::Reload(load_id) => {
                 tracing::info!("the YouTube Music page lost its song: asked for again");
@@ -471,7 +490,8 @@ impl Worker {
             // The person may be typing in Linea's search.
             .focused(false)
             .on_new_window(Links::hook(&self.app))
-            // Only of the page itself, never of a frame in it (`on_navigation` does not tell them apart).
+            // Only of the page itself, never of a frame in it. `on_navigation` is asked for the frames' too on macOS and Linux,
+            // with nothing but the address (measured), so nothing is refused there: an ad's frame would be, or a sign-in's.
             .on_page_load(move |_, load| {
                 if load.event() == PageLoadEvent::Started {
                     let _ = engine.orders.send(Order::Of(number, Event::Document(load.url().clone())));
@@ -507,6 +527,13 @@ impl Worker {
     }
 }
 
+/// Where the clip goes before Linea's screen has had a place for it: the whole window it is seen in, at its last size or
+/// at the first, since the screen alone knows how much of it is the clip's.
+fn first_place(window: Option<[u32; 2]>) -> Rect {
+    let [width, height] = window.unwrap_or(CLIP_WINDOW);
+    Rect { x: 0.0, y: 0.0, width: width.max(CLIP_WINDOW[0]).into(), height: height.max(CLIP_WINDOW[1]).into() }
+}
+
 /// Safari's own user agent, with this Mac's version of it: YouTube Music refuses WKWebView's ("not optimized for your
 /// browser"). The other webviews' own do.
 #[cfg(target_os = "macos")]
@@ -538,13 +565,24 @@ mod tests {
     }
 
     #[test]
-    fn each_page_has_a_label_of_its_own_and_no_capability_names_any() {
+    fn each_page_has_a_label_of_its_own_and_every_capability_is_of_lineas_page_alone() {
         assert_eq!(number_of(&format!("{LABEL}12")), Some(12));
         for other in ["main", "youtube-music", "youtube-music-", "youtube-music-x"] {
             assert_eq!(number_of(other), None, "{other}");
         }
-        let capability: Value = serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
-        assert_eq!((&capability["webviews"], &capability["windows"]), (&serde_json::json!(["main"]), &Value::Null));
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |file: std::path::PathBuf| std::fs::read_to_string(file).unwrap();
+        let given: Vec<_> = std::fs::read_dir(here.join("capabilities")).unwrap().map(|file| file.unwrap().path()).collect();
+        assert!(!given.is_empty());
+        for file in given {
+            let capability: Value = serde_json::from_str(&read(file.clone())).unwrap_or_else(|error| panic!("{file:?} is one capability, in JSON: {error}"));
+            assert_eq!((&capability["webviews"], &capability["windows"], &capability["remote"]), (&serde_json::json!(["main"]), &Value::Null, &Value::Null), "{file:?}");
+        }
+        // Nor does the app's configuration, which may bring its own.
+        for file in ["tauri.conf.json", "tauri.windows.conf.json"] {
+            let config: Value = serde_json::from_str(&read(here.join(file))).unwrap();
+            assert_eq!(config["app"]["security"]["capabilities"], Value::Null, "{file}");
+        }
     }
 
     #[test]
@@ -556,6 +594,18 @@ mod tests {
     fn the_mark_of_the_pages_session_is_the_one_the_readers_know() {
         let written: String = linea_media::own::OWN_MARK.chars().map(|c| format!("\\u{:04x}", u32::from(c))).collect();
         assert!(SCRIPT.contains(&format!("const OWN_MARK = \"{written}\";")), "{written}");
+    }
+
+    #[test]
+    fn before_its_first_place_the_clip_has_the_whole_window_it_is_seen_in() {
+        let size = |window| {
+            let Rect { width, height, .. } = first_place(window);
+            [width, height]
+        };
+        assert_eq!(size(None), [960.0, 530.0]);
+        assert_eq!(size(Some([1700, 973])), [1700.0, 973.0]);
+        assert_eq!(size(Some([480, 800])), [960.0, 800.0], "the window opens wider than that one");
+        assert!(include_str!("../../../src/player/layout.ts").contains(&format!("export const PLAYER_DEFAULT_SIZE = {{ width: {}, height: {} }}", CLIP_WINDOW[0], CLIP_WINDOW[1])));
     }
 
     #[test]

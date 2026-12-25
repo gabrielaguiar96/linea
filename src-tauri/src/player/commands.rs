@@ -117,28 +117,29 @@ pub fn player_recording(context: State<'_, AppContext>, view: PlayerView) {
 }
 
 /// A card of the Home is pressed: its song, or every song of its album, playlist or mix, plays in the YouTube mode. The
-/// error is a code: `network | changed | empty`. If something else was asked for while a list was read, that one plays on.
+/// error is a code: `network | changed | empty`. `null`: the person moved on while a list was read (`Wants::moved_on`), and
+/// nothing of it plays.
 #[tauri::command]
-pub async fn music_open(context: State<'_, AppContext>, item: HomeItem) -> Result<PlayerState, String> {
+pub async fn music_open(context: State<'_, AppContext>, item: HomeItem) -> Result<Option<PlayerState>, String> {
     open_item(&context, item).await.map_err(str::to_string)
 }
 
-pub async fn open_item(context: &AppContext, item: HomeItem) -> Result<PlayerState, &'static str> {
+pub async fn open_item(context: &AppContext, item: HomeItem) -> Result<Option<PlayerState>, &'static str> {
     let songs = match item.song() {
         Ok(song) => vec![song],
         Err(list) => {
             let engine = context.engine.as_ref().ok_or("network")?;
-            let (opening, asked) = (context.home.opens_list(), context.player.wants().orders);
+            let (opening, asked) = (context.home.opens_list(), context.player.wants().moved_on);
             let songs = songs_of(engine, &list).await;
-            if !context.home.is_last(opening) || context.player.wants().orders != asked {
-                return Ok(context.player.state());
+            if !context.home.is_last(opening) || context.player.wants().moved_on != asked {
+                return Ok(None);
             }
             songs?
         }
     };
     set_mode(context, true);
     take_over(context);
-    Ok(context.player.play_all(songs))
+    Ok(Some(context.player.play_all(songs)))
 }
 
 /// Whether the YouTube Music page shows the video now: what `linea://video-seen` said last, for a screen that comes after.
