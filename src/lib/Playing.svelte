@@ -90,6 +90,7 @@
     onNext,
     onSeek = undefined,
     onQueue,
+    onAutoplay,
     onChoose,
     onPlayResult,
     onAddResult,
@@ -151,6 +152,8 @@
     /** Absent, the progress only shows (R8). */
     onSeek?: (fraction: number) => void;
     onQueue: (op: QueueOp) => void;
+    /** The queue's "Autoplay" switch. */
+    onAutoplay: (on: boolean) => void;
     /** A result chosen in the search: beside the clip it is played and the search stays (`onPlayResult`). */
     onChoose: (result: SearchResult) => void;
     onPlayResult: (result: SearchResult) => void;
@@ -513,7 +516,7 @@
         <div class="lyrics__panel ptc__panel">
           {#if panels.panel === "queue"}
             <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
-              <QueuePanel {queue} {current} kept={panels} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
+              <QueuePanel {queue} {current} kept={panels} radio={player} {onAutoplay} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
             </div>
           {:else}
             <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={placed.player?.mode === "below" ? "strip" : "bar"} />

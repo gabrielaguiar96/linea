@@ -6,13 +6,14 @@
   import StateMessage from "../lib/StateMessage.svelte";
   import type { QueueItem, QueueOp } from "../lib/state";
   import { listFade } from "./listFade";
-  import { UNPLAYABLE_REASONS, queueSections, upNextCount } from "./queue";
+  import { type Radio, UNPLAYABLE_REASONS, queueSections, radioNote } from "./queue";
   import { type Kept, queueFollow } from "./queueFollow";
   import QueueRow from "./QueueRow.svelte";
 
   /**
    * Linea's local queue, in loose rows on the window's background, in sections: "Played" (dimmed),
-   * "Now playing" and "Up next · N". Each row has its picture, square for a song and 16:9 for a
+   * "Now playing", "Up next · N", the ones the person chose, and "Autoplay", the similar songs that go on after them,
+   * with its switch (`radio`). Each row has its picture, square for a song and 16:9 for a
    * video (`thumb.ts`). The current item is lit; why an
    * item cannot play is said under it. Play, move up, move down and remove on every item. An item with
    * no title (one an older build found with the removed Data API search, whose metadata left the disk
@@ -22,8 +23,8 @@
    * even at N = 0. It opens at "Now playing", the played ones above, and goes with the music until the
    * person scrolls it (`queueFollow`). Every row keeps its index in the whole queue, the one the queue commands take.
    *
-   * `intro` makes it the list in the lyrics' place when there are none (spec 10.2): "Up next · N" alone,
-   * under that text, with the same rows and actions.
+   * `intro` makes it the list in the lyrics' place when there are none (spec 10.2): "Up next · N" alone, with all that
+   * comes next, chosen or not, under that text, with the same rows and actions.
    *
    * `kept` keeps where the person left it, for the screen that shows it next (`Panels`).
    *
@@ -35,10 +36,22 @@
     lead = 0,
     intro = null,
     kept,
+    radio = null,
+    onAutoplay,
     onOp,
-  }: { queue: QueueItem[]; current: number | null; lead?: number; intro?: string | null; kept?: Kept; onOp: (op: QueueOp) => void } = $props();
+  }: {
+    queue: QueueItem[];
+    current: number | null;
+    lead?: number;
+    intro?: string | null;
+    kept?: Kept;
+    radio?: Radio | null;
+    onAutoplay?: (on: boolean) => void;
+    onOp: (op: QueueOp) => void;
+  } = $props();
 
-  const sections = $derived(queueSections(queue, current));
+  const sections = $derived(queueSections(queue, current, intro === null ? radio?.automatic : 0));
+  const note = $derived(radio && radioNote(radio));
 
   /** An item with no title has only its id to say; otherwise the channel, and the length kept apart. */
   function detail(item: QueueItem): string {
@@ -123,9 +136,21 @@
       </section>
     {/if}
     <section data-queue-section="next">
-      {@render heading(`${t("upNext")} · ${upNextCount(queue, current)}`, true)}
+      {@render heading(`${t("upNext")} · ${sections.next.length}`, true)}
       {@render rows(sections.next, false)}
     </section>
+    {#if intro === null && radio !== null}
+      <section data-queue-section="automatic">
+        <div class="queue__auto">
+          {@render heading(t("autoplaySection"))}
+          <button class="switch" type="button" role="switch" aria-checked={radio.autoplay} aria-label={t("autoplaySection")} title={t("autoplaySection")} data-action="autoplay" onclick={() => onAutoplay?.(!radio.autoplay)}><i></i></button>
+        </div>
+        {#if note !== null}
+          <p class="queue__note" style:font-size="{LIST.detailPx}px" style:line-height="{LIST.detailLine}px" style:color="rgba(255,255,255,{LIST.detailAlpha})" role="status" data-contrast="meta" data-queue-note>{t(note)}</p>
+        {/if}
+        {@render rows(sections.automatic, false)}
+      </section>
+    {/if}
   </div>
 {/if}
 
@@ -153,6 +178,64 @@
   .queue__title {
     margin: 0;
     text-transform: uppercase;
+  }
+  .queue__auto {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  /* Its right edge is the rows' own controls'. */
+  .switch {
+    flex: none;
+    height: 24px;
+    margin-right: 10px;
+    padding: 3px 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  .switch i {
+    display: block;
+    box-sizing: border-box;
+    width: 32px;
+    height: 18px;
+    padding: 2px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.28);
+    transition: background 160ms;
+  }
+  .switch i::before {
+    display: block;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    transition:
+      transform 160ms,
+      background 160ms;
+    content: "";
+  }
+  .switch[aria-checked="true"] i {
+    background: #fff;
+  }
+  .switch[aria-checked="true"] i::before {
+    background: #1b1a1e;
+    transform: translateX(14px);
+  }
+  .switch:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 1px;
+    border-radius: 12px;
+  }
+  .queue__note {
+    margin: 0;
+    padding: 6px 10px 10px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .switch i,
+    .switch i::before {
+      transition: none;
+    }
   }
   .queue__rows {
     display: flex;

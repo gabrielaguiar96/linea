@@ -103,6 +103,10 @@ const en = {
   clearSearch: "Clear the search",
   nowPlayingSection: "Now playing",
   playedSection: "Played",
+  autoplaySection: "Autoplay",
+  radioLoading: "Looking for similar songs…",
+  radioEmpty: "Nothing similar around here",
+  radioFailed: "No connection, trying again",
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -210,6 +214,10 @@ export const STRINGS: Record<Locale, Record<StringKey, string>> = {
     clearSearch: "Limpar a busca",
     nowPlayingSection: "Tocando agora",
     playedSection: "Já tocadas",
+    autoplaySection: "Reprodução automática",
+    radioLoading: "Procurando músicas parecidas…",
+    radioEmpty: "Nada parecido por aqui",
+    radioFailed: "Sem conexão, tentando de novo",
   },
 };
 

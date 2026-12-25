@@ -68,6 +68,7 @@
     onPrevious={noop}
     onNext={noop}
     onQueue={noop}
+    onAutoplay={noop}
     onChoose={noop}
     onPlayResult={noop}
     onAddResult={() => Promise.resolve()}
