@@ -1,7 +1,8 @@
 <script lang="ts">
   import { t } from "../lib/i18n";
+  import { TOP_BAR } from "../lib/look";
 
-  /** What the Home has for who is signed in: "…", and in it the way out of the account. A press anywhere else, or Esc, closes it. */
+  /** What the Home has for who is signed in, last in the window's bar: "…", and in it the way out of the account. A press anywhere else, or Esc, closes it. */
   let { onSignOut }: { onSignOut: () => void } = $props();
 
   let open = $state(false);
@@ -19,6 +20,11 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="account"
+  style:--btn="{TOP_BAR.button}px"
+  style:--btn-color={TOP_BAR.color}
+  style:--btn-lit-color={TOP_BAR.activeColor}
+  style:--btn-lit-fill={TOP_BAR.activeFill}
+  style:--btn-radius="{TOP_BAR.activeRadius}px"
   bind:this={root}
   onkeydown={(event) => {
     if (event.key !== "Escape" || !open) return;
@@ -27,7 +33,7 @@
   }}
 >
   <button class="more" class:open type="button" aria-label={t("account")} title={t("account")} aria-haspopup="menu" aria-expanded={open} data-action="account" onclick={() => (open = !open)}>
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-contrast="control"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
   </button>
   {#if open}
     <div class="menu" role="menu">
@@ -43,7 +49,7 @@
   }
   button {
     border: 0;
-    color: rgba(255, 255, 255, 0.75);
+    color: var(--btn-color);
     background: none;
     font: inherit;
     cursor: pointer;
@@ -51,15 +57,17 @@
   .more {
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: var(--btn);
+    height: var(--btn);
     padding: 0;
-    border-radius: 7px;
+    border-radius: var(--btn-radius);
   }
-  .more:hover,
+  .more:hover {
+    color: var(--btn-lit-color);
+  }
   .more.open {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.16);
+    color: var(--btn-lit-color);
+    background: var(--btn-lit-fill);
   }
   button:focus-visible {
     outline: 2px solid #fff;

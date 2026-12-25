@@ -200,12 +200,18 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 
 **Files:** Create `src/home/{Home,Shelf,Card}.svelte`, `src/home/home.ts`, `home.test.ts`; Modify `src/App.svelte`, `src/lib/{surface,i18n,fixtures}.ts`, `scripts/snapshots/*`.
 
-**Produces:** superfície `home` em `surfaceFor`; `greeting(hour: number)`: 5–11 "Bom dia", 12–17 "Boa tarde", o resto "Boa noite".
+**Produces:** superfície `home` em `surfaceFor`.
+
+**Sem saudação (dono, 2026-12-25, sobre desenho):** o Início não tem título; as prateleiras começam logo abaixo da barra, e o "…" da conta é o último botão dela, só no Início e só com conta. Uma prateleira em que nenhum cartão tem segunda linha não guarda lugar para ela.
+
+**O que a pessoa vê não se troca (2026-12-25):** com um Início na tela, o novo é guardado e vale na próxima vez que ele aparece (a casinha, a próxima abertura); o que vem depois soma embaixo, sem repetir prateleira. O guardado com mais de 12 h dá lugar ao novo de uma vez, com um esmaecimento curto, se ninguém mexeu nele ainda. Entrar ou sair da conta troca na hora. Uma capa entra com esmaecimento sobre o lugar dela.
+
+**O fundo do Início (dono, 2026-12-25):** é a capa da música que toca, ou da última que ficou na fila; sem música, a primeira capa que o Início mostra. Não segue o ponteiro nem o foco. De uma capa para a outra há uma passagem de meio segundo, que começa quando a nova já foi lida.
 
 - [ ] `surfaceFor`: ao abrir o app sem nada tocando → `home`; algo tocando → como hoje; outro player parou → a tela compacta de hoje, com "Ouvir no Linea", que leva ao `home`; a casinha leva ao `home`, e a capa pequena da música atual volta para a letra.
 - [ ] No Início, com música tocando, a barra de baixo mostra capa, título, artista, progresso e controles.
 - [ ] Clicar num álbum, playlist ou mix toca a lista; enquanto as faixas não chegam, a capa mostra que está abrindo. Lista que não abre: "Não deu para abrir esta lista" e **Tentar de novo**.
-- [ ] Medidas do protótipo: janela 712 × 470 ao abrir; 4 capas por linha, 3 abaixo de 600 px e 2 abaixo de 440 px; capas de 9 px de raio, espaço de 16 px; título de 25 px/750; a segunda prateleira aparece cortada, dizendo que há mais.
+- [ ] Medidas do protótipo: janela 712 × 470 ao abrir; 4 capas por linha, 3 abaixo de 600 px e 2 abaixo de 440 px; capas de 9 px de raio, espaço de 16 px; a segunda prateleira aparece cortada, dizendo que há mais.
 - [ ] A busca é a do redesenho, no mesmo campo: digitar troca as prateleiras pelos resultados.
 - [ ] Carregando pela primeira vez: esqueleto com o mesmo formato, sem texto. Falha sem nada guardado: "O YouTube Music não abriu" e **Tentar de novo**. Capa que não carrega: a capa vazia do redesenho.
 - [ ] Teclado: setas andam entre as capas, Enter toca, foco visível. Leitor de tela: "Tocar <música>, de <artista>".

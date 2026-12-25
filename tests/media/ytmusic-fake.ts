@@ -146,7 +146,8 @@ function songRow(video: PageVideo, origin: string): unknown {
   const column = (value: unknown) => ({ musicResponsiveListItemFlexColumnRenderer: { text: value } });
   return {
     musicResponsiveListItemRenderer: {
-      thumbnail: pictureOf(video, origin),
+      // A row's picture is small, as the real one's: 120 px at most.
+      thumbnail: { musicThumbnailRenderer: { thumbnail: { thumbnails: thumbnailsOf(video, origin).filter(({ width }) => width <= 120) } } },
       flexColumns: [column({ runs: [{ text: video.title, navigationEndpoint: watchOf(video) }] }), column(text(video.channel))],
       overlay: overlayOf(watchOf(video)),
     },
@@ -204,7 +205,7 @@ function listCard(list: PageList, origin: string): unknown {
 export function homeShelves(signedIn: boolean, origin: string): { header: unknown; contents: unknown[] }[] {
   const { videos, lists } = PAGE_CATALOG;
   const shelf = (title: string, contents: unknown[]) => ({ header: { musicCarouselShelfBasicHeaderRenderer: { title: text(title) } }, contents });
-  const songs = videos.filter((video) => video.kind === "song");
+  const songs = videos.filter((video) => video.kind === "song" && video.channel === "Linea E2E");
   const clips = videos.filter((video) => video.kind !== "song" && !video.bad && video.channel === "Linea E2E");
   const shelves = [shelf("Músicas para começar", songs.map((video) => songRow(video, origin))), shelf("Vídeos em alta", clips.slice(0, 6).map((video) => videoCard(video, origin)))];
   if (signedIn) shelves.unshift(shelf("Ouça de novo", [...lists.map((list) => listCard(list, origin)), videoCard(videos[0], origin)]));

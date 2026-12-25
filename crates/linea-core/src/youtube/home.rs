@@ -237,6 +237,8 @@ fn item(card: &Value) -> Card<HomeItem> {
         Opens::Video { .. } => artists_of(detail),
         Opens::Collection { .. } => text_of(detail).unwrap_or_default(),
     };
+    // YouTube Music writes a second line of a no-break space alone, and ends others in one.
+    let detail = detail.trim().to_string();
     let thumbnail_url = pictures.as_array().and_then(largest);
     Card::Plays(HomeItem { opens, title, detail, thumbnail_url })
 }

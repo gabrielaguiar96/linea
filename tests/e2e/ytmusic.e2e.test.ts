@@ -24,6 +24,7 @@ import { okWith } from "./ctl-ok";
 import { type Kept, keptApart } from "./kept-apart";
 import { preferMotion } from "./line-step";
 import { ROWS_SONG, lineaE2ELyrics } from "./lyrics-fake";
+import { cornerAt, placedOnScreen } from "./screen-place";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -79,21 +80,16 @@ const inPlace = async () => {
 };
 const outOfSight = async () => (await page("1")).at.x < -1000;
 
-async function add(id: string, as?: "song", clip?: string) {
+async function add(id: string, clip?: string) {
   const inCatalog = (videoId: string) => {
     const video = PAGE_CATALOG.videos.find((v) => v.videoId === videoId);
     if (!video) throw new Error(`${videoId} is not in the page's catalog`);
     return video;
   };
   const video = inCatalog(id);
-  const picture = (as ?? video.kind) === "song" ? ["--song", "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`] : [];
+  const picture = video.kind === "song" ? ["--song", "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`] : [];
   const pair = clip ? ["--pair", clip, "--pair-duration", String(inCatalog(clip).durationS * 1000)] : [];
   await ctlOk("player", "add", "--id", id, "--title", video.title, "--channel", video.channel, "--duration", String(video.durationS * 1000), ...picture, ...pair);
-}
-/** The catalog's videos as if they were songs, of which two columns show the cover. */
-async function playSongs(...ids: string[]) {
-  for (const id of ids) await add(id, "song");
-  await ctlOk("player", "play", "0");
 }
 async function play(...ids: string[]) {
   for (const id of ids) await add(id);
@@ -187,7 +183,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
     if (!innertubeUrl || !ytmusicUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_YTMUSIC_URL must name the local fakes (AGENTS.md)");
     const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one", "Linea player long", "Linea long ad"];
-    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG));
+    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG, lineaE2ELyrics("Linea long song", 120, "Linea Long"), lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long")));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
     // Every test of the forms goes with the motion whole, whatever the machine asks for; less of it is a test's own.
@@ -345,8 +341,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await goesOn();
     // A song, with its cover in two columns.
     await reset();
-    await playSongs("lineaplong1");
-    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
     at = 0;
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 820, 560)).toBe(true);
@@ -365,10 +361,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     const lit = () => evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? 'none'");
     // One recording is no choice, whatever was asked for of the song before.
-    for (const [as, screen] of [[undefined, "youtube"], ["song", "wide"]] as const) {
-      await add("lineaplong1", as);
-      await ctlOk("player", "play", as ? "1" : "0");
-      expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    for (const [index, id, screen] of [["0", "lineaplong1", "youtube"], ["1", "lineasonglg", "wide"]] as const) {
+      await add(id);
+      await ctlOk("player", "play", index);
+      expect(await playerIs("playing", id)).toBe(true);
       if (!["youtube", "wide"].includes(await surface())) await ctlOk("click", "[data-action=twoColumns]");
       expect(await until(async () => (await surface()) === screen && (await settled()))).toBe(true);
       expect(await lit()).toBe("none");
@@ -376,12 +372,12 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 600, 600)).toBe(true);
     await reset();
-    await add("lineaplong1", "song", "lineaplay01");
+    await add("lineasonglg", "lineaplay01");
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing")).toBe(true);
     if ((await lit()) === "video") {
       await ctlOk("click", "[data-view=music]");
-      expect(await until(async () => (await state()).nowPlaying?.videoId === "lineaplong1")).toBe(true);
+      expect(await until(async () => (await state()).nowPlaying?.videoId === "lineasonglg")).toBe(true);
     }
     expect(await lit()).toBe("music");
     // From one column straight to the clip, with nothing of the cover's two columns on the way.
@@ -397,7 +393,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("column", 600, 600)).toBe(true);
     expect(await lit()).toBe("video");
     await ctlOk("click", "[data-view=music]");
-    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
     expect([await lit(), await surface()]).toEqual(["music", "column"]);
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 820, 560)).toBe(true);
@@ -405,7 +401,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
     expect(await screenIs("youtube", 960, 530)).toBe(true);
     await ctlOk("click", "[data-view=music]");
-    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
     expect(await screenIs("wide", 820, 560)).toBe(true);
     expect(oneAtATime()).toBe(true);
   }, TEST_LIMIT);
@@ -589,6 +585,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         if ((await surface()) === "bar") await ctlOk("click", "[data-action=expand]");
         expect(await screenIs("column", 600, 600)).toBe(true);
         await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
+        // The click is the page's own, as `linea-ctl click` makes it: from outside it would not fall in a frame of the roll.
         await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false, moved = false; const from = performance.now(); const step = () => {
           const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
           const rolls = !!document.querySelector('[data-stepping]');
@@ -606,6 +603,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(rolls()).toBeGreaterThanOrEqual(enough);
       expect(furthest).toBeLessThan(6);
     }
+    // The bar once it is there: the size it takes at its way's end is its own.
+    expect(await screenIs("bar", 600, 70)).toBe(true);
     // A line longer than the bar's place is cut at its own end, on the left for Arabic: its first word is there.
     const inBar = async () => JSON.parse(await evaluate(`JSON.stringify((() => { const bar = document.querySelector('.bar-line'); const text = [...bar.childNodes].find((node) => node.nodeType === 3 && node.data.trim() !== ''); const from = text.data.search(/\\S/); const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + 1); const [first, box] = [range.getBoundingClientRect(), bar.getBoundingClientRect()]; return { text: text.data.trim().slice(0, 5), cut: bar.scrollWidth > bar.clientWidth, first: [first.left - box.left, box.right - first.right], box: box.width }; })())`)) as { text: string; cut: boolean; first: [number, number]; box: number };
     const arabic = ROWS_SONG.lrc.split("\n").findIndex((line) => /[\u0600-\u06ff]/.test(line));
@@ -613,7 +612,12 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", String(atMs + 300), "--paused");
     await ctlOk("window", "--size", "380x70");
     // Laid out for it: the window's own width comes to the page before the bar is.
-    expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]')?.dataset.playerSize ?? ''")).startsWith("380x") && /[\u0600-\u06ff]/.test((await inBar()).text))).toBe(true);
+    let there = ["", ""];
+    await until(async () => {
+      there = [await evaluate("document.querySelector('[data-player-size]')?.dataset.playerSize ?? ''"), (await inBar()).text];
+      return there[0] === "380x70" && /[\u0600-\u06ff]/.test(there[1]);
+    });
+    expect(there).toEqual(["380x70", expect.stringMatching(/[\u0600-\u06ff]/)]);
     const long = await inBar();
     console.log(`MEASURE arabic in the bar ${process.platform}: ${JSON.stringify(long)}`);
     await shot("bar-arabic");
@@ -623,10 +627,18 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("window", "--size", "600x70");
     await ctlOk("click", "[data-action=expand]");
     expect(await screenIs("column", 600, 600)).toBe(true);
+    // The line that starts at the right goes to the bar's left with its row, from one column and from two.
+    await recorded("arabic-to-the-bar", "dock");
+    await recorded("arabic-from-the-bar", "expand");
+    await recorded("arabic-to-two", "twoColumns");
+    await recorded("arabic-two-to-the-bar", "dock");
+    await recorded("arabic-two-from-the-bar", "expand");
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
     for (const width of [320, 380, 639]) {
       await ctlOk("window", "--size", `${width}x600`);
       expect(await windowIs(width, 600)).toBe(true);
-      await Bun.sleep(300);
+      expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]')?.dataset.playerSize ?? ''")) === `${width}x600` && (await settled()))).toBe(true);
       atRest(`one at ${width}`, await seen(), true);
       await shot(`centre-one-${width}`);
     }
@@ -888,13 +900,118 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     expect(await until(async () => (await outOfSight()) && (await seen()).place === null && (await seen()).lyrics)).toBe(true);
     // Before a song, in two columns, it has the cover's place.
-    await add("lineaadlong", "song");
+    await add("lineasongal");
     await ctlOk("player", "play", "3");
     expect(await until(adIsThere)).toBe(true);
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 820, 560)).toBe(true);
     expect(await until(adIsThere)).toBe(true);
     await shot("ad-3-two-music");
+  }, TEST_LIMIT);
+
+  test("an_ad_keeps_its_place_at_every_frame_from_one_form_to_another", async () => {
+    await reset();
+    await add("lineasongal");
+    await ctlOk("player", "play", "0");
+    const adIsThere = async () => {
+      const kept = JSON.parse(await evaluate("JSON.stringify((() => { const r = document.querySelector('[data-ad-place]')?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; })())")) as Box | null;
+      return kept !== null && near((await page("1")).at, kept);
+    };
+    expect(await until(adIsThere)).toBe(true);
+    for (const [action, form] of [["oneColumn", "column"], ["twoColumns", "wide"], ["oneColumn", "column"]] as const) {
+      if ((await surface()) === form) continue;
+      await evaluate(`(() => { const seen = window.__ad = []; const step = () => { const moving = !!document.querySelector("[data-form-moving]"); seen.push([moving, !!document.querySelector("[data-ad-place]")]); if (!moving && seen.some(([m]) => m)) return; requestAnimationFrame(step); }; requestAnimationFrame(step); return "on"; })()`);
+      await ctlOk("click", `[data-action=${action}]`);
+      expect(await until(async () => (await surface()) === form && (await settled()) && (await adIsThere()))).toBe(true);
+      const frames = JSON.parse(await evaluate("JSON.stringify(window.__ad)")) as [boolean, boolean][];
+      console.log(`MEASURE ad on the way to ${form} ${process.platform}: ${frames.filter(([moving]) => moving).length} frames, gone in ${frames.filter(([, ad]) => !ad).length}`);
+      expect(frames.filter(([moving]) => moving).length).toBeGreaterThan(3);
+      expect(frames.filter(([, ad]) => !ad)).toEqual([]);
+    }
+  }, TEST_LIMIT);
+
+  test("the_clip_and_an_ad_are_there_at_every_height_the_window_is_given", async () => {
+    await reset();
+    await play("lineaplong1", "lineaadlong");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await showTheClip();
+    /** Whole in the window, and drawn where the screen keeps it. */
+    const there = async (width: number, height: number) => {
+      const [{ at }, kept] = [await page("1"), await place()];
+      return kept !== null && near(at, kept.box) && at.width >= 100 && at.x >= 0 && at.y >= 48 && at.x + at.width <= width + 1 && at.y + at.height <= height + 1;
+    };
+    for (const ad of [false, true]) {
+      if (ad) {
+        await ctlOk("window", "--size", "960x530");
+        await ctlOk("action", "next");
+        expect(await until(async () => sounds().some((sound) => sound.ad && sound.toMs === null))).toBe(true);
+      }
+      for (const [width, height] of [[960, 400], [960, 300], [800, 230], [640, 300]] as const) {
+        await ctlOk("window", "--size", `${width}x${height}`);
+        const shown = await until(() => there(width, height), 10_000);
+        console.log(`MEASURE clip at ${width}x${height} ${process.platform}${ad ? ", an ad" : ""}: ${JSON.stringify([(await page("1")).at, (await place())?.box])}`);
+        expect([ad, width, height, shown]).toEqual([ad, width, height, true]);
+        expect(await surface()).toBe("youtube");
+      }
+    }
+    await ctlOk("window", "--size", "960x530");
+    expect(await windowIs(960, 530)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_window_that_would_not_stretch_still_changes_its_form_and_goes_on", async () => {
+    await reset();
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    // The app's next answer to the page about it is a refusal, once.
+    await evaluate(`(() => { const real = window.fetch; window.__refused = 0; window.fetch = (...asked) => { if (!String(asked[0]).includes("stretch_window")) return real(...asked); window.fetch = real; window.__refused++; return Promise.resolve(new Response('"no"', { headers: { "Tauri-Response": "error", "Content-Type": "application/json" } })); }; return "on"; })()`);
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await screenIs("wide", 820, 560)).toBe(true);
+    expect(await evaluate("String(window.__refused)")).toBe("1");
+    await ctlOk("window", "--size", "900x600");
+    expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]').dataset.playerSize")) === "900x600")).toBe(true);
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_choice_of_the_clip_is_at_hand_at_every_width", async () => {
+    await reset();
+    await add("lineasonglg", "lineaplay01");
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    if ((await surface()) !== "column") await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    /** The buttons of the bar that are not whole in the window, or are under another. */
+    const outOfReach = async () =>
+      JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll("[data-optic=top-bar] button")].filter((b) => { const r = b.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.width < 18 || r.left < 0 || r.right > innerWidth || !b.contains(hit); }).map((b) => b.title))`)) as string[];
+    const halves = () => evaluate("JSON.stringify([...document.querySelectorAll('[data-view]')].map((b) => b.getBoundingClientRect().width > 0))");
+    for (const width of [639, 401, 400, 380, 379, 360, 320]) {
+      await ctlOk("window", "--size", `${width}x600`);
+      expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]')?.dataset.playerSize ?? ''")) === `${width}x600`)).toBe(true);
+      expect([width, await halves(), await outOfReach()]).toEqual([width, "[true,true]", []]);
+    }
+    await ctlOk("window", "--size", "600x600");
+    // The mini-player of a song with no lyrics is as narrow as it gets, and no border widens it.
+    await reset();
+    await add("lineasongad", "lineaplay01");
+    await ctlOk("player", "play", "0");
+    expect(await until(async () => (await surface()) === "nolyrics" && ((await ctl("window")).output as { width: number }).width === 320)).toBe(true);
+    expect([await halves(), await outOfReach()]).toEqual(["[true,true]", []]);
+  }, TEST_LIMIT);
+
+  test("a_song_is_its_cover_whatever_picture_it_came_with", async () => {
+    await reset();
+    // With a clip's still for a picture, or none, the page's own word is what counts.
+    for (const picture of [["--thumbnail", `${innertubeUrl}/vi/lineasong01/hqdefault.jpg`], []]) {
+      await reset();
+      await ctlOk("player", "add", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song", ...picture);
+      await ctlOk("player", "play", "0");
+      expect(await playerIs("playing", "lineasong01")).toBe(true);
+      expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-action=twoColumns]'))")) === "true")).toBe(true);
+      if (["column", "bar"].includes(await surface())) await ctlOk("click", "[data-action=twoColumns]");
+      expect(await until(async () => (await surface()) === "wide" && (await settled()), 10_000)).toBe(true);
+    }
   }, TEST_LIMIT);
 
   test("an_ad_before_a_song_with_no_lyrics_has_the_covers_place", async () => {
@@ -913,8 +1030,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
 
   test("each_form_keeps_the_size_it_was_dragged_to_and_with_less_motion_they_change_at_once", async () => {
     await reset();
-    await playSongs("lineaplong1");
-    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 600, 600)).toBe(true);
     const moved = () => evaluate("String(window.__moved)");
@@ -972,6 +1089,37 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("window", "--drag", "940x640");
     expect(await keeps("lastWideSize", [940, 640])).toBe(true);
     expect(await screenIs("wide", 940, 640)).toBe(true);
+    // One the desktop gives it by then (a shortcut that tiles, a window manager) stays as well, and is no size to keep.
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
+    await ctlOk("hold", "--before");
+    expect(await until(async () => ((await ctl("hold")).output as { resizeHeld: boolean }).resizeHeld)).toBe(true);
+    await ctlOk("window", "--size", "560x660");
+    expect(await windowIs(560, 660)).toBe(true);
+    await ctlOk("hold", "--end");
+    expect(await screenIs("column", 560, 660)).toBe(true);
+    await Bun.sleep(1_000);
+    expect(await screenIs("column", 560, 660)).toBe(true);
+    expect(await keeps("lastColumnSize", [520, 700])).toBe(true);
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await screenIs("wide", 940, 640)).toBe(true);
+    // Nor does it pull the window from the hand: near the screen's edge the way takes the window back, and stops there.
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 520, 700)).toBe(true);
+    const corner = async () => (({ x, y }) => [x, y])((await placedOnScreen(evaluate)).window);
+    const { window, area } = await placedOnScreen(evaluate);
+    const edge = cornerAt(window, area, process.platform);
+    await ctlOk("window", "--at", `${edge.x},${edge.y}`);
+    expect(await until(async () => Math.abs((await corner())[0] - (area.x + area.width - window.width)) <= 2)).toBe(true);
+    const [from] = await corner();
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await corner())[0] < from - 5)).toBe(true);
+    await ctlOk("window", "--drag", "930x640");
+    const taken = await corner();
+    expect(await screenIs("wide", 930, 640)).toBe(true);
+    console.log(`MEASURE border taken on a way back into the screen ${process.platform}: ${JSON.stringify([taken, await corner()])}`);
+    expect(await corner()).toEqual(taken);
+    await ctlOk("window", "--at", "0,0");
     // As the other tests find them.
     await ctlOk("window", "--drag", "820x560");
     expect(await screenIs("wide", 820, 560)).toBe(true);
@@ -1601,6 +1749,17 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const [{ videoId: first }, { videoId: second }] = (await state()).player!.queue;
     expect(first).toBe("lineasong01");
     expect(second).not.toBe(first);
+    // The queue says which are the person's and which came by themselves, and has their switch.
+    await ctlOk("click", "[data-player-tab=queue]");
+    const automatic = () => evaluate("JSON.stringify([document.querySelector('[data-action=autoplay]')?.getAttribute('aria-checked') ?? null, document.querySelectorAll('[data-queue-section=automatic] [data-queue-index]').length, document.querySelectorAll('[data-queue-section=next] [data-queue-index]').length])");
+    const came = (await state()).player!.queue.length - 1;
+    expect(await until(async () => (await automatic()) === JSON.stringify(["true", came, 0]), 10_000)).toBe(true);
+    await ctlOk("click", "[data-action=autoplay]");
+    expect(await until(async () => (await automatic()) === JSON.stringify(["false", 0, 0]) && (await state()).player!.queue.length === 1, 10_000)).toBe(true);
+    await ctlOk("click", "[data-action=autoplay]");
+    expect(await until(async () => (await state()).player!.queue.length > 1 && (await automatic()).startsWith('["true"'))).toBe(true);
+    expect((await state()).player!.queue[1].videoId).toBe(second);
+    await ctlOk("click", "[data-player-tab=queue]");
     // Asking for them moved nothing of what plays; its end goes on to the first of them.
     expect(sounds()).toHaveLength(1);
     await ctlOk("action", "seek", "18000");

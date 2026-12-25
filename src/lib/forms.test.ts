@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { FIRST_SETTINGS, type Form, type FormButton, type WindowSettings, formOf, kept, press, recordingOf, sizeOf } from "./forms";
+import { FIRST_SETTINGS, type Form, type FormButton, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning } from "./forms";
 import type { QueueItem } from "./state";
 
 const ROOM = { width: Infinity, height: Infinity };
 const item = (thumbnailUrl: string | null): QueueItem => ({ videoId: "a", from: "innertube", thumbnailUrl });
 const song = item("https://yt3.googleusercontent.com/art=w544-h544-l90-rj");
-const clip = item("https://i.ytimg.com/vi/a/hq720.jpg");
+const clipItem = item("https://i.ytimg.com/vi/a/hq720.jpg");
 
 describe("the window's forms", () => {
   test("the_size_is_the_form", () => {
@@ -37,12 +37,19 @@ describe("the window's forms", () => {
     }
   });
 
-  test("the_recording_that_plays_is_the_other_one_than_its_pair_and_alone_is_as_its_picture", () => {
-    expect([song, clip, item(null)].map(recordingOf)).toEqual(["music", "video", "video"]);
-    expect(recordingOf({ ...song, pair: { videoId: "clip", kind: "video" } })).toBe("music");
-    expect(recordingOf({ ...clip, pair: { videoId: "song", kind: "song" } })).toBe("video");
-    // The pair says it, whatever the picture.
-    expect(recordingOf({ ...item(null), pair: { videoId: "clip", kind: "video" } })).toBe("music");
+  test("the_recording_that_plays_is_the_other_one_than_its_pair_and_alone_is_what_the_page_says", () => {
+    const alone = (clip?: boolean) => [song, clipItem, item(null)].map((one) => recordingOf(one, clip));
+    // Until the page says it, by the picture.
+    expect(alone()).toEqual(["music", "video", "video"]);
+    // A song whose picture is a video's still has only its art, and a video may have a square picture.
+    expect(alone(false)).toEqual(["music", "music", "music"]);
+    expect(alone(true)).toEqual(["video", "video", "video"]);
+    // The pair says it, whatever the rest.
+    for (const clip of [undefined, true, false]) {
+      expect(recordingOf({ ...song, pair: { videoId: "clip", kind: "video" } }, clip)).toBe("music");
+      expect(recordingOf({ ...clipItem, pair: { videoId: "song", kind: "song" } }, clip)).toBe("video");
+      expect(recordingOf({ ...item(null), pair: { videoId: "clip", kind: "video" } }, clip)).toBe("music");
+    }
   });
 
   test("each_form_comes_back_at_its_own_size", () => {
@@ -59,6 +66,24 @@ describe("the window's forms", () => {
     expect(sizeOf("one", "clip", settings, ROOM)).toEqual({ width: 420, height: 700 });
     expect(sizeOf("two", "cover", settings, ROOM)).toEqual({ width: 900, height: 600 });
     expect(sizeOf("two", "clip", settings, ROOM)).toEqual({ width: 1100, height: 595 });
+  });
+
+  test("a_recording_asked_for_is_forgotten_with_its_song", () => {
+    const turning = { videoId: "a", view: "video" } as const;
+    const at = (videoId: string | null, current: number | null, hasTrack: boolean) => stillTurning(turning, { item: videoId === null ? null : { ...song, videoId }, current, hasTrack });
+    expect([at("a", 0, true), at("b", 0, true)]).toEqual([true, false]);
+    // Between two songs there is none for a moment.
+    expect(at(null, 0, false)).toBe(true);
+    // The queue was cleared, or another player has the window: the same song, played again later, is as it comes.
+    expect([at(null, null, false), at(null, null, true), at(null, 0, true)]).toEqual([false, false, false]);
+  });
+
+  test("no_form_is_bigger_than_its_screen", () => {
+    const settings: WindowSettings = { ...FIRST_SETTINGS, lastColumnSize: [600, 1300], lastWideSize: [1900, 1200] };
+    const room = { width: 1280, height: 672 };
+    expect(sizeOf("one", "cover", settings, room)).toEqual({ width: 600, height: 672 });
+    expect(sizeOf("two", "cover", settings, room)).toEqual({ width: 1280, height: 672 });
+    expect(sizeOf("two", "cover", FIRST_SETTINGS, room)).toEqual({ width: 820, height: 560 });
   });
 
   test("the_clips_window_is_two_columns_and_whole_on_the_screen", () => {

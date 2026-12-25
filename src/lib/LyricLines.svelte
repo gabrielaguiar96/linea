@@ -1,4 +1,12 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (a lista da letra: a linha atual seguida, a rolagem manual que cala o seguir, o karaokê por palavra, as bolinhas do instrumental na linha e o toque na linha que busca; agora no meio em uma coluna e ao início em duas, com a faixa reservada do selo e a linha auxiliar) -->
+<script lang="ts" module>
+  /** Where lyrics with no timing are being read: the line at the top and how far into it, of the lyrics `key`. It outlives
+   *  the list, which the queue, the bar and Home take away: only another song, or other lyrics, begin at the top. */
+  const reading: { key: string; line: string | null; part: number } = { key: "", line: null, part: 0 };
+  /** Another song plays: the same one, when it comes again, begins at the top too. */
+  export const forgetReading = () => void (reading.key = "");
+</script>
+
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { lineRole } from "./design";
@@ -9,6 +17,7 @@
   import { type BackdropLookName, LYRICS, EVEN, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, openEnd, openHead, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { breaksOf, cutAt, piecesAt } from "./rows";
+  import { textRows } from "./textRows";
   import { type AnchorEdge, anchorScrollTop, leadBlank, middleAnchor } from "./playingLayout";
   import { SYNC_PILL_BAND } from "./syncPill";
   import { WORD_TONE_ALPHAS, currentWordIndex, wordPieces } from "./wordHighlight";
@@ -176,10 +185,8 @@
    */
   let cut = $state<ReadonlySet<string>>(new Set());
   /**
-   * A line's rows of text in the scroller's coordinates, as the gallery reads them (`measure.ts`): its text
-   * rects, each trimmed to its line box, merged by row. Its own text and its aux rows (`[data-aux]`) are
-   * merged apart, and an aux row says so (`aux: true`): `cutLines` takes the line and its aux as one unit.
-   * A line with no text (the instrumental dots) is its box.
+   * A line's rows of text in the scroller's coordinates, as the gallery reads them (`textRows`): `cutLines` takes the
+   * line and its aux rows as one unit. A line with no text (the instrumental dots) is its box.
    */
   type Row = { top: number; height: number; aux?: boolean };
   /** What the edges show, as read for where the list rests. */
@@ -214,7 +221,7 @@
   /**
    * Between two forms the rows go from the start of the text to its middle, or back, each by its own room, which
    * `text-align` cannot do: every line is drawn as the rows it wraps in, a box each, and `Playing` says how far along
-   * they are (`--centre`, 0 to 1) and how wide the text is there (`--measure`). `null`, at rest: plain text.
+   * they are (`rowShare`) and how wide the text is there (`--measure`). `null`, at rest: plain text.
    * By the text they were cut from, so another song's line never wears them.
    */
   let rows = $state.raw<ReadonlyMap<string, readonly number[]> | null>(null);
@@ -246,8 +253,9 @@
     firstRowPx = widthOfFirstRow(scroller);
   }
   let firstRowPx = 0;
-  /** How wide the current line's first row was when the rows were cut, at the lyrics' own size: where the bar's line starts from. */
-  export const firstRow = () => firstRowPx;
+  /** How wide the current line's first row was when the rows were cut, at the lyrics' own size, and whether it starts at the
+   *  right: where the bar's line starts from. */
+  export const firstRow = () => ({ width: firstRowPx, fromRight: currentLineId !== null && fromRight.has(currentLineId) });
   function widthOfFirstRow(scroller: HTMLElement): number {
     const line = scroller.querySelector("[data-line][data-active=true]");
     if (line === null) return 0;
@@ -266,31 +274,8 @@
   function rowsOf(line: HTMLElement, element: HTMLElement): Row[] {
     const origin = originOf(element);
     const scale = scaleOf(element);
-    const rects: { top: number; bottom: number; aux: boolean }[] = [];
-    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!node.textContent?.trim() || !node.parentElement) continue;
-      const aux = node.parentElement.closest("[data-aux]") !== null;
-      const lineHeight = parseFloat(getComputedStyle(node.parentElement).lineHeight);
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width === 0 || r.height === 0) continue;
-        const [top, bottom] = [r.top / scale, r.bottom / scale];
-        const trim = lineHeight < bottom - top ? (bottom - top - lineHeight) / 2 : 0;
-        rects.push({ top: top + trim - origin, bottom: bottom - trim - origin, aux });
-      }
-    }
-    rects.sort((a, b) => a.top - b.top);
-    const rows: { top: number; bottom: number; aux: boolean }[] = [];
-    for (const r of rects) {
-      let last: (typeof rows)[number] | undefined;
-      for (const row of rows) if (row.aux === r.aux) last = row;
-      if (last && (r.top + r.bottom) / 2 < last.bottom) last.bottom = Math.max(last.bottom, r.bottom);
-      else rows.push({ ...r });
-    }
-    if (rows.length === 0) return [{ top: line.offsetTop, height: line.offsetHeight }];
-    return rows.map((r) => (r.aux ? { top: r.top, height: r.bottom - r.top, aux: true } : { top: r.top, height: r.bottom - r.top }));
+    const rows = textRows(line, scale).map(({ top, bottom, aux }) => ({ top: top / scale - origin, height: (bottom - top) / scale, aux }));
+    return rows.length === 0 ? [{ top: line.offsetTop, height: line.offsetHeight }] : rows;
   }
   function edgesOf(element: HTMLElement): Edges {
     const rows = Array.from(element.querySelectorAll<HTMLElement>("[data-line]"));
@@ -513,11 +498,34 @@
     return () => document.fonts.removeEventListener("loadingdone", onLoaded);
   });
 
+  /** Whose lyrics these are, and which: the song, and its text with no timing or with it. */
+  const lyricsKey = $derived([stage.track, String(synced), ...lines.filter((line) => !line.isInstrumental).map((line) => line.text)].join("\n"));
+  // Another song's lyrics, or other ones for this song, owe nothing to the scroll by hand of those before.
+  let scrolledIn: string | null = null;
+  $effect.pre(() => {
+    if (scrolledIn === lyricsKey) return;
+    scrolledIn = lyricsKey;
+    untrack(() => (manualScrollAt = null));
+  });
+  /** The line at the top of lyrics with no timing, as they were scrolled. */
+  function noteReading(element: HTMLElement) {
+    const line = Array.from(element.querySelectorAll<HTMLElement>("[data-line]")).find((row) => row.offsetTop + row.offsetHeight > element.scrollTop + over);
+    const at = element.scrollTop <= 0 || !line ? null : line;
+    Object.assign(reading, { key: lyricsKey, line: at?.dataset.line ?? null, part: at ? (element.scrollTop + over - at.offsetTop) / at.offsetHeight : 0 });
+  }
+  /** Where they are scrolled to for that line to be there again. */
+  function readingTop(element: HTMLElement): number {
+    if (reading.key !== lyricsKey) Object.assign(reading, { key: lyricsKey, line: null, part: 0 });
+    const line = reading.line === null ? null : element.querySelector<HTMLElement>(`[data-line="${CSS.escape(reading.line)}"]`);
+    return line === null ? 0 : line.offsetTop + reading.part * line.offsetHeight - over;
+  }
+
   // The current line at the anchor; with none, the top, again whenever the scroller's size or the lines'
   // wrap changes (the width rewraps the lines even at the same type). `tick()`, never `requestAnimationFrame`, which
   // stops in a hidden window (measured live 2026-09-06: the lyrics stayed on the first line). The scroll is
   // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls. A step (`stepping`)
-  // slides there; anything else is there at once.
+  // slides there; anything else is there at once. Lyrics with no timing have no line to follow: they begin at the top and
+  // stay where they are being read.
   /** The line last put at the anchor, and where the list was scrolled to for it. */
   let followed: { id: string | null; top: number } | null = null;
   $effect(() => {
@@ -532,10 +540,11 @@
     void anchorEdge;
     void synced;
     void lines;
+    void lyricsKey;
     const element = scroller;
     if (element === null) return;
     // A hand scroll rules while its window lasts. `untrack`: a guard, not a dependency.
-    if (!shouldAutoFollow(untrack(() => manualScrollAt), Date.now())) return;
+    if (synced && !shouldAutoFollow(untrack(() => manualScrollAt), Date.now())) return;
     let cancelled = false;
     void tick().then(() => {
       if (cancelled) return;
@@ -548,6 +557,13 @@
           lead = want;
           return;
         }
+      }
+      if (!synced) {
+        followed = null;
+        endStep();
+        element.scrollTop = readingTop(element);
+        readEdges();
+        return;
       }
       const restOf = (line: string | null) =>
         anchorScrollTop(line === null ? null : element.querySelector<HTMLElement>(`[data-line="${CSS.escape(line)}"]`), rest, element.clientHeight, clearTop, anchorEdge, over);
@@ -589,15 +605,52 @@
     };
   });
 
+  function scrolled() {
+    if (scroller === null || scroller.scrollTop === readAt) return;
+    if (!synced) noteReading(scroller);
+    readEdges();
+  }
+
+  const seeks = (line: LyricLine) => onSeekLine !== undefined && line.timestampMs != null;
   function seek(line: LyricLine) {
-    if (line.timestampMs !== null && line.timestampMs !== undefined) onSeekLine?.(line);
+    if (seeks(line)) onSeekLine?.(line);
+  }
+
+  /** The line the keyboard is on. */
+  let focused = $state<string | null>(null);
+  /** The one line Tab stops at: that one, else the current, else the first. The arrows go from it to the others. */
+  const tabStop = $derived.by(() => {
+    const stops = [focused, currentLineId].map((id) => lines.find((line) => line.id === id && seeks(line)));
+    return (stops[0] ?? stops[1] ?? lines.find(seeks))?.id ?? null;
+  });
+  const SCROLL_KEYS = ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "];
+  /** The arrows go from line to line, each where the current one rests, and are a scroll by hand as the wheel is. */
+  async function onLineKey(event: KeyboardEvent, line: LyricLine) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      seek(line);
+      return;
+    }
+    const stops = lines.filter(seeks);
+    const at = stops.indexOf(line);
+    const to = { ArrowDown: stops[at + 1], ArrowUp: stops[at - 1], Home: stops[0], End: stops.at(-1) }[event.key];
+    if (to === undefined || scroller === null) return;
+    event.preventDefault();
+    byHand();
+    const row = scroller.querySelector<HTMLElement>(`[data-line="${CSS.escape(to.id)}"]`);
+    scroller.scrollTop = anchorScrollTop(row, rest, scroller.clientHeight, clearTop, anchorEdge, over);
+    readEdges();
+    // A line hidden at an edge takes no focus: once it is drawn.
+    await tick();
+    row?.focus({ preventScroll: true });
   }
 </script>
 
 {#snippet inRows(text: string, breaks: readonly number[] | null, seekable: boolean)}{#if breaks === null}{text}{:else}{#each cutAt(text, breaks) as row, index (index)}<span class="row" data-tauri-drag-region={dragRegion(seekable)}>{row}</span>{/each}{/if}{/snippet}
 
 <div class="ll">
-  <!-- svelte-ignore a11y_no_static_element_interactions: the wheel and the touch only note a hand scroll, which quiets the follow -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions: the wheel, the touch and the keys only note a hand scroll, which quiets the follow -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex: with no line to stop at, Tab stops here, for the keys to scroll it -->
   <div
     class="ll__scroller"
     data-lyrics-scroller
@@ -606,7 +659,13 @@
     bind:clientWidth={viewWidth}
     onwheel={byHand}
     ontouchmove={byHand}
-    onscroll={() => scroller?.scrollTop !== readAt && readEdges()}
+    onscroll={scrolled}
+    onkeydown={(event) => event.target === scroller && SCROLL_KEYS.includes(event.key) && byHand()}
+    onfocusin={(event) => (focused = (event.target as Element).closest<HTMLElement>("[data-line]")?.dataset.line ?? null)}
+    onfocusout={() => (focused = null)}
+    role="region"
+    aria-label={t("lyrics")}
+    tabindex={tabStop === null ? 0 : undefined}
     style:margin-top="{band - over}px"
     style:margin-bottom="{end - below}px"
     style:padding="{synced ? 0 : over + LYRICS.unsyncedLead}px {padX}px 0"
@@ -643,7 +702,7 @@
         {@const look = lineLook(index, currentIndex, synced, backdrop)}
         {@const auxShown = auxLook(look)}
         {@const words = line.words ?? []}
-        {@const seekable = onSeekLine !== undefined && line.timestampMs != null}
+        {@const seekable = seeks(line)}
         {@const auxLines = aux?.[line.id] ?? []}
         {@const own = line.isInstrumental && look.role === "current" && dots !== null ? dots : { ...INSTRUMENTAL_LYRIC_DOTS, down: 0 }}
         {@const kind = line.isInstrumental ? "instrumental" : words.length > 0 ? "words" : "text"}
@@ -663,19 +722,14 @@
           style:opacity={line.isInstrumental ? look.opacity : undefined}
           style:--down={line.isInstrumental ? `${own.down}px` : undefined}
           style:--under={line.isInstrumental ? `${INSTRUMENTAL_LYRIC_DOTS.size - own.size - own.down}px` : undefined}
-          style:--side={rows !== null && fromRight.has(line.id) ? -1 : undefined}
+          data-from-right={rows !== null && fromRight.has(line.id) ? "" : undefined}
           style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
           data-tauri-drag-region={dragRegion(seekable)}
           role={seekable ? "button" : undefined}
-          tabindex={seekable ? -1 : undefined}
-          aria-label={seekable && !line.isInstrumental ? `${t("goToLine")}: ${line.text}` : undefined}
+          tabindex={seekable ? (line.id === tabStop ? 0 : -1) : undefined}
+          aria-label={seekable ? `${t("goToLine")}: ${line.isInstrumental ? t("instrumental") : line.text}` : undefined}
           onclick={() => seekable && seek(line)}
-          onkeydown={(event) => {
-            if (seekable && (event.key === "Enter" || event.key === " ")) {
-              event.preventDefault();
-              seek(line);
-            }
-          }}
+          onkeydown={(event) => seekable && void onLineKey(event, line)}
         >
           {#if line.isInstrumental}
             <!-- The dots take the text's place, in the same row of the list: that is how they share the
@@ -687,6 +741,7 @@
               size={own.size}
               gap={own.gap}
               track={INSTRUMENTAL_LYRIC_DOTS.track}
+              drag={drag && !seekable}
             />
           {:else if words.length > 0}
             <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line), its
@@ -708,7 +763,8 @@
             {@render inRows(line.text, breaksIn(line.id, line.text), seekable)}
           {/if}
           {#each auxLines as text, auxIndex (auxIndex)}
-            <!-- Inside the line, whose alpha (`--dim`) it takes: its own is the ratio, so it shows at `auxLook`'s. -->
+            <!-- Inside the line, whose alpha (`--dim`) it takes: its own is the ratio, so it shows at `auxLook`'s. On the
+                 line's side, and read in its own direction (`bdi`): a translation may be in the other one. -->
             <span
               class="line__aux"
               data-aux
@@ -717,7 +773,7 @@
               style:font-size="{auxShown.sizeRatio}em"
               style:font-weight={auxShown.weight}
               style:--aux={auxShown.opacity / look.opacity}
-              data-tauri-drag-region={dragRegion(seekable)}>{@render inRows(text, breaksIn(`${line.id}/${auxIndex}`, text), seekable)}</span
+              data-tauri-drag-region={dragRegion(seekable)}><bdi data-tauri-drag-region={dragRegion(seekable)}>{@render inRows(text, breaksIn(`${line.id}/${auxIndex}`, text), seekable)}</bdi></span
             >
           {/each}
         </div>
@@ -816,12 +872,25 @@
   .ll [data-centred] .line :global(.instr) {
     margin-inline: auto;
   }
-  /* A row between two forms, laid out at its start, on its way to the middle of the text, or from it. */
+  .line:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid rgba(255, 255, 255, 0.85);
+    outline-offset: 4px;
+  }
+  .ll__scroller:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.85);
+    outline-offset: -2px;
+  }
+  /* A row between two forms, laid out at its start: the room beside it that is on its left (`rowShare`, from `Playing`), less
+     what its start already leaves there. */
   .row,
   .ll [data-rows] .line :global(.instr) {
     width: max-content;
     margin-inline: 0;
-    transform: translateX(calc(var(--centre, 0) * var(--side, 1) * (var(--measure, 100%) / 2 - 50%)));
+    transform: translateX(calc(var(--from-left, 0) * (var(--measure, 100%) - 100%)));
+  }
+  .line[data-from-right] .row {
+    transform: translateX(calc((var(--from-right, 1) - 1) * (var(--measure, 100%) - 100%)));
   }
   .row {
     display: block;

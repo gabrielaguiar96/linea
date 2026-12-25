@@ -9,7 +9,7 @@
   import type { SearchResult } from "../lib/state";
   import { addButton } from "./addButton";
   import { fitText } from "./ellipsize";
-  import { THUMB, rowPicture } from "./thumb";
+  import { THUMB, THUMB_COLUMN, pictureAt } from "./thumb";
 
   /**
    * One search result, a loose row on the window's background (no card, no glass: the hover lights it
@@ -56,7 +56,7 @@
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
     if (!near) return;
-    const url = rowPicture(result.thumbnailUrl);
+    const url = pictureAt(result.thumbnailUrl, THUMB_COLUMN);
     let cancelled = false;
     thumb = null;
     void artworkDataUrl(url).then((dataUrl) => {

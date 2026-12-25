@@ -232,6 +232,9 @@ pub struct PlayerState {
     /// An ad plays in the place of the current song, whose clock waits.
     /// Until it ends, a seek and a return to the start of the song do nothing.
     pub ad: bool,
+    /// The page says whether the current item has a clip, or is a song with only its art; `None` until it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 /// The player's state a report carries.
@@ -280,6 +283,9 @@ pub struct PlayerReport {
     /// `state` counts, and an ended ad is not an ended song.
     #[serde(default)]
     pub ad: bool,
+    /// Whether the song has a clip (`false`: only its art), about the song during an ad too; `None`: not known yet.
+    #[serde(default)]
+    pub clip: Option<bool>,
 }
 
 /// What the app must do to the engine (or, for `Show`, to the window).
