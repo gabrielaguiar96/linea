@@ -72,6 +72,20 @@ A da extensão antiga (sem a borda de baixo) erra 4 px a 1×, 5,5 a 1,5× e 8 a 
   yt-dlp a abrir, já em memória; a primeira abertura do dia levou 4,2 s sozinha. A primeira leitura deu 4,25 s, ao mesmo tempo
   que uma compilação e outra medição na mesma máquina.
 
+### Como são as 18 legendas (2026-12-25)
+
+São 21 arquivos, contando os clipes com dois na mesma língua. Medido antes de escrever a segunda metade da Task 6:
+
+- **Não são letra limpa.** 17 dos 21 têm `♪`, quase sempre em cada fala; há descrições de som entre colchetes (até 57 em 214 falas)
+  e nomes de quem canta.
+- **Uma fala tem muitas vezes duas linhas** (em 8 dos 21, mais da metade das falas), e a segunda não tem tempo próprio.
+- **Como relógio, servem todas.** Com as palavras da legenda no lugar das ouvidas, o alinhador da sincronia
+  (`word_anchors` e `line_times`) dá tempo a todas as linhas cantadas da letra achada, nos 21 arquivos; de 79 % a 100 % delas
+  casam direto com a legenda, e as outras vão pelas vizinhas. Isso inclui os clipes com cenas a mais, onde a letra do LRCLIB
+  está 34 e 75 s fora do vídeo. Em 2 dos 21 o desvio muda ao longo do clipe (num deles, de 165 a 328 s), e nesses o acerto linha a
+  linha não foi conferido.
+- Falta medir: o erro desses tempos contra o do áudio ouvido.
+
 ## Como repetir
 
 ```sh

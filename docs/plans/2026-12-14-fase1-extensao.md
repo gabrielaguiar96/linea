@@ -119,6 +119,7 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
 
 ### Task 6: de quem é a legenda
 
+- **YTM feito em 2026-12-25. A legenda curada espera uma decisão:** as 18 reais têm `♪`, sons entre colchetes e duas linhas por fala, e como relógio da letra já achada servem todas (`docs/spikes/extension-gate.md`, Passo 6). As opções foram ao coordenador.
 - A legenda curada é da **gravação** que toca, não da faixa: o clipe e a música do mesmo item têm tempos diferentes. Ela é guardada pelo id do vídeo, como `heard`, e o `turn()` não leva os tempos dela para a outra gravação sem passar pelo mapa.
 - O `subtitles` passa pelo mesmo caminho do download (`YtDlp::run`, a trava do binário, a pausa do robô). Com os downloads pausados, não pergunta nada. Uma resposta de robô marca a mesma pausa de 30 minutos, porque a rede é a mesma. Erro de legenda nunca vira estado na tela.
 
@@ -767,7 +768,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - **Resolver:**
     - `Resolver::with_ytm(lrclib, netease, cache, ytm: Option<Arc<dyn LyricsProvider>>)`;
     - `ResolutionOrigin` ganha `Ytm` (`"ytm"`) e `YoutubeCaptions` (`"youtube-captions"`), em kebab-case como os de hoje;
-    - com `video_id`, o YTM roda em paralelo com os outros (o mesmo `tokio::join!`), sob o mesmo `PROVIDER_BUDGET`, e só vale quando o LRCLIB e o NetEase dão nada;
+    - com `video_id`, o YTM é perguntado junto com os outros, sob o mesmo `PROVIDER_BUDGET`, e só vale quando o LRCLIB e o NetEase dão nada. Ninguém espera por ele quando os outros têm letra (emenda de 2026-12-25: no mesmo `tokio::join!` ele atrasaria a letra dos outros);
     - o documento do YTM não passa pelo filtro de relevância nem pelo `lrclib_doc_fails_content_recall`: veio pelo id do próprio vídeo, não por busca de título;
     - uma falha do YTM (`Changed`, `Http`, `Timeout`) nunca liga o `provider_failed`: ele continua sendo `lrclib_failed || netease_failed` (`resolve.rs:127`), então o hub não fica tentando de novo por causa do YTM (`hub.rs:242`);
     - sem `video_id`, o YTM não roda;
