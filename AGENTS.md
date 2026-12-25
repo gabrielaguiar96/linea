@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Linea shows synced lyrics for whatever is playing: any player, any language, on macOS, Windows and Linux.
-Lyrics come from public sources (LRCLIB, NetEase and, for a video neither has, YouTube Music); audio is only used to correct their timing.
+Lyrics come from public sources (LRCLIB, NetEase and, for a video neither has, YouTube Music); the audio, and the captions a
+person wrote for the video, only correct their timing.
 
 ## Layout
 
