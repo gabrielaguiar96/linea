@@ -22,8 +22,8 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - Toda a conta de coordenadas fica numa função pura em Rust (`attached::geometry`). A extensão reporta só os números crus do navegador.
 - **Letra pelo id do vídeo:** duas camadas novas, que valem para qualquer id (extensão ou player do plano 5):
   - **letra do YTM** pela InnerTube (`WEB_REMIX`): a camada mais baixa do `Resolver`, sem tempo, em paralelo com as outras;
-  - **legenda curada** do próprio vídeo, baixada pelo yt-dlp (`--skip-download --write-subs`): um upgrade depois do `found`, só na língua da letra encontrada. A letra do LRCLIB aparece antes, como hoje, sem esperar o yt-dlp.
-  - A precedência fica a da spec 4.3: CC → LRCLIB → NetEase → YTM.
+  - **legenda curada** do próprio vídeo, baixada pelo yt-dlp (`--skip-download --write-subs`): o relógio da letra achada até o áudio dar os tempos. O texto é sempre o da letra (emenda de 2026-12-25, Task 6).
+  - A precedência do texto: LRCLIB → NetEase → YTM. A dos tempos: áudio → legenda → os da letra.
   - A legenda automática do YouTube não entra (Decisão 6).
 
 **Tech Stack:** JavaScript puro (MV3, sem bundler), Rust (tiny_http, serde, reqwest, tokio), Tauri 2.13, Svelte 5, bun (testes por `node:vm`, como o repo antigo), Chrome for Testing com versão fixada para o e2e, yt-dlp (já fixado em `linea-sync`).
@@ -119,7 +119,7 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
 
 ### Task 6: de quem é a legenda
 
-- **YTM feito em 2026-12-25. A legenda curada espera uma decisão:** as 18 reais têm `♪`, sons entre colchetes e duas linhas por fala, e como relógio da letra já achada servem todas (`docs/spikes/extension-gate.md`, Passo 6). As opções foram ao coordenador.
+- **Decidido em 2026-12-25 (opção C):** a legenda dá o tempo na hora e o áudio corrige depois; o texto é sempre o da letra. O motivo está em `docs/spikes/extension-gate.md`, Passo 6: as legendas reais têm `♪`, sons entre colchetes e duas linhas por fala, e casam com a letra. O que o plano dizia antes (a legenda virava o documento e parava a sincronia) não vale mais.
 - A legenda curada é da **gravação** que toca, não da faixa: o clipe e a música do mesmo item têm tempos diferentes. Ela é guardada pelo id do vídeo, como `heard`, e o `turn()` não leva os tempos dela para a outra gravação sem passar pelo mapa.
 - O `subtitles` passa pelo mesmo caminho do download (`YtDlp::run`, a trava do binário, a pausa do robô). Com os downloads pausados, não pergunta nada. Uma resposta de robô marca a mesma pausa de 30 minutos, porque a rede é a mesma. Erro de legenda nunca vira estado na tela.
 
@@ -249,12 +249,9 @@ Vale o texto da própria Task 5. Onde as Global Constraints falam da faixa colad
     - com `video_id`, o YTM roda em paralelo com o LRCLIB e o NetEase, como a camada mais baixa;
     - vale LRCLIB > NetEase > YTM;
     - sem `video_id`, o `Resolver` de hoje, sem mudança.
-  - **A legenda curada é um upgrade, não uma espera.**
-    - O hub pede a legenda curada no mesmo `epoch`, com prazo próprio (`CAPTION_BUDGET = 15 s`), uma vez por `epoch`, assim que valem as três: a letra `found`, o `video_id` conhecido (da fonte ou grudado pelo enriquecimento) e a sincronia ainda não `corrected`. Não importa a ordem: o `found` pode chegar antes ou depois do id.
-    - Ela só vale se for da **mesma língua da letra encontrada** (`linea_sync::session::language_of` sobre as linhas do documento, que depois do plano 6 é o adaptador fino da regra única `linea_core::lang::language_of`; o yt-dlp é chamado só com essa língua). Sem letra encontrada, não há com o que comparar, e a legenda não é pedida: legenda de clipe muitas vezes é tradução (clipe de K-pop com legenda em inglês).
-    - Ela também precisa não estar "colada" (`captions_look_merged`, transplantado) e ter ≥ 4 linhas.
-    - **Chegou antes do `corrected`:** troca o documento (`source = "youtube-captions"`) e para a sessão de sincronia. É o tempo do próprio vídeo.
-    - **Chegou depois do `corrected`:** é descartada. A letra corrigida fica, para o texto não trocar no meio da música.
+  - **A legenda curada dá o tempo, nunca o texto** (emenda de 2026-12-25; a Task 6 tem a regra inteira).
+    - O hub a pede uma vez por gravação e por letra, assim que a letra está `found` e o `video_id` é conhecido, em qualquer ordem, se o áudio daquele vídeo ainda não foi ouvido. A letra nunca espera por ela, e a sincronia corre ao lado, sem saber dela.
+    - Só na **língua da letra encontrada** (`linea_sync::session::language_of`). Sem letra encontrada, não é pedida: legenda de clipe muitas vezes é tradução.
   - **A legenda automática** (`kind == asr`) nunca entra, nem como texto nem como tempo (Decisão 6).
   - **A legenda curada é do vídeo, não da música:** ela só vale para o id do vídeo que toca (a extensão ou o player), nunca para o vídeo equivalente que a sincronia acha por busca.
 - **Permissões do manifesto** (Decisão 5):
@@ -269,12 +266,12 @@ Vale o texto da própria Task 5. Onde as Global Constraints falam da faixa colad
   - YouTube real só em máquinas com IP residencial (plano 5, decisão 8): o PC Linux de testes sob Xvfb e sem som, o Mac do dono uma vez por medição, e a VM Windows;
   - builds e testes nunca no Mac do dono (16 GB): no CI ou no PC Linux de testes;
   - **os e2e de hoje e os novos nunca saem para a rede** (o `LINEA_SYNC_OFFLINE=1` que o `run-linux.sh:28` exporta). Com ele:
-    - a legenda curada só vem da dada pela rota de controle `captions` (abaixo), presa ao id do vídeo e à língua, como o áudio do `GivenAudio::for_video` (`control/local_audio.rs:27-29`); para outro id, outra língua ou sem legenda dada, o `CaptionUpgrade` dá `None` sem chamar o yt-dlp (testes `the_offline_captions_never_run_ytdlp` e `the_offline_captions_serve_only_their_video`, no molde de `the_offline_sync_never_runs_ytdlp`, `app_state.rs:310`);
+    - a legenda curada só vem da dada pela rota de controle `captions` (abaixo), presa ao id do vídeo e à língua; para o resto não há legenda, e o yt-dlp não é chamado (testes `the_switch_decides_the_fetcher` e `the_given_captions_are_only_their_videos_and_in_their_language`);
     - a sincronia de ponta a ponta com o modelo e o CrispASR de verdade só roda como o `sync.e2e` roda: com `LINEA_E2E_SYNC=1`, no Linux, com o runtime baixado antes e à parte (`scripts/headless/provision-sync-runtime.sh`, no `LINEA_E2E_RUNTIME_DIR` guardado em cache pelo CI, `ci.yml:79-136`). É o único teste que baixa o modelo (`AGENTS.md`). O `extension.e2e` comum, nos três SOs, nunca chega ao modelo (Task 7, `the_sync_takes_the_video_by_its_id`);
     - o YTM só roda com o `LINEA_INNERTUBE_URL` apontado para o falso local: o `tests/media/youtube-fake.ts` ganha as rotas `/youtubei/v1/next` e `/youtubei/v1/browse`, e o `extension.yml` passa `LINEA_INNERTUBE_URL=http://127.0.0.1:17914`. Com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_INNERTUBE_URL`, o `Resolver` é montado sem YTM, e nada sai para a rede sem que cada workflow precise lembrar da variável.
 - **Seams** (só no build `control`; o `release-guard` confere que nenhum aparece no release):
   - a rota de controle `extension/report`, que injeta um `BrowserReport` no mesmo ponto em que a ponte entrega (spec 7.4), com `tabId` dado;
-  - a rota de controle `captions {videoId, lang, file}`: a legenda curada daquele vídeo e daquela língua, num arquivo json3 local, em vez do yt-dlp. É o `GivenCaptions::for_video(file, video_id, lang) -> Option<Self>` (`None` para um id que não é de vídeo do YouTube), guardado num `CaptionSlot` ao lado do `AudioSlot`, no molde do `GivenAudio::for_video`. Um arquivo só, sem id, faria todo vídeo com letra `found` virar `youtube-captions` na mesma instância do e2e.
+  - a rota de controle `captions {videoId, lang, file}`: a legenda curada daquele vídeo e daquela língua, num arquivo json3 local, em vez do yt-dlp. É o `GivenCaptions::for_video(file, video_id, lang) -> Option<Self>` (`None` para um id que não é de vídeo do YouTube), guardado num `CaptionSlot` ao lado do `AudioSlot`, no molde do `GivenAudio::for_video`.
   - O `release-guard` (`ci.yml:46`) ganha `extension/report` e `attach-gate-record` (a rota `captions` mora no servidor de controle, que o release não tem).
 - **Arquivos transplantados** começam com `// Origem: lyric-overlay-plus 88cc64d6:<caminho>` (regra 6). Os globais `__lyricOverlayPlus*` viram `__linea*`.
 - **Sem infraestrutura pessoal** (regra 7): sem ids de máquina, hosts ou caminhos pessoais nos scripts e docs.
@@ -293,7 +290,7 @@ Vale o texto da própria Task 5. Onde as Global Constraints falam da faixa colad
 1. **O id chega depois da faixa** (o sistema reporta primeiro; a extensão, ~0,5 s depois).
    - A letra, a capa e a sincronia não recomeçam do zero. Perder a extensão (aba fechada, relatório velho) também não é troca de faixa.
    - Um id que vai e volta (relatório que envelhece) recomeça a sincronia no máximo uma vez.
-   - Testes `enrichment_is_not_a_track_change`, `losing_the_id_keeps_the_lyrics`, `the_id_restarts_a_sync_that_has_not_corrected`, `a_flapping_id_restarts_the_sync_at_most_once` e `state_never_flashes_loading_on_enrichment` (Task 2); `an_id_after_found_still_asks_for_captions` (Task 6); `the_extension_enriches_the_browser_track` (Task 7).
+   - Testes `enrichment_is_not_a_track_change`, `losing_the_id_keeps_the_lyrics`, `the_id_restarts_a_sync_that_has_not_corrected`, `a_flapping_id_restarts_the_sync_at_most_once` e `state_never_flashes_loading_on_enrichment` (Task 2); `an_id_that_comes_after_the_lyrics_still_asks_for_captions_and_once` (Task 6); `the_extension_enriches_the_browser_track` (Task 7).
 2. **Navegação SPA e metadado velho** (a primeira lição do antigo, nas Referências).
    - Um relatório nunca mistura título, artista ou posição do vídeo anterior com o id do novo, e o título e o artista do relatório são os crus do `mediaSession`, iguais aos do sistema.
    - Testes `a_stale_session_title_after_navigation_never_pairs_with_the_new_id` (Task 2); o portado `ignores stale YouTube player responses for a previous SPA video` e os novos `the_report_sends_the_raw_media_session_metadata` e `no_media_session_no_title` (Task 4); `spa_navigation_never_mixes_videos` (Task 7).
@@ -308,7 +305,7 @@ Vale o texto da própria Task 5. Onde as Global Constraints falam da faixa colad
    - Outra origem, sem origem, `Host` trocado, `text/plain` e corpo grande dão erro. A resposta nunca vaza estado. O preflight da extensão passa, com o cabeçalho de rede local.
    - Testes da matriz de segurança (Task 3).
 7. **Legenda de clipe que é tradução** (clipe oficial de K-pop com legenda curada em inglês). Ela nunca vira a letra: só vale na língua da letra encontrada, e sem letra encontrada nem é pedida.
-   - Testes `a_translated_subtitle_never_becomes_the_lyrics` e `no_found_lyrics_no_caption_request` (Task 6).
+   - Testes `captions_are_asked_for_in_the_lyrics_language_and_once` e `with_no_lyrics_nobody_asks_for_captions` (Task 6).
 8. **O construtor do relatório roda de verdade nos testes** (a segunda lição do antigo, nas Referências: um `ReferenceError` ficou escondido porque a suíte não carregava o arquivo inteiro).
    - Teste `every_content_script_loads_and_builds_a_report` (Task 4), que carrega todos os arquivos do manifesto no `vm` e monta um relatório completo.
 
@@ -679,88 +676,27 @@ Nada disso grava configuração, e a janela escondida nunca é mostrada por caus
 
 ### Task 6: Letra pelo id do vídeo: legenda curada e letra do YTM
 
-**Files:**
-- **Create:**
-  - `crates/linea-core/src/lyrics/{captions.rs,ytm.rs}` e os fixtures `crates/linea-core/src/lyrics/fixtures/{subs-curated.json3,subs-merged.json3,ytm-next.json,ytm-browse.json,ytm-no-lyrics.json}`;
-  - `crates/linea-sync/src/fetch/subs.rs`;
-  - `src-tauri/src/captions.rs`: o `CaptionUpgrade` do app, que junta a língua (`linea_sync::session::language_of`), o yt-dlp e o parser;
-  - `scripts/fixtures/capture-ytm-lyrics.sh` e `scripts/fixtures/capture-subs.sh`: gravam e aparam uma resposta real. São metadados e a letra de um clipe com licença livre, a mesma regra de `capture-innertube.sh`.
-- **Modify:**
-  - `crates/linea-core/src/lyrics/{mod.rs,resolve.rs,provider.rs}`;
-  - `crates/linea-core/src/types.rs`: o comentário de `LyricTimingQuality` (`types.rs:39-40`, "Only a trusted audio fit may promote provider timing") ganha a segunda origem confiável, a legenda curada do próprio vídeo;
-  - `crates/linea-core/src/playback/{hub.rs,sync.rs}`: o upgrade pela legenda e a regra do `corrected`;
-  - `crates/linea-sync/src/fetch/ytdlp.rs`: o `subtitles` no `YtDlp` e no `OnDemandYtDlp` (o que o `app_state.rs` guarda, `ytdlp.rs:366`);
-  - `src-tauri/src/app_state.rs`: o `CaptionUpgrade` e o YTM no `Resolver`, com a regra do modo sem rede (Global Constraints, Testes);
-  - `src-tauri/src/control/{server.rs,mod.rs,local_audio.rs}`: a rota `captions`, o `GivenCaptions` e o `CaptionSlot` (Global Constraints, Seams);
-  - `AGENTS.md`: o item do `LINEA_SYNC_OFFLINE` passa a dizer que, com ele, também a legenda curada só vem da rota de controle `captions` (presa ao id do vídeo e à língua) e o YTM só roda com `LINEA_INNERTUBE_URL`;
-  - `crates/linea-core/src/youtube/music.rs`: o `call` do cliente `WEB_REMIX` fica ao alcance de `lyrics::ytm`;
-  - `tests/media/youtube-fake.ts`: as rotas da InnerTube do YTM (`/youtubei/v1/next` e `/youtubei/v1/browse`), servidas dos fixtures `ytm-*.json`; por padrão, sem aba de letra.
+Feita em 2026-12-25. Este texto descreve o que ficou; o anterior dizia que a legenda virava a letra.
 
-**Interfaces:**
-- **Produces:**
-  - `linea_core::lyrics::captions`:
-    - `fn parse_json3(body: &str) -> Result<Vec<CaptionCue>, CaptionError>`, com `CaptionCue { start_ms, text }`; junta os `segs`, descarta os eventos vazios e as quebras soltas;
-    - `fn captions_look_merged(doc: &LyricDocument) -> bool`, transplantado de `captions.rs` com os 3 testes dele que só olham o documento (`merged_verse_captions_are_detected`, `one_verse_per_line_captions_are_not_merged`, `a_proper_noun_here_and_there_does_not_flag_the_document`, `captions.rs:300-339` do antigo). O 4º, `merged_captions_rank_below_synced_lrclib`, usa o `tier_for_document` e os `TIER_*`, que não existem aqui, e não vem: a ordem das camadas é testada pelos testes do hub abaixo;
-    - `fn document_from_cues(cues: &[CaptionCue], track: &LyricsTrackRequest) -> LyricDocument`: `source = "youtube-captions"`, `synced = true`, `timing_quality = LyricTimingQuality::Calibrated` (o tempo já é o do próprio vídeo; o documento nunca vai ao cache, então não disputa com a calibração guardada).
-  - `linea_sync::fetch::subs`:
-    - `fn subs_args(video_id: &str, lang: &str, dir: &Path) -> Vec<String>`: `--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs <lang>,<lang>-.* --no-js-runtimes --no-warnings -o <dir>/<id>`, as mesmas bandeiras de rede do `download_args` de hoje . A língua é obrigatória: sem ela não se pede legenda;
-    - `fn pick_subtitle_file(video_id: &str, lang: &str, files: &[String]) -> Option<String>`, pura (regra 1): `<id>.<lang>.json3`; senão `<id>.<lang>-orig.json3`; senão o primeiro, em ordem lexicográfica, dos `<id>.<lang>-*.json3`; senão `None`;
-    - `YtDlp::subtitles(&self, video_id: &str, lang: &str) -> Result<Option<String>, FetchError>` e o mesmo método no `OnDemandYtDlp`, que provisiona o yt-dlp como o `download` (`ytdlp.rs:388`): o corpo json3 do arquivo escolhido, ou `None` sem legenda curada naquela língua;
-    - o teto é o `CAPTION_BUDGET` (15 s). A chamada passa por `YtDlp::run` (a trava do binário, o processo que morre no `drop`) e pela pausa do robô: pausada, nada é pedido; uma resposta de robô marca a pausa.
-  - `linea_core::lyrics::ytm`:
-    - `YtmLyrics::new(YouTubeMusic)`: o cliente, a base e a versão são os da busca;
-    - `impl LyricsProvider for YtmLyrics` (`name() == "ytm"`). O `fetch(&self, track)` usa o `track.video_id` (o `LyricsTrackRequest` já o tem, `types.rs:19`); sem id, `Ok(None)`. Faz duas chamadas: `POST {base}/youtubei/v1/next` (cliente `WEB_REMIX`) acha o `browseId` da aba de letra, e `POST {base}/youtubei/v1/browse` lê o texto (formato não verificado aqui; os fixtures da captura o fixam). O resultado é um `ProviderHit { exact: true }` com `source = "ytm"`, `synced = false`, linhas sem tempo;
-    - sem aba de letra: `Ok(None)`;
-    - formato desconhecido: `Err(ProviderError::Changed(String))`, a variante nova de `ProviderError` (hoje só `Http`, `Timeout` e `Parse`, `provider.rs:15-22`).
-  - **Resolver:**
-    - `Resolver::with_ytm(lrclib, netease, cache, ytm: Option<Arc<dyn LyricsProvider>>)`;
-    - `ResolutionOrigin` ganha `Ytm` (`"ytm"`) e `YoutubeCaptions` (`"youtube-captions"`), em kebab-case como os de hoje;
-    - com `video_id`, o YTM é perguntado junto com os outros, sob o mesmo `PROVIDER_BUDGET`, e só vale quando o LRCLIB e o NetEase dão nada. Ninguém espera por ele quando os outros têm letra (emenda de 2026-12-25: no mesmo `tokio::join!` ele atrasaria a letra dos outros);
-    - o documento do YTM não passa pelo filtro de relevância nem pelo `lrclib_doc_fails_content_recall`: veio pelo id do próprio vídeo, não por busca de título;
-    - uma falha do YTM (`Changed`, `Http`, `Timeout`) nunca liga o `provider_failed`: ele continua sendo `lrclib_failed || netease_failed` (`resolve.rs:127`), então o hub não fica tentando de novo por causa do YTM (`hub.rs:242`);
-    - sem `video_id`, o YTM não roda;
-    - "falhou" não é "não tem" (decisão de 25/12): com o LRCLIB ou o NetEase fora do ar, a letra do YTM aparece na hora e o hub segue tentando, sem dizer nada na tela; a letra com tempo que vier toma o lugar. Param as tentativas um "não existe" de verdade e o áudio, quando já deu os tempos à letra do YTM;
-    - só o LRCLIB continua indo para o cache, como hoje.
-  - **Upgrade pela legenda** (hub):
-    - `#[async_trait] trait CaptionUpgrade: Send + Sync { async fn fetch(&self, video_id: &str, found: &LyricDocument) -> Option<LyricDocument>; }`. A implementação do app tira a língua de `found` (`linea_sync::session::language_of`, `session/lang.rs:26`; o plano 6 o deixa como adaptador da regra de `linea_core::lang`, com a mesma assinatura) e chama o yt-dlp só nela; a língua desconhecida dá `None`;
-    - com `LINEA_SYNC_OFFLINE=1`, a implementação do app lê só o `CaptionSlot`: dá a legenda dada só quando o `video_id` e a língua de `found` são os dela, e `None` em todo o resto, sem chamar o yt-dlp;
-    - `HubOptions` ganha `captions: Option<Arc<dyn CaptionUpgrade>>`;
-    - `Current` ganha `captions_requested: bool`. O hub chama `fetch` uma vez por `epoch`, sob `CAPTION_BUDGET`, no primeiro momento em que a letra está `found`, o `video_id` é conhecido e a sincronia não está `corrected`: no fim da resolução (o id veio da fonte) ou no `tick()` do enriquecimento (o id chegou depois do `found`);
-    - a resposta aplica a regra das Global Constraints: antes do `corrected`, troca o documento, põe `lyrics.origin = YoutubeCaptions`, para a sessão e põe `lyrics.sync = None` (senão o estado ficaria preso no último `FindingAudio`/`Transcribing`); depois do `corrected`, é descartada;
-    - `LyricsState` (`hub.rs:30-38`) mostra `origin` e não ganha outro campo.
+**A letra do YTM** (`crates/linea-core/src/lyrics/ytm.rs`, `resolve.rs`):
+- `YtmLyrics` usa o cliente `WEB_REMIX` da busca: `next` acha a aba de letra do vídeo, `browse` lê o texto. Linhas sem tempo.
+- Com `video_id`, é perguntado junto com os outros, no mesmo `PROVIDER_BUDGET`, e só vale quando o LRCLIB e o NetEase não têm letra. Ninguém espera por ele quando os outros têm.
+- Veio pelo id do próprio vídeo: não passa pelos filtros de título e relevância. Não vai ao cache.
+- **"Falhou" não é "não tem"** (decisão de 25/12): com o LRCLIB ou o NetEase fora do ar, a letra do YTM aparece na hora e o hub segue tentando (2, 4, 8, 16, 30 s), sem dizer nada na tela. A letra com tempo que vier toma o lugar dela. Encerram as tentativas um "não existe" de verdade e o áudio, quando já deu os tempos à letra do YTM. A falha do próprio YTM nunca faz tentar de novo.
 
-- [ ] **Step 1: Testes que falham:**
-  - `json3_cues_become_synced_lines`;
-  - os 3 testes de `captions_look_merged` transplantados, mais `merged_captions_are_not_used` no hub;
-  - `lrclib_shows_first_and_the_caption_upgrades_it`: o LRCLIB falso responde em 300 ms e a legenda em 2 s; o estado mostra o LRCLIB antes de 1 s e a legenda depois, no mesmo `epoch`, sem passar por `loading`;
-  - `a_caption_before_corrected_replaces_and_stops_the_sync`: a sessão para, `lyrics.origin == "youtube-captions"` e `lyrics.sync == None`;
-  - `the_subtitle_file_rule_is_fixed`: `pick_subtitle_file` com `{en, en-orig, en-US}`, `{en-orig, en-US}`, `{en-GB, en-US}` e `{pt}` dá `en`, `en-orig`, `en-GB` e `None`;
-  - `the_offline_captions_never_run_ytdlp` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem legenda dada, o `CaptionUpgrade` dá `None` e nenhum processo do yt-dlp roda;
-  - `the_offline_captions_serve_only_their_video` (`app_state.rs`): com a legenda dada para `lineaextcc1` em `en`, o `CaptionUpgrade` a dá para `lineaextcc1` com letra em inglês, e `None` para `lineaext001` e para `lineaextcc1` com letra em coreano;
-  - `given_captions_refuse_a_bad_video_id` (`control/mod.rs`): `GivenCaptions::for_video` com `"../x"` dá `None`, e a rota responde 400;
-  - `an_id_after_found_still_asks_for_captions`: a letra fica `found` sem id; o id chega pelo enriquecimento; o `CaptionUpgrade` é chamado uma vez, com o id, e a legenda troca o documento;
-  - `a_caption_stays_with_its_recording`: a legenda do clipe não dá tempo à música quando o player vira para ela sem mapa, e volta com o clipe;
-  - `paused_downloads_ask_for_no_caption` e `a_robot_answer_to_a_caption_pauses_the_downloads` (yt-dlp falso);
-  - `captions_are_asked_once_per_epoch`: o id que vai e volta (`Some → None → Some`) não pede a legenda de novo;
-  - `the_offline_ytm_never_leaves_the_machine` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_INNERTUBE_URL`, o `Resolver` é montado sem YTM;
-  - `a_ytm_failure_never_retries`: com o LRCLIB e o NetEase dando nada sem erro e o YTM dando `Changed`, `provider_failed == false`;
-  - `ytm_skips_the_title_recall`: um documento do YTM cujo texto não cita o título passa;
-  - `a_caption_after_corrected_is_dropped`;
-  - `a_translated_subtitle_never_becomes_the_lyrics`: letra do LRCLIB em coreano e a única legenda curada em inglês; o yt-dlp falso é chamado só com `ko` e a letra fica a do LRCLIB;
-  - `no_found_lyrics_no_caption_request`: com `not-found`, o `CaptionUpgrade` nunca é chamado;
-  - `without_a_video_id_nothing_new_runs`: nem o YTM nem a legenda são chamados;
-  - `ytm_runs_in_parallel_and_only_wins_alone`: o YTM é chamado junto com os outros, e o documento dele só vale quando o LRCLIB e o NetEase dão nada; o tempo total fica dentro dos 2,8 s;
-  - `ytm_lyrics_are_unsynced_lines`;
-  - `ytm_unknown_shape_is_changed`;
-  - `subs_args_never_ask_for_auto_captions`: os argumentos têm `--no-write-auto-subs` e não têm `--write-auto-subs`;
-  - `a_video_without_curated_subs_is_none` (yt-dlp falso);
-  - `#[ignore] ytm_live_lyrics_for_a_known_video` e `#[ignore] curated_subs_live_for_a_known_video`: um id real com legenda curada e letra no YTM, escolhido na Task 1.
-- [ ] **Step 2:** falham.
-- [ ] **Step 3: Implementar.** Os fixtures vêm dos scripts de captura.
-- [ ] **Step 4: Verificar.**
-  - Os testes passam.
-  - No PC Linux de testes: os dois `--ignored` passam, e o tempo de cada camada real vai para a mensagem do commit.
-- [ ] **Step 5:** commit `feat(letra): legenda curada do próprio vídeo e letra do YTM quando o id do vídeo é conhecido`.
+**A legenda curada** (`crates/linea-sync/src/captions.rs`, `fetch/ytdlp.rs`, `src-tauri/src/captions.rs`, `playback/hub.rs`):
+- **Quem busca:** `YtDlp::subtitles(id, língua)`, só as que uma pessoa fez (`--write-subs --no-write-auto-subs`), na língua da letra e nas variantes dela. Passa pelo `YtDlp::run` e pela pausa do robô, e uma resposta de robô marca a mesma pausa. Outro erro só quer dizer "sem legenda", sem nova tentativa.
+- **O que conta de uma fala:** o que é cantado. O que está entre colchetes ou parênteses e o que não tem letra nem número (`♪`, travessão) sai antes do alinhamento. A fala acaba onde a seguinte começa.
+- **Quando ela casa com a letra** (`captions::times`): pelo menos **40 %** das linhas da letra com duas palavras ou mais abrem uma fala. Medido em 21 arquivos reais: as legendas certas dão de 44 % a 100 %, as de outras músicas 10 % no máximo, e uma legenda certa mas com as linhas coladas em falas longas dá 31 % (e fica 0,8 s fora). Abaixo disso é como se não existisse. De dois arquivos, vale o que abre mais linhas.
+- **Letra sem tempo:** cada linha fica onde a legenda a diz (`align_unsynced`).
+- **Letra com tempo:** a mesma conta do áudio (`word_anchors` e `line_times`), com as palavras da legenda. Só se movem os trechos a mais de **1 s** do tempo da letra: o erro da legenda chega a isso, e abaixo disso ela tiraria do lugar o que o áudio poria de volta.
+- **No hub:** os tempos ficam guardados por vídeo, como os ouvidos, e valem só para a letra com que foram casados. `Current::times` é o único dono da ordem: os ouvidos ganham linha a linha, e a legenda fica nas que ninguém ouviu ainda, sempre entre as vizinhas ouvidas. A origem da letra e o estado da sincronia não mudam por causa dela.
+- **Sem salto:** a correção troca só os tempos, pelo caminho de sempre. A linha acesa não se apaga quando se acenderia de novo em até 1 s.
+- Não se pede a legenda da gravação de música do YouTube Music (uma capa no lugar do vídeo) nem a de um vídeo cujo áudio já foi ouvido. A sincronia não sabe da legenda.
+- **Sem rede:** com `LINEA_SYNC_OFFLINE=1`, só a dada pela rota `captions`.
+
+- [x] Testes: `captions.rs` (o casamento, a limpeza, as duas letras), `fetch/tests.rs` (os argumentos, os arquivos, a pausa), `playback/tests.rs` (de "The captions somebody wrote" em diante e de "YouTube Music's lyrics" em diante), `src-tauri/src/captions.rs` (a língua) e dois no `extension.e2e`.
+- [x] Com o YouTube real, no PC de testes: `the_captions_of_a_known_video_are_read` (`--ignored`) lê em 2,5 a 4,4 s.
 
 ### Task 7: Prova em background nos três sistemas, com o YouTube falso
 
@@ -778,7 +714,7 @@ Nada disso grava configuração, e a janela escondida nunca é mostrada por caus
   - `tests/extension/watch-fake.ts`: o modo anúncio com o comportamento que a Task 1 mediu;
   - `scripts/fixtures/make-sync-fixture.sh`: grava também `sync-fixture.words.json` (as palavras de cada frase nos tempos em que o script as põe, no formato `Stored` de `session/cache.rs`, com `covered = [[0, 44000]]`);
   - `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`: `linea-ctl captions VIDEO_ID LANG FILE`;
-  - `tests/media/lrclib-fake.ts`: as letras de "Linea extension one" (`lineaext001`, o `sync-fixture.lrc` que o `scripts/fixtures/make-sync-fixture.sh` gera), da faixa de `lineaextad1` e da de `lineaextcc1` (que precisa de letra `found` antes de o `CaptionUpgrade` rodar);
+  - `tests/media/lrclib-fake.ts`: as letras de "Linea extension one" (`lineaext001`, o `sync-fixture.lrc` que o `scripts/fixtures/make-sync-fixture.sh` gera), da faixa de `lineaextad1` e da de `lineaextcc1`;
   - `scripts/macos/capture-modes.sh`: a captura da faixa colada no Mac do CI, sem navegador: `ctl fake` com a faixa e `ctl extension report` com um relatório que casa e tem geometria (o `EnrichedSource` enriquece o `fake`, Task 2). Um relatório envelhece em 1,5 s (`BROWSER_FRESH_MS`) e a faixa descola duas leituras depois, antes dos 2,5 s de espera do `shoot` (`capture-modes.sh:25`). Então o script manda um relatório novo (com `positionAtMs` de agora) a cada 500 ms, num laço em segundo plano, enquanto captura a faixa, e espera `ctl wait --attached true` antes do `shoot`.
 
 **Interfaces:**
@@ -809,7 +745,7 @@ Nada disso grava configuração, e a janela escondida nunca é mostrada por caus
   - `two_tabs_only_the_matching_one_enriches`: `lineaext002` tocando mudo numa 2ª aba, sem ser a faixa do sistema, nunca dá o id dele.
   - `spa_navigation_never_mixes_videos`: depois de `pushState` para `lineaext002`, nenhum estado traz o título de um com o id do outro, amostrado a cada 100 ms por 3 s.
   - `an_ad_freezes_the_lyrics`: durante os 5 s de `lineaextad1`, a linha ativa é nula e a posição não anda.
-  - `curated_captions_upgrade_the_lyrics_and_stop_the_sync`: em `lineaextcc1`, com `ctl captions lineaextcc1 en <json3>` dado antes, a letra do LRCLIB falso aparece primeiro e depois vira `lyrics.origin == "youtube-captions"`, com `lyrics.sync == null`. A sessão de `lineaextcc1` não tem áudio dado e termina cedo; a parada de uma sessão viva é provada no hub (`a_caption_before_corrected_replaces_and_stops_the_sync`, Task 6).
+  - `the_captions_somebody_wrote_time_the_lyrics_and_never_are_them`: em `lineaextcc1`, com `ctl captions lineaextcc1 en <json3>` dado antes, a letra do YTM ganha os tempos da legenda, com o texto dela, e a faixa entra nessa hora; outro vídeo com a mesma letra fica sem tempo.
   - `captions_are_hidden_only_while_attached`: o `<style>` de esconder existe na página só com `state.browser.attached`.
   - `the_player_owns_the_clock_and_the_extension_is_ignored`: com o player do Linea tocando (a página falsa), o relatório do navegador não muda o `nowPlaying` e nada cola.
   - `without_the_app_the_extension_stays_quiet`: com o app fechado, a página não tem erro no console além do `fetch` recusado, e as legendas não são escondidas.
@@ -843,7 +779,7 @@ Nada disso grava configuração, e a janela escondida nunca é mostrada por caus
   - a posição fica a ≤ 150 ms do `<video>`;
   - a faixa cola (onde a Task 1 aprovou);
   - a letra fica `found`;
-  - com `LINEA_SYNC_OFFLINE=0`, `lyrics.sync.status` chega a `corrected`, ou a origem é `youtube-captions`. O tempo desde `found` é impresso.
+  - com `LINEA_SYNC_OFFLINE=0`, `lyrics.sync.status` chega a `corrected`. O tempo desde `found` é impresso.
   - Como o `sync.e2e`, o modelo e o CrispASR são baixados antes e à parte, num `LINEA_E2E_RUNTIME_DIR`, e a partida do app não conta no tempo. O teste só roda com `LINEA_E2E_YOUTUBE=1`, nunca no CI comum. Por SO:
     - **Linux:** o `scripts/headless/provision-sync-runtime.sh`, pelo `run-linux.sh`, com `LINEA_E2E_SYNC=1` e `LINEA_E2E_RUNTIME_DIR` (o plano 6 faz o `run-linux.sh` só provisionar a sincronia com os dois). O script é só do Linux: mede o tempo com `date +%s%3N` (do GNU), chama o exemplo sem `.exe` e lê o `models/backend.json`, que no Mac não existe (`provision-sync-runtime.sh:11,15,21,27-28`);
     - **Mac e Windows:** o aquecimento é uma rodada do exemplo `transcribe` com o `LINEA_CACHE_DIR` apontado para o `LINEA_E2E_RUNTIME_DIR`: `LINEA_CACHE_DIR=<dir> transcribe first.wav en`. O exemplo baixa e confere o modelo (`ensure_model`), sobe o servidor como o app (`start_for_machine`) e imprime ele mesmo os tempos ("server ready in", "transcribed in"), sem `date` (`crates/linea-sync/examples/transcribe.rs`). No Windows ele baixa o CrispASR da release para `<dir>/bin` e grava o `models/backend.json`; no Mac não há `backend.json`, e o CrispASR é o Metal de `scripts/macos/build-crispasr.sh` em `LINEA_CRISPASR_BIN` (sem ele, `ensure_crispasr` dá `NoMacBinary`, `asr/provision.rs:52-55`);
@@ -899,7 +835,7 @@ As nove foram decididas pelo dono em 2026-12-14, como recomendadas.
    - `storage` e `scripting`, mais os hosts `www.youtube.com`, `music.youtube.com` e `127.0.0.1:17931`. O `scripting` só injeta nas abas já abertas ao instalar ou atualizar.
 6. **Legendas.** Decidida pelo dono em 2026-12-14.
    - A legenda curada vem do yt-dlp no app, pelo id do vídeo (o mesmo yt-dlp fixado da sincronia).
-   - Ela entra como upgrade depois do `found`, só na língua da letra encontrada.
+   - Ela entra depois do `found`, só na língua da letra encontrada, e só com os tempos (emenda de 2026-12-25).
    - A legenda automática não entra. É um desvio aceito da spec 4.4, item 2 ("a legenda automática calibra primeiro, sem baixar nada"): fica uma fonte só de calibração (o ASR), a extensão não captura o PO token nem clica no CC, e a regra vale também para o player do plano 5.
    - **Gatilho:** se o portão (Task 1, Step 6) reprovar o yt-dlp para as curadas, o ponto volta ao dono com os números.
 7. **Esconder as legendas do YouTube enquanto a letra está no vídeo.** Decidida pelo dono em 2026-12-14.

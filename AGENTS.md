@@ -125,7 +125,8 @@ Lyrics come from public sources (LRCLIB, NetEase and, for a video neither has, Y
   only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
   that player video), never from yt-dlp or YouTube; with no file, a session ends in
   `unavailable("no-equivalent")`. YouTube Music's lyrics (`crates/linea-core/src/lyrics/ytm.rs`) are then asked for only of
-  the fake `LINEA_INNERTUBE_URL` names. Every script that runs the app for tests sets it
+  the fake `LINEA_INNERTUBE_URL` names, and a video has only the captions the control server was given for it
+  (`captions ID LANG FILE`, YouTube's `json3`). Every script that runs the app for tests sets it
   (`scripts/headless/run-linux.sh`, `scripts/run-app.ts`, `scripts/macos/capture-modes.sh`).
   Unset, or in release builds, the sync uses yt-dlp. The two runners also take an explicit
   `LINEA_SYNC_OFFLINE=0`, which only the real-YouTube e2e passes (see "YouTube Music" below); any other
@@ -304,7 +305,9 @@ One model and one runtime, everywhere (decided 2026-12-07):
 
 1. **One owner per decision, with an explicit and tested choice rule.** A deterministic choice by platform
    or language is fine. A trial-and-error chain ("try A, if it fails try B") is not.
-2. **Lyrics never come from speech recognition.** Audio is used only to sync lyrics that already exist.
+2. **Lyrics never come from speech recognition, nor from captions.** Audio is used only to sync lyrics that already exist, and
+   so are the captions a person wrote for the video that plays (never the automatic ones): they give the times until the
+   audio does (`crates/linea-sync/src/captions.rs`).
 3. **No synthetic clicks.** Drive the app through the control CLI, never by simulating input.
 4. Tests never play audio or open windows on a developer's desktop: app tests run under Xvfb with no
    audio device, or, on a Mac, with `LINEA_BACKGROUND=1`: never seen, never in front, silent, and watched

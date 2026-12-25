@@ -9,7 +9,7 @@ use linea_core::artwork::ITUNES_SEARCH_URL;
 use linea_core::browser::{BrowserCell, EnrichedSource};
 use linea_core::lyrics::{LrclibProvider, LyricsCache, LyricsProvider, NetEaseProvider, Resolver, YtmLyrics};
 #[cfg(feature = "control")]
-use crate::control::local_audio::{audio_source, sync_fetcher, AudioSlot, AudioSource};
+use crate::control::local_audio::{audio_source, sync_fetcher, video_subtitles, AudioSlot, AudioSource, CaptionSlot};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
 use linea_core::playback::{HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
@@ -17,9 +17,9 @@ use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
 use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
 use linea_sync::asr::{OnDemandServer, Transcriber};
-use linea_sync::fetch::AudioFetcher;
 #[cfg(not(feature = "control"))]
-use linea_sync::fetch::{OnDemandYtDlp, SearchedAudio};
+use linea_sync::fetch::SearchedAudio;
+use linea_sync::fetch::{AudioFetcher, OnDemandYtDlp, Subtitles};
 use linea_sync::page::{NoPage, PageAudio, PagePart};
 use linea_sync::session::{self, SyncRequest, SyncUpdate};
 use tauri::{AppHandle, Emitter, Manager};
@@ -28,6 +28,7 @@ use tokio::sync::mpsc;
 use crate::attached::Strip;
 use crate::bridge::preference::PreferenceStore;
 use crate::bridge::server::Served;
+use crate::captions::VideoCaptions;
 use crate::player::store;
 use crate::player::window::WindowWatch;
 use crate::ytmusic::home::Home;
@@ -65,6 +66,9 @@ pub struct AppContext {
     /// The audio the sync uses with `LINEA_SYNC_OFFLINE=1`; set by the control CLI (`fake --audio`).
     #[cfg(feature = "control")]
     pub sync_audio: AudioSlot,
+    /// The captions a video has with `LINEA_SYNC_OFFLINE=1`; set by the control CLI (`captions`).
+    #[cfg(feature = "control")]
+    pub captions: CaptionSlot,
 }
 
 /// Where the player and the searches go: YouTube's own, and in the control build the fakes its tests name.
@@ -198,10 +202,17 @@ impl AppContext {
         let sync_audio = AudioSlot::default();
         // The sync finds the playing upload with YouTube's video search, not the 🔍's (`linea_sync::fetch::SearchedAudio`).
         let searcher: Arc<dyn Searcher> = Arc::new(YouTubeVideos::new(ends.sync_search, locale));
+        let ytdlp = Arc::new(OnDemandYtDlp::new(cache.clone()));
         #[cfg(feature = "control")]
-        let fetcher = sync_fetcher(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), cache.clone(), sync_audio.clone(), searcher);
+        let given_captions = CaptionSlot::default();
+        #[cfg(feature = "control")]
+        let (fetcher, subtitles): (Arc<dyn AudioFetcher>, Arc<dyn Subtitles>) = {
+            let offline = std::env::var("LINEA_SYNC_OFFLINE").ok();
+            let subtitles = video_subtitles(offline.as_deref(), ytdlp.clone(), given_captions.clone());
+            (sync_fetcher(offline.as_deref(), ytdlp, sync_audio.clone(), searcher), subtitles)
+        };
         #[cfg(not(feature = "control"))]
-        let fetcher: Arc<dyn AudioFetcher> = Arc::new(SearchedAudio::new(searcher, Arc::new(OnDemandYtDlp::new(cache.clone()))));
+        let (fetcher, subtitles): (Arc<dyn AudioFetcher>, Arc<dyn Subtitles>) = (Arc::new(SearchedAudio::new(searcher, ytdlp.clone())), ytdlp);
         let page: Arc<dyn PageAudio> = match &engine {
             Some(engine) => Arc::new(PlayersPage { player: player.clone(), engine: engine.clone() }),
             None => Arc::new(NoPage),
@@ -212,7 +223,7 @@ impl AppContext {
         #[cfg(not(feature = "control"))]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
         let browser = BrowserCell::default();
-        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), player: Some(player.clone()), browser: Some(browser.clone()) };
+        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), player: Some(player.clone()), browser: Some(browser.clone()) };
         // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
         let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
         Self {
@@ -229,6 +240,8 @@ impl AppContext {
             fake,
             #[cfg(feature = "control")]
             sync_audio,
+            #[cfg(feature = "control")]
+            captions: given_captions,
         }
     }
 

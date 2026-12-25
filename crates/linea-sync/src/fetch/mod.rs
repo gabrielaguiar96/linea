@@ -2,7 +2,7 @@
 //! it: `find` searches YouTube's videos (`linea_core::youtube::YouTubeVideos`) and picks the upload
 //! that carries the same audio (`equivalent`), and `known` takes the video the player names without a
 //! search. A pinned, verified yt-dlp only downloads ([`AudioDownload`]): the audio stream (format 251,
-//! Opus in WebM, else 140, AAC in M4A). Every yt-dlp process is tied to Linea (`linea-proc`) and dies
+//! Opus in WebM, else 140, AAC in M4A) or the captions somebody wrote ([`Subtitles`]). Every yt-dlp process is tied to Linea (`linea-proc`) and dies
 //! with a dropped call.
 
 mod equivalent;
@@ -81,4 +81,12 @@ pub trait AudioDownload: Send + Sync {
 
     /// As [`AudioFetcher::download`].
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError>;
+}
+
+/// The captions a person wrote for a video.
+#[async_trait::async_trait]
+pub trait Subtitles: Send + Sync {
+    /// The files, in YouTube's `json3`, of the video's captions in the language `lang` and its kinds, by name; none when
+    /// nobody wrote any. The automatic ones never count.
+    async fn subtitles(&self, video_id: &str, lang: &str) -> Result<Vec<String>, FetchError>;
 }

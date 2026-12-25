@@ -9,6 +9,7 @@ on:
       - src-tauri/**
       - crates/linea-core/**
       - crates/linea-media/**
+      - crates/linea-sync/**
       - tests/e2e/extension.e2e.test.ts
       - tests/extension/**
       - tests/media/**

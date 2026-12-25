@@ -1,6 +1,7 @@
 mod app_state;
 mod attached;
 mod bridge;
+mod captions;
 mod media_commands;
 mod opening;
 mod player;

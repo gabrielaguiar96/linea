@@ -1440,6 +1440,10 @@ fn moved(times: [u64; 3], by: i64) -> Vec<Option<u64>> {
 
 impl Duet {
     fn new(title: &str, map: bool, clip_ms: u64) -> Self {
+        Self::with_captions(title, map, clip_ms, None)
+    }
+
+    fn with_captions(title: &str, map: bool, clip_ms: u64, captions: Option<Arc<dyn CaptionTimes>>) -> Self {
         use crate::player::{ItemSource, Queue, QueueItem, QueueOp, YouTubePlayer};
         use crate::youtube::{Pair, ResultKind, Segment};
         let segments = if map { vec![Segment { own_ms: 0, pair_ms: OPENING, length_ms: 167_000 }] } else { vec![] };
@@ -1461,7 +1465,7 @@ impl Duet {
         let dir = tempfile::tempdir().unwrap();
         let (sync, asked) = (Arc::new(FakeSync::default()), Arc::new(Asked::default()));
         let resolver = Resolver::new(asked.clone(), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
-        let options = HubOptions { sync: Some(sync.clone()), player: Some(player.clone()), artwork: Some(Arc::new(FakeArtwork { failures: 0, calls: Default::default() })), ..HubOptions::default() };
+        let options = HubOptions { sync: Some(sync.clone()), captions, player: Some(player.clone()), artwork: Some(Arc::new(FakeArtwork { failures: 0, calls: Default::default() })), ..HubOptions::default() };
         let duet = Self { hub: PlaybackHub::with_options(player.clone(), Arc::new(resolver), options), player, sync, asked, _dir: dir };
         duet.at(63_000);
         duet
@@ -1952,13 +1956,18 @@ impl LyricsProvider for Ytm {
 
 /// The video plays, and LRCLIB `says` these: the state once lyrics are shown.
 async fn standing_in(says: &[Says]) -> (PlaybackHub, AppState, Arc<FakeSync>, impl Fn() -> usize, tempfile::TempDir) {
+    captioned(says, None).await
+}
+
+async fn captioned(says: &[Says], captions: Option<Arc<Written>>) -> (PlaybackHub, AppState, Arc<FakeSync>, impl Fn() -> usize, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let lrclib = InTurn { says: says.to_vec(), calls: calls.clone() };
     let resolver = Resolver::with_ytm(Arc::new(lrclib), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()), Some(Arc::new(Ytm)));
     let fake = Arc::new(FakeSource::default());
     let sync = Arc::new(FakeSync::default());
-    let hub = PlaybackHub::with_sync(fake.clone(), Arc::new(resolver), None, sync.clone());
+    let options = HubOptions { sync: Some(sync.clone()), captions: captions.map(|captions| captions as _), ..HubOptions::default() };
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), options);
     fake.set(Some(in_browser(Some(CLIP))));
     let state = found(&hub).await;
     (hub, state, sync, move || calls.load(std::sync::atomic::Ordering::SeqCst), dir)
@@ -2014,4 +2023,198 @@ async fn youtube_musics_lyrics_timed_by_the_audio_are_never_replaced() {
     let state = hub.tick(0).await;
     assert_eq!(origin(&state), (LyricsStatus::Found, Some(ResolutionOrigin::Ytm), true));
     assert_eq!((shown_times(&state), calls(), sync.sessions().len()), (vec![Some(1_000), Some(2_000)], 1, 1));
+}
+
+// The captions somebody wrote for the video: times for the found lyrics, until the audio's.
+
+/// The captions of the video `id`, read in 500 ms: a line every 6 s from `from`. And what was asked: each video, with when
+/// its lines were shown.
+struct Written {
+    id: &'static str,
+    from: u64,
+    asked: std::sync::Mutex<Vec<(String, Vec<Option<u64>>)>>,
+}
+
+impl Written {
+    fn of(id: &'static str, from: u64) -> Arc<Self> {
+        Arc::new(Self { id, from, asked: Default::default() })
+    }
+
+    fn asked(&self) -> Vec<(String, Vec<Option<u64>>)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl CaptionTimes for Written {
+    async fn times(&self, video_id: &str, lines: Vec<LyricLine>) -> Option<Vec<Option<u64>>> {
+        self.asked.lock().unwrap().push((video_id.into(), lines.iter().map(|line| line.timestamp_ms).collect()));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        (video_id == self.id).then(|| (0..lines.len() as u64).map(|i| Some(self.from + i * 6_000)).collect())
+    }
+}
+
+/// Every state in the next `ms`, a tick each 50.
+async fn ticked(hub: &PlaybackHub, ms: u64) -> Vec<AppState> {
+    let mut seen = vec![];
+    for _ in 0..ms / 50 {
+        seen.push(hub.tick(0).await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    seen
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_captions_time_the_lyrics_at_once_and_the_audio_has_the_last_word() {
+    let captions = Written::of(CLIP, 60_000);
+    let (hub, found, sync, _calls, _dir) = captioned(&[Says::None], Some(captions.clone())).await;
+    let epoch = hub.epoch();
+    assert_eq!(origin(&found), FROM_YTM);
+    let seen = ticked(&hub, 1_000).await;
+    assert!(seen.iter().all(|state| state.lyrics.status == LyricsStatus::Found && state.lyrics.sync.is_none()), "nothing says so");
+    let timed = seen.last().unwrap();
+    assert_eq!((shown_times(timed), timed.active_line, timed.lyrics.origin), (vec![Some(60_000), Some(66_000)], Some(0), Some(ResolutionOrigin::Ytm)));
+    let texts = |state: &AppState| state.lyrics.document.as_ref().unwrap().lines.iter().map(|line| (line.id.clone(), line.text.clone())).collect::<Vec<_>>();
+    assert_eq!(texts(timed), texts(&found), "the text is the lyrics' own");
+    // The audio goes on by itself, with the lyrics as they were found, and rules line by line.
+    let sessions = sync.sessions();
+    assert_eq!((sessions.len(), sessions[0].request.lines[0].timestamp_ms, sessions[0].tx.is_closed()), (1, None, false));
+    deliver(&sessions[0], SyncEvent::Times(vec![None, Some(65_600)])).await;
+    assert_eq!(shown_times(&hub.state(0)), [Some(60_000), Some(65_600)], "a line nobody heard yet keeps the caption's");
+    deliver(&sessions[0], SyncEvent::Times(vec![Some(60_300), Some(65_600)])).await;
+    assert_eq!(shown_times(&hub.state(0)), [Some(60_300), Some(65_600)]);
+    assert_eq!((hub.epoch(), captions.asked()), (epoch, vec![(CLIP.to_string(), vec![None, None])]), "asked once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn captions_that_come_after_the_audio_move_nothing() {
+    let captions = Written::of(CLIP, 60_000);
+    let (hub, _, sync, _calls, _dir) = captioned(&[Says::Timed], Some(captions.clone())).await;
+    hub.tick(0).await;
+    deliver(&sync.sessions()[0], SyncEvent::Times(vec![Some(50_000), Some(56_000), Some(62_000)])).await;
+    ticked(&hub, 1_000).await;
+    assert_eq!((shown_times(&hub.state(0)), captions.asked().len()), (vec![Some(50_000), Some(56_000), Some(62_000)], 1));
+}
+
+#[test]
+fn a_line_nobody_heard_stays_between_the_ones_that_were() {
+    use super::sync::filled;
+    let written = [Some(1_000), Some(9_000), Some(3_000), None, Some(4_000)];
+    assert_eq!(filled(vec![None, None, Some(2_500), None, None], &written), [Some(1_000), Some(2_500), Some(2_500), None, Some(4_000)]);
+    assert_eq!(filled(vec![Some(5_000), None, Some(4_000), None, None], &written), [Some(5_000), Some(5_000), Some(4_000), None, Some(4_000)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn captions_never_end_the_retries_and_are_read_again_for_the_lyrics_that_come() {
+    let captions = Written::of(CLIP, 40_000);
+    let (hub, _, sync, calls, _dir) = captioned(&[Says::Fails, Says::Timed], Some(captions.clone())).await;
+    let seen = ticked(&hub, 1_500).await;
+    assert_eq!((origin(seen.last().unwrap()), calls()), ((LyricsStatus::Found, Some(ResolutionOrigin::Ytm), true), 1));
+    let seen = ticked(&hub, 3_000).await;
+    let last = seen.last().unwrap();
+    assert_eq!((last.lyrics.origin, shown_times(last)), (Some(ResolutionOrigin::Lrclib), vec![Some(40_000), Some(46_000), Some(52_000)]));
+    assert_eq!(captions.asked().into_iter().map(|(_, lines)| lines).collect::<Vec<_>>(), [vec![None, None], LRC.map(Some).to_vec()]);
+    assert_eq!(sync.sessions().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn captions_of_the_lyrics_before_are_dropped() {
+    // LRCLIB is back 2 s later, and these take longer to read.
+    struct Slow;
+    #[async_trait]
+    impl CaptionTimes for Slow {
+        async fn times(&self, _: &str, lines: Vec<LyricLine>) -> Option<Vec<Option<u64>>> {
+            tokio::time::sleep(Duration::from_secs(if lines[0].timestamp_ms.is_none() { 3 } else { 60 })).await;
+            Some(vec![Some(1); lines.len()])
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let lrclib = InTurn { says: vec![Says::Fails, Says::Timed], calls: Default::default() };
+    let resolver = Resolver::with_ytm(Arc::new(lrclib), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()), Some(Arc::new(Ytm)));
+    let fake = Arc::new(FakeSource::default());
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { captions: Some(Arc::new(Slow)), ..HubOptions::default() });
+    fake.set(Some(in_browser(Some(CLIP))));
+    let seen = ticked(&hub, 10_000).await;
+    assert_eq!(shown_times(seen.last().unwrap()), LRC.map(Some));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_id_that_comes_after_the_lyrics_still_asks_for_captions_and_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let captions = Written::of(CLIP, 40_000);
+    let resolver = Resolver::new(Arc::new(LyricsAt { times: LRC.to_vec(), synced: true }), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let fake = Arc::new(FakeSource::default());
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { captions: Some(captions.clone()), ..HubOptions::default() });
+    fake.set(Some(in_browser(None)));
+    ticked(&hub, 1_000).await;
+    assert_eq!(captions.asked(), [], "nobody knows whose");
+    for id in [Some(CLIP), None, Some(CLIP)] {
+        fake.set(Some(in_browser(id)));
+        ticked(&hub, 1_000).await;
+    }
+    assert_eq!(captions.asked(), [(CLIP.to_string(), moved(FOUND, 0))], "with the lines where they are shown");
+    assert_eq!(shown_times(&hub.state(0)), [Some(40_000), Some(46_000), Some(52_000)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_audio_said_before_the_id_came_stands() {
+    let dir = tempfile::tempdir().unwrap();
+    let captions = Written::of(CLIP, 40_000);
+    let resolver = Resolver::new(Arc::new(LyricsAt { times: LRC.to_vec(), synced: true }), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let (fake, sync) = (Arc::new(FakeSource::default()), Arc::new(FakeSync::default()));
+    let options = HubOptions { sync: Some(sync.clone()), captions: Some(captions.clone()), ..HubOptions::default() };
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), options);
+    fake.set(Some(in_browser(None)));
+    found(&hub).await;
+    deliver(&sync.sessions()[0], SyncEvent::Times(moved(FOUND, 100))).await;
+    fake.set(Some(in_browser(Some(CLIP))));
+    ticked(&hub, 1_000).await;
+    assert_eq!((shown_times(&hub.state(0)), captions.asked()), (moved(FOUND, 100), vec![]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_lyrics_nobody_asks_for_captions() {
+    let dir = tempfile::tempdir().unwrap();
+    let captions = Written::of(CLIP, 40_000);
+    let resolver = Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let fake = Arc::new(FakeSource::default());
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { captions: Some(captions.clone()), ..HubOptions::default() });
+    fake.set(Some(in_browser(Some(CLIP))));
+    assert_eq!(ticked(&hub, 1_000).await.last().unwrap().lyrics.status, LyricsStatus::NotFound);
+    assert_eq!(captions.asked(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_captions_of_a_clip_stay_with_it_and_a_song_has_none() {
+    use crate::youtube::ResultKind::{Song, Video};
+    let captions = Written::of("clip", 80_000);
+    let duet = Duet::with_captions("the cure", false, 185_000, Some(captions.clone()));
+    found(&duet.hub).await;
+    ticked(&duet.hub, 1_000).await;
+    assert_eq!(captions.asked(), [], "its picture is no video");
+    duet.turn(Video);
+    ticked(&duet.hub, 1_000).await;
+    let written = vec![Some(80_000), Some(86_000), Some(92_000)];
+    assert_eq!(shown_times(&duet.hub.state(now_ms())), written);
+    assert_eq!(shown_times(&duet.turn(Song)), LRC.map(Some), "as found: nothing says how the two go together");
+    assert_eq!(shown_times(&duet.turn(Video)), written);
+    ticked(&duet.hub, 1_000).await;
+    assert_eq!(captions.asked().len(), 1);
+    // With a map, the song has them too.
+    let duet = Duet::with_captions("the cure", true, 185_000, Some(captions));
+    found(&duet.hub).await;
+    duet.turn(Video);
+    ticked(&duet.hub, 1_000).await;
+    assert_eq!(shown_times(&duet.turn(Song)), [Some(62_000), Some(68_000), Some(74_000)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_on_the_screen_is_not_put_out_to_be_lit_again_at_once() {
+    // At 63 s, with the second line lit by the caption at 62.9 s.
+    for (heard, lit) in [(62_000, 1), (63_900, 1), (64_500, 0)] {
+        let (hub, _, sync, _calls, _dir) = captioned(&[Says::None], Some(Written::of(CLIP, 56_900))).await;
+        assert_eq!(ticked(&hub, 1_000).await.last().unwrap().active_line, Some(1));
+        deliver(&sync.sessions()[0], SyncEvent::Times(vec![Some(57_000), Some(heard)])).await;
+        assert_eq!(hub.state(0).active_line, Some(lit), "sung at {heard}");
+    }
 }

@@ -46,6 +46,11 @@ describe("buildRequest", () => {
     expect(buildRequest(["eval", "window.innerWidth"]).body).toEqual({ expression: "window.innerWidth" });
   });
 
+  test("captions names the video, the language and the file, wherever the app runs", () => {
+    expect(buildRequest(["captions", "lineaextcc1", "en", "x.json3"])).toEqual({ method: "POST", path: "/__linea_control/captions", body: { videoId: "lineaextcc1", lang: "en", file: resolve("x.json3") } });
+    expect(() => buildRequest(["captions", "lineaextcc1", "en"])).toThrow();
+  });
+
   test("extension report sends the file as it is", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "linea-ctl-")), "report.json");
     await Bun.write(file, JSON.stringify({ v: 1, tabId: 7 }));

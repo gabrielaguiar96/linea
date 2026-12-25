@@ -90,6 +90,26 @@ São 21 arquivos, contando os clipes com dois na mesma língua. Medido antes de 
   entre o 10º e o 90º percentil, com pelo menos 25 linhas), então boa parte dele é do arquivo: dois do mesmo clipe diferem em
   0,54 s. Um sétimo arquivo ficou de fora: o leitor da medição só achou nele uma linha abrindo uma fala. A sincronia pelo áudio terminou esses quatro em 7 a 13 s.
 
+**A regra da Task 6 sobre os 21 arquivos.** "Abre": a linha da letra começa numa fala, a menos de 0,3 s do início dela.
+
+| | linhas que abrem uma fala |
+|---|---|
+| a legenda da própria música, 20 arquivos | 44 % a 100 % (19 deles, 72 % ou mais) |
+| a legenda da própria música com as linhas coladas, 1 arquivo | 31 % |
+| a legenda contra a letra das outras músicas | no máximo 10 % |
+
+Distância de cada linha até onde a voz a diz (mediana / 90º percentil do valor absoluto), nos quatro clipes ouvidos inteiros e num quinto:
+
+| clipe | os tempos da letra | com a legenda movendo tudo | com a regra de 1 s |
+|---|---|---|---|
+| com 34 s de cena antes (dois arquivos) | 34,3 s / 34,8 s | 0,16 / 0,39 s e 0,40 / 0,76 s | iguais |
+| com 75 s de cena antes | 75,0 s / 75,3 s | 0,16 / 0,44 s | igual |
+| sem cena (dois arquivos) | 0,13 / 0,41 s | 0,13 / 0,42 s e 0,25 / 0,49 s | fica a letra |
+| sem cena | 0,31 / 0,69 s | 0,56 / 0,91 s | fica a letra |
+| sem cena | 0,29 / 0,51 s | 0,09 / 0,30 s | fica a letra |
+
+Onde a letra já está perto, a legenda tanto melhora como piora: por isso ela só move o que está a mais de 1 s.
+
 ## Como repetir
 
 ```sh

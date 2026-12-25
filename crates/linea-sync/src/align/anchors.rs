@@ -250,14 +250,23 @@ pub fn word_anchors(lines: &[LyricLine], words: &[Word]) -> Vec<Anchor> {
         .collect()
 }
 
+/// The lines `words` say, by their text alone, and when.
+pub(crate) fn lines_said(lines: &[LyricLine], words: &[Word]) -> Vec<(usize, u64)> {
+    match_texts(lines, words).into_iter().map(|anchor| (anchor.line, anchor.audio_ms.max(0.0) as u64)).collect()
+}
+
+fn match_texts(lines: &[LyricLine], words: &[Word]) -> Vec<RawAnchor> {
+    let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+    let stamps: Vec<Option<f64>> = (0..lines.len()).map(|i| Some(i as f64)).collect();
+    match_lines(&texts, &stamps, words, 0.0, false)
+}
+
 /// Unsynced lyrics have no times to break ties with: a tie penalty of 0 turns the same monotonic
 /// matching into a forced alignment of the whole lyric against the whole transcript. Lines without
 /// an anchor are interpolated between their anchored neighbours and stay `None` outside them.
 pub fn align_unsynced(lines: &[LyricLine], words: &[Word]) -> Vec<Option<u64>> {
-    let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
-    let stamps: Vec<Option<f64>> = (0..lines.len()).map(|i| Some(i as f64)).collect();
     let mut times: Vec<Option<f64>> = vec![None; lines.len()];
-    for anchor in match_lines(&texts, &stamps, words, 0.0, false) {
+    for anchor in match_texts(lines, words) {
         times[anchor.line] = Some(anchor.audio_ms);
     }
     let matched: Vec<usize> = times.iter().enumerate().filter_map(|(i, t)| t.map(|_| i)).collect();

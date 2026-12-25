@@ -1,10 +1,10 @@
-//! The sync's audio in the control build when `LINEA_SYNC_OFFLINE=1`: the file the control server
-//! was given, in place of YouTube, so that tests never reach the network.
+//! The sync's audio, and a video's captions, in the control build when `LINEA_SYNC_OFFLINE=1`: the files the control
+//! server was given, in place of YouTube, so that tests never reach the network.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use linea_core::youtube::is_video_id;
-use linea_sync::fetch::{AudioFetcher, FetchError, OnDemandYtDlp, SearchedAudio, SourceKind};
+use linea_sync::fetch::{AudioFetcher, FetchError, OnDemandYtDlp, SearchedAudio, SourceKind, Subtitles};
 use sha2::{Digest, Sha256};
 
 /// The audio the control server was given for the sync: a file, and the player's video it is the
@@ -32,6 +32,46 @@ impl GivenAudio {
 /// The audio the control server was given for the sync; `None` until then.
 pub type AudioSlot = Arc<Mutex<Option<GivenAudio>>>;
 
+/// The captions the control server was given: a file in YouTube's `json3`, for one video in one language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenCaptions {
+    file: PathBuf,
+    video_id: String,
+    lang: String,
+}
+
+impl GivenCaptions {
+    /// `None` when `video_id` is not a YouTube video id.
+    pub fn for_video(file: PathBuf, video_id: &str, lang: &str) -> Option<Self> {
+        is_video_id(video_id).then(|| Self { file, video_id: video_id.into(), lang: lang.into() })
+    }
+}
+
+/// `None` until some were given.
+pub type CaptionSlot = Arc<Mutex<Option<GivenCaptions>>>;
+
+/// Serves the file in the slot, to its video in its language, and never runs yt-dlp.
+struct LocalCaptions(CaptionSlot);
+
+#[async_trait::async_trait]
+impl Subtitles for LocalCaptions {
+    async fn subtitles(&self, video_id: &str, lang: &str) -> Result<Vec<String>, FetchError> {
+        let given = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match given.filter(|given| given.video_id == video_id && given.lang == lang) {
+            Some(given) => Ok(vec![tokio::fs::read_to_string(given.file).await?]),
+            None => Ok(vec![]),
+        }
+    }
+}
+
+/// Where the captions come from for `LINEA_SYNC_OFFLINE` = `offline`: the slot and nothing else, or yt-dlp as in a release.
+pub fn video_subtitles(offline: Option<&str>, ytdlp: Arc<OnDemandYtDlp>, slot: CaptionSlot) -> Arc<dyn Subtitles> {
+    match audio_source(offline) {
+        AudioSource::Local => Arc::new(LocalCaptions(slot)),
+        AudioSource::YouTube => ytdlp,
+    }
+}
+
 /// Where the sync's audio comes from, decided once at startup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioSource {
@@ -53,10 +93,10 @@ pub fn audio_source(offline: Option<&str>) -> AudioSource {
 /// The sync's audio fetcher for `LINEA_SYNC_OFFLINE` = `offline` (see [`audio_source`]): offline,
 /// the given file and nothing else; otherwise what a release build has, YouTube's video search
 /// (`searcher`, a `linea_core::youtube::YouTubeVideos`) and yt-dlp's download.
-pub fn sync_fetcher(offline: Option<&str>, cache: PathBuf, slot: AudioSlot, searcher: Arc<dyn linea_core::youtube::Searcher>) -> Arc<dyn AudioFetcher> {
+pub fn sync_fetcher(offline: Option<&str>, ytdlp: Arc<OnDemandYtDlp>, slot: AudioSlot, searcher: Arc<dyn linea_core::youtube::Searcher>) -> Arc<dyn AudioFetcher> {
     match audio_source(offline) {
         AudioSource::Local => Arc::new(LocalAudio::new(slot)),
-        AudioSource::YouTube => Arc::new(SearchedAudio::new(searcher, Arc::new(OnDemandYtDlp::new(cache)))),
+        AudioSource::YouTube => Arc::new(SearchedAudio::new(searcher, ytdlp)),
     }
 }
 
@@ -283,6 +323,22 @@ mod tests {
         assert_eq!(local.find(SourceKind::Browser, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
     }
 
+    #[tokio::test]
+    async fn the_given_captions_are_only_their_videos_and_in_their_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("captions.json3");
+        std::fs::write(&file, "{}").unwrap();
+        for bad in ["../x", "abc", ""] {
+            assert_eq!(GivenCaptions::for_video(file.clone(), bad, "en"), None, "{bad}");
+        }
+        let slot = CaptionSlot::default();
+        *slot.lock().unwrap() = GivenCaptions::for_video(file, "lineaextcc1", "en");
+        let captions = LocalCaptions(slot);
+        assert_eq!(captions.subtitles("lineaextcc1", "en").await.unwrap(), ["{}"]);
+        assert_eq!(captions.subtitles("lineaext001", "en").await.unwrap(), [""; 0]);
+        assert_eq!(captions.subtitles("lineaextcc1", "ko").await.unwrap(), [""; 0]);
+    }
+
     /// A search that counts its calls and finds nothing (for the Unix-only test below).
     #[cfg(unix)]
     struct Counted(std::sync::atomic::AtomicUsize);
@@ -311,8 +367,10 @@ mod tests {
         std::fs::set_permissions(bin.join("yt-dlp"), std::fs::Permissions::from_mode(0o755)).unwrap();
         let searches = Arc::new(Counted(AtomicUsize::new(0)));
         let searcher: Arc<dyn linea_core::youtube::Searcher> = searches.clone();
-        let fetcher = |offline: Option<&str>| sync_fetcher(offline, cache.path().to_path_buf(), AudioSlot::default(), searcher.clone());
+        let ytdlp = Arc::new(OnDemandYtDlp::new(cache.path().to_path_buf()));
+        let fetcher = |offline: Option<&str>| sync_fetcher(offline, ytdlp.clone(), AudioSlot::default(), searcher.clone());
         let offline = fetcher(Some("1"));
+        assert_eq!(video_subtitles(Some("1"), ytdlp.clone(), CaptionSlot::default()).subtitles("OA2YUsJyQI0", "en").await.unwrap(), [""; 0]);
         assert_eq!(offline.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
         assert_eq!(searches.0.load(Ordering::SeqCst), 0, "offline: no YouTube search");
         assert!(!mark.exists(), "offline: yt-dlp never runs");
@@ -323,5 +381,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _ = online.download("OA2YUsJyQI0", dir.path()).await;
         assert!(mark.exists(), "online: yt-dlp downloads");
+        std::fs::remove_file(&mark).unwrap();
+        let _ = video_subtitles(None, ytdlp.clone(), CaptionSlot::default()).subtitles("OA2YUsJyQI0", "en").await;
+        assert!(mark.exists(), "online: yt-dlp gets the captions");
     }
 }
