@@ -226,7 +226,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     const sync = readFileSync(join(import.meta.dir, "../media/fixtures/sync-fixture.lrc"), "utf8");
     lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), [
       lineaE2ELyrics("Linea player one", 20),
-      lineaE2ELyrics("Linea player two", 20),
+      { ...lineaE2ELyrics("Linea player two", 20), lrc: Array.from({ length: 10 }, (_, i) => `[00:${String(1 + 2 * i).padStart(2, "0")}.00] ${i % 2 ? "君の声が聞こえるまで" : "夜の海を歩いていた"}`).join("\n") },
       lineaE2ELyrics("Linea player long", 120),
       lineaE2ELyrics("Linea system song", 120),
       { title: "Linea sync out of order", artist: "Linea Sync", durationMs: 44_000, lrc: sync },
@@ -322,6 +322,32 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       expect(seen.around.length).toBeGreaterThan(1);
       expect(seen.around.every(({ drags, clear }) => drags && clear)).toBe(true);
     }
+  }, TEST_LIMIT);
+
+  test("beside_the_clip_a_line_reads_under_it_and_nothing_is_over_the_video", async () => {
+    await reset();
+    await openPlaying("lineaplay02");
+    await inForm("two");
+    // On the second line, for as long as it takes to look.
+    await ctlOk("action", "pause");
+    await ctlOk("action", "seek", "3500");
+    for (const [width, height, layout] of [[1100, 600, "beside"], [760, 423, "beside"], [700, 700, "below"]] as const) {
+      await sized(width, height);
+      const seen = JSON.parse(await still(CLIP)) as { layout: string; own: number; around: { clear: boolean }[] };
+      expect(seen).toMatchObject({ layout, own: 25 });
+      expect(seen.around.every(({ clear }) => clear)).toBe(true);
+      // The lit line's own is under it, inside the lyrics.
+      const under = `JSON.stringify((() => {
+        const line = document.querySelector('[data-line][data-active="true"]');
+        const aux = line?.querySelector('[data-aux]');
+        if (!aux) return null;
+        const [box, at] = [document.querySelector('[data-lyrics-scroller]').getBoundingClientRect(), aux.getBoundingClientRect()];
+        return { read: aux.textContent.trim(), inside: at.left >= box.left && at.right <= box.right + 0.5 && at.top >= box.top && at.bottom <= box.bottom + 0.5 };
+      })())`;
+      expect(await until(async () => (await evaluate(under)).includes("kimi"))).toBe(true);
+      expect(JSON.parse(await still(under))).toEqual({ read: "kimi no koe ga kikoeru made", inside: true });
+    }
+    await sized(810, 423);
   }, TEST_LIMIT);
 
   test("a_song_ends_into_the_next_and_a_blocked_one_is_marked_and_skipped", async () => {
