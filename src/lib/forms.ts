@@ -71,12 +71,12 @@ export function turnTo(item: QueueItem, view: PlayerView): Turning {
   return { ids, view, mayPass: recordingOf(item, undefined) === view ? HOLD_SCANS : 0 };
 }
 
-/** What is still to come at the next state: nothing once the item plays in the recording asked for or is another song, nor
- *  once the player has none or another player has the window. `item` is `null` for a moment between two songs too, which
- *  ends nothing. */
+/** What is still to come at the next state: nothing once the item plays in the recording asked for, is another song or has
+ *  no other recording (the same clip, played alone right after), nor once the player has none or another player has the
+ *  window. `item` is `null` for a moment between two songs too, which ends nothing. */
 export function stillTurning(turning: Turning, now: { item: QueueItem | null; current: number | null; hasTrack: boolean }): Turning | null {
   if (now.item === null) return now.current !== null && !now.hasTrack ? turning : null;
-  if (!turning.ids.includes(now.item.videoId)) return null;
+  if (now.item.pair === undefined || !turning.ids.includes(now.item.videoId)) return null;
   if (recordingOf(now.item, undefined) !== turning.view) return { ...turning, mayPass: 0 };
   return turning.mayPass > 0 ? { ...turning, mayPass: turning.mayPass - 1 } : null;
 }

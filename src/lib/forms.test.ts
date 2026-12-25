@@ -96,6 +96,8 @@ describe("the window's forms", () => {
     const turning = turnTo(asSong, "video");
     const at = (item: QueueItem | null, current: number | null, hasTrack: boolean) => stillTurning(turning, { item, current, hasTrack }) !== null;
     expect([at(asSong, 0, true), at({ ...asSong, videoId: "c", pair: undefined }, 0, true)]).toEqual([true, false]);
+    // The queue was cleared and the same clip plays alone, all between two states: there is no other to turn to.
+    expect(at({ ...asSong, pair: undefined }, 0, true)).toBe(false);
     // Between two songs there is none for a moment.
     expect(at(null, 0, false)).toBe(true);
     // The queue was cleared, or another player has the window: the same song, played again later, is as it comes.
