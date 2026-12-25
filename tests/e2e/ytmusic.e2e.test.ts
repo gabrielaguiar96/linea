@@ -480,24 +480,31 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("column", 600, 600)).toBe(true);
     // To the bar while the list still goes to its new line: the bar's line is over that one all the way, on a machine
     // whose every frame is late too. Read after every piece has its place of the frame.
-    for (const busyMs of [0, 60]) {
-      if (busyMs > 0) {
-        await ctlOk("click", "[data-action=expand]");
+    // How many of its frames fall while the list rolls is the machine's: it goes there again until there are enough.
+    for (const [busyMs, enough] of [[0, 4], [60, 2]]) {
+      type Frame = { rolls: boolean; line: string; apart: number };
+      const rolling: Frame[] = [];
+      const rolls = () => rolling.filter((frame) => frame.rolls).length;
+      let entrances = 0;
+      for (; entrances < 6 && rolls() < enough; entrances++) {
+        if ((await surface()) === "bar") await ctlOk("click", "[data-action=expand]");
         expect(await screenIs("column", 600, 600)).toBe(true);
+        await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
+        await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false, moved = false; const from = performance.now(); const step = () => {
+          const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
+          const rolls = !!document.querySelector('[data-stepping]');
+          const moving = !!document.querySelector('[data-form-moving]');
+          moved ||= clicked && moving;
+          if (clicked) for (const until = performance.now() + ${busyMs}; performance.now() < until; );
+          if (!clicked && rolls && performance.now() - from > 1000) { clicked = true; dock.click(); }
+          if (clicked && bar && line && list && getComputedStyle(list).visibility !== 'hidden') seen.push({ rolls, line: line.dataset.line, apart: bar.getBoundingClientRect().top - line.getBoundingClientRect().top });
+          if (!moved || moving) next(); else window.__rolled = true; }; const next = () => requestAnimationFrame(() => setTimeout(step)); window.__rolled = false; next(); return 'on'; })()`);
+        expect(await until(async () => (await evaluate("String(window.__rolled)")) === "true")).toBe(true);
+        rolling.push(...(JSON.parse(await evaluate("JSON.stringify(window.__rolling)")) as Frame[]));
       }
-      await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
-      await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false; const from = performance.now(); const step = () => {
-        const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
-        const rolls = !!document.querySelector('[data-stepping]');
-        if (clicked) for (const until = performance.now() + ${busyMs}; performance.now() < until; );
-        if (!clicked && rolls && performance.now() - from > 1000) { clicked = true; dock.click(); }
-        if (clicked && bar && line && list && getComputedStyle(list).visibility !== 'hidden') seen.push({ rolls, line: line.dataset.line, apart: bar.getBoundingClientRect().top - line.getBoundingClientRect().top });
-        if (!clicked || document.querySelector('[data-form-moving]') || performance.now() - from < 9000) next(); else window.__rolled = true; }; const next = () => requestAnimationFrame(() => setTimeout(step)); window.__rolled = false; next(); return 'on'; })()`);
-      expect(await until(async () => (await evaluate("String(window.__rolled)")) === "true")).toBe(true);
-      const rolling = JSON.parse(await evaluate("JSON.stringify(window.__rolling)")) as { rolls: boolean; line: string; apart: number }[];
       const furthest = Math.max(...rolling.map(({ apart }) => Math.abs(apart)));
-      console.log(`MEASURE bar over a rolling list ${process.platform} ${busyMs} ms busy: ${rolling.length} frames, ${rolling.filter(({ rolls }) => rolls).length} of them rolling, at most ${furthest.toFixed(1)} px apart; ${JSON.stringify(rolling.map(({ apart }) => Math.round(apart)))}`);
-      expect(rolling.filter(({ rolls }) => rolls).length).toBeGreaterThan(busyMs > 0 ? 1 : 3);
+      console.log(`MEASURE bar over a rolling list ${process.platform} ${busyMs} ms busy: ${entrances} entrances, ${rolling.length} frames, ${rolls()} of them rolling, at most ${furthest.toFixed(1)} px apart; ${JSON.stringify(rolling.map(({ apart }) => Math.round(apart)))}`);
+      expect(rolls()).toBeGreaterThanOrEqual(enough);
       expect(furthest).toBeLessThan(6);
     }
     // A line longer than the bar's place is cut at its own end, on the left for Arabic: its first word is there.
