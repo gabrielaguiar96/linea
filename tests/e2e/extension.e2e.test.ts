@@ -124,6 +124,18 @@ async function is_back(home: Place): Promise<void> {
   expect(await surface()).not.toBe("attached");
 }
 
+/** Edge says, some 3 s after it opens, that an extension came from a folder, in a balloon that takes the focus from the page
+ *  (docs/spikes/extension-gate.md, note 6). One from the store has none: it comes and goes before the strip is asked for. */
+async function past_the_balloon(): Promise<void> {
+  if (!/msedge/i.test(process.env.CHROME ?? "")) return;
+  const { page } = browser!;
+  const front = () => page.evaluate<boolean>("document.hasFocus()");
+  for (const since = Date.now(); Date.now() - since < 6_000 && (await front()); ) await Bun.sleep(100);
+  await page.send("Page.bringToFront");
+  for (const since = Date.now(); Date.now() - since < 2_000 && !(await front()); ) await Bun.sleep(100);
+  expect(await front()).toBe(true);
+}
+
 /** Every state in the next `ms`. */
 async function during(ms: number): Promise<State[]> {
   const [seen, end] = [[] as State[], Date.now() + ms];
@@ -209,7 +221,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await prefers(true);
     const untimed = await during(3_000);
     expect(untimed.filter((s) => s.browser?.attached !== false || s.lyrics.origin !== "ytm")).toEqual([]);
-    expect(untimed.at(-1)!.browser!.attachBlocked).toBe("no-lyrics");
+    await past_the_balloon();
+    expect((await until("nothing but the lyrics is in the way", (s) => s.browser?.attachBlocked !== "unfocused")).browser!.attachBlocked).toBe("no-lyrics");
     lyrics.release(FOUR.title);
     // At the app's own next try: 30 s apart at the most.
     const timed = await until("the source answers", (s) => s.lyrics.origin === "lrclib", 32_000);
@@ -389,6 +402,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     const home = await rests();
     const scale = await scaleOf();
     expect([home.outerWidth, home.outerHeight]).toEqual([HOME.width * scale, HOME.height * scale]);
+    await past_the_balloon();
     return { page: browser!.page, home };
   };
   /** How far the window is from the left and the foot of the video, as the screen shows it. */

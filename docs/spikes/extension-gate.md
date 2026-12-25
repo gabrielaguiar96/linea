@@ -35,11 +35,29 @@ comum, com ícone no Dock, e a janela dele não entra no espaço de tela cheia d
 
 ⁴ Num lugar só da tela: a do CI tem 1024 × 768 e os outros cinco não cabem.
 
-⁵ Com a escala pedida ao navegador por uma opção, não pelo sistema. Os 150 % do Windows de verdade faltam medir.
+⁵ Com a escala pedida ao navegador por uma opção, não pelo sistema. Com os 150 % do Windows, ver "O app de verdade a 150 %".
 
 ⁶ O Edge toma o foco da página sozinho, 3 s depois de abrir, com a faixa parada: é o balão dele "Turn off extensions in developer
 mode", que só existe com a extensão carregada de uma pasta. Visto pelo nome da janela nas quatro
-rodadas do CI que o leram.
+rodadas do CI que o leram. Com o foco nele a faixa não entra, como com o foco em qualquer outra janela: a suíte do app espera
+que ele venha e devolve a página à frente antes de pedir a faixa.
+
+## O app de verdade a 150 % (Windows 11, 2026-12-25)
+
+A suíte da Task 7 (`tests/e2e/extension.e2e.test.ts`, 23 testes) numa máquina virtual com Windows 11 (26100), tela de
+1920 × 1080 e escala do sistema em 150 %, com o app do CI:
+
+| | Chrome for Testing 159 | Edge |
+|---|---|---|
+| Testes que passam | 23 de 23 | 23 de 23 |
+| Distância da faixa ao vídeo: página ampliada, reduzida, janela maximizada | 1, 0 e 0 px | 0, 1 e 0 px |
+| Posição do vídeo, o maior erro (mediana) | 69 ms (0) | 64 ms (0) |
+| Sai do vídeo: outra janela na frente | 441 ms | 580 ms |
+| outra aba | 346 ms | 370 ms |
+| a aba fechada | 382 ms | 476 ms |
+| o navegador morto | 1979 ms | 1727 ms |
+
+A 100 % (1280 × 800), com o Chrome: 0 px nos três casos.
 
 ## Onde a página começa na janela
 
