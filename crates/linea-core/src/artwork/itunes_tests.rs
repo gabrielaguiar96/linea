@@ -38,6 +38,10 @@ mod ported {
             "Bad Habits"
         );
         assert_eq!(stripped_video_suffix("Nome (Visualizer)"), "Nome");
+        assert_eq!(stripped_video_suffix("Nome (Official Video HD)"), "Nome");
+        assert_eq!(stripped_video_suffix("Nome (Clipe Oficial)"), "Nome");
+        // Another recording, with another cover: "official" does not make it a label.
+        assert_eq!(stripped_video_suffix("Nome (Official Remix)"), "Nome (Official Remix)");
         // Só o ÚLTIMO bloco sai; o legítimo antes dele fica.
         assert_eq!(
             stripped_video_suffix("Song (Official) [Audio]"),
@@ -65,11 +69,9 @@ mod ported {
         assert_eq!(stripped_video_suffix("Studio Session"), "Studio Session");
         // Bloco sem fechar não casa.
         assert_eq!(stripped_video_suffix("Cancao (Audio"), "Cancao (Audio");
-        // Abridor desemparelhado: `firstMatch` casa a partir do MAIS À
-        // ESQUERDA, então o bloco engole o "(foo" e sobra só "A".
-        assert_eq!(stripped_video_suffix("A (foo (Official Video)"), "A");
-        // O rótulo está no abridor da esquerda, não no da direita: ainda casa.
-        assert_eq!(stripped_video_suffix("A (Official foo (bar)"), "A");
+        // Abridor desemparelhado: só o bloco que fecha sai.
+        assert_eq!(stripped_video_suffix("A (foo (Official Video)"), "A (foo");
+        assert_eq!(stripped_video_suffix("A (Official foo (bar)"), "A (Official foo (bar)");
         // Um fechador antes do abridor corta a varredura — sem casamento.
         assert_eq!(
             stripped_video_suffix("Song (Official Video) extra]"),

@@ -7,6 +7,8 @@ pub mod parse;
 pub mod provider;
 pub mod resolve;
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod resolve_tests;
 
 pub use crate::types::*;

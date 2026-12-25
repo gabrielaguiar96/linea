@@ -1,14 +1,14 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/lrclib/scoring.rs
-use super::super::{
-    normalized_tokens, parse_lrc_lines, parse_plain_lines, LyricLine, LyricsTrackRequest,
-};
+use super::super::guards::is_another_artists;
+use super::super::{parse_lrc_lines, parse_plain_lines, LyricLine, LyricsTrackRequest};
+use crate::text::{has_name, main_script, words};
 use super::normalizer::cleaned_featured_artists;
 use super::normalizer::{artist_candidates, title_candidates};
 use super::types::{LrcLibLyricsResponse, LrcLibSelectionDiagnostic};
 
 pub(super) fn text_similarity_score(expected: &str, actual: &str) -> i32 {
-    let expected_tokens = normalized_tokens(expected);
-    let actual_tokens = normalized_tokens(actual);
+    let expected_tokens = words(expected);
+    let actual_tokens = words(actual);
 
     if expected_tokens.is_empty() || actual_tokens.is_empty() {
         return 0;
@@ -18,14 +18,7 @@ pub(super) fn text_similarity_score(expected: &str, actual: &str) -> i32 {
         return 300;
     }
 
-    let expected_text = expected_tokens.join(" ");
-    let actual_text = actual_tokens.join(" ");
-    let contains_score =
-        if expected_text.contains(&actual_text) || actual_text.contains(&expected_text) {
-            180
-        } else {
-            0
-        };
+    let contains_score = if has_name(expected, actual) || has_name(actual, expected) { SAME_TITLE } else { 0 };
     let matches = expected_tokens
         .iter()
         .filter(|token| actual_tokens.contains(token))
@@ -47,32 +40,6 @@ pub(super) fn text_similarity_score(expected: &str, actual: &str) -> i32 {
     }
 
     score
-}
-
-/// Duration is **never** used to reject or rank LRCLIB candidates.
-/// Owner 2026-07-18: YouTube durations are unreliable (intros, edits, clips
-/// that "look like a movie") — any duration gate false-rejects valid lyrics.
-/// Wrong-song cases must be caught via title/artist scoring only.
-pub(super) fn duration_score(_track: &LyricsTrackRequest, _response: &LrcLibLyricsResponse) -> i32 {
-    0
-}
-
-// Sem chamador desde que o gate de duração foi zerado (owner 2026-07-18);
-// nem os testes a exercitam. Candidato a remoção.
-#[allow(dead_code)]
-pub(super) fn last_synced_timestamp_ms(lines: &[LyricLine]) -> Option<u64> {
-    lines.iter().filter_map(|line| line.timestamp_ms).max()
-}
-
-/// Always false — kept so call sites/tests compile; no duration-based reject.
-// Zerada pela mesma decisão de 2026-07-18; mantida porque `lrclib/tests.rs`
-// caracteriza que ela NÃO rejeita mais nada.
-#[allow(dead_code)]
-pub(super) fn duration_hard_reject(
-    _track: &LyricsTrackRequest,
-    _response: &LrcLibLyricsResponse,
-) -> bool {
-    false
 }
 
 pub(super) fn max_synced_gap_ms(lines: &[LyricLine]) -> Option<u64> {
@@ -120,7 +87,7 @@ pub(super) fn album_score(track: &LyricsTrackRequest, response: &LrcLibLyricsRes
         return 0;
     };
 
-    if normalized_tokens(expected_album) == normalized_tokens(actual_album) {
+    if words(expected_album) == words(actual_album) {
         80
     } else {
         text_similarity_score(expected_album, actual_album) / 4 - 20
@@ -141,25 +108,26 @@ pub(super) fn featured_artist_score(
         response.album_name.as_deref().unwrap_or_default(),
         response.track_name.as_str(),
     ]
-    .join(" ");
-    let normalized_response = normalized_tokens(&response_text);
-
-    if featured_artists
-        .iter()
-        .map(|artist| normalized_tokens(artist))
-        .any(|artist_tokens| {
-            !artist_tokens.is_empty()
-                && artist_tokens
-                    .iter()
-                    .all(|token| normalized_response.contains(token))
-        })
-    {
+    .join(" / ");
+    if featured_artists.iter().any(|artist| has_name(&response_text, artist)) {
         90
     } else {
         0
     }
 }
 
+/// How well a response's title is the track's, by the best of the names the track may go by.
+fn title_score(track: &LyricsTrackRequest, response: &LrcLibLyricsResponse) -> i32 {
+    title_candidates(&track.title)
+        .iter()
+        .map(|candidate| text_similarity_score(candidate, &response.track_name))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Duration is **never** used to rank LRCLIB candidates, nor to reject one of the track's artist.
+/// Owner 2026-07-18: YouTube durations are unreliable (intros, edits, clips
+/// that "look like a movie"). It only ever proves: see [`is_another_artists`].
 pub(super) fn score_lrclib_response(
     track: &LyricsTrackRequest,
     response: &LrcLibLyricsResponse,
@@ -167,8 +135,6 @@ pub(super) fn score_lrclib_response(
     if response.instrumental {
         return i32::MIN;
     }
-    // No duration_hard_reject — YouTube duration is not trustworthy.
-
     let synced_lines = response
         .synced_lyrics
         .as_deref()
@@ -187,11 +153,7 @@ pub(super) fn score_lrclib_response(
     let Some(lyric_score) = synced_score.or(plain_score) else {
         return i32::MIN;
     };
-    let title_score = title_candidates(&track.title)
-        .iter()
-        .map(|candidate| text_similarity_score(candidate, &response.track_name))
-        .max()
-        .unwrap_or(0);
+    let title_score = title_score(track, response);
     let artist_score = artist_candidates(track)
         .iter()
         .map(|candidate| text_similarity_score(candidate, &response.artist_name))
@@ -201,87 +163,29 @@ pub(super) fn score_lrclib_response(
     lyric_score
         + title_score
         + artist_score
-        + duration_score(track, response)
         + timeline_continuity_score(track, response, &synced_lines)
         + album_score(track, response)
         + featured_artist_score(track, response)
         + title_floor_penalty(track, title_score)
-        + script_mismatch_penalty(track, response)
 }
 
-/// Penalize candidates whose lyric body is mostly CJK while the track title
-/// is Latin (or the reverse). Catches wrong-language LRCLIB/NetEase hits
-/// like Chinese lyrics for an English "Back to You" (owner 2026-07-19).
-fn script_mismatch_penalty(track: &LyricsTrackRequest, response: &LrcLibLyricsResponse) -> i32 {
-    let title_latin = latin_letter_ratio(&track.title);
-    let title_cjk = cjk_ratio(&track.title);
-    let body = response
-        .synced_lyrics
-        .as_deref()
-        .or(response.plain_lyrics.as_deref())
-        .unwrap_or("");
-    let body_cjk = cjk_ratio(body);
-    let body_latin = latin_letter_ratio(body);
+/// More than what being synced is worth, and less than what the artist is.
+const OTHER_SCRIPT_PENALTY: i32 = -260;
 
-    // English (etc.) title + Chinese body → heavy reject.
-    if title_latin > 0.55 && title_cjk < 0.15 && body_cjk > 0.35 {
-        return -800;
-    }
-    // CJK title + Latin-only body (less common, still wrong).
-    if title_cjk > 0.4 && body_latin > 0.55 && body_cjk < 0.1 {
-        return -400;
-    }
-    0
+/// The script most of the song's lyrics are in, among the candidates that say its title. A song named in English may be sung
+/// in Japanese ("Lemon") or have a Chinese translation in the catalog ("Back to You", owner 2026-07-19): its title does not
+/// tell which, and what most people sent does. `None` when no script has more than half of them.
+fn script_of_the_song(track: &LyricsTrackRequest, responses: &[LrcLibLyricsResponse]) -> Option<u32> {
+    let scripts: Vec<u32> = responses.iter().filter(|response| title_score(track, response) >= SAME_TITLE).filter_map(body_script).collect();
+    let most = scripts.iter().copied().max_by_key(|script| scripts.iter().filter(|other| *other == script).count())?;
+    (scripts.iter().filter(|script| **script == most).count() * 2 > scripts.len()).then_some(most)
 }
 
-fn cjk_ratio(s: &str) -> f64 {
-    let mut letters = 0usize;
-    let mut cjk = 0usize;
-    for c in s.chars() {
-        if c.is_whitespace() || c.is_ascii_punctuation() {
-            continue;
-        }
-        letters += 1;
-        if is_cjk(c) {
-            cjk += 1;
-        }
-    }
-    if letters == 0 {
-        0.0
-    } else {
-        cjk as f64 / letters as f64
-    }
-}
+/// A [`text_similarity_score`] of the same title, or of one within the other.
+const SAME_TITLE: i32 = 180;
 
-fn latin_letter_ratio(s: &str) -> f64 {
-    let mut letters = 0usize;
-    let mut latin = 0usize;
-    for c in s.chars() {
-        if c.is_whitespace() || c.is_ascii_punctuation() {
-            continue;
-        }
-        letters += 1;
-        if c.is_ascii_alphabetic() {
-            latin += 1;
-        }
-    }
-    if letters == 0 {
-        0.0
-    } else {
-        latin as f64 / letters as f64
-    }
-}
-
-fn is_cjk(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x2E80..=0x303F
-            | 0x3040..=0x30FF
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xF900..=0xFAFF
-            | 0x20000..=0x2FA1F
-    )
+fn body_script(response: &LrcLibLyricsResponse) -> Option<u32> {
+    main_script(response.synced_lyrics.as_deref().or(response.plain_lyrics.as_deref())?)
 }
 
 /// Heavily penalize a candidate whose title shares no tokens with the request
@@ -301,8 +205,8 @@ fn title_floor_penalty(track: &LyricsTrackRequest, title_score: i32) -> i32 {
     // candidate on title overlap, so defer to the rest of the scoring.
     let has_usable_title = title_candidates(&track.title)
         .iter()
-        .flat_map(|candidate| normalized_tokens(candidate))
-        .any(|token| token.chars().any(|c| c.is_ascii_alphabetic()));
+        .flat_map(|candidate| words(candidate))
+        .any(|token| token.chars().any(char::is_alphabetic));
 
     if has_usable_title && title_score <= 0 {
         -700
@@ -315,10 +219,17 @@ pub(super) fn best_search_response(
     track: &LyricsTrackRequest,
     responses: Vec<LrcLibLyricsResponse>,
 ) -> Option<LrcLibLyricsResponse> {
+    // Another artist's song of the same name is no candidate, however well it scores.
+    let responses: Vec<_> = responses
+        .into_iter()
+        .filter(|response| !is_another_artists(track, &response.track_name, &response.artist_name, response.duration_ms()))
+        .collect();
+    let script = script_of_the_song(track, &responses);
     let mut scored = responses
         .into_iter()
         .map(|response| {
-            let score = score_lrclib_response(track, &response);
+            let other_script = script.is_some() && body_script(&response).is_some_and(|own| Some(own) != script);
+            let score = score_lrclib_response(track, &response).saturating_add(if other_script { OTHER_SCRIPT_PENALTY } else { 0 });
             (score, response)
         })
         .filter(|(score, _)| *score > i32::MIN)

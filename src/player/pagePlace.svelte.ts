@@ -10,8 +10,12 @@ import type { Rect } from "./layout";
 export class PagePlace {
   #over = $state(false);
   #ended = $state(false);
+  /** An ad was on as the screen itself put the page away, before the state told of it: it is on until the state tells more. */
+  #held = $state(false);
   #kept: { rect: Rect; clip: boolean } | null = null;
   #stop: Promise<() => void> | null = null;
+  /** Once the page is where it was last told to be. */
+  sent: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly told: () => boolean,
@@ -25,22 +29,25 @@ export class PagePlace {
       if (payload) this.#ended = false;
       this.#over = ad && payload;
     }).catch(() => () => {});
+    // At every state, when `told` reads it.
     $effect(() => {
       if (!this.told()) this.#ended = false;
+      this.#held = false;
     });
   }
 
   /** An ad is on now. */
   get ad(): boolean {
-    return this.#over || (this.told() && !this.#ended);
+    return this.#over || this.#held || (this.told() && !this.#ended);
   }
 
   keep(rect: Rect | null, clip: boolean): void {
     const kept = rect && { rect: { ...rect }, clip };
     if (JSON.stringify(kept) === JSON.stringify(this.#kept)) return;
     this.#kept = kept;
+    this.#held = this.#over && rect === null;
     if (rect === null || clip) this.#over = false;
-    if (!this.offline) void invoke("player_place", { kept: this.#kept }).catch(() => {});
+    if (!this.offline) this.sent = invoke("player_place", { kept: this.#kept }).catch(() => {});
   }
 
   destroy(): void {

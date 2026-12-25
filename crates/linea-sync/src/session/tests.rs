@@ -747,6 +747,16 @@ fn language_from_lyrics() {
     for (texts, expected) in cases {
         assert_eq!(language_of(&lines_of(texts)), Some(expected), "{texts:?}");
     }
+    // A song has the language of most of it, whatever it borrows.
+    let english = "I will always remember the night we met when the stars were shining over the town";
+    let chinese = ["我们一起走过的那些年", "月光照亮回家的路", "风吹过你的长发", "我还在原地等你"];
+    let korean = ["너를 처음 만난 그날 밤", "내 마음은 하늘을 날았어"];
+    let of = |lines: &[&str]| language_of(&lines_of(lines));
+    assert_eq!(of(&[english, english, english, "사랑해"]), Some("en"), "one Korean line");
+    assert_eq!(of(&[english, english, english, "愛してる"]), Some("en"), "one Japanese line");
+    assert_eq!(of(&[&chinese[..], &["鮮の味"]].concat()), Some("zh"), "a の in Chinese");
+    assert_eq!(of(&[korean[0], korean[1], english, "忘れない"]), Some("ko"), "Korean, with a chorus in English");
+    assert_eq!(of(&["Eu sei que vou te amar por toda a minha vida", "Não há saudade que não passe com você aqui", "東京"]), Some("pt"));
     assert_eq!(language_of(&lines_of(&["Szeretlek téged, mint a nap a földet és az éjszaka csendes"])), None);
 }
 
@@ -769,6 +779,27 @@ async fn words_are_cached_per_video_id() {
     collect(other.start_in(first.cache.path(), synced_lines())).await;
     assert_eq!(other.fetcher.downloads(), 1);
     assert!(other.asr.calls.load(Ordering::SeqCst) > 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn words_heard_as_another_language_or_by_another_model_are_heard_again() {
+    let first = Rig::new(FakeFetcher::with_id("vid-a"));
+    collect(first.start(synced_lines())).await;
+    let path = first.cache.path().join("sync/words/vid-a.json");
+    let whole: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // Each field as another session would have left it, and gone, as in a file from before they were kept.
+    for (field, other) in [("language", Some("pt")), ("model", Some("another")), ("language", None), ("model", None)] {
+        let mut file = whole.clone();
+        match other {
+            Some(other) => file[field] = other.into(),
+            None => drop(file.as_object_mut().unwrap().remove(field).expect("it is written")),
+        }
+        std::fs::write(&path, file.to_string()).unwrap();
+        let again = Rig::new(FakeFetcher::with_id("vid-a"));
+        collect(again.start_in(first.cache.path(), synced_lines())).await;
+        assert!(again.asr.calls.load(Ordering::SeqCst) > 0, "{field} {other:?}");
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()["language"], "en");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -798,8 +829,11 @@ async fn dropping_the_receiver_stops_the_session() {
     assert_eq!(rig.tmp_entries(), 0);
 }
 
+/// How the sessions here hear: their lyrics are in English.
+const IN_ENGLISH: cache::Hearing = cache::Hearing { model: MODEL_SHA256, language: "en" };
+
 fn kept(cache: &Path) -> cache::Heard {
-    cache::load(&cache.join("sync/words/vid-a.json")).expect("the words are kept")
+    cache::load(&cache.join("sync/words/vid-a.json"), IN_ENGLISH).expect("the words are kept")
 }
 
 /// `f`, or a failed test when it takes more than 20 s of the paused clock (see [`next`]).

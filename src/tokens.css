@@ -78,9 +78,6 @@
   --radius-panel: 18px;
   --radius-artwork: 12px;
   --radius-track: 2px;
-  /* Limiar de duas colunas. 700, não 640 — eu errei este número uma vez
-     ao portar para Rust e os testes não pegaram. */
-  --width-two-column-min: 700px;
 }
 
 /* O alfa de uma linha da letra (`LyricLines`): registrado como número para a transição da troca

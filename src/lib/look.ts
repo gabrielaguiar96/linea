@@ -81,6 +81,9 @@ export const COLUMN_BLOCK = {
   progress: { track: "rgba(255,255,255,0.25)", fill: "#fff", timePx: 11, timeAlpha: 0.65 },
 } as const;
 
+/** The title's and the artist's line box, in every form. */
+export const META_LINE = 1.25;
+
 /** Side by side: the sharp cover, and the title and artist under it (the progress and the transport are the block's own). */
 export const WIDE_COVER = {
   radius: 10,
@@ -90,8 +93,6 @@ export const WIDE_COVER = {
   /** The artist's white, as the bottom block's. */
   artistAlpha: BOTTOM_BLOCK.artistAlpha,
   artistGap: 2,
-  /** The title's and the artist's line box. */
-  lineHeight: 1.25,
   progressGap: BOTTOM_BLOCK.rowGap,
 } as const;
 
@@ -106,6 +107,18 @@ export const PROGRESS = {
   timeAlpha: 0.62,
   hit: 16,
 } as const;
+
+/** The title, the artist, the progress with its times and the transport, one under the other at scale 1: under the cover side
+ *  by side, and under a clip with room for them. 119 px. */
+export const STACK_META =
+  (WIDE_COVER.titlePx + WIDE_COVER.artistPx) * META_LINE +
+  WIDE_COVER.artistGap +
+  WIDE_COVER.progressGap +
+  PROGRESS.height +
+  BOTTOM_BLOCK.timeGap +
+  BOTTOM_BLOCK.timeRow +
+  BOTTOM_BLOCK.transportGap +
+  BOTTOM_BLOCK.transportRow;
 
 /**
  * The glyphs' sizes and the gap between buttons, in px, by where the transport is. Measured on the drawings
@@ -416,17 +429,6 @@ export function veilGradient(look: BackdropLook): string {
 /** A look's `filter` on the cover. */
 export function backdropFilter(look: BackdropLook): string {
   return `blur(${look.blurPx}px) saturate(${look.saturate}) brightness(${look.brightness})`;
-}
-
-/**
- * The backdrop a playing window wears: the column the sharp cover, side by side the blurred one (it shows
- * its own sharp cover, and a sharp background behind it would repeat the art). `shown` is the layout drawn
- * (`null` while the window is not measured yet): until then the window wears the layout it asked for, so
- * a wide window never shows the sharp cover for a frame. A wide window too short for the cover draws the
- * column, and wears the column's.
- */
-export function playingBackdrop(layout: "column" | "wide", shown: "column" | "wide" | null): BackdropLookName {
-  return (shown ?? layout) === "column" ? "sharp" : "blurred";
 }
 
 /**

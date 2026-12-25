@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNT_NAME, CLIP_OPENING_MS, CLIPS, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
-import { openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
+import { FakeStorage, openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
 const [UNSTARTED, ENDED, PLAYING, PAUSED, BUFFERING, CUED] = [-1, 0, 1, 2, 3, 5];
@@ -57,6 +57,79 @@ test("a_document_that_goes_asks_nobody", async () => {
   const goes = new Event("beforeunload", { cancelable: true });
   expect(window.dispatchEvent(goes)).toBe(true);
   expect(goes.defaultPrevented).toBe(false);
+});
+
+describe("the picture", () => {
+  const ranges = (page: Page) => page.calls.filter((call) => call.name === "setPlaybackQualityRange").map((call) => call.range);
+  const KEY = "yt-player-quality";
+  const kept = (store: FakeStorage) => JSON.parse(JSON.parse(store.getItem(KEY)!).data).quality;
+  const small = async (options = {}, browser = {}) => {
+    const page = await openPage(options, true, ORIGIN, false, { innerWidth: 240, innerHeight: 135, devicePixelRatio: 2, ...browser });
+    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.load("lineaplong1", true, 0, 1));
+    await page.until("its first frame", (s) => s.song?.frame === true);
+    return page;
+  };
+
+  test("a_page_that_grows_gets_a_better_one_with_the_song_going_on_and_is_left_in_auto", async () => {
+    const store = new FakeStorage();
+    const page = await small({}, { localStorage: store });
+    await page.run(5_000);
+    expect([page.player.getPlaybackQuality(), ranges(page)]).toEqual(["medium", []]);
+    Object.assign(page.window, { innerWidth: 1228, innerHeight: 691 });
+    await page.run(5_000);
+    expect(ranges(page)).toEqual([["tiny", "hd1080"], ["auto", "auto"]]);
+    expect([page.player.getPlaybackQuality(), page.player.getPreferredQuality(), kept(store)]).toEqual(["hd1080", "auto", 0]);
+    expect(loads(page)).toHaveLength(1);
+    expect(page.sounds).toHaveLength(1);
+    // As much on a monitor of another scale.
+    page.window.devicePixelRatio = 3;
+    await page.run(5_000);
+    expect(ranges(page)).toHaveLength(2);
+  });
+
+  test("it_goes_back_to_auto_though_nobody_reads_the_page_any_more", async () => {
+    const page = await small();
+    Object.assign(page.window, { innerWidth: 1228, innerHeight: 691 });
+    await page.until("asked", () => ranges(page).length === 1);
+    await page.run(10_000, false);
+    expect(ranges(page)).toEqual([["tiny", "hd1080"], ["auto", "auto"]]);
+  });
+
+  test("with_linea_showing_the_cover_none_is_asked_for", async () => {
+    const page = await small();
+    page.eval((l) => l.only(true, 10, false));
+    Object.assign(page.window, { innerWidth: 1228, innerHeight: 691 });
+    await page.run(10_000);
+    expect(ranges(page)).toEqual([]);
+    page.eval((l) => l.only(true, 10, true));
+    await page.run(5_000);
+    expect(ranges(page)).toHaveLength(2);
+  });
+
+  test("what_a_page_that_ended_left_asked_for_holds_no_song_of_the_next_one", async () => {
+    const store = new FakeStorage();
+    const stuck = JSON.stringify({ data: JSON.stringify({ quality: 144, previousQuality: 1080 }) });
+    store.setItem(KEY, stuck);
+    // The page alone is held by it.
+    const alone = await openPage({}, false, ORIGIN, false, { localStorage: store });
+    alone.player.loadVideoById(ONE);
+    expect([alone.player.getPreferredQuality(), alone.player.getPlaybackQuality()]).toEqual(["tiny", "tiny"]);
+    const page = await small({}, { localStorage: store });
+    expect([page.player.getPreferredQuality(), page.player.getPlaybackQuality(), store.getItem(KEY)]).toEqual(["auto", "medium", null]);
+    // One that dies with a better one asked for leaves it, and only until then.
+    Object.assign(page.window, { innerWidth: 1228, innerHeight: 691 });
+    await page.until("asked", () => ranges(page).length === 1);
+    expect(kept(store)).toBe(1080);
+    const next = await small({}, { localStorage: store });
+    expect([next.player.getPreferredQuality(), store.getItem(KEY)]).toEqual(["auto", null]);
+  });
+
+  test("a_page_with_no_store_is_as_any_other", async () => {
+    const browser = Object.defineProperty({}, "localStorage", { enumerable: true, value: { getItem: () => null, setItem() {}, removeItem() { throw new Error("SecurityError"); } } });
+    const page = await openPage({}, true, ORIGIN, false, browser as Record<string, unknown>);
+    expect(page.window.__linea).toBeDefined();
+  });
 });
 
 describe("a load", () => {
@@ -1886,7 +1959,7 @@ describe("what leaves the page", () => {
 
   test("the_app_puts_the_script_together_as_the_tests_do", () => {
     const app = readFileSync(join(import.meta.dir, "mod.rs"), "utf8");
-    expect(app).toContain(String.raw`concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), include_str!("audio.js"), "})();\n")`);
+    expect(app).toContain(String.raw`concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("picture.js"), include_str!("page.js"), include_str!("audio.js"), "})();\n")`);
   });
 
   test("on_another_origin_or_in_a_frame_there_is_nothing", async () => {

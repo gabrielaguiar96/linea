@@ -1,8 +1,8 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { onDestroy, onMount, untrack } from "svelte";
-  import Backdrop from "../lib/Backdrop.svelte";
+  import { onDestroy, onMount, type Snippet, untrack } from "svelte";
+  import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
   import ProgressBar from "../lib/ProgressBar.svelte";
@@ -13,19 +13,22 @@
   import { createSearchSession, type SearchView } from "../player/search";
   import { VIDEO_RADIUS } from "../player/layout";
   import { PagePlace } from "../player/pagePlace.svelte";
+  import { pictureAt } from "../player/thumb";
   import SearchResults from "../player/SearchResults.svelte";
-  import AccountMenu from "./AccountMenu.svelte";
   import Card from "./Card.svelte";
+  import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, invitation, isSearch, keyOf, retryAfterMs, rowsOf, type UpdateNotice } from "./home";
+  import { adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, type UpdateNotice } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
-   * plays it (`onPlayed`, once it does). The last run's are there at once, and the new ones take their place as they come;
-   * the next ones are asked for near the end. The search in the bar has their place until it is cleared.
+   * plays it (`onPlayed`, once it does). The last run's are there at once, and stay: new ones take their place the next
+   * time the screen opens, or now if those are too old and nobody did anything to them (`outdated`); the next ones are
+   * asked for near the end. The search in the bar has their place until it is cleared.
    * With a song on (`song`), it stays at hand in a bar at the bottom,
-   * and an ad before it is over the shelves, in the corner above that bar.
+   * and an ad before it is over the shelves, in the corner above that bar. The window's queue (`panel`) has the shelves'
+   * place while it is open, and the search's: both are there again as they were once it closes.
    */
   let {
     width,
@@ -33,10 +36,13 @@
     ad = false,
     covered = false,
     given = null,
+    panel = undefined,
     song,
     onPlayed,
     onSong,
     onSignIn,
+    onAccount,
+    onSignOut,
     onPlayPause,
     onPrevious,
     onNext,
@@ -49,14 +55,19 @@
     /** Google's sheet is over it: the page would be over that. */
     covered?: boolean;
     /** The gallery's, which asks for nothing. */
-    given?: (HomeState & { search?: Partial<SearchView>; update?: UpdateNotice }) | null;
-    /** What plays, or waits, in any player. */
-    song: { title: string; artist: string; cover: string | null; isPlaying: boolean; positionMs: number; durationMs: number } | null;
+    given?: (HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice }) | null;
+    /** The window's open panel, drawn in the shelves' place. */
+    panel?: Snippet;
+    /** What plays, or waits, in any player. `coverComes`: its cover is not here yet. */
+    song: { title: string; artist: string; cover: string | null; coverComes: boolean; isPlaying: boolean; positionMs: number; durationMs: number } | null;
     /** The song that plays now, or is about to. */
     onPlayed: (videoId: string | null) => void;
     /** Back to the song's own screen. */
     onSong: () => void;
     onSignIn: () => void;
+    /** Whether somebody is signed in, whenever that changes: the way out is in the window's bar. */
+    onAccount: (signedIn: boolean) => void;
+    onSignOut: () => void;
     onPlayPause: () => void;
     onPrevious: () => void;
     onNext: () => void;
@@ -71,33 +82,68 @@
   onDestroy(() => page.destroy());
   /** What is said at the bottom is above the song's bar, and above an ad. */
   const above = $derived((song ? HOME.bar : 0) + 16 + (page.ad && song ? adAt.height + HOME.ad.margin : 0));
+  /** A list, the search's or the queue, ends above the ad: its rows have buttons as far as the edge. */
+  const listBottom = $derived((song ? HOME.bar : 0) + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
   const shows = $derived.by(() => (homeShows(home) === "failed" && again ? "loading" : homeShows(home)));
   const covers = $derived(coversIn(width));
   const rows = $derived(home ? rowsOf(home.shelves.map((shelf) => shelf.items.length), home.parts, covers) : []);
   /** How many cards the first `shelves` of a row have. */
   const cards = (row: number[], shelves = row.length) => row.slice(0, shelves).reduce((sum, shelf) => sum + home!.shelves[shelf].items.length, 0);
-  /** The background is the cover's under the pointer, from the first one on. */
-  let lit = $state<string | null>(null);
+  /** With no song, the background is the first cover the screen shows: this one, for as long as it is in the Home that shows. */
+  let first = $state.raw<{ url: string; cover: string } | null>(null);
+  $effect(() => {
+    if (!home || (first && home.shelves.some((shelf) => shelf.items.some((item) => item.thumbnailUrl === first?.url)))) return;
+    const items = untrack(() => home?.shelves[rows[0]?.[0]]?.items ?? []);
+    let cancelled = false;
+    void (async () => {
+      for (const { thumbnailUrl: url } of items) {
+        const cover = url && (await artworkDataUrl(pictureAt(url, coverSide(untrack(() => width)))));
+        if (cancelled) return;
+        if (url && cover) return void (first = { url, cover });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  });
   /** The list whose songs are on their way, and the one that did not open. */
   let opening = $state<string | null>(null);
-  let failed = $state<HomeItem | null>(null);
-  const hour = new Date().getHours();
+  let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
 
   /** The person asked again: it is being looked for, until there is an answer. */
   let again = $state(false);
-  async function ask() {
-    if (!offline) home = await invoke<HomeState>("music_home").catch(() => home);
+  /** `opens`: with the newest there is, whatever showed. */
+  async function ask(opens = false) {
+    if (!offline) home = await invoke<HomeState>("music_home", { opens }).catch(() => home);
   }
+  const askAgain = () => void ask();
+
+  /** The person moved the pointer, scrolled or pressed something: what is there is theirs, and stays. */
+  let touched = $state(offline);
+  const touch = () => (touched = true);
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** Half of the way from one Home to another, as the styles have it. */
+  const FADE_MS = 140;
+  let leaving = $state(false);
+  $effect(() => {
+    if (!home?.outdated || touched) return;
+    leaving = true;
+    const timer = setTimeout(() => void ask(true).finally(() => (leaving = false)), calm() ? 0 : FADE_MS);
+    return () => {
+      clearTimeout(timer);
+      leaving = false;
+    };
+  });
   /** How many asks failed in a row, with the screen here: each says how it went once (`heard`, below). */
   let failures = $state(0);
   // It goes on trying by itself, less and less often; at once when the system says there is a network again.
   $effect(() => {
     if (failures === 0) return;
-    const timer = setTimeout(ask, retryAfterMs(failures));
-    window.addEventListener("online", ask);
+    const timer = setTimeout(askAgain, retryAfterMs(failures));
+    window.addEventListener("online", askAgain);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("online", ask);
+      window.removeEventListener("online", askAgain);
     };
   });
   onMount(() => {
@@ -108,17 +154,21 @@
       again = false;
       failures = payload.error ? failures + 1 : 0;
     });
-    void heard.then(ask);
-    return () => void heard.then((unlisten) => unlisten());
+    let gone = false;
+    void heard.then(() => (gone ? undefined : ask(true)));
+    return () => {
+      gone = true;
+      void heard.then((unlisten) => unlisten());
+    };
   });
 
   let scroller = $state<HTMLElement | null>(null);
   function nearEnd() {
     if (!offline && home?.more && scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < HOME.near) void invoke("music_home_more");
   }
-  // Shelves that do not fill the window leave nothing to scroll.
+  // Shelves that do not fill the window, or no longer do, leave nothing to scroll.
   $effect(() => {
-    void home;
+    void [home, width, height];
     nearEnd();
   });
 
@@ -127,11 +177,12 @@
     const key = keyOf(item);
     failed = null;
     opening = key;
-    const player = await invoke<WirePlayer>("music_open", { item }).catch(() => null);
+    // `null`: something else was asked for while its songs came, and that plays.
+    const player = await invoke<WirePlayer | null>("music_open", { item }).catch(() => "failed" as const);
     if (opening !== key) return; // another one was pressed since
     opening = null;
-    if (player !== null) onPlayed(player.queue[player.current ?? -1]?.videoId ?? null);
-    else failed = item;
+    if (player === "failed") failed = item;
+    else if (player !== null) onPlayed(player.queue[player.current ?? -1]?.videoId ?? null);
   }
 
   const session = untrack(() => createSearchSession(offline ? null : (query) => invoke<SearchResult[]>("player_search", { query }), given?.search));
@@ -157,9 +208,11 @@
     void heard.then(look);
     return () => void heard.then((unlisten) => unlisten());
   });
-  const invites = $derived(invitation(home, update, failed !== null || page.ad || searched));
+  const invites = $derived(invitation(home, update, failed !== null || page.ad || searched || panel !== undefined));
 
-  const onSignOut = () => void (offline || invoke("music_sign_out"));
+  $effect(() => {
+    if (home) onAccount(home.signedIn);
+  });
 
   function onKey(event: KeyboardEvent) {
     const at = (event.target as HTMLElement).closest<HTMLElement>("[data-at]")?.dataset.at?.split(",").map(Number);
@@ -171,20 +224,25 @@
 
   const turn = (event: MouseEvent, by: number) => {
     const row = (event.currentTarget as HTMLElement).closest("section")?.querySelector(".shelf");
-    row?.scrollBy({ left: by * (row.clientWidth + HOME.gap), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    row?.scrollBy({ left: by * (row.clientWidth + HOME.gap), behavior: calm() ? "auto" : "smooth" });
   };
 </script>
 
-<SearchField {width} query={search.query} onQuery={session.setQuery} onRun={() => void session.run()} onClear={session.clear} />
-<Backdrop src={lit ?? song?.cover ?? null} aspect="square" />
-{#if searched}
-  <div class="found" style:top="{TOP_BAR.height}px" style:bottom="{song ? HOME.bar : 0}px" data-home-found><SearchResults view={search} onPlay={(result) => void choose(result)} onAdd={add} /></div>
+<svelte:window onpointermove={(event) => (event.movementX !== 0 || event.movementY !== 0) && touch()} onpointerdown={touch} onwheel={touch} onkeydown={touch} />
+
+{#if !panel}<SearchField {width} query={search.query} onQuery={session.setQuery} onRun={() => void session.run()} onClear={session.clear} />{/if}
+<HomeBackdrop src={song ? song.cover : (first?.cover ?? null)} waits={song?.coverComes} />
+{#if panel}
+  <div class="panel" style:top="{TOP_BAR.height}px" style:bottom="{listBottom}px" data-regular-panel>{@render panel()}</div>
+{:else if searched}
+  <div class="found" style:top="{TOP_BAR.height}px" style:bottom="{listBottom}px" data-home-found><SearchResults view={search} onPlay={(result) => void choose(result)} onAdd={add} /></div>
 {/if}
-<!-- Under the search, the shelves stay where they were. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- Under a list, the shelves stay where they were. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   class="home"
-  class:covered={searched}
+  class:covered={searched || panel !== undefined}
+  class:leaving
   style:top="{TOP_BAR.height}px"
   style:bottom="{song ? HOME.bar : 0}px"
   style:padding="{HOME.top}px 0 {HOME.sideX}px"
@@ -194,15 +252,11 @@
   bind:this={scroller}
   onscroll={nearEnd}
   onkeydown={onKey}
+  role="region"
+  aria-label={t("home")}
   data-home={shows}
   data-tauri-drag-region
 >
-  {#if shows !== "failed" || home?.signedIn}
-    <div class="title">
-      <h1 style:font-size="{HOME.titlePx}px" data-contrast="meta">{t(homeTitle(home?.signedIn ?? false, hour))}</h1>
-      {#if home?.signedIn}<AccountMenu {onSignOut} />{/if}
-    </div>
-  {/if}
   {#if shows === "failed"}
     <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
   {:else if shows === "loading"}
@@ -231,9 +285,9 @@
               {/if}
             </header>
             <div class="shelf">
-              {#each shelf.items as item, at (at)}
+              {#each shelf.items as item, at (`${at}:${keyOf(item)}`)}
                 <div data-at="{rowAt},{cards(row, nth) + at}">
-                  <Card {item} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
+                  <Card {item} side={coverSide(width)} opening={opening === keyOf(item)} onPlay={() => void play(item)} />
                 </div>
               {/each}
             </div>
@@ -252,16 +306,16 @@
   <Invite bottom={above} name="update" text={t("updateReady").replace("{version}", update!.version)} button={t("updateRestart")} action="updateRestart" onPress={() => void (offline || invoke("update_restart"))} />
 {/if}
 
-{#if home?.stillIn && !failed}
+{#if home?.stillIn && !failed && !panel}
   <div class="notice" role="alert" style:bottom="{above}px">
     <span data-contrast="meta">{t("signOutFailed")}</span>
     <button type="button" data-action="retrySignOut" onclick={onSignOut}>{t("retry")}</button>
   </div>
 {/if}
 
-{#if failed}
+{#if failed && !panel}
   <div class="notice" role="alert" style:bottom="{above}px">
-    <span>{t("listFailed")}</span>
+    <span data-contrast="meta">{t("listFailed")}</span>
     <button type="button" data-action="retryList" onclick={() => failed && void play(failed)}>{t("retry")}</button>
   </div>
 {/if}
@@ -295,8 +349,12 @@
     box-sizing: border-box;
     color: #fff;
     scrollbar-width: none;
-    -webkit-mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 40px), transparent);
-    mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 40px), transparent);
+    -webkit-mask: linear-gradient(transparent, #000 6px, #000 calc(100% - 12px), transparent);
+    mask: linear-gradient(transparent, #000 6px, #000 calc(100% - 12px), transparent);
+    transition: opacity 140ms ease-out;
+  }
+  .home.leaving {
+    opacity: 0;
   }
   .home.covered {
     visibility: hidden;
@@ -312,30 +370,24 @@
     padding: 4px 14px 14px;
     color: #fff;
   }
+  .panel {
+    position: absolute;
+    right: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    color: #fff;
+  }
+  .panel > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
   .home::-webkit-scrollbar,
   .shelf::-webkit-scrollbar {
     display: none;
   }
-  h1,
   h2 {
     margin: 0;
-  }
-  .title {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    height: 30px;
-    padding: 0 var(--side);
-  }
-  h1 {
-    font-weight: 750;
-    letter-spacing: -0.018em;
-    line-height: 30px;
-  }
-  .row {
-    margin-top: 12px;
   }
   .row + .row {
     margin-top: 20px;
@@ -436,27 +488,28 @@
     place-items: center;
     height: 100%;
   }
-  .title + .failed {
-    height: calc(100% - 30px);
-  }
   .notice {
     position: absolute;
     left: 50%;
     display: flex;
     align-items: center;
     gap: 16px;
-    height: 48px;
-    padding: 0 8px 0 18px;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    min-height: 48px;
+    padding: 7px 8px 7px 18px;
     border-radius: 24px;
     color: #fff;
     background: #3a3540;
     box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
     font-size: 13.5px;
     font-weight: 550;
-    white-space: nowrap;
+    line-height: 17px;
     transform: translateX(-50%);
   }
   .notice button {
+    flex: none;
     height: 32px;
     padding: 0 15px;
     border: 0;
@@ -537,6 +590,9 @@
     outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
+    .home {
+      transition: none;
+    }
     .ghost {
       animation: none;
     }

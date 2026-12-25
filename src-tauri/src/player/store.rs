@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use linea_core::player::Queue;
-use linea_core::write_atomic;
+use linea_core::disk::write_whole;
 
 use crate::settings::config_dir;
 
@@ -42,7 +42,7 @@ pub fn load_queue(path: &Path) -> Queue {
 
 /// Writes the queue through a temporary file, as `settings.json` is.
 pub fn save_queue(path: &Path, queue: &Queue) -> io::Result<()> {
-    write_atomic(path, &serde_json::to_vec_pretty(queue).map_err(io::Error::other)?)
+    write_whole(path, &serde_json::to_vec_pretty(queue).map_err(io::Error::other)?)
 }
 
 /// Deletes the Data API key an older build saved at `path`, without ever reading it: nothing of

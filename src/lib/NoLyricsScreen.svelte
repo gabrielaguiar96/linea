@@ -83,7 +83,9 @@
 
   // svelte-ignore state_referenced_locally
   const page = new PagePlace(() => ad, offline);
-  const adPlace = $derived({ x: 0, y: TOP_BAR.height, width: NO_LYRICS.cover, height: panel ? (NO_LYRICS.cover * 9) / 16 : NO_LYRICS.cover - TOP_BAR.height });
+  /** As wide as the window is: it is this form's own a moment after the song, and a tiling desktop keeps its own. */
+  let width = $state<number>(NO_LYRICS.cover);
+  const adPlace = $derived({ x: 0, y: TOP_BAR.height, width, height: panel ? (NO_LYRICS.cover * 9) / 16 : NO_LYRICS.cover - TOP_BAR.height });
   $effect(() => page.keep(adPlace, false));
   onDestroy(() => page.destroy());
 
@@ -115,7 +117,7 @@
   );
 </script>
 
-<div class="nls" data-tauri-drag-region>
+<div class="nls" bind:clientWidth={width} data-tauri-drag-region>
   <Backdrop src={cover} aspect="square" />
 
   {#if panel}
@@ -179,6 +181,7 @@
     style:font-weight={BOTTOM_BLOCK.titleWeight}
     data-contrast="meta"
     data-content
+    dir="auto"
     data-tauri-drag-region>{title}</span
   >
   {#if status === null}
@@ -191,7 +194,7 @@
       data-no-lyrics={cause}
       data-tauri-drag-region
     >
-      {#if artist}<span class="nls__line" title={onTryAgain ? artist : undefined} data-contrast="meta" data-content data-tauri-drag-region>{artist}</span>{/if}
+      {#if artist}<span class="nls__line" title={onTryAgain ? artist : undefined} data-contrast="meta" data-content dir="auto" data-tauri-drag-region>{artist}</span>{/if}
       {#if onTryAgain}
         <button class="nls__again" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t("retry")}</span></button>
       {:else}
@@ -207,6 +210,7 @@
       style:color="rgba(255,255,255,{BOTTOM_BLOCK.artistAlpha})"
       data-contrast="meta"
       data-content
+      dir="auto"
       data-tauri-drag-region>{artist}</span
     >
   {/if}
@@ -326,6 +330,8 @@
   .nls__line {
     overflow: hidden;
     color: #fff;
+    /* On the left whatever the script, whose own end is the one cut (`dir`). */
+    text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

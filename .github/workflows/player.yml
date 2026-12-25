@@ -64,7 +64,12 @@ permissions:
   contents: read
 
 jobs:
+  # Linux and Windows machines are there at once, so each suite has one of its own; the Macs are few, and one runs them all.
   player-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [player, ytmusic, home]
     runs-on: ubuntu-24.04
     env:
       LINEA_E2E: "1"
@@ -86,39 +91,40 @@ jobs:
       - id: ready
         run: cargo build -p linea --features control,tauri/custom-protocol
       - name: Player end-to-end in the background (Xvfb, no audio, fake page and searches)
+        if: ${{ matrix.suite == 'player' }}
         timeout-minutes: 20
         env:
           LINEA_SHOT: player-linux.png
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
-      # Each suite has its own app instance, and runs even when the one before it failed (here and on the
-      # other systems): one failure must not hide the others. Only a broken setup stops them all.
+      # Each suite has its own app instance. Where two share a machine, here and on the Mac, one runs even when the one
+      # before it failed: one failure must not hide the others. Only a broken setup stops them all.
       - name: YouTube Music page end-to-end in the background (Xvfb, no audio, fake page and searches)
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ matrix.suite == 'ytmusic' }}
         timeout-minutes: 15
         run: >-
           LINEA_E2E_YTMUSIC=1
           sh scripts/headless/run-linux.sh "bun test tests/e2e/ytmusic.e2e.test.ts"
       - name: Linea's Home end-to-end in the background (Xvfb, no audio, fake page and searches)
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ matrix.suite == 'home' }}
         timeout-minutes: 5
         run: >-
           LINEA_E2E_HOME=1
           sh scripts/headless/run-linux.sh "bun test tests/e2e/home.e2e.test.ts"
       - name: The opening end-to-end (Xvfb; its own apps)
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'home' }}
         timeout-minutes: 5
         env:
           LINEA_E2E_OPENING: "1"
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/opening.e2e.test.ts"
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: ${{ always() && matrix.suite == 'player' }}
         with:
           name: player-linux-shot
           path: player-linux.png
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: player-linux-app-logs
+          name: player-linux-${{ matrix.suite }}-app-logs
           path: target/e2e-logs
           if-no-files-found: ignore
           retention-days: 14
@@ -186,6 +192,10 @@ jobs:
           retention-days: 14
 
   player-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [player, ytmusic, home]
     runs-on: windows-2025
     env:
       LINEA_E2E: "1"
@@ -207,17 +217,18 @@ jobs:
       - id: ready
         run: cargo build -p linea-media --example probe
       - name: The runner's wait for WebView2's processes
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ matrix.suite == 'player' }}
         timeout-minutes: 2
         run: bun test scripts/windows/webviews.test.ts
       # A CI machine: the app's window may open here (never on a developer's desktop).
       - name: Player end-to-end (the app's window on the CI machine, fake page and searches)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'player' }}
         timeout-minutes: 20
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
       - name: YouTube Music page end-to-end (the app's window on the CI machine, fake page and searches)
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ matrix.suite == 'ytmusic' }}
         timeout-minutes: 15
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -225,7 +236,7 @@ jobs:
           LINEA_E2E_YTMUSIC=1 LINEA_E2E_SYSTEM=1
           bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts
       - name: Linea's Home end-to-end (the app's window on the CI machine, fake page and searches)
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ matrix.suite == 'home' }}
         timeout-minutes: 5
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -233,7 +244,7 @@ jobs:
           LINEA_E2E_HOME=1
           bun scripts/run-app.ts bun test tests/e2e/home.e2e.test.ts
       - name: The opening end-to-end (its own apps, on the CI machine)
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'home' }}
         timeout-minutes: 5
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -242,7 +253,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: player-windows-app-logs
+          name: player-windows-${{ matrix.suite }}-app-logs
           path: target/e2e-logs
           if-no-files-found: ignore
           retention-days: 14

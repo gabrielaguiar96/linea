@@ -28,13 +28,15 @@
    * above it (`data-tauri-drag-region` on the window's empty areas) are what drag the window.
    *
    * `cellsRead` (bindable, for the YouTube mode's `data-player-backdrop`): this very `src` was read, on a grid at least; a read that failed is not.
+   * `settled` (bindable, for the Home's passage from one cover to the next): this very `src` is shown, read or not.
    */
   let {
     src,
     aspect,
     look = "blurred",
     cellsRead = $bindable(false),
-  }: { src: string | null; aspect: "square" | "16:9"; look?: BackdropLookName; cellsRead?: boolean } = $props();
+    settled = $bindable(false),
+  }: { src: string | null; aspect: "square" | "16:9"; look?: BackdropLookName; cellsRead?: boolean; settled?: boolean } = $props();
 
   /** The cells read for a cover; a grid's cells `null` when it could not be read. The look is not read here: a change of look reads nothing. */
   let read = $state<Stamp<LookCells>>(null);
@@ -57,6 +59,9 @@
   });
   /** The cover is shown once it was read for this very `src`. */
   const ready = $derived(read !== null && read.key === src);
+  $effect(() => {
+    settled = ready;
+  });
   /** The look's veil for these cells at this size; a grid that could not be read gets the darkest. */
   const veil = $derived(lookVeil(read, src, look, blurInCells(width, height, stamped(read, src)?.picture ?? null, aspect, BACKDROP_LOOKS[look])));
   /** The cover's own colour, as CSS: the blurred look's, the only one with a colour (`tone`). */

@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adBox, arrowTo, begins, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, invitation, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
-
-test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
-  const at = (hour: number) => homeTitle(true, hour);
-  expect([0, 4, 5, 11, 12, 17, 18, 23].map(at)).toEqual(["goodEvening", "goodEvening", "goodMorning", "goodMorning", "goodAfternoon", "goodAfternoon", "goodEvening", "goodEvening"]);
-  expect(homeTitle(false, 9)).toBe("homeTitle");
-});
+import { adBox, arrowTo, begins, coverSide, coversIn, fieldAt, HOME, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
@@ -20,6 +14,7 @@ test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
 
 test("how_many_covers_a_row_has", () => {
   expect([360, 439, 440, 599, 600, 712, 1280].map(coversIn)).toEqual([2, 2, 3, 3, 4, 4, 4]);
+  expect([360, 440, 600, 712, 820, 1280].map(coverSide)).toEqual([124, 104, 114, 142, 169, 284]);
 });
 
 test("the_search_is_in_the_middle_and_never_under_the_bars_buttons", () => {
@@ -61,7 +56,7 @@ describe("the rows of the shelves", () => {
 });
 
 test("what_there_was_stays_whatever_failed", () => {
-  const home: HomeState = { shelves: [], signedIn: false, fresh: false, more: false, error: null, stillIn: false, parts: [] };
+  const home: HomeState = { shelves: [], signedIn: false, fresh: false, more: false, error: null, stillIn: false, outdated: false, parts: [] };
   const shelves = [{ title: "One", items: [] }];
   expect([null, home, { ...home, error: "network" as const }, { ...home, shelves, error: "network" as const }, { ...home, shelves }].map(homeShows)).toEqual([
     "loading",
@@ -73,7 +68,7 @@ test("what_there_was_stays_whatever_failed", () => {
 });
 
 test("the_pill_says_one_thing_the_new_version_first", () => {
-  const home = (more: Partial<HomeState>): HomeState => ({ shelves: [], parts: [], signedIn: true, fresh: true, more: false, error: null, stillIn: false, ...more });
+  const home = (more: Partial<HomeState>): HomeState => ({ shelves: [], parts: [], signedIn: true, fresh: true, more: false, error: null, stillIn: false, outdated: false, ...more });
   const update = { kind: "ready", version: "0.2.0" } as const;
   expect(invitation(home({}), null, false)).toBeNull();
   expect(invitation(home({}), update, false)).toBe("ready");

@@ -12,7 +12,7 @@ use super::{AsrError, Backend};
 /// The Cohere Transcribe 2 Nano GGUF (q8_0), pinned to a revision of `cstr/cohere-transcribe-2.0-nano-GGUF`.
 pub(crate) const MODEL_FILE: &str = "cohere-transcribe-2-nano-q8_0.gguf";
 const MODEL_URL: &str = "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/9a191d6b52e9f34aeb69411cb801c0ec4931f857/cohere-transcribe-2-nano-q8_0.gguf";
-const MODEL_SHA256: &str = "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037";
+pub(crate) const MODEL_SHA256: &str = "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037";
 /// CrispASR v0.8.57 (commit 328e046), the official release builds.
 const CRISPASR_RELEASE: &str = "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.57";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);

@@ -5,9 +5,8 @@
 //! `docs/superpowers/specs/2026-06-13-c6-lrclib-split.md`). Sub-modules
 //! are organized by responsibility:
 //!
-//! - `client` — HTTP client (reqwest, timeouts, retries, attempt logging)
-//! - `fetch` — top-level `fetch_lyrics` orchestrator (title/artist
-//!   candidate fan-out + score-ranked best-response selection)
+//! - `client` — HTTP client (reqwest, timeouts, attempt logging)
+//! - `fetch` — top-level `fetch_lyrics`: which names are asked for, and which answer is taken
 //! - `scoring` — score helpers and best-response selection
 //! - `normalizer` — track/artist title-candidate generation
 //! - `conversion` — `LrcLibLyricsResponse` → `LyricDocument` mapping
@@ -29,6 +28,6 @@ mod tests;
 
 #[allow(unused_imports)]
 pub use conversion::*;
-pub use fetch::{fetch_lyrics, fetch_lyrics_with_match, fetch_synced_via_search, LrclibMatchKind, LRCLIB_BASE_URL};
+pub use fetch::{fetch_lyrics, LRCLIB_BASE_URL};
 #[allow(unused_imports)]
 pub use types::*;

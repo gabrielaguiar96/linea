@@ -10,6 +10,7 @@ import { COMPACT_SIZES, STATE_TICK_MS } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { COLUMN_ANCHOR, anchorScrollTop } from "../../src/lib/playingLayout";
 import { hardCuts } from "../../scripts/snapshots/check";
+import { textRows } from "../../src/lib/textRows";
 import { LINE_STEP } from "../../src/lib/lineStep";
 import { type Step, type Top, along, cutAtTop, lineOn, measured, nextStep, nextTop, preferMotion, saidStep, saidTop, twoMovements } from "./line-step";
 import { startLyricsFake } from "./lyrics-fake";
@@ -99,7 +100,7 @@ function appLogFrom(mark: string): string {
 /**
  * The lyrics' scroller as the follow sees it: its width, height and scroll, the current line's box, the
  * fade it draws and, for each line drawn (`visibility` visible), its rows of text in the window, each
- * trimmed to its line box (`measure.ts`'s reading), for `hardCuts`.
+ * trimmed to its line box (`textRows`), for `hardCuts`.
  */
 const SCROLLER = `JSON.stringify((() => {
   const s = document.querySelector('[data-lyrics-scroller]');
@@ -109,22 +110,12 @@ const SCROLLER = `JSON.stringify((() => {
   // From where the lyrics are drawn: under the pill while it is there.
   const edge = +s.dataset.edge;
   const fade = { y: r.top + edge, height: r.height - edge, top: +s.dataset.fadeTop, bottom: +s.dataset.fadeBottom, clear: +s.dataset.fadeClear, power: +s.dataset.fadePower, end: { clear: +s.dataset.fadeEndClear, power: +s.dataset.fadeEndPower } };
-  const lines = [...s.querySelectorAll('[data-line]')].filter((l) => getComputedStyle(l).visibility === 'visible').map((l) => {
-    const rows = [];
-    const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (!n.textContent.trim()) continue;
-      const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
-      const range = document.createRange();
-      range.selectNodeContents(n);
-      for (const q of range.getClientRects()) {
-        if (!q.width || !q.height) continue;
-        const trim = lineHeight < q.height ? (q.height - lineHeight) / 2 : 0;
-        rows.push({ x: q.left, y: q.top + trim, width: q.width, height: q.height - 2 * trim });
-      }
-    }
-    return { label: l.dataset.line, fade, rows };
-  });
+  const textRows = ${textRows};
+  const lines = [...s.querySelectorAll('[data-line]')].filter((l) => getComputedStyle(l).visibility === 'visible').map((l) => ({
+    label: l.dataset.line,
+    fade,
+    rows: textRows(l).map((row) => ({ x: row.left, y: row.top, width: row.right - row.left, height: row.bottom - row.top })),
+  }));
   return { width: s.clientWidth, height: s.clientHeight, scrollTop: s.scrollTop, offsetTop: row.offsetTop, offsetHeight: row.offsetHeight, fadeTop: fade.top, clearTop: +s.dataset.clearTop, lines };
 })())`;
 type Scroller = {
@@ -402,17 +393,20 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   }, TEST_LIMIT);
 
   test("crossing_the_switch_back_and_forth_leaves_one_transport", async () => {
-    // The switch is a short fade of the new layout, with no exit: the old one goes at once, so a quick
-    // run across the line (750) never leaves two transports mounted.
+    // One tree draws both forms: at no moment of a quick run across the line (`WIDTH_TWO_COLUMN_MIN`) are there two.
     await play("the cure", 60_000);
     // Asked after the track plays: run alone, the app opens on nothing playing, the fixed mini-player.
-    expect(await windowAt({ width: 740, height: 560 })).toBe(true);
-    for (const size of ["740x560", "760x560", "740x560", "760x560"]) await ctlOk("window", "--size", size);
-    expect(await surfaceIs("wide")).toBe(true);
-    const transports = () => evaluate("String(document.querySelectorAll('[data-action=playPause]').length)");
-    expect(await until(async () => (await transports()) === "1")).toBe(true);
-    await Bun.sleep(500);
-    expect(await transports()).toBe("1");
+    expect(await windowAt({ width: 630, height: 560 })).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+    await evaluate(`(() => { const seen = (window.__crossed = { transports: [], surfaces: [] }); const add = (list, one) => list.at(-1) === one || list.push(one);
+      const look = () => { add(seen.transports, document.querySelectorAll("[data-action=playPause]").length); add(seen.surfaces, document.getElementById("linea").dataset.surface); }; look();
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-surface"] }); return "on"; })()`);
+    for (const [size, surface] of [["650x560", "wide"], ["630x560", "column"], ["650x560", "wide"], ["630x560", "column"], ["650x560", "wide"]]) {
+      await ctlOk("window", "--size", size);
+      expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]')?.dataset.playerSize ?? ''")) === size)).toBe(true);
+      expect(await surfaceNow()).toBe(surface);
+    }
+    expect(JSON.parse(await evaluate("JSON.stringify(window.__crossed)"))).toEqual({ transports: [1], surfaces: ["column", "wide", "column", "wide", "column", "wide"] });
     const before = await playing();
     await ctlOk("click", "[data-action=playPause]");
     expect(await until(async () => (await playing()) !== before)).toBe(true);
@@ -760,10 +754,13 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // Asked before the track too, so the cue is laid out at this size from its first frame when the
     // window is free; after it, for a run alone, which opens on the fixed mini-player of nothing playing.
     await ctl("window", "--size", "820x560");
+    const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
+    // How long the cue is there, as the page has it: asked from outside, it would be how soon a busy machine asks. By its
+    // words: the last track's own pill is still there as this begins.
+    await evaluate(`(() => { const cue = (window.__cue = {}); new MutationObserver(() => { const on = ${JSON.stringify(source)}.includes(document.querySelector("[data-sync-status]")?.textContent.trim()); if (on) cue.from ??= performance.now(); else if (cue.from !== undefined) cue.to ??= performance.now(); }).observe(document.body, { subtree: true, childList: true }); return "on"; })()`);
     await ctlOk("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused");
     await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
     expect(await windowAt({ width: 820, height: 560 })).toBe(true);
-    const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
     let seen: Pill | null = null;
     expect(await until(async () => {
       const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
@@ -773,7 +770,6 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     console.log(`MEASURE cue ${process.platform}: ${JSON.stringify(seen)}`);
     expect(source).toContain(seen!.text ?? "");
     expect(clear(seen!)).toBe(true);
-    const shownAt = Date.now();
     let gone: Pill | null = null;
     expect(await until(async () => {
       const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
@@ -781,7 +777,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       else seen = now;
       return gone !== null;
     }, 15_000)).toBe(true);
-    const shownMs = Date.now() - shownAt;
+    const shownMs = Number(await evaluate("String(window.__cue.to - window.__cue.from)"));
     // A move of the lines would have ended by now.
     await Bun.sleep(1_000);
     const after = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
@@ -790,6 +786,105 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect([seen!.scrollerTop, gone!.scrollerTop, after.scrollerTop]).toEqual([SYNC_PILL_BAND, 0, 0]);
     expect(seen!.linesTop).toBeLessThan(0);
     expect([gone!.linesTop, after.linesTop]).toEqual([seen!.linesTop, seen!.linesTop]);
+  }, TEST_LIMIT);
+
+  test("lyrics_with_no_timing_stay_where_they_are_read_until_another_song", async () => {
+    await play("plain song", 15_000);
+    expect(await windowAt({ width: 600, height: 400 })).toBe(true);
+    /** The line at the top of the lyrics, how far into it, and the scroll. */
+    const top = async () =>
+      JSON.parse(await evaluate(`JSON.stringify((() => { const s = document.querySelector("[data-lyrics-scroller]"); if (!s) return null; const from = s.getBoundingClientRect().top + ${SYNC_PILL_BAND}; const line = [...s.querySelectorAll("[data-line]")].find((l) => l.getBoundingClientRect().bottom > from); const r = line.getBoundingClientRect(); return { text: line.textContent.trim(), into: (from - r.top) / r.height, scroll: s.scrollTop }; })())`)) as { text: string; into: number; scroll: number } | null;
+    expect(await until(async () => (await top())?.scroll === 0)).toBe(true);
+    await evaluate("(() => { const s = document.querySelector('[data-lyrics-scroller]'); const line = s.querySelectorAll('[data-line]')[4]; s.scrollTop = line.offsetTop - 30; return ''; })()");
+    const read = (await top())!;
+    expect(read.scroll).toBeGreaterThan(100);
+    const still = async (where: string) => {
+      let now: Awaited<ReturnType<typeof top>> = null;
+      const same = await until(async () => (now = await top()) !== null && now.text === read.text && Math.abs(now.into - read.into) < 0.15, 5_000);
+      expect([where, same, now]).toEqual([where, true, now]);
+      // And nothing takes it away a moment after.
+      await Bun.sleep(QUIET_MS);
+      expect([where, (await top())!.text]).toEqual([where, read.text]);
+    };
+    for (const size of [{ width: 520, height: 420 }, { width: 820, height: 450 }]) {
+      expect(await windowAt(size)).toBe(true);
+      await still(JSON.stringify(size));
+    }
+    // The queue takes the lyrics' place, and the bar has none: they come back where they were.
+    await ctlOk("click", "[data-player-tab=queue]");
+    expect(await until(async () => (await top()) === null)).toBe(true);
+    await ctlOk("click", "[data-player-tab=queue]");
+    await still("after the queue");
+    await play("plain song no duration", 15_000);
+    expect(await until(async () => { const now = await top(); return now !== null && now.text.startsWith("plain song no duration") && now.scroll === 0; }, 5_000)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("another_songs_lyrics_follow_it_though_the_last_ones_were_scrolled_by_hand", async () => {
+    // Known by then, its lyrics come with the song and take the place of the ones there, with nothing between them.
+    await play("wrap song", 100_000);
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    await evaluate("(() => { const s = document.querySelector('[data-lyrics-scroller]'); s.dispatchEvent(new WheelEvent('wheel')); s.scrollTop = 0; return ''; })()");
+    const scrolledAt = Date.now();
+    await play("wrap song", 100_000);
+    expect(await until(async () => { const now = await scroller(); return now !== null && now.scrollTop > 0 && offAnchor(now) <= 2; }, 3_500 - (Date.now() - scrolledAt))).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_keyboard_goes_from_line_to_line_and_to_its_time", async () => {
+    await ctlOk("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused");
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
+    expect(await windowAt(COLUMN)).toBe(true);
+    const stops = () => evaluate("JSON.stringify([...document.querySelectorAll('[data-lyrics-scroller] [tabindex=\"0\"]')].map((l) => l.dataset.line))");
+    // Tab stops once in the lyrics, at the line that plays (which is told a moment after the lyrics are there).
+    expect(await until(async () => (await stops()) === (await evaluate("JSON.stringify([document.querySelector('[data-line][data-active=true]')?.dataset.line])")), 5_000)).toBe(true);
+    await evaluate("(document.querySelector('[data-line][data-active=true]').focus(), '')");
+    const press = (key: string) => evaluate(`(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true })), '')`);
+    /** The line with the focus: how far it is from the one that plays, and that all of it is drawn in the lyrics. */
+    const focused = async () => JSON.parse(await evaluate("JSON.stringify((() => { const lines = [...document.querySelectorAll('[data-line]')]; const line = document.activeElement; const [r, s] = [line.getBoundingClientRect(), document.querySelector('[data-lyrics-scroller]').getBoundingClientRect()]; return [lines.indexOf(line) - lines.findIndex((l) => l.dataset.active === 'true'), getComputedStyle(line).visibility === 'visible' && r.top >= s.top && r.bottom <= s.bottom]; })())")) as [number, boolean];
+    for (const [key, at] of [["ArrowDown", 1], ["ArrowDown", 2], ["ArrowDown", 3], ["ArrowDown", 4], ["ArrowDown", 5], ["ArrowUp", 4]] as const) {
+      await press(key);
+      expect(await until(async () => JSON.stringify(await focused()) === JSON.stringify([at, true]), 5_000)).toBe(true);
+    }
+    expect(JSON.parse(await stops())).toHaveLength(1);
+    const line = await evaluate("document.activeElement.dataset.line");
+    await press("Enter");
+    expect(await until(async () => (await evaluate("document.querySelector('[data-line][data-active=true]').dataset.line")) === line, 10_000)).toBe(true);
+    // Lyrics with no timing have no line to stop at: the list itself, for the keys to scroll it.
+    await play("plain song", 15_000);
+    expect(await until(async () => (await evaluate("(() => { const s = document.querySelector('[data-lyrics-scroller]'); return String(s?.tabIndex === 0 && !!s.getAttribute('aria-label') && s.querySelectorAll('[tabindex]').length === 0); })()")) === "true", 5_000)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_interludes_dots_take_the_song_there", async () => {
+    await ctlOk("fake", "--title", "interlude song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "46000", "--paused");
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
+    expect(await windowAt(COLUMN)).toBe(true);
+    const active = () => evaluate("(() => { const l = document.querySelector('[data-line][data-active=true]'); return l === null ? 'none' : l.querySelector('.instr') ? 'dots' : l.textContent.trim(); })()");
+    expect(await until(async () => (await active()).startsWith("interlude song line"), 5_000)).toBe(true);
+    // The whole of it takes the click: nothing in it drags the window instead.
+    expect(await evaluate("(() => { const dots = [...document.querySelectorAll('[data-line] .instr')].at(-1); const line = dots.closest('[data-line]'); const drags = [line, ...line.querySelectorAll('*')].filter((el) => el.hasAttribute('data-tauri-drag-region') && el.getAttribute('data-tauri-drag-region') !== 'false').length; dots.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return line.getAttribute('role') + ' ' + drags; })()")).toBe("button 0");
+    expect(await until(async () => (await active()) === "dots", 10_000)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_bar_asked_for_as_a_song_with_no_lyrics_comes_stays_a_bar", async () => {
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    // The window is slow to answer: two forms wait their turn, and the mini-player's comes behind them.
+    await ctlOk("hold", "--before");
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => ((await ctl("hold")).output as { resizeHeld: boolean }).resizeHeld)).toBe(true);
+    await ctlOk("click", "[data-action=dock]");
+    await play("zzqx linea sem letra", 0, "not-found");
+    await Bun.sleep(QUIET_MS); // past the mini-player's debounce (600 ms)
+    await ctlOk("hold", "--end");
+    const bar = async () => { const { height } = await windowSize(); return height === 70 && (await surfaceNow()) === "bar"; };
+    expect(await until(bar, 10_000)).toBe(true);
+    await Bun.sleep(2 * QUIET_MS);
+    expect(await bar()).toBe(true);
+    // Nor does it keep the bar from opening again, on the song's own form.
+    await ctlOk("click", "[data-action=expand]");
+    expect(await windowIs(COMPACT_SIZES.nolyrics)).toBe(true);
+    await play("the cure", 60_000);
+    expect(await windowIs({ width: 820, height: 560 })).toBe(true); // two columns, the last one asked for
   }, TEST_LIMIT);
 
   test("the_bottom_block_and_the_bar_are_always_shown", async () => {

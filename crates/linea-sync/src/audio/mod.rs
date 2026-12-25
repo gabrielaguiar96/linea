@@ -29,6 +29,8 @@ const OPUS_MAX_FRAME: usize = 5_760;
 const MAX_CONCEALED: usize = 10;
 const SILENCE_DBFS: f32 = -50.0;
 const RESAMPLE_CHUNK: usize = 1024;
+/// The sample rates AAC has.
+const AAC_RATES: std::ops::RangeInclusive<u32> = 7_350..=96_000;
 /// The level of a track is measured over frames this long.
 pub(crate) const FRAME_MS: usize = 50;
 /// This far below the track's loud parts (the level a tenth of it is over) the sound almost
@@ -193,7 +195,8 @@ fn decode_mp4(bytes: Vec<u8>) -> Result<Pcm16k, AudioError> {
         .map_err(decode_err)?;
 
     let mut stream: Option<(u32, usize)> = None;
-    let mut mono: Vec<f32> = Vec::new();
+    let mut kept: Option<Kept> = None;
+    let mut pcm = Vec::new();
     let mut buf: Option<SampleBuffer<f32>> = None;
     loop {
         let packet = match format.next_packet() {
@@ -222,21 +225,58 @@ fn decode_mp4(bytes: Vec<u8>) -> Result<Pcm16k, AudioError> {
         }
         if let Some(sb) = buf.as_mut() {
             sb.copy_interleaved_ref(decoded);
-            mono.extend(sb.samples().chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32));
+            let mono: Vec<f32> = sb.samples().chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32).collect();
+            let kept = match kept.as_mut() {
+                Some(kept) => kept,
+                None => kept.insert(Kept::new(spec.rate, trim.as_ref())?),
+            };
+            kept.push(&mono, &mut pcm)?;
         }
     }
-    let Some((rate, _)) = stream else {
-        return Err(decode_err("no audio samples"));
-    };
-    if let Some(trim) = trim {
-        let start = ((trim.skip_secs * rate as f64).round() as usize).min(mono.len());
-        let keep = (trim.keep_secs * rate as f64).round() as usize;
-        mono = mono[start..start.saturating_add(keep).min(mono.len())].to_vec();
+    if let Some(kept) = kept.as_mut() {
+        kept.finish(&mut pcm)?;
     }
-    if mono.is_empty() {
+    if pcm.is_empty() {
         return Err(decode_err("no audio samples"));
     }
-    resample(mono, rate).map(Pcm16k)
+    Ok(Pcm16k(pcm))
+}
+
+/// What the edit list keeps of a stream, brought to 16 kHz as it is decoded: its whole length is in memory only at 16 kHz.
+struct Kept {
+    /// Frames still to drop, and then still to keep.
+    skip: usize,
+    keep: usize,
+    /// `None` for a stream already at 16 kHz.
+    to_16k: Option<To16k>,
+}
+
+impl Kept {
+    fn new(rate: u32, trim: Option<&EditTrim>) -> Result<Self, AudioError> {
+        if !AAC_RATES.contains(&rate) {
+            return Err(decode_err(format!("a stream of {rate} Hz")));
+        }
+        let frames = |secs: f64| (secs * f64::from(rate)).round() as usize;
+        let (skip, keep) = trim.map_or((0, usize::MAX), |trim| (frames(trim.skip_secs), frames(trim.keep_secs)));
+        Ok(Self { skip, keep, to_16k: (rate != TARGET_RATE).then(|| To16k::new(rate)).transpose()? })
+    }
+
+    fn push(&mut self, mono: &[f32], out: &mut Vec<f32>) -> Result<(), AudioError> {
+        let dropped = self.skip.min(mono.len());
+        self.skip -= dropped;
+        let mono = &mono[dropped..];
+        let mono = &mono[..self.keep.min(mono.len())];
+        self.keep -= mono.len();
+        match self.to_16k.as_mut() {
+            Some(to_16k) => to_16k.push(mono, out)?,
+            None => out.extend_from_slice(mono),
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, out: &mut Vec<f32>) -> Result<(), AudioError> {
+        self.to_16k.as_mut().map_or(Ok(()), |to_16k| to_16k.finish(out))
+    }
 }
 
 /// Remembers the first packet's (rate, channels) and rejects any later packet that differs.
@@ -334,17 +374,6 @@ fn edit_list(file: &[u8]) -> Option<EditTrim> {
         return None;
     }
     Some(EditTrim { skip_secs: media_time as f64 / media_scale as f64, keep_secs: duration as f64 / movie_scale as f64 })
-}
-
-fn resample(mono: Vec<f32>, rate: u32) -> Result<Vec<f32>, AudioError> {
-    if rate == TARGET_RATE {
-        return Ok(mono);
-    }
-    let mut out = Vec::with_capacity(mono.len() * TARGET_RATE as usize / rate as usize + RESAMPLE_CHUNK);
-    let mut to_16k = To16k::new(rate)?;
-    to_16k.push(&mono, &mut out)?;
-    to_16k.finish(&mut out)?;
-    Ok(out)
 }
 
 /// Mono audio of one rate brought to 16 kHz as it comes: the same samples however it was cut. After

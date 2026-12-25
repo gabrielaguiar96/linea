@@ -4,11 +4,13 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use super::{
-    normalized_tokens, normalized_tokens_overlap, parse_lrc_lines, LyricDocument, LyricLine,
-    LyricsTrackRequest,
-};
-use crate::track_normalization::strip_all_parenthetical;
+use super::guards::{artist_verdict, is_another_artists, Verdict};
+use super::provider::ProviderHit;
+use super::{parse_lrc_lines, LyricDocument, LyricLine, LyricsTrackRequest};
+use crate::http::{read_json, ReadError};
+use crate::text::{names_overlap, words};
+use crate::track_normalization::{clean_youtube_title, same_title, split_brackets, strip_all_parenthetical, strip_vevo_suffix};
+use crate::types::strip_parenthetical_feature;
 
 static NETEASE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -127,6 +129,9 @@ struct NetEaseSong {
     id: i64,
     name: String,
     artists: Option<Vec<NetEaseArtist>>,
+    /// In milliseconds.
+    #[serde(default)]
+    duration: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,29 +155,16 @@ struct NetEaseLrcField {
 #[derive(Debug, thiserror::Error)]
 pub enum NetEaseError {
     #[error("NetEase request failed: {0}")]
-    Request(#[from] reqwest::Error),
+    Request(#[from] ReadError),
     /// HTTP 200 with an error code in the body (rate limit, anti-abuse check).
     #[error("NetEase answered code {0}")]
     Api(i32),
 }
 
-/// Extract the text content inside each `(...)` group in `text`.
-fn extract_parenthetical_qualifiers(text: &str) -> Vec<String> {
-    let mut qualifiers = Vec::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('(') {
-        let content_start = open + 1;
-        if let Some(close_rel) = rest[content_start..].find(')') {
-            let content = rest[content_start..content_start + close_rel].trim();
-            if !content.is_empty() {
-                qualifiers.push(content.to_string());
-            }
-            rest = &rest[content_start + close_rel + 1..];
-        } else {
-            break;
-        }
+impl From<reqwest::Error> for NetEaseError {
+    fn from(error: reqwest::Error) -> Self {
+        NetEaseError::Request(error.into())
     }
-    qualifiers
 }
 
 /// Check whether parenthetical qualifiers from the Netease song name are
@@ -183,8 +175,8 @@ fn extract_parenthetical_qualifiers(text: &str) -> Vec<String> {
 /// Returns `false` (no mismatch) when either side has no qualifiers, or
 /// when the qualifiers share at least one distinctive (non-filler) token.
 pub(crate) fn parenthetical_qualifiers_mismatch(track_title: &str, song_name: &str) -> bool {
-    let track_quals = extract_parenthetical_qualifiers(track_title);
-    let song_quals = extract_parenthetical_qualifiers(song_name);
+    let track_quals = split_brackets(track_title).1;
+    let song_quals = split_brackets(song_name).1;
 
     if track_quals.is_empty() || song_quals.is_empty() {
         return false;
@@ -212,7 +204,7 @@ pub(crate) fn parenthetical_qualifiers_mismatch(track_title: &str, song_name: &s
     let distinctive_tokens = |quals: &[String]| -> HashSet<String> {
         quals
             .iter()
-            .flat_map(|q| normalized_tokens(q))
+            .flat_map(|q| words(q))
             .filter(|t| !filler.contains(t.as_str()))
             .collect()
     };
@@ -229,53 +221,42 @@ pub(crate) fn parenthetical_qualifiers_mismatch(track_title: &str, song_name: &s
 }
 
 /// Validate that a Netease search result actually corresponds to the
-/// requested track.  Checks base-title overlap (parenthetical stripped),
-/// artist overlap, and parenthetical-qualifier compatibility.
-fn netease_result_matches_track(
-    track: &LyricsTrackRequest,
-    song_name: &str,
-    artists: &[NetEaseArtist],
-) -> bool {
-    // 1. Artist must overlap.
-    let artist_combined = artists
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if !normalized_tokens_overlap(&track.artist, &artist_combined) {
+/// requested track: its artist ([`is_another_artists`]), base-title overlap
+/// (parenthetical stripped) and parenthetical-qualifier compatibility.
+fn netease_result_matches_track(track: &LyricsTrackRequest, song_name: &str, artists: &[NetEaseArtist], duration_ms: Option<u64>) -> bool {
+    if is_another_artists(track, song_name, &names_of(artists), duration_ms) {
         return false;
     }
+    let base = |title: &str| strip_all_parenthetical(&clean_youtube_title(title));
+    // "live from rehearsal" vs "live from glastonbury" has no distinctive overlap → mismatch.
+    names_overlap(&base(&track.title), &base(song_name)) && !parenthetical_qualifiers_mismatch(&track.title, song_name)
+}
 
-    // 2. Base title (parenthetical stripped) must overlap.
-    let cleaned_track = strip_all_parenthetical(&track.title);
-    let cleaned_song = strip_all_parenthetical(song_name);
-    if !normalized_tokens_overlap(&cleaned_track, &cleaned_song) {
-        return false;
-    }
+fn names_of(artists: &[NetEaseArtist]) -> String {
+    artists.iter().map(|artist| artist.name.as_str()).collect::<Vec<_>>().join(", ")
+}
 
-    // 3. If both have parenthetical qualifiers, they must share at least
-    //    one distinctive token.  "live from rehearsal" vs "live from
-    //    glastonbury" has no distinctive overlap → mismatch.
-    !parenthetical_qualifiers_mismatch(&track.title, song_name)
+/// What it is searched for: the artist and not their channel, the song without its video's labels nor its guests' credit.
+fn search_text(track: &LyricsTrackRequest) -> String {
+    format!("{} {}", strip_vevo_suffix(&track.artist), strip_parenthetical_feature(&clean_youtube_title(&track.title))).trim().to_string()
 }
 
 pub async fn fetch_lyrics(
     base_url: &str,
     track: &LyricsTrackRequest,
-) -> Result<Option<LyricDocument>, NetEaseError> {
-    let query = format!("{} {}", track.artist, track.title);
+) -> Result<Option<ProviderHit>, NetEaseError> {
+    let query = search_text(track);
 
     let search_params: &[(&str, &str)] = &[("s", query.as_str()), ("type", "1"), ("limit", "5")];
-    let search_response: NetEaseSearchResponse = netease_client()
+    let search_response = netease_client()
         .get(format!("{base_url}/api/search/get"))
         .query(search_params)
         .header("User-Agent", "Linea/0.1.0")
         .header("Referer", "https://music.163.com")
         .send()
         .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        .error_for_status()?;
+    let search_response: NetEaseSearchResponse = read_json(search_response).await?;
 
     if search_response.code != 200 {
         return Err(NetEaseError::Api(search_response.code));
@@ -290,6 +271,7 @@ pub async fn fetch_lyrics(
                     track,
                     &s.name,
                     s.artists.as_deref().unwrap_or_default(),
+                    s.duration,
                 )
             })
         });
@@ -305,16 +287,15 @@ pub async fn fetch_lyrics(
         ("kv", "-1"),
         ("tv", "-1"),
     ];
-    let lyrics_response: NetEaseLyricsResponse = netease_client()
+    let lyrics_response = netease_client()
         .get(format!("{base_url}/api/song/lyric"))
         .query(lyrics_params)
         .header("User-Agent", "Linea/0.1.0")
         .header("Referer", "https://music.163.com")
         .send()
         .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        .error_for_status()?;
+    let lyrics_response: NetEaseLyricsResponse = read_json(lyrics_response).await?;
 
     if lyrics_response.code != 200 {
         return Err(NetEaseError::Api(lyrics_response.code));
@@ -354,26 +335,19 @@ pub async fn fetch_lyrics(
         return Ok(None);
     }
 
-    let artist_name = song
-        .artists
-        .map(|artists| {
-            artists
-                .into_iter()
-                .map(|a| a.name)
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_else(|| track.artist.clone());
-
-    Ok(Some(LyricDocument {
-        timing_quality: Default::default(),
-        source: "netease".to_string(),
-        track_title: song.name,
-        artist: artist_name,
-        synced: true,
-        current_line_id: None,
-        lines,
-        calibration_offset_ms: 0,
+    let artist = song.artists.as_deref().map_or_else(|| track.artist.clone(), names_of);
+    Ok(Some(ProviderHit {
+        exact: same_title(&track.title, &song.name) && artist_verdict(&track.artist, &artist) != Verdict::Different,
+        duration_ms: song.duration,
+        unanswered: false,
+        document: LyricDocument {
+            source: "netease".to_string(),
+            track_title: song.name,
+            artist,
+            synced: true,
+            lines,
+            ..Default::default()
+        },
     }))
 }
 
@@ -410,8 +384,7 @@ mod tests {
         assert!(netease_result_matches_track(
             &track,
             "Head On",
-            &artists(&["Artist"])
-        ));
+            &artists(&["Artist"]), None));
     }
 
     #[test]
@@ -420,8 +393,7 @@ mod tests {
         assert!(netease_result_matches_track(
             &track,
             "Head On",
-            &artists(&["Artist"])
-        ));
+            &artists(&["Artist"]), None));
     }
 
     #[test]
@@ -430,8 +402,7 @@ mod tests {
         assert!(netease_result_matches_track(
             &track,
             "Head On",
-            &artists(&["Artist"])
-        ));
+            &artists(&["Artist"]), None));
     }
 
     #[test]
@@ -440,8 +411,7 @@ mod tests {
         assert!(!netease_result_matches_track(
             &track,
             "Shape of You",
-            &artists(&["Ed Sheeran"])
-        ));
+            &artists(&["Ed Sheeran"]), None));
     }
 
     #[test]
@@ -450,8 +420,7 @@ mod tests {
         assert!(!netease_result_matches_track(
             &track,
             "Some Song",
-            &artists(&["Artist"])
-        ));
+            &artists(&["Artist"]), None));
     }
 
     #[test]
@@ -460,8 +429,7 @@ mod tests {
         assert!(netease_result_matches_track(
             &track,
             "God's Plan",
-            &artists(&["Drake"])
-        ));
+            &artists(&["Drake"]), None));
     }
 
     #[test]
@@ -470,8 +438,7 @@ mod tests {
         assert!(!netease_result_matches_track(
             &track,
             "obsessed",
-            &artists(&["Some Other Artist"])
-        ));
+            &artists(&["Some Other Artist"]), None));
     }
 
     // ── Bug scenario: rehearsal vs glastonbury ────────────────────────
@@ -486,8 +453,7 @@ mod tests {
         assert!(!netease_result_matches_track(
             &track,
             "obsessed (Live From Glastonbury (A BBC Recording))",
-            &artists(&["Olivia Rodrigo"])
-        ));
+            &artists(&["Olivia Rodrigo"]), None));
     }
 
     #[test]
@@ -500,8 +466,7 @@ mod tests {
         assert!(netease_result_matches_track(
             &track,
             "obsessed (live from rehearsal)",
-            &artists(&["Olivia Rodrigo"])
-        ));
+            &artists(&["Olivia Rodrigo"]), None));
     }
 
     #[test]
@@ -510,8 +475,7 @@ mod tests {
         assert!(netease_result_matches_track(
             &track,
             "obsessed",
-            &artists(&["Olivia Rodrigo"])
-        ));
+            &artists(&["Olivia Rodrigo"]), None));
     }
 
     #[test]
@@ -522,8 +486,7 @@ mod tests {
         assert!(netease_result_matches_track(
             &track,
             "obsessed",
-            &artists(&["Olivia Rodrigo"])
-        ));
+            &artists(&["Olivia Rodrigo"]), None));
     }
 
     #[test]
