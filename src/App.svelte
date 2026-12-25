@@ -61,8 +61,8 @@
   })();
 
   let view = $state(initialView);
-  /** The cover as loaded, stamped with its URL: shown only while that URL is the track's. */
-  let coverLoad = $state<Stamp<string>>(null);
+  /** The cover as loaded (`null`: it could not be), stamped with its URL: shown only while that URL is the track's. */
+  let coverLoad = $state<Stamp<string | null>>(null);
   let now = $state(Date.now());
   /** The window's size or, on its way between two forms, the one it goes to (`change`). */
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
@@ -174,6 +174,8 @@
 
   const coverUrl = $derived(view.artwork.status === "found" ? view.artwork.url : null);
   const cover = $derived(stamped(coverLoad, coverUrl));
+  /** There may be one, and it is not here yet. */
+  const coverComes = $derived(view.artwork.status === "loading" || (coverUrl !== null && coverLoad?.key !== coverUrl));
 
   const shown = $derived({
     title: fixture?.title ?? view.title ?? "",
@@ -794,7 +796,7 @@
     if (url === null) return;
     let cancelled = false;
     void artworkDataUrl(url).then((dataUrl) => {
-      if (!cancelled && dataUrl) coverLoad = { key: url, value: dataUrl };
+      if (!cancelled) coverLoad = { key: url, value: dataUrl };
     });
     return () => {
       cancelled = true;
@@ -968,7 +970,7 @@
               covered={sheetShown}
               given={fixture?.home ?? null}
               {panel}
-              song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
+              song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
               onSignIn={() => void (fixture || invoke("music_sign_in"))}

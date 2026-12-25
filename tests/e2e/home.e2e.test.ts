@@ -115,6 +115,52 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the song's screen", async () => (await surface()) === "column");
   }, 120_000);
 
+  test("the_background_is_the_songs_cover_and_passes_to_the_next_ones", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    /** The background is one cover, and it is the picture at `of`. */
+    const behind = async (of: string) => (await evaluate(`(() => { const [img, ...more] = [...document.querySelectorAll('[data-home-backdrop] img')].map((i) => i.src); const cover = document.querySelector(${JSON.stringify(of)}); return String(more.length === 0 && !!img && img === cover?.src); })()`)) === "true";
+    const SONG = "[data-home-song] .song__cover img";
+    const play = async (id: string, title: string) => {
+      const at = async () => (await state()).player!.queue.findIndex((item) => item.videoId === id);
+      if ((await at()) < 0) await ctlOk("player", "add", "--id", id, "--title", title, "--channel", "Linea E2E", "--duration", "20000");
+      await ctlOk("player", "play", String(await at()));
+      await plays(id);
+    };
+    await play("lineaplay01", "Linea player one");
+    await until("the song's cover behind", () => behind(SONG));
+    // Every frame from here on: how much there is of each background, and which cover it is.
+    await evaluate(`(() => { const covers = []; const seen = window.__behind = []; const look = () => {
+      const now = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const src = layer.querySelector('img')?.src; if (src && !covers.includes(src)) covers.push(src); return [src ? covers.indexOf(src) : -1, Number(getComputedStyle(layer).opacity)]; });
+      if (document.querySelector('[data-home-backdrop]') && JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now); requestAnimationFrame(look); }; look(); return ''; })()`);
+    const seen = async () => JSON.parse(await evaluate("JSON.stringify(window.__behind)")) as [cover: number, opacity: number][][];
+    // A card under the pointer, or with the keyboard on it, is not the background's.
+    for (const card of ["Linea player two", "Linea album"]) {
+      const cover = `[data-home] [aria-label*="${card}"]`;
+      await until(`the cover of ${card}`, async () => (await evaluate(`(() => { const card = document.querySelector(${JSON.stringify(cover)}); card?.scrollIntoView(); return String(!!card?.querySelector('img')); })()`)) === "true");
+      await evaluate(`(() => { const card = document.querySelector(${JSON.stringify(cover)}); card.dispatchEvent(new PointerEvent('pointerenter')); card.focus(); return ''; })()`);
+      await Bun.sleep(300);
+    }
+    expect(await seen()).toEqual([[[0, 1]]]);
+    // Another song: from the one cover to the other, over it, and never the bare window.
+    await play("lineaplay02", "Linea player two");
+    await until("the next song's cover behind", async () => (await behind(SONG)) && (await seen()).at(-1)![0][0] === 1);
+    const passage = await seen();
+    console.log(`MEASURE the background's passage ${process.platform}: ${JSON.stringify(passage)}`);
+    expect(passage.every(([under]) => under[0] >= 0 && under[1] === 1)).toBe(true);
+    expect(passage.filter((now) => now.length === 2 && now[1][1] > 0 && now[1][1] < 1 && now[1][0] === 1).length).toBeGreaterThan(3);
+    expect(new Set(passage.flat().map(([cover]) => cover).filter((cover) => cover >= 0)).size).toBe(2);
+    // No song: the first cover there is.
+    await ctlOk("player", "clear");
+    await until("the first cover behind", () => behind("[data-home] section .card__cover img"));
+    expect((await seen()).every(([under]) => under[0] >= 0 && under[1] === 1)).toBe(true);
+    await play("lineaplay01", "Linea player one");
+    await until("the song's screen", async () => {
+      await evaluate("(document.querySelector('[data-action=backToSong]')?.click(), '')");
+      return (await surface()) !== "home";
+    });
+  }, 120_000);
+
   test("the_queue_over_home_hides_neither_an_ad_nor_what_was_there", async () => {
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
