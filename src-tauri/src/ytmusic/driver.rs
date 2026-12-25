@@ -1005,6 +1005,28 @@ mod tests {
         }
     }
 
+    /// Its first song too, of which it never said a word: it is loading meanwhile, and nobody is left waiting. One that fell
+    /// silent with nothing due may only be asleep, and that is no failure of a page's.
+    #[test]
+    fn a_page_that_hangs_as_it_is_given_a_song_is_replaced_and_a_second_one_is_said() {
+        for (idle_before, others) in [(true, vec![QUIET + WAKES, UNANSWERED]), (false, vec![UNANSWERED])] {
+            let mut rig = if idle_before { Rig::ready() } else { Rig::playing() };
+            rig.now.wants.loading = true;
+            let ends = |rig: &mut Rig| (1..=NOT_OPEN).find_map(|reads| Some((reads, rig.tick())).filter(|(_, fx)| fx.iter().any(|e| matches!(e, Effect::Open | Effect::Close)))).unwrap();
+            rig.command(load(8));
+            for most in others {
+                let (reads, fx) = ends(&mut rig);
+                assert!(fx.ends_with(&[Effect::Open]) && reads <= most, "{reads} {fx:?}");
+                rig.document("https://music.youtube.com/");
+                rig.reads(Some(idle()));
+                rig.command(load(8));
+            }
+            let (reads, fx) = ends(&mut rig);
+            assert_eq!(fx, [Effect::Close, Effect::Fail(Some(8), "ytmusic-crashed")]);
+            assert!(reads <= UNANSWERED, "{reads}");
+        }
+    }
+
     #[test]
     fn a_page_that_dies_as_it_comes_up_is_replaced_once() {
         let mut rig = Rig::new();
