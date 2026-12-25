@@ -92,14 +92,20 @@ As outras oito línguas (8 linhas) deram 3,9 a 4,9 s até a primeira para o port
 
 ## No app, com os modelos reais
 
-`translate-app.yml`, Linux do GitHub, só CPU, uma rodada; o app de verdade sob o Xvfb, com os modelos já baixados (`tests/e2e/translate.e2e.test.ts`).
+`translate-app.yml`, Linux do GitHub, só CPU; o app de verdade sob o Xvfb, com os modelos já baixados (`tests/e2e/translate.e2e.test.ts`).
+Duas rodadas, uma de cada jeito de o `llama-server` abrir o arquivo do modelo: mapeado (o padrão dele) e lido (`--load-mode none`, o que
+ficou no Linux e no Windows).
 
-| Letra (32 linhas, para o português) | Letra na tela | Primeiras linhas traduzidas, depois da letra | Letra inteira |
+| Letra (32 linhas, para o português) | Letra na tela | Primeiras linhas, depois da letra (mapeado / lido) | Letra inteira (mapeado / lido) |
 |---|---|---|---|
-| en (Opus-MT) | 0,3 s | 2,0 s | 4,8 s |
-| es (Opus-MT) | 0,2 s | 2,8 s | 4,4 s |
-| ko (Qwen, com a partida do servidor) | 0,2 s | 5,5 s | 54,9 s |
+| en (Opus-MT) | 0,3 s | 2,0 / 1,8 s | 4,8 / 3,2 s |
+| es (Opus-MT) | 0,2 a 0,3 s | 2,8 / 1,7 s | 4,4 / 2,7 s |
+| ko (Qwen, com a partida do servidor) | 0,1 a 0,2 s | 5,5 / 9,9 s | 54,9 / 58,9 s |
 
-**A sincronia** da letra falada em espanhol acerta os tempos 1,6 s depois da letra sem tradução, e 3,5 s com o Qwen traduzindo a mesma
-faixa para o inglês, que terminou aos 14,5 s. A diferença, 1,8 s, cabe em um lote. O modelo já estava carregado: a sincronia
-durante a primeira carga do Qwen não foi medida. Os 5,5 s do ko também são com o arquivo do modelo provavelmente já na memória do sistema.
+- **Memória residente dos dois servidores:** mapeado, 4746 + 580 MiB = 5,2 GiB, acima do teto de 5 GB, porque a CPU guarda os pesos na
+  ordem dela e as páginas do arquivo ficam em dobro. Lido, 3077 + 635 MiB = 3,6 GiB. No Windows e no Mac, não medida.
+- **O preço de ler:** cerca de 4 s a mais nas primeiras linhas da primeira letra que usa o Qwen; nas seguintes o servidor já está de pé.
+  O Opus-MT não usa esse servidor, e a diferença dele é da máquina.
+- **A sincronia** da letra falada em espanhol acerta os tempos 1,4 a 1,6 s depois da letra sem tradução, e 3,5 a 4,0 s com o Qwen
+  traduzindo a mesma faixa para o inglês, que terminou aos 14 s. O modelo já estava carregado: a sincronia durante a primeira carga do
+  Qwen não foi medida.
