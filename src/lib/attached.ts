@@ -13,7 +13,7 @@ export function biggestThatFits(sizes: readonly number[], fits: (size: number) =
   return sizes.find(fits) ?? sizes[sizes.length - 1];
 }
 
-/** `loading`: dots, while the lyrics are looked for; `dots`: an instrumental; `line`: the lyrics' own; `title`: the track's, before the first line and with lyrics that have no time. */
+/** `loading`: dots, while the lyrics are looked for; `dots`: an instrumental; `line`: the lyrics' own; `title`: the track's, before the first line. */
 export type StripShows = "loading" | "dots" | "line" | "title";
 
 export function stripShows(phase: LyricsPhase, line: { text: string; isInstrumental?: boolean } | null): StripShows {

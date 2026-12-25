@@ -270,7 +270,7 @@ Lyrics come from public sources (LRCLIB, NetEase and, for a video neither has, Y
   model: it can already read all that Linea keeps, and all it would gain is to say where a video is.
 - **On the video, `main` itself is the strip** (`src-tauri/src/attached/`): `policy.rs` says whether, `geometry.rs` where, and
   the page hands the window over and takes it back (`strip` in `App.svelte`), one operation of the line every other size waits
-  in (`inWindow`). There it takes no press and no focus, saves no setting, and goes back to the exact place it had; a page that
+  in (`inWindow`). It goes there only with lyrics that have times, whenever they come. There it takes no press and no focus, saves no setting, and goes back to the exact place it had; a page that
   does not give it back in 1 s loses it. It never covers an ad, and never shows a window the person hid.
 - **The app owns the "lyrics on the video" preference** (`extension.json` in the config dir); the extension's page asks for it
   and changes it there, and keeps no copy.

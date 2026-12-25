@@ -669,7 +669,7 @@ Nada disso grava configuração, e a janela escondida nunca é mostrada por caus
 - **A página que vai embora** (aba fechada, outro site) diz isso no `pagehide`, num último relatório sem geometria: a faixa sai em cerca de 0,5 s. Um navegador encerrado de uma vez não diz nada, e ela sai quando o relatório envelhece (1,7 s medidos).
 - **Entre dois vídeos** a letra em `loading` segura a faixa (com três pontos), mas não a faz entrar.
 
-**O desenho:** a capa desfocada das outras telas e uma linha só, no maior corpo (22 a 14 px) em que ela cabe inteira, em até três fileiras. Sem próxima linha, linha auxiliar, capa nítida nem botão. O instrumental são as bolinhas; antes da primeira linha e com letra sem tempo, o título.
+**O desenho:** a capa desfocada das outras telas e uma linha só, no maior corpo (22 a 14 px) em que ela cabe inteira, em até três fileiras. Sem próxima linha, linha auxiliar, capa nítida nem botão. O instrumental são as bolinhas; antes da primeira linha, o título. A letra sem tempo não vai para o vídeo: fica na janela, e a faixa entra quando os tempos chegarem, do áudio, da legenda ou de outra fonte (decisão de 25/12).
 
 **Fora desta fatia, e não medido:** no Windows com duas telas de escalas diferentes, as coordenadas do navegador não têm uma conversão única.
 
@@ -719,6 +719,7 @@ Nada disso grava configuração, e a janela escondida nunca é mostrada por caus
     - o documento do YTM não passa pelo filtro de relevância nem pelo `lrclib_doc_fails_content_recall`: veio pelo id do próprio vídeo, não por busca de título;
     - uma falha do YTM (`Changed`, `Http`, `Timeout`) nunca liga o `provider_failed`: ele continua sendo `lrclib_failed || netease_failed` (`resolve.rs:127`), então o hub não fica tentando de novo por causa do YTM (`hub.rs:242`);
     - sem `video_id`, o YTM não roda;
+    - "falhou" não é "não tem" (decisão de 25/12): com o LRCLIB ou o NetEase fora do ar, a letra do YTM aparece na hora e o hub segue tentando, sem dizer nada na tela; a letra com tempo que vier toma o lugar. Param as tentativas um "não existe" de verdade e o áudio, quando já deu os tempos à letra do YTM;
     - só o LRCLIB continua indo para o cache, como hoje.
   - **Upgrade pela legenda** (hub):
     - `#[async_trait] trait CaptionUpgrade: Send + Sync { async fn fetch(&self, video_id: &str, found: &LyricDocument) -> Option<LyricDocument>; }`. A implementação do app tira a língua de `found` (`linea_sync::session::language_of`, `session/lang.rs:26`; o plano 6 o deixa como adaptador da regra de `linea_core::lang`, com a mesma assinatura) e chama o yt-dlp só nela; a língua desconhecida dá `None`;

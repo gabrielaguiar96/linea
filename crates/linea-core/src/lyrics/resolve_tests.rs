@@ -870,13 +870,16 @@ mod resolver_tests {
         }
     }
 
-    /// The same as with NetEase's: lyrics on the screen end the retries, even if LRCLIB never answered.
+    /// "It failed" is not "it has none": YouTube Music's, which have no times, are shown, and the others asked again.
     #[tokio::test(start_paused = true)]
-    async fn ytm_found_while_lrclib_fails_is_the_answer_and_never_retries() {
-        let (out, _) = with_ytm(FailingProvider, StaticProvider("netease", None), (from_ytm(), 0), Some("lineaTest01")).await;
-        assert_eq!((out.origin, out.provider_failed), (ResolutionOrigin::Ytm, false));
-        let (out, _) = with_ytm(HangingProvider, StaticProvider("netease", None), (from_ytm(), 0), Some("lineaTest01")).await;
-        assert_eq!((out.origin, out.provider_failed, out.elapsed_ms), (ResolutionOrigin::Ytm, false, 2_800));
+    async fn ytm_lyrics_while_another_source_fails_are_shown_and_it_is_asked_again() {
+        let none = || StaticProvider("other", None);
+        let (out, _) = with_ytm(FailingProvider, none(), (from_ytm(), 0), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.provider_failed), (ResolutionOrigin::Ytm, true));
+        let (out, _) = with_ytm(none(), HangingProvider, (from_ytm(), 0), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.provider_failed, out.elapsed_ms), (ResolutionOrigin::Ytm, true, 2_800));
+        let (out, _) = with_ytm(none(), none(), (from_ytm(), 0), Some("lineaTest01")).await;
+        assert_eq!((out.origin, out.provider_failed), (ResolutionOrigin::Ytm, false), "both say it has none");
     }
 
     /// Neither the title's words nor another song's name are looked for in them: they are the video's own.

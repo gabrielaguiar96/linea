@@ -53,7 +53,7 @@ fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
 const ON: Attach = Attach { on: true, blocked: None, bad_since: None };
 
 fn input(report: &BrowserReport) -> Input<'_> {
-    Input { matched: Some(report), own: Some(report), lyrics: LyricsStatus::Found, players: false, window_hidden: false, at_home: false, wanted: true, supported: true }
+    Input { matched: Some(report), own: Some(report), lyrics: LyricsStatus::Found, timed: true, players: false, window_hidden: false, at_home: false, wanted: true, supported: true }
 }
 
 /// What the rule says of `change` made to a report and to the app, with the strip on the video for long or not yet.
@@ -154,7 +154,21 @@ fn each_reason_keeps_it_away_by_its_name() {
     assert_eq!(app(|i| i.window_hidden = true), (Some(AttachBlocked::WindowHidden), false));
     assert_eq!(app(|i| i.at_home = true), (Some(AttachBlocked::Home), false));
     assert_eq!(app(|i| i.lyrics = LyricsStatus::NotFound), (Some(AttachBlocked::NoLyrics), true));
+    assert_eq!(app(|i| i.timed = false), (Some(AttachBlocked::NoLyrics), true));
     assert_eq!(app(|i| (i.matched, i.own) = (None, None)), (None, true));
+}
+
+#[test]
+fn lyrics_with_no_times_wait_for_them() {
+    let report = report();
+    let plain = Input { timed: false, ..input(&report) };
+    let away = decide(plain, Attach::default(), 10_000);
+    assert_eq!((away.on, away.blocked), (false, Some(AttachBlocked::NoLyrics)));
+    // The audio's, or another source's, whenever they come.
+    assert_eq!(decide(input(&report), away, 40_000), ON);
+    // And the next video's have none: the strip goes.
+    let attach = decide(plain, ON, 50_000);
+    assert!(attach.on && !decide(plain, attach, 50_300).on);
 }
 
 #[test]
@@ -201,7 +215,7 @@ fn a_glitch_is_let_go_by_whatever_the_pace_of_the_reports() {
 fn the_next_video_never_sends_the_window_away_and_back() {
     let report = report();
     // Its lyrics are asked for: the strip waits with them, and does not go on a video that has none yet.
-    let loading = Input { lyrics: LyricsStatus::Loading, ..input(&report) };
+    let loading = Input { lyrics: LyricsStatus::Loading, timed: false, ..input(&report) };
     assert_eq!(decide(loading, ON, 10_000), ON);
     assert_eq!(decide(loading, Attach::default(), 10_000).blocked, Some(AttachBlocked::NoLyrics));
     // The page's names and the system's are not the same for a moment, whatever the lyrics are then.

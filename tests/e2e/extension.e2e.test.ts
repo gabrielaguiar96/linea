@@ -29,11 +29,13 @@ interface State {
 }
 const state = async () => (await ctlOk("state")) as State;
 
-const [ONE, TWO, THREE] = [
+const [ONE, TWO, THREE, FOUR] = [
   { id: "lineaext001", title: "Linea extension one", artist: "Linea E2E" },
   { id: "lineaext002", title: "Linea extension two", artist: "Linea E2E" },
   // Only YouTube Music has its lyrics.
   { id: "lineaext003", title: "Linea extension three", artist: "Linea E2E" },
+  // LRCLIB is down for it until the test lets it up; YouTube Music has its lyrics too, with no times.
+  { id: "lineaext004", title: "Linea extension four", artist: "Linea E2E" },
 ];
 const LRC = Array.from({ length: 200 }, (_, i) => `[${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.00] line ${i + 1}`).join("\n");
 
@@ -106,9 +108,9 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(process.env.LINEA_NETEASE_URL).toBe(process.env.LINEA_LRCLIB_URL!);
     expect(process.env.LINEA_INNERTUBE_URL).toBeTruthy();
     await ctlOk("fake", "--clear");
-    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [ONE, TWO].map(({ title, artist }) => ({ title, artist, durationMs: 240_000, lrc: LRC })));
+    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [ONE, TWO, FOUR].map((track) => ({ title: track.title, artist: track.artist, durationMs: 240_000, lrc: LRC, down: track === FOUR })));
     watch = startWatchFake();
-    music = startYouTubeFake(Number(new URL(process.env.LINEA_INNERTUBE_URL!).port), { [THREE.id]: "invented line one\ninvented line two\ninvented line three" });
+    music = startYouTubeFake(Number(new URL(process.env.LINEA_INNERTUBE_URL!).port), Object.fromEntries([THREE, FOUR].map(({ id }) => [id, "invented line one\ninvented line two\ninvented line three"])));
   }, 60_000);
   afterEach(async () => {
     await browser?.close();
@@ -151,6 +153,21 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect([found.origin, found.document!.synced]).toEqual(["ytm", false]);
     expect(found.document!.lines.map((line) => line.text)).toEqual(["invented line one", "invented line two", "invented line three"]);
   }, 60_000);
+
+  test("lyrics_with_no_times_stay_in_the_window_and_go_on_the_video_once_they_have_them", async () => {
+    await open(watch.url(FOUR.id, FOUR));
+    const shown = await until("youtube music's stand in for the source that fails", (s) => s.nowPlaying?.videoId === FOUR.id && s.lyrics.status === "found");
+    expect([shown.lyrics.origin, shown.lyrics.document!.synced]).toEqual(["ytm", false]);
+    await prefers(true);
+    const untimed = await during(3_000);
+    expect(untimed.filter((s) => s.browser?.attached !== false || s.lyrics.origin !== "ytm")).toEqual([]);
+    expect(untimed.at(-1)!.browser!.attachBlocked).toBe("no-lyrics");
+    lyrics.release(FOUR.title);
+    // At the app's own next try: 30 s apart at the most.
+    const timed = await until("the source answers", (s) => s.lyrics.origin === "lrclib", 32_000);
+    expect(timed.lyrics.document!.synced).toBe(true);
+    await until_attached(true, 1_000);
+  }, 90_000);
 
   test("a_short_seek_made_in_linea_is_never_undone", async () => {
     const { page } = await open(watch.url(ONE.id, ONE));
