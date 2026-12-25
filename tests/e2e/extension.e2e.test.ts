@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
-import { idOf, launchWithExtension, launchWithout, openPanel, PANEL, targetsOf, type ExtBrowser, type ExtOptions } from "../extension/harness";
+import { askingPage, idOf, launchWithExtension, launchWithout, openPanel, pageOf, PANEL, targetsOf, type ExtBrowser, type ExtOptions } from "../extension/harness";
 import { boxOf, capture, magenta } from "../extension/screen";
 import { startWatchFake, type WatchFake } from "../extension/watch-fake";
 import { connect } from "../media/cdp";
@@ -685,12 +685,63 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect((await state()).browser!.matchedTab).toBe(before.browser!.matchedTab);
   }, 60_000);
 
+  test("without_the_persons_yes_nothing_is_read_or_sent_and_it_can_be_taken_back", async () => {
+    const { page, worker } = await open(watch.url(ONE.id, ONE), { agrees: false });
+    await worker.send("Network.enable");
+    const sent = () => worker.said<{ request: { url: string } }>("Network.requestWillBeSent").filter(({ request }) => request.url.includes("17931")).length;
+    const its = await connect((await targetsOf(page.address)).find(({ url }) => url.startsWith("https://www.youtube.com/watch"))!.webSocketDebuggerUrl);
+    try {
+      // Every world the page has, those from before included: the extension's own has its origin.
+      await its.send("Runtime.enable");
+      const inThePage = async () => [
+        its.said<{ context: { origin: string } }>("Runtime.executionContextCreated").filter(({ context }) => context.origin === `chrome-extension://${idOf(EXTENSION)}`).length,
+        await page.evaluate("typeof window.__lineaPageState"),
+      ];
+      const asking = await askingPage(page.address, EXTENSION);
+      await until("the system shows its track", (s) => s.nowPlaying?.title === ONE.title && s.nowPlaying.playing);
+      expect((await during(4_000)).filter((s) => s.browser?.tabs !== 0 || s.nowPlaying?.videoId)).toEqual([]);
+      expect([await inThePage(), sent()]).toEqual([[0, "undefined"], 0]);
+      // Its button in the toolbar opens the same page, which asks the same.
+      const shown = "['ask', 'off', 'on'].filter((id) => !document.getElementById(id).hidden).join()";
+      await asking.evaluate("(document.getElementById('decline').click(), true)", true);
+      expect(await asking.evaluate(shown)).toBe("off");
+      await asking.evaluate("(location.reload(), true)");
+      await Bun.sleep(500);
+      expect(await asking.evaluate(shown)).toBe("ask");
+      expect([await inThePage(), sent()]).toEqual([[0, "undefined"], 0]);
+
+      await asking.evaluate("(document.getElementById('agree').click(), true)", true);
+      await page.send("Page.bringToFront");
+      await until("the tab that was open is read", (s) => s.browser?.tabs === 1 && s.nowPlaying?.videoId === ONE.id);
+      await prefers(true);
+      await until_attached(true, 5_000);
+      expect([(await inThePage())[1], sent() > 0]).toEqual(["object", true]);
+      expect(await asking.evaluate(shown)).toBe("on");
+
+      const since = Date.now();
+      await asking.evaluate("(document.getElementById('withdraw').click(), true)", true);
+      await until("the app has nothing of the tab's", (s) => s.browser?.tabs === 0 && !s.browser.attached, 3_000);
+      console.log(`taken back: off the video in ${Date.now() - since} ms`);
+      const last = sent();
+      expect((await during(3_000)).filter((s) => s.browser?.tabs !== 0)).toEqual([]);
+      expect(sent()).toBe(last);
+      // And a page that opens now has nothing of it either.
+      await page.send("Page.reload");
+      await Bun.sleep(2_000);
+      expect(await page.evaluate("typeof window.__lineaPageState")).toBe("undefined");
+      expect([(await state()).browser!.tabs, sent()]).toEqual([0, last]);
+      asking.close();
+    } finally {
+      its.close();
+    }
+  }, 90_000);
+
   test("the_extensions_page_changes_the_apps_preference", async () => {
     const { page } = await open(watch.url(ONE.id, ONE));
     await prefers(true);
     // The page as the toolbar's button opens it, new each time: what it shows is what the app keeps.
     const optionsPage = async (press: boolean) => {
-      const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: `chrome-extension://${idOf(EXTENSION)}/options.html` });
+      const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: pageOf(EXTENSION) });
       const session = await connect((await targetsOf(page.address)).find((target) => target.id === targetId)!.webSocketDebuggerUrl);
       // Asked again until the app's word is there: a page that is still opening answers nothing, and on a busy machine a
       // browser takes its time (cdp.ts). What it shows instead is what the failure says.

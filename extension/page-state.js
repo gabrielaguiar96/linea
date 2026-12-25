@@ -1,6 +1,6 @@
 // Origem: lyric-overlay-plus 88cc64d6:browser-extension/page-media-state.js
 // In the page's own world, for the one thing the other world cannot read: what the page's player says of its video. It
-// changes nothing of the page and takes no order.
+// changes nothing of the page, and the one order it takes is to stop.
 (() => {
   // Injected again (the extension was updated): the newest stays.
   window.__lineaPageState?.stop();
@@ -16,5 +16,14 @@
   const tell = () => window.postMessage({ type: "LINEA_VIDEO_DETAILS", details: readVideoDetails() }, location.origin);
   const interval = setInterval(tell, EVERY_MS);
   tell();
-  window.__lineaPageState = { stop: () => clearInterval(interval) };
+  function stop() {
+    clearInterval(interval);
+    window.removeEventListener("message", heard);
+  }
+  /** The person took the consent back (`lifecycle.js`): this world has no other way to know. */
+  function heard({ source, data }) {
+    if (source === window && data?.type === "LINEA_LEAVE") stop();
+  }
+  window.addEventListener("message", heard);
+  window.__lineaPageState = { stop };
 })();

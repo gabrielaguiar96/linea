@@ -22,7 +22,7 @@ Para o painel da Chrome Web Store e o do Edge Add-ons. O pacote é o artefato `l
 >
 > Você precisa do app Linea aberto, no macOS, no Windows ou no Linux (no Linux com Wayland, a letra fica na janela do app). Sozinha, a extensão não mostra letra.
 >
-> Sua privacidade: a extensão só funciona no YouTube e no YouTube Music, e só fala com o app, no seu próprio computador. Ela não lê sua conta, sua senha nem seu histórico, e não mexe nos anúncios.
+> Sua privacidade: ao instalar, a extensão diz o que lê e para onde isso vai, e só começa depois que você concorda. Ela lê, nas páginas do YouTube e do YouTube Music, qual vídeo está aberto e onde ele está na tela, e só fala com o app, no seu próprio computador. Não lê sua conta, suas senhas nem outros sites, e não mexe nos anúncios. Você pode desligá-la quando quiser, no ícone dela.
 >
 > O Linea é gratuito e de código aberto. Não tem vínculo com o YouTube nem com o Google.
 
@@ -36,8 +36,8 @@ Para o painel da Chrome Web Store e o do Edge Add-ons. O pacote é o artefato `l
 
 | Permissão | Justificativa |
 | --- | --- |
-| `storage` | Guarda uma escolha da pessoa: esconder ou não as legendas do YouTube enquanto a letra está no vídeo. |
-| `scripting` | Quando a extensão é instalada ou atualizada, põe os scripts dela nas abas do YouTube que já estavam abertas, para que ninguém precise recarregá-las. Só roda arquivos do próprio pacote. |
+| `storage` | Guarda o consentimento da pessoa e uma escolha dela: esconder ou não as legendas do YouTube enquanto a letra está no vídeo. |
+| `scripting` | Põe os scripts da extensão nas páginas do YouTube só depois que a pessoa concorda, também nas abas que já estavam abertas, e deixa de pô-los quando ela desliga a extensão. Só roda arquivos do próprio pacote. |
 | `https://www.youtube.com/*` | Ler, na página do vídeo, qual é ele, o título, a posição, se é um anúncio e onde está na janela. |
 | `https://music.youtube.com/*` | O mesmo, no YouTube Music. |
 | `http://127.0.0.1:17931/*` | O app Linea, neste mesmo computador: é o único lugar para onde a extensão manda alguma coisa. |
@@ -46,14 +46,14 @@ Para o painel da Chrome Web Store e o do Edge Add-ons. O pacote é o artefato `l
 
 - **Conteúdo do site:** o código, o título, o artista e a posição do vídeo.
 - **Atividade do usuário:** o último movimento do mouse sobre a página, usado só para calcular onde a página começa na janela. O lugar do mouse não sai do navegador.
-- **Histórico da Web** (recomendado; confira a definição que o painel mostra): a extensão não lê o histórico do navegador, mas o código e o título de cada vídeo dizem que página do YouTube está aberta, e a política da loja conta isso como atividade de navegação.
+- **Histórico da Web** (confira a definição que o painel mostra): a extensão não lê o histórico do navegador, mas o código e o título de cada vídeo dizem que página do YouTube está aberta, e a política da loja conta isso como atividade de navegação.
 
 Não marcar as outras: a extensão não trata identificação, saúde, finanças, senhas, mensagens nem localização.
 
 **Certificar** as três declarações, que são verdadeiras: não vende nem transfere os dados, não os usa para nada fora da finalidade única e não os usa para avaliar crédito.
 
-**A decidir antes de enviar.** A política da loja pede também que a pessoa seja avisada dos dados tratados, e concorde, dentro do próprio produto; a descrição da loja e a política de privacidade não contam para isso. A extensão ainda não tem essa tela ([Disclosure Requirements](https://developer.chrome.com/docs/webstore/program-policies/disclosure-requirements), [User Data FAQ, 10](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq)).
+**Aviso e consentimento.** A página que abre ao instalar (`options.html`) diz o que a extensão lê, para onde vai e para quê, e nada é lido nem mandado antes do "Concordo". É o que pede a política da loja, que não aceita só a descrição nem a política de privacidade ([Disclosure Requirements](https://developer.chrome.com/docs/webstore/program-policies/disclosure-requirements), [User Data FAQ, 10](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq)).
 
 ## Nota para quem revisa
 
-> Sem o app aberto, a extensão mostra "O Linea não está aberto" na página dela e não faz mais nada. Para testar: 1) instale o Linea em https://github.com/gabrielaguiar96/linea/releases e abra-o; 2) abra um clipe musical em www.youtube.com; 3) em alguns segundos a letra aparece no canto de baixo do vídeo. O pedido a http://127.0.0.1:17931 vai para o app, no mesmo computador.
+> Ao instalar, a extensão abre a página que pede o consentimento; antes dele, não põe nenhum script em página alguma. Sem o app aberto, ela mostra "O Linea não está aberto" nessa página e não faz mais nada. Para testar: 1) aperte "Concordo"; 2) instale o Linea em https://github.com/gabrielaguiar96/linea/releases e abra-o; 3) abra um clipe musical em www.youtube.com; 4) em alguns segundos a letra aparece no canto de baixo do vídeo. O pedido a http://127.0.0.1:17931 vai para o app, no mesmo computador.

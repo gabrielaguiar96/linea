@@ -281,6 +281,11 @@ person wrote for the video, only correct their timing.
     other systems the whole desktop has one.
 - **The app owns the "lyrics on the video" preference** (`extension.json` in the config dir); the extension's page asks for it
   and changes it there, and keeps no copy.
+- **Nothing goes on before the person's yes** (`extension/consent.js`, the one owner of it): the manifest names no content script, and
+  `background.js` puts them in YouTube's pages (`content-scripts.js`) once the person presses "I agree" on `options.html`, the
+  page that opens as it is installed, and takes them out when they turn it off there. Without it the worker asks the app nothing.
+  What that page says is read, and `consent.js`'s `VERSION`, change with the report: a higher one asks again who agreed to less.
+  The harness of the tests (`launchWithExtension`) agrees by that page's own button; `agrees: false` leaves it asking.
 - The extension never reads a password, a cookie or a token, never blocks, skips or hides an ad, never presses a button of
   the page, and never patches the page's `fetch`. `extension/tests/manifest.test.js` has its exact permissions.
 - Tests: `bun test ./extension ./scripts/extension`. The stores' package: `bun scripts/extension/pack.ts` (without the `key`, which they refuse);

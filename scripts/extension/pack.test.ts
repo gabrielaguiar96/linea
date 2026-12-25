@@ -13,10 +13,10 @@ test("the_store_package_has_no_key_and_the_apps_version", () => {
   expect(JSON.parse(files().get("manifest.json")!.toString())).toEqual({ ...own, version: json("package.json").version });
 });
 
-test("the_package_has_what_the_manifest_uses_and_nothing_else", () => {
+test("the_package_has_what_the_extension_uses_and_nothing_else", () => {
   expect([...files().keys()].filter((file) => !/^icons\/icon-\d+\.png$/.test(file))).toEqual([
-    "manifest.json", "_locales/en/messages.json", "_locales/pt_BR/messages.json", "background.js", "captions-hide.js", "lifecycle.js",
-    "options.html", "options.js", "page-state.js", "player.js", "provider.js", "report.js", "video-geometry.js",
+    "manifest.json", "_locales/en/messages.json", "_locales/pt_BR/messages.json", "background.js", "captions-hide.js", "consent.js", "content-scripts.js",
+    "fonts/OFL.txt", "fonts/inter-variable-latin.woff2", "lifecycle.js", "options.html", "options.js", "page-state.js", "player.js", "provider.js", "report.js", "video-geometry.js",
   ]);
 });
 

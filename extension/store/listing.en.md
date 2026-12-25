@@ -22,7 +22,7 @@ For the Chrome Web Store's dashboard and Edge Add-ons'. The package is the `line
 >
 > You need the Linea app open, on macOS, Windows or Linux (on Linux with Wayland, the lyrics stay in the app's window). On its own, the extension shows no lyrics.
 >
-> Your privacy: the extension works only on YouTube and YouTube Music, and talks only to the app, on your own computer. It does not read your account, your password or your history, and it does not touch ads.
+> Your privacy: when installed, the extension says what it reads and where that goes, and starts only after you agree. On the pages of YouTube and YouTube Music, it reads which video is open and where it is on the screen, and it talks only to the app, on your own computer. It does not read your account, your passwords or other sites, and it does not touch ads. You can turn it off at any time, from its icon.
 >
 > Linea is free and open source. It is not affiliated with YouTube or Google.
 
@@ -36,8 +36,8 @@ For the Chrome Web Store's dashboard and Edge Add-ons'. The package is the `line
 
 | Permission | Justification |
 | --- | --- |
-| `storage` | Keeps one choice of the person's: whether to hide YouTube's captions while the lyrics are on the video. |
-| `scripting` | When the extension is installed or updated, it puts its scripts in the YouTube tabs that were already open, so that nobody has to reload them. It only runs files of its own package. |
+| `storage` | Keeps the person's consent and one choice of theirs: whether to hide YouTube's captions while the lyrics are on the video. |
+| `scripting` | Puts the extension's scripts in YouTube's pages only after the person agrees, in the tabs that were already open too, and no longer does once they turn the extension off. It only runs files of its own package. |
 | `https://www.youtube.com/*` | To read, on the video's page, which video it is, its title and position, whether it is an ad, and where it is in the window. |
 | `https://music.youtube.com/*` | The same, on YouTube Music. |
 | `http://127.0.0.1:17931/*` | The Linea app, on this same computer: the only place the extension sends anything to. |
@@ -46,14 +46,14 @@ For the Chrome Web Store's dashboard and Edge Add-ons'. The package is the `line
 
 - **Website content:** the video's code, title, artist and position.
 - **User activity:** the mouse's last move over the page, used only to work out where the page starts in the window. The mouse's place never leaves the browser.
-- **Web history** (recommended; check the definition the dashboard shows): the extension does not read the browser's history, but each video's code and title say which YouTube page is open, and the store's policy counts that as browsing activity.
+- **Web history** (check the definition the dashboard shows): the extension does not read the browser's history, but each video's code and title say which YouTube page is open, and the store's policy counts that as browsing activity.
 
 Leave the others unchecked: the extension handles no identification, health, financial, authentication, message or location data.
 
 **Certify** the three statements, which are true: the data is not sold or transferred, not used for anything outside the single purpose, and not used to determine creditworthiness.
 
-**To decide before submitting.** The store's policy also asks that the person be told of the data handled, and agree, inside the product itself; the store's description and the privacy policy do not count for that. The extension has no such screen yet ([Disclosure Requirements](https://developer.chrome.com/docs/webstore/program-policies/disclosure-requirements), [User Data FAQ, 10](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq)).
+**Disclosure and consent.** The page that opens on install (`options.html`) says what the extension reads, where it goes and what for, and nothing is read or sent before "I agree". That is what the store's policy asks for, which does not take the description or the privacy policy alone ([Disclosure Requirements](https://developer.chrome.com/docs/webstore/program-policies/disclosure-requirements), [User Data FAQ, 10](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq)).
 
 ## Note to the reviewer
 
-> Without the app open, the extension says "Linea is not open" on its page and does nothing else. To test it: 1) install Linea from https://github.com/gabrielaguiar96/linea/releases and open it; 2) open a music video on www.youtube.com; 3) within a few seconds the lyrics show at the video's lower corner. The request to http://127.0.0.1:17931 goes to the app, on the same computer.
+> When installed, the extension opens the page that asks for consent; before it, no script goes into any page. Without the app open, it says "Linea is not open" on that page and does nothing else. To test it: 1) press "I agree"; 2) install Linea from https://github.com/gabrielaguiar96/linea/releases and open it; 3) open a music video on www.youtube.com; 4) within a few seconds the lyrics show at the video's lower corner. The request to http://127.0.0.1:17931 goes to the app, on the same computer.

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { manifest } from "./page.js";
+import { contentScripts, manifest } from "./page.js";
 
 const HERE = join(import.meta.dir, "..");
 const read = (file) => readFileSync(join(HERE, file), "utf8");
@@ -15,14 +15,21 @@ test("permissions_are_exactly_the_allowed_ones", () => {
 
 test("hosts_are_only_youtube_and_the_bridge", () => {
   expect(manifest.host_permissions).toEqual([...YOUTUBE, "http://127.0.0.1:17931/*"]);
-  for (const { matches } of manifest.content_scripts) expect(matches).toEqual(YOUTUBE);
+  for (const { matches } of contentScripts) expect(matches).toEqual(YOUTUBE);
   // The port is written in three places, one of them the app's.
   expect(readFileSync(join(HERE, "../src-tauri/src/bridge/security.rs"), "utf8")).toContain("BRIDGE_PORT: u16 = 17931;");
   expect(read("background.js")).toContain('"http://127.0.0.1:17931/v1/"');
 });
 
+test("no_script_of_the_manifests_runs_before_the_person_is_asked", () => expect(manifest.content_scripts).toBeUndefined());
+
+test("the_letters_are_the_apps_own", () => {
+  const [ours, theirs] = ["fonts/inter-variable-latin.woff2", "../public/fonts/inter-variable-latin.woff2"].map((file) => readFileSync(join(HERE, file)));
+  expect(ours.equals(theirs)).toBe(true);
+});
+
 test("every_file_of_the_manifest_exists", () => {
-  const files = [manifest.background.service_worker, manifest.options_ui.page, manifest.action.default_popup, ...Object.values(manifest.icons), ...manifest.content_scripts.flatMap(({ js }) => js)];
+  const files = [manifest.background.service_worker, manifest.options_ui.page, manifest.action.default_popup, ...Object.values(manifest.icons), ...contentScripts.flatMap(({ js }) => js)];
   for (const file of files) expect([file, existsSync(join(HERE, file))]).toEqual([file, true]);
 });
 

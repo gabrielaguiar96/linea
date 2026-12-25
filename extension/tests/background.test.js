@@ -3,23 +3,34 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
-import { chromeEvent, clock, manifest } from "./page.js";
+import { AGREED, chromeEvent, clock, contentScripts, storageOf } from "./page.js";
 
 const source = (file) => readFileSync(join(import.meta.dir, "..", file), "utf8");
 const OWN = "chrome-extension://linea/";
 const TAB = { tab: { id: 7 }, url: "https://www.youtube.com/watch?v=lineaext001" };
 const PAGE = { url: `${OWN}options.html` };
 
-function worker({ answer = async () => Response.json({ ok: true, attached: true, hideCaptions: false }), tabs = [], zoom = async () => 1 } = {}) {
-  const [requests, injected, onMessage, onInstalled] = [[], [], chromeEvent(), chromeEvent()];
+function worker({ answer = async () => Response.json({ ok: true, attached: true, hideCaptions: false }), tabs = [], zoom = async () => 1, kept = AGREED, registered = [] } = {}) {
+  const [requests, injected, opened, onMessage, onInstalled, storage] = [[], [], [], chromeEvent(), chromeEvent(), storageOf(kept)];
   const chrome = {
-    runtime: { onMessage, onInstalled, getURL: (path) => OWN + path, getManifest: () => manifest },
+    runtime: { onMessage, onInstalled, getURL: (path) => OWN + path },
+    storage,
     // With no `reload`: a page is never loaded again for the extension.
-    tabs: { query: async ({ url }) => tabs.filter((tab) => url.some((match) => tab.url.startsWith(match.slice(0, -1)))), getZoom: zoom },
-    scripting: { executeScript: async (what) => (injected.push(what), what.target.tabId === 9 ? Promise.reject(new Error("asleep")) : []) },
+    tabs: { query: async ({ url }) => tabs.filter((tab) => url.some((match) => tab.url.startsWith(match.slice(0, -1)))), getZoom: zoom, create: ({ url }) => opened.push(url) },
+    scripting: {
+      executeScript: async (what) => (injected.push(what), what.target.tabId === 9 ? Promise.reject(new Error("asleep")) : []),
+      getRegisteredContentScripts: async () => [...registered],
+      registerContentScripts: async (scripts) => {
+        if (scripts.some(({ id }) => registered.some((script) => script.id === id))) throw new Error("Duplicate script ID");
+        registered.push(...JSON.parse(JSON.stringify(scripts)));
+      },
+      unregisterContentScripts: async ({ ids }) => void registered.splice(0, registered.length, ...registered.filter(({ id }) => !ids.includes(id))),
+    },
   };
   const fetch = async (url, init) => (requests.push({ url, ...init, body: JSON.parse(init.body) }), answer(url));
-  vm.runInNewContext(source("background.js"), { chrome, fetch, AbortSignal, JSON });
+  const context = vm.createContext({ chrome, fetch, AbortSignal, JSON });
+  context.importScripts = (...files) => files.forEach((file) => vm.runInContext(source(file), context));
+  vm.runInContext(source("background.js"), context);
   /** What the sender gets; `undefined` when nobody took the message. */
   const send = (message, sender) =>
     new Promise((resolve) => {
@@ -30,7 +41,7 @@ function worker({ answer = async () => Response.json({ ok: true, attached: true,
     await Bun.sleep(1);
     return injected;
   };
-  return { requests, send, install };
+  return { requests, send, install, storage, registered, injected, opened };
 }
 
 describe("the way to the app", () => {
@@ -88,6 +99,67 @@ describe("the way to the app", () => {
   });
 });
 
+describe("the person's consent", () => {
+  const PAGE_URL = `${OWN}options.html`;
+  const tabs = [{ id: 7, url: "https://www.youtube.com/watch?v=lineaext001" }];
+
+  test("without_it_the_app_is_never_asked", async () => {
+    for (const kept of [{}, { consent: 0 }, { consent: 99 }]) {
+      const { requests, send } = worker({ kept });
+      expect(await send({ type: "LINEA_REPORT", report: { v: 1 } }, TAB)).toBeNull();
+      expect(await send({ type: "LINEA_PREFERENCES", preferences: {} }, PAGE)).toBeNull();
+      expect(requests).toEqual([]);
+    }
+  });
+
+  test("installed_it_asks_and_puts_nothing_in_any_page", async () => {
+    const it = worker({ kept: {}, tabs });
+    await it.install("install");
+    expect([it.opened, it.registered, it.injected]).toEqual([[PAGE_URL], [], []]);
+  });
+
+  test("the_yes_puts_the_scripts_in_the_pages_and_the_no_takes_them_out", async () => {
+    const it = worker({ kept: {}, tabs });
+    await it.install("install");
+    await it.storage.local.set(AGREED);
+    await Bun.sleep(1);
+    expect(it.registered).toEqual(contentScripts);
+    expect(it.injected).toHaveLength(contentScripts.length);
+    await it.storage.local.remove("consent");
+    await Bun.sleep(1);
+    expect([it.registered, it.injected.length]).toEqual([[], contentScripts.length]);
+    expect(await it.send({ type: "LINEA_REPORT", report: { v: 1 } }, TAB)).toBeNull();
+    expect(it.requests).toEqual([]);
+  });
+
+  test("the_last_word_counts_however_fast", async () => {
+    const it = worker({ kept: {} });
+    for (const agreed of [true, false, true, false, true]) void (agreed ? it.storage.local.set(AGREED) : it.storage.local.remove("consent"));
+    await Bun.sleep(5);
+    expect(it.registered).toEqual(contentScripts);
+    void it.storage.local.remove("consent");
+    await Bun.sleep(5);
+    expect(it.registered).toEqual([]);
+  });
+
+  test("updated_it_asks_again_only_who_agreed_to_less", async () => {
+    // Chrome forgets an extension's scripts as it updates it.
+    for (const [kept, opened, scripts] of [[AGREED, [], contentScripts], [{}, [], []], [{ consent: -1 }, [PAGE_URL], []]]) {
+      const it = worker({ kept });
+      await it.install("update");
+      expect([it.opened, it.registered]).toEqual([opened, scripts]);
+    }
+  });
+
+  test("another_thing_the_browser_keeps_changes_nothing", async () => {
+    const it = worker({ tabs });
+    await it.storage.local.set({ other: 1 });
+    await it.storage.sync.set({ consent: 1 });
+    await Bun.sleep(1);
+    expect([it.registered, it.injected]).toEqual([[], []]);
+  });
+});
+
 describe("tabs already open", () => {
   const tabs = [
     { id: 7, url: "https://www.youtube.com/watch?v=lineaext001" },
@@ -100,7 +172,7 @@ describe("tabs already open", () => {
     for (const reason of ["install", "update"]) {
       const injected = await worker({ tabs }).install(reason);
       expect(injected.map(({ target, world, files }) => [target.tabId, world, files])).toEqual(
-        manifest.content_scripts.flatMap(({ js, world }) => [7, 9, 8].map((id) => [id, world ?? "ISOLATED", js])),
+        contentScripts.flatMap(({ js, world }) => [7, 9, 8].map((id) => [id, world, js])),
       );
     }
   });
@@ -113,24 +185,58 @@ describe("tabs already open", () => {
 describe("the extension's page", () => {
   const messages = JSON.parse(source("_locales/en/messages.json"));
 
-  async function options(reply, kept = {}) {
+  async function options(reply, kept = {}, consent = AGREED) {
     const time = clock();
+    const focused = [];
     const control = () => {
       const changed = [];
-      return { checked: false, disabled: true, textContent: "", addEventListener: (_, run) => changed.push(run), press(checked) { this.checked = checked; changed.forEach((run) => run()); } };
+      const heading = { focus: () => focused.push(heading) };
+      return { heading, checked: false, disabled: true, hidden: true, textContent: "", querySelector: () => heading, addEventListener: (_, run) => changed.push(run), press(checked) { this.checked = checked; changed.forEach((run) => run()); } };
     };
-    const elements = { attach: control(), "hide-captions": control(), status: control() };
-    const [asked, stored] = [[], []];
+    const elements = Object.fromEntries(["attach", "hide-captions", "status", "ask", "off", "on", "agree", "decline", "review", "withdraw"].map((id) => [id, control()]));
+    const asked = [];
+    const storage = storageOf(consent, kept);
     const chrome = {
       i18n: { getMessage: (name) => messages[name].message, getUILanguage: () => "en" },
       runtime: { sendMessage: async (message) => (asked.push(message.preferences), reply(message.preferences)) },
-      storage: { sync: { get: async (defaults) => ({ ...defaults, ...kept }), set: async (value) => stored.push(value) } },
+      storage,
     };
-    const document = { documentElement: {}, getElementById: (id) => elements[id], querySelectorAll: () => [] };
-    vm.runInNewContext(source("options.js"), { chrome, document, setInterval: time.setInterval });
+    const document = { documentElement: {}, hasFocus: () => true, getElementById: (id) => elements[id], querySelectorAll: () => [] };
+    const context = vm.createContext({ chrome, document, setInterval: time.setInterval });
+    for (const file of ["consent.js", "options.js"]) vm.runInContext(source(file), context);
     await time.settle();
-    return { ...elements, asked, stored, time };
+    return { ...elements, asked, storage, time, focused, view: () => ["ask", "off", "on"].filter((id) => !elements[id].hidden) };
   }
+
+  test("it_asks_first_and_says_nothing_to_the_app_until_the_yes", async () => {
+    const page = await options(() => ({ attachToVideo: true }), {}, {});
+    await page.time.pass(5_000);
+    expect([page.view(), page.asked, page.storage.local.all]).toEqual([["ask"], [], {}]);
+    page.agree.press();
+    await page.time.settle();
+    expect([page.view(), page.asked, page.storage.local.all]).toEqual([["on"], [{}], AGREED]);
+    // Where the press was is gone: the keyboard goes on from the new view.
+    expect(page.focused.at(-1)).toBe(page.on.heading);
+  });
+
+  test("a_no_keeps_nothing_and_leaves_the_way_back", async () => {
+    const page = await options(() => null, {}, {});
+    page.decline.press();
+    await page.time.pass(5_000);
+    expect([page.view(), page.asked, page.storage.local.all]).toEqual([["off"], [], {}]);
+    page.review.press();
+    expect(page.view()).toEqual(["ask"]);
+  });
+
+  test("the_yes_is_taken_back_there_and_the_app_is_asked_no_more", async () => {
+    const page = await options(() => ({ attachToVideo: true }));
+    expect(page.view()).toEqual(["on"]);
+    page.withdraw.press();
+    await page.time.settle();
+    const asked = page.asked.length;
+    await page.time.pass(5_000);
+    expect([page.view(), page.asked.length, page.storage.local.all]).toEqual([["off"], asked, {}]);
+  });
 
   test("the_attach_switch_is_the_apps", async () => {
     let app = { attachToVideo: true };
@@ -138,7 +244,7 @@ describe("the extension's page", () => {
     expect([page.attach.checked, page.attach.disabled, page.status.textContent]).toEqual([true, false, "Connected to Linea"]);
     page.attach.press(false);
     await page.time.settle();
-    expect([app, page.asked.at(-1), page.stored]).toEqual([{ attachToVideo: false }, { attachToVideo: false }, []]);
+    expect([app, page.asked.at(-1), page.storage.sync.all]).toEqual([{ attachToVideo: false }, { attachToVideo: false }, {}]);
     // Changed in the tray meanwhile.
     app = { attachToVideo: true };
     await page.time.pass(2_000);
@@ -162,6 +268,6 @@ describe("the extension's page", () => {
     const page = await options(() => null, { hideCaptions: false });
     expect(page["hide-captions"].checked).toBe(false);
     page["hide-captions"].press(true);
-    expect(page.stored).toEqual([{ hideCaptions: true }]);
+    expect(page.storage.sync.all).toEqual({ hideCaptions: true });
   });
 });
