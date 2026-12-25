@@ -106,7 +106,9 @@ const SCROLLER = `JSON.stringify((() => {
   const row = s && s.querySelector('[data-line][data-active="true"]');
   if (!s || !row) return null;
   const r = s.getBoundingClientRect();
-  const fade = { y: r.top, height: r.height, top: +s.dataset.fadeTop, bottom: +s.dataset.fadeBottom, clear: +s.dataset.fadeClear, power: +s.dataset.fadePower, end: { clear: +s.dataset.fadeEndClear, power: +s.dataset.fadeEndPower } };
+  // From where the lyrics are drawn: under the pill while it is there.
+  const edge = +s.dataset.edge;
+  const fade = { y: r.top + edge, height: r.height - edge, top: +s.dataset.fadeTop, bottom: +s.dataset.fadeBottom, clear: +s.dataset.fadeClear, power: +s.dataset.fadePower, end: { clear: +s.dataset.fadeEndClear, power: +s.dataset.fadeEndPower } };
   const lines = [...s.querySelectorAll('[data-line]')].filter((l) => getComputedStyle(l).visibility === 'visible').map((l) => {
     const rows = [];
     const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
@@ -137,8 +139,12 @@ type Scroller = {
   lines: Parameters<typeof hardCuts>[0];
 };
 const scroller = async () => JSON.parse((await evaluate(SCROLLER)) || "null") as Scroller | null;
-/** How far the scroll is from the one that rests the current line at the column's anchor (`COLUMN_ANCHOR`). */
-const offAnchor = (s: Scroller) => Math.abs(s.scrollTop - anchorScrollTop({ offsetTop: s.offsetTop, offsetHeight: s.offsetHeight }, COLUMN_ANCHOR, s.height, s.clearTop));
+/** How far the scroll is from the one that rests the current line at the column's anchor: `COLUMN_ANCHOR` of the lyrics
+ *  under the pill's band, which the scroller goes over. */
+const offAnchor = (s: Scroller) => {
+  const anchor = (SYNC_PILL_BAND + COLUMN_ANCHOR * (s.height - SYNC_PILL_BAND)) / s.height;
+  return Math.abs(s.scrollTop - anchorScrollTop({ offsetTop: s.offsetTop, offsetHeight: s.offsetHeight }, anchor, s.height, s.clearTop, "middle", SYNC_PILL_BAND));
+};
 
 /** The app's page process (WebKitGTK's web process): a descendant of `LINEA_APP_PID` (run-linux.sh). */
 function pageProcess(): number | null {
@@ -318,9 +324,10 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     const less = await nextStep(evaluate);
     await preferMotion(evaluate, "full");
     expect([less.went, onTheWay(less)]).toEqual(["reduced-motion", []]);
-    // Laid out anew under the step, which only the layout says: the light waits for no list.
+    // Laid out anew under the step, which only the layout says: the light waits for no list. By more than the blank before
+    // the first line gives back (`leadBlank`), or no line moves.
     await onFifth();
-    await evaluate("(document.querySelector('.ll__list').style.paddingTop = '60px')");
+    await evaluate("(document.querySelector('.ll__list').style.paddingTop = '300px')");
     const anew = await nextStep(evaluate);
     await evaluate("(document.querySelector('.ll__list').style.paddingTop = '')");
     expect([anew.went, onTheWay(anew)]).toEqual(["layout", []]);
@@ -360,6 +367,9 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   test("nothing_fades_but_with_a_step", async () => {
     await preferMotion(evaluate, "full");
     await onFifth();
+    // Too low for a fade that melts a whole row: there the bottom hides the line it would cut (`cutLines`).
+    expect(await windowAt({ width: 600, height: 320 })).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
     // Scrolled by hand, a line that an edge hides or lets go is hidden or there, with no fade.
     await evaluate(`(() => {
       const scroller = document.querySelector('[data-lyrics-scroller]');
