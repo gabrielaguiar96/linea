@@ -75,13 +75,13 @@ export function fieldAt(width: number, room: { left: number; right: number }): {
 export type UpdateNotice = { kind: "available" | "ready"; version: string };
 
 /**
- * What the pill at the bottom says, and one at a time: that the person's own music can be here, and only without that a
- * new version. `busy`: something else has the place, or the eyes (an ad, the search, what failed).
+ * What the pill at the bottom says, and one at a time: a new version, which is rare and gone once taken, and only without
+ * one that the person's own music can be here, which stays for who never signs in. `busy`: something else has the place, or the eyes (an ad, the search, what failed).
  */
 export function invitation(home: HomeState | null, update: UpdateNotice | null, busy: boolean): "signIn" | UpdateNotice["kind"] | null {
   if (busy || home?.stillIn) return null;
-  if (home?.fresh && !home.signedIn) return "signIn";
-  return update?.kind ?? null;
+  if (update) return update.kind;
+  return home?.fresh && !home.signedIn ? "signIn" : null;
 }
 
 /** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */

@@ -72,14 +72,17 @@ test("what_there_was_stays_whatever_failed", () => {
   ]);
 });
 
-test("the_pill_says_one_thing_the_sign_in_first", () => {
+test("the_pill_says_one_thing_the_new_version_first", () => {
   const home = (more: Partial<HomeState>): HomeState => ({ shelves: [], parts: [], signedIn: true, fresh: true, more: false, error: null, stillIn: false, ...more });
   const update = { kind: "ready", version: "0.2.0" } as const;
   expect(invitation(home({}), null, false)).toBeNull();
   expect(invitation(home({}), update, false)).toBe("ready");
   expect(invitation(home({}), { kind: "available", version: "0.2.0" }, false)).toBe("available");
-  expect(invitation(home({ signedIn: false }), update, false)).toBe("signIn");
+  expect(invitation(home({ signedIn: false }), null, false)).toBe("signIn");
+  expect(invitation(home({ signedIn: false }), update, false)).toBe("ready");
+  expect(invitation(home({ signedIn: false }), { kind: "available", version: "0.2.0" }, false)).toBe("available");
   // With YouTube Music out of reach nobody is invited, and the version is still said.
+  expect(invitation(home({ signedIn: false, fresh: false }), null, false)).toBeNull();
   expect(invitation(home({ signedIn: false, fresh: false }), update, false)).toBe("ready");
   expect(invitation(null, update, false)).toBe("ready");
   expect(invitation(home({ stillIn: true }), update, false)).toBeNull(); // the account that did not go is said there
