@@ -5,10 +5,16 @@
   // Injected again (the extension was updated): the old one cannot reach the extension any more, and gives its place.
   linea.leave?.();
 
+  /** The page's world looks at its player while it is asked to (`page-state.js`). */
+  const ASK_INTERVAL_MS = 1_000;
+  const ask = () => window.postMessage({ type: "LINEA_ASK" }, location.origin);
+
   const intervals = new Set();
   const listeners = [];
   let hideCaptionsPref = true;
   let left = false;
+  /** What the app was told last of a video that is still the page's. */
+  let last = null;
 
   const every = (ms, run) => intervals.add(setInterval(run, ms));
   const on = (target, type, run, capture = false) => {
@@ -17,13 +23,26 @@
   };
 
   async function send() {
-    const report = linea.report.makeReport({ hideCaptionsPref });
-    if (!report) return linea.captions.hideCaptions(false);
     // The extension was updated or removed, and this page's script left behind.
     if (!chrome.runtime?.id) return leave();
+    const report = linea.report.makeReport({ hideCaptionsPref });
+    if (!report) {
+      linea.captions.hideCaptions(false);
+      return parted();
+    }
+    last = report;
     const reply = await chrome.runtime.sendMessage({ type: "LINEA_REPORT", report }).catch(() => null);
     // Stopped meanwhile: the captions are back, and stay.
     if (intervals.size > 0) linea.captions.hideCaptions(reply?.hideCaptions === true);
+  }
+
+  /** YouTube goes from a video to a page with none without loading another: no `pagehide` says so. One whose address still
+   *  names the video only has no player for a moment. */
+  function parted() {
+    if (last === null || linea.provider.videoIdOf(location.href) === last.videoId) return;
+    const report = linea.report.farewellOf(last);
+    last = null;
+    return chrome.runtime.sendMessage({ type: "LINEA_REPORT", report }).catch(() => null);
   }
 
   function start() {
@@ -40,10 +59,13 @@
     every(report.REPORT_INTERVAL_MS, schedule);
     every(videoGeometry.GEOMETRY_PROBE_INTERVAL_MS, report.makeChangeDetector(report.readPlace, burst));
     every(videoGeometry.GEOMETRY_PROBE_INTERVAL_MS, report.makeChangeDetector(report.readTrack, schedule));
+    every(ASK_INTERVAL_MS, ask);
+    ask();
     schedule();
   }
 
   function stop() {
+    last = null;
     for (const interval of intervals) clearInterval(interval);
     intervals.clear();
     for (const [target, type, run, capture] of listeners.splice(0)) target.removeEventListener(type, run, capture);
@@ -53,7 +75,7 @@
   /** The page goes, with its tab or to another: the app hears it now, and not by the silence after it. */
   function goodbye() {
     const report = intervals.size > 0 && chrome.runtime?.id && linea.report.makeReport({ hideCaptionsPref });
-    if (report) chrome.runtime.sendMessage({ type: "LINEA_REPORT", report: { ...report, pageVisible: false, windowFocused: false, geometry: null, left: true } }).catch(() => {});
+    if (report) chrome.runtime.sendMessage({ type: "LINEA_REPORT", report: linea.report.farewellOf(report) }).catch(() => {});
     stop();
   }
 

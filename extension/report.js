@@ -7,14 +7,20 @@
   /** A worker that died with a report in its hands never answers: the next one goes anyway. */
   const LOST_AFTER_MS = 3_000;
 
-  /** `null`: nothing here plays a video. */
-  function makeReport({ hideCaptionsPref }) {
+  /** The page's video, and which one it is; `null`: nothing here plays a video. */
+  function onPage() {
     const provider = linea.provider.detectProvider(location.href);
-    const video = provider && linea.videoGeometry.pickVideo();
-    if (!video) return null;
     // On YouTube a video with no page of its own is a preview, or the corner's.
-    const videoId = linea.provider.videoIdOf(location.href) ?? (provider === "youtube-music" ? linea.player.playingId() : null);
-    if (!videoId) return null;
+    const videoId = provider && (linea.provider.videoIdOf(location.href) ?? (provider === "youtube-music" ? linea.player.playingId() : null));
+    const video = videoId && linea.videoGeometry.pickVideo();
+    return video ? { provider, videoId, video } : null;
+  }
+
+  /** `null`: nothing here plays a video. `placed`: with where the video is. */
+  function makeReport({ hideCaptionsPref, placed = true }) {
+    const found = onPage();
+    if (!found) return null;
+    const { provider, videoId, video } = found;
     const details = linea.player.detailsOf(videoId);
     const session = navigator.mediaSession?.metadata;
     const mediaMs = video.duration * 1000;
@@ -38,9 +44,12 @@
       pageVisible: document.visibilityState === "visible",
       windowFocused: document.hasFocus(),
       hideCaptionsPref,
-      geometry: linea.videoGeometry.readGeometry(video),
+      geometry: placed ? linea.videoGeometry.readGeometry(video) : null,
     };
   }
+
+  /** The last word on a video whose page goes. */
+  const farewellOf = (report) => ({ ...report, positionAtMs: Date.now(), pageVisible: false, windowFocused: false, geometry: null, left: true });
 
   /** One report at a time; what is asked for meanwhile is one more after it. */
   function makeScheduler(send) {
@@ -94,17 +103,17 @@
   }
 
   function readPlace() {
-    const video = linea.videoGeometry.pickVideo();
-    const geometry = video && linea.videoGeometry.readGeometry(video);
+    const found = onPage();
+    const geometry = found && linea.videoGeometry.readGeometry(found.video);
     // The pointer moves and the page does not.
     return geometry && JSON.stringify({ ...geometry, pointer: geometry.pointer !== null });
   }
 
   /** What plays, by the names the system is told at this same moment. */
   function readTrack() {
-    const report = makeReport({});
+    const report = makeReport({ placed: false });
     return report && JSON.stringify([report.videoId, report.ad, report.playing, report.sessionTitle, report.sessionArtist]);
   }
 
-  linea.report = { REPORT_INTERVAL_MS, LOST_AFTER_MS, makeReport, makeScheduler, makeGeometryBurstScheduler, makeChangeDetector, readPlace, readTrack };
+  linea.report = { REPORT_INTERVAL_MS, LOST_AFTER_MS, makeReport, farewellOf, makeScheduler, makeGeometryBurstScheduler, makeChangeDetector, readPlace, readTrack };
 })();

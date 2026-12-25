@@ -39,9 +39,18 @@ describe("an ad", () => {
     expect(isAd({}, 214_900)).toBe(false);
   });
 
+  test("one_as_long_as_the_video_or_longer_is_one_by_the_players_mark", () => {
+    for (const mediaMs of [180_000, 208_000, 240_000]) {
+      expect(isAd(AD, mediaMs)).toBe(true);
+      expect(isAd({}, mediaMs)).toBe(false);
+    }
+  });
+
   test("the_mark_left_behind_is_not_believed_once_the_video_is_back", () => {
     expect(isAd(AD, 214_900)).toBe(false);
     expect(isAd(AD, 15_000)).toBe(true);
+    // The player tells whole seconds.
+    expect(isAd(AD, 216_900)).toBe(false);
     // A live one has no length to compare.
     expect(isAd({}, Infinity, { ...DETAILS, lengthSeconds: 0 })).toBe(false);
   });
@@ -268,6 +277,36 @@ describe("when it goes", () => {
     expect(tab.sent.at(-1)).toMatchObject({ type: "LINEA_REPORT", report: { videoId: "lineaext001", pageVisible: false, windowFocused: false, geometry: null, left: true } });
   });
 
+  test("a_video_left_for_a_page_with_none_is_said_once_and_at_once", async () => {
+    const tab = page();
+    tab.load();
+    await tab.time.pass(200);
+    const before = tab.sent.length;
+    tab.goTo("https://www.youtube.com/");
+    await tab.time.pass(150);
+    expect(tab.sent.length).toBe(before + 1);
+    expect(tab.sent.at(-1)).toMatchObject({ report: { videoId: "lineaext001", pageVisible: false, windowFocused: false, geometry: null, left: true, positionAtMs: 1_800_000_000_300 } });
+    await tab.time.pass(2_000);
+    expect(tab.sent.length).toBe(before + 1);
+    // And back.
+    tab.goTo(YOUTUBE);
+    await tab.time.pass(150);
+    expect(tab.sent.at(-1).report.left).toBeUndefined();
+  });
+
+  test("a_page_whose_player_is_gone_for_a_moment_was_not_left", async () => {
+    const tab = page();
+    tab.load();
+    await tab.time.settle();
+    const before = tab.sent.length;
+    const [gone] = tab.videos.splice(0);
+    await tab.time.pass(1_000);
+    expect(tab.sent.length).toBe(before);
+    tab.videos.push(gone);
+    await tab.time.pass(1_000);
+    expect(tab.reports().slice(before).some((report) => report.left)).toBe(false);
+  });
+
   test("injected_again_the_newest_takes_the_place", async () => {
     const tab = page();
     tab.load();
@@ -405,12 +444,47 @@ describe("the page's own world", () => {
     expect(tab.posted[0]).toEqual({ data: { type: "LINEA_VIDEO_DETAILS", details: DETAILS }, origin: "https://www.youtube.com" });
   });
 
-  test("a_page_with_no_player_yet_is_looked_at_again", async () => {
-    const tab = page({ select: {} });
+  test("a_page_with_no_player_yet_is_looked_at_again_and_only_a_change_is_said", async () => {
+    const select = {};
+    const tab = page({ select });
     tab.load(PAGE_WORLD);
     expect(said(tab)).toBeNull();
+    await tab.time.pass(500);
+    expect(tab.posted).toHaveLength(1);
+    Object.assign(select, player(DETAILS));
     await tab.time.pass(100);
+    expect(said(tab)).toEqual(DETAILS);
+    await tab.time.pass(500);
     expect(tab.posted).toHaveLength(2);
+  });
+
+  const ask = (tab) => tab.window.fire("message", { source: tab.window, data: { type: "LINEA_ASK" } });
+
+  test("who_asks_is_answered_though_nothing_changed", () => {
+    const tab = page({ select: player(DETAILS) });
+    tab.load(PAGE_WORLD);
+    ask(tab);
+    expect(tab.posted).toHaveLength(2);
+  });
+
+  test("with_nobody_asking_any_more_it_rests_until_somebody_does", async () => {
+    const tab = page({ select: player(DETAILS) });
+    tab.load(PAGE_WORLD);
+    await tab.time.pass(2_900);
+    expect(tab.time.due.size).toBe(1);
+    await tab.time.pass(300);
+    expect(tab.time.due.size).toBe(0);
+    ask(tab);
+    expect([tab.time.due.size, tab.posted.length]).toEqual([1, 2]);
+  });
+
+  test("the_extensions_script_asks_often_enough", async () => {
+    const tab = page();
+    tab.load();
+    await tab.time.pass(5_000);
+    const asked = tab.posted.filter(({ data }) => data.type === "LINEA_ASK");
+    expect(asked.length).toBeGreaterThanOrEqual(5);
+    expect(asked[0].origin).toBe("https://www.youtube.com");
   });
 
   test("the_page_world_never_patches_fetch", () => {
