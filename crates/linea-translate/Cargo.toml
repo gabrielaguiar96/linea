@@ -1,0 +1,21 @@
+[package]
+name = "linea-translate"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Linea translate: the lyrics' lines in the person's language, by local models."
+
+[dependencies]
+# The library of its own that `ct2rs` would take from the system when there is one.
+sentencepiece = { version = "0.14", features = ["static"] }
+
+# Marian models in int8, on the CPU. `ruy` is the only integer arithmetic of CTranslate2 that comes with it; the Mac's
+# Accelerate does the rest there.
+[target.'cfg(target_os = "macos")'.dependencies]
+ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "ruy", "accelerate"] }
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "ruy"] }
+
+[features]
+# Spike: oneDNN in the place of ruy.
+dnnl = ["ct2rs/dnnl"]

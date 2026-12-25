@@ -1,0 +1,110 @@
+name: translate-gate
+# Plan 6, Task 1 (docs/plans/2026-12-14-fase1-traducao-romanizacao.md): what the translation of the lyrics depends on,
+# measured on each system with the made-up lyrics of crates/linea-translate/examples/lyrics.
+on:
+  push:
+    branches: [feat/traducao]
+    paths:
+      - crates/linea-translate/**
+      - scripts/translate/**
+      - .github/workflows/translate-gate.yml
+  workflow_dispatch:
+
+concurrency:
+  group: translate-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  LLAMA: https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin
+  QWEN: https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+
+jobs:
+  models:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/translate/convert-opus.sh out
+      - uses: actions/upload-artifact@v6
+        with:
+          name: opus-models
+          path: out
+          compression-level: 0
+
+  opus:
+    needs: models
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-24.04 }
+          - { name: macos, os: macos-15 }
+          - { name: windows, os: windows-2025 }
+          - { name: windows-static, os: windows-2025, flags: "-C target-feature=+crt-static" }
+          - { name: windows-static-dnnl, os: windows-2025, flags: "-C target-feature=+crt-static", features: "--features dnnl" }
+          - { name: linux-dnnl, os: ubuntu-24.04, features: "--features dnnl" }
+    name: opus (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: actions/download-artifact@v6
+        with:
+          name: opus-models
+          path: models
+      - name: Build
+        run: |
+          set -euo pipefail
+          if [ -n "${{ matrix.flags }}" ]; then export RUSTFLAGS="${{ matrix.flags }}"; fi
+          time cargo build --release -p linea-translate --example opus_probe ${{ matrix.features }}
+          ls -l target/release/examples
+      - name: What it loads
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux) ldd target/release/examples/opus_probe ;;
+            macOS) otool -L target/release/examples/opus_probe ;;
+            Windows) "$(find '/c/Program Files/Microsoft Visual Studio' -name dumpbin.exe -path '*Hostx64/x64*' | head -1)" //dependents target/release/examples/opus_probe.exe ;;
+          esac
+      - name: Translate
+        run: |
+          set -euo pipefail
+          for a in models/*.tar.gz; do tar xzf "$a" -C models; done
+          CT2_VERBOSE=1 target/release/examples/opus_probe models/opus-mt-tc-big-en-pt-ct2-int8 crates/linea-translate/examples/lyrics/en.txt 4 16
+          target/release/examples/opus_probe models/opus-mt-tc-big-itc-itc-ct2-int8 crates/linea-translate/examples/lyrics/es.txt 4 16
+
+  # The server's own words: the devices it finds (Mesa's software one, here), when it is ready, and what it holds in memory.
+  llama-log:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/ci/apt.sh mesa-vulkan-drivers libvulkan1
+      - run: |
+          set -euo pipefail
+          mkdir vulkan cpu
+          curl -fsSL "$LLAMA-ubuntu-vulkan-x64.tar.gz" | tar xz -C vulkan
+          curl -fsSL "$LLAMA-ubuntu-x64.tar.gz" | tar xz -C cpu
+          curl -fsSL -o qwen.gguf "$QWEN"
+          sha256sum qwen.gguf
+          for build in vulkan cpu; do
+            for level in 3 5; do
+              echo "=== $build, verbosity $level"
+              "$build/llama-b13368/llama-server" -m qwen.gguf --port 8799 -c 4096 --parallel 1 -t 4 -cram 0 -lv $level > log.txt 2> err.txt & server=$!
+              until curl -sf http://127.0.0.1:8799/health; do sleep 1; kill -0 $server || break; done
+              echo "stdout $(wc -l < log.txt), stderr $(wc -l < err.txt)"
+              grep -h -n -iE "vulkan|listening|ready|offload|buffer size|device|warn" log.txt err.txt | head -60 || true
+              kill $server; wait $server || true
+            done
+          done
+          echo "=== without a device"
+          VK_ICD_FILENAMES=/nonexistent vulkan/llama-b13368/llama-server --list-devices -lv 5 || true
+          echo "=== list"
+          vulkan/llama-b13368/llama-server --list-devices -lv 5 || true
