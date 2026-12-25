@@ -514,7 +514,7 @@
         <div class="lyrics__panel ptc__panel">
           {#if panels.panel === "queue"}
             <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
-              <QueuePanel {queue} {current} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
+              <QueuePanel {queue} {current} kept={panels} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
             </div>
           {:else}
             <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={placed.player?.mode === "below" ? "strip" : "bar"} />

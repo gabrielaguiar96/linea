@@ -83,6 +83,25 @@ describe("the queue follows what plays", () => {
     expect(at.top).toBe(0);
   });
 
+  test("a_list_that_takes_the_others_place_goes_on_where_the_person_left_it", () => {
+    const kept = { queueAt: null as number | null };
+    const first = list(8, 15);
+    const follow = follower(first.node, kept);
+    follow.place();
+    follow.scrolled();
+    expect(kept.queueAt).toBeNull();
+    first.node.scrollTop = 100;
+    follow.scrolled();
+    const second = list(9, 14);
+    const next = follower(second.node, kept);
+    next.place();
+    expect(second.at.top).toBe(100);
+    // Back at the song, it goes with the music again, there and in the one after.
+    second.node.scrollTop = second.node.nowTop! - NOW_UNDER;
+    next.scrolled();
+    expect(kept.queueAt).toBeNull();
+  });
+
   test("at_the_end_of_the_queue_songs_that_arrive_or_a_smaller_window_let_it_go_up_to_the_top", () => {
     const { at, node } = list(10, 0);
     const follow = follower(node);
