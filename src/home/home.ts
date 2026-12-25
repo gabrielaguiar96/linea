@@ -71,6 +71,19 @@ export function fieldAt(width: number, room: { left: number; right: number }): {
   return wide < FIELD.least ? null : { left: Math.max(from, Math.min((width - wide) / 2, to - wide)), width: wide };
 }
 
+/** Rust `Notice` (`update/notice.rs`): a new version to open the page of, or one that waits for Linea to end. */
+export type UpdateNotice = { kind: "available" | "ready"; version: string };
+
+/**
+ * What the pill at the bottom says, and one at a time: that the person's own music can be here, and only without that a
+ * new version. `busy`: something else has the place, or the eyes (an ad, the search, what failed).
+ */
+export function invitation(home: HomeState | null, update: UpdateNotice | null, busy: boolean): "signIn" | UpdateNotice["kind"] | null {
+  if (busy || home?.stillIn) return null;
+  if (home?.fresh && !home.signedIn) return "signIn";
+  return update?.kind ?? null;
+}
+
 /** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
 export type SignIn = "closed" | "opening" | "open" | "failed";
 

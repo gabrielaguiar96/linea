@@ -21,7 +21,7 @@ const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 type Props = HashMap<String, Variant<Box<dyn RefArg>>>;
 
 /// Connect to the session bus at `address`, or the user's session bus when `None`.
-fn connect(address: Option<&str>) -> Result<Connection, dbus::Error> {
+pub(crate) fn connect(address: Option<&str>) -> Result<Connection, dbus::Error> {
     match address {
         None => Connection::new_session(),
         Some(address) => {
