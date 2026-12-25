@@ -480,24 +480,31 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("column", 600, 600)).toBe(true);
     // To the bar while the list still goes to its new line: the bar's line is over that one all the way, on a machine
     // whose every frame is late too. Read after every piece has its place of the frame.
-    for (const busyMs of [0, 60]) {
-      if (busyMs > 0) {
-        await ctlOk("click", "[data-action=expand]");
+    // How many of its frames fall while the list rolls is the machine's: it goes there again until there are enough.
+    for (const [busyMs, enough] of [[0, 4], [60, 2]]) {
+      type Frame = { rolls: boolean; line: string; apart: number };
+      const rolling: Frame[] = [];
+      const rolls = () => rolling.filter((frame) => frame.rolls).length;
+      let entrances = 0;
+      for (; entrances < 6 && rolls() < enough; entrances++) {
+        if ((await surface()) === "bar") await ctlOk("click", "[data-action=expand]");
         expect(await screenIs("column", 600, 600)).toBe(true);
+        await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
+        await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false, moved = false; const from = performance.now(); const step = () => {
+          const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
+          const rolls = !!document.querySelector('[data-stepping]');
+          const moving = !!document.querySelector('[data-form-moving]');
+          moved ||= clicked && moving;
+          if (clicked) for (const until = performance.now() + ${busyMs}; performance.now() < until; );
+          if (!clicked && rolls && performance.now() - from > 1000) { clicked = true; dock.click(); }
+          if (clicked && bar && line && list && getComputedStyle(list).visibility !== 'hidden') seen.push({ rolls, line: line.dataset.line, apart: bar.getBoundingClientRect().top - line.getBoundingClientRect().top });
+          if (!moved || moving) next(); else window.__rolled = true; }; const next = () => requestAnimationFrame(() => setTimeout(step)); window.__rolled = false; next(); return 'on'; })()`);
+        expect(await until(async () => (await evaluate("String(window.__rolled)")) === "true")).toBe(true);
+        rolling.push(...(JSON.parse(await evaluate("JSON.stringify(window.__rolling)")) as Frame[]));
       }
-      await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
-      await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false; const from = performance.now(); const step = () => {
-        const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
-        const rolls = !!document.querySelector('[data-stepping]');
-        if (clicked) for (const until = performance.now() + ${busyMs}; performance.now() < until; );
-        if (!clicked && rolls && performance.now() - from > 1000) { clicked = true; dock.click(); }
-        if (clicked && bar && line && list && getComputedStyle(list).visibility !== 'hidden') seen.push({ rolls, line: line.dataset.line, apart: bar.getBoundingClientRect().top - line.getBoundingClientRect().top });
-        if (!clicked || document.querySelector('[data-form-moving]') || performance.now() - from < 9000) next(); else window.__rolled = true; }; const next = () => requestAnimationFrame(() => setTimeout(step)); window.__rolled = false; next(); return 'on'; })()`);
-      expect(await until(async () => (await evaluate("String(window.__rolled)")) === "true")).toBe(true);
-      const rolling = JSON.parse(await evaluate("JSON.stringify(window.__rolling)")) as { rolls: boolean; line: string; apart: number }[];
       const furthest = Math.max(...rolling.map(({ apart }) => Math.abs(apart)));
-      console.log(`MEASURE bar over a rolling list ${process.platform} ${busyMs} ms busy: ${rolling.length} frames, ${rolling.filter(({ rolls }) => rolls).length} of them rolling, at most ${furthest.toFixed(1)} px apart; ${JSON.stringify(rolling.map(({ apart }) => Math.round(apart)))}`);
-      expect(rolling.filter(({ rolls }) => rolls).length).toBeGreaterThan(busyMs > 0 ? 1 : 3);
+      console.log(`MEASURE bar over a rolling list ${process.platform} ${busyMs} ms busy: ${entrances} entrances, ${rolling.length} frames, ${rolls()} of them rolling, at most ${furthest.toFixed(1)} px apart; ${JSON.stringify(rolling.map(({ apart }) => Math.round(apart)))}`);
+      expect(rolls()).toBeGreaterThanOrEqual(enough);
       expect(furthest).toBeLessThan(6);
     }
     // A line longer than the bar's place is cut at its own end, on the left for Arabic: its first word is there.
@@ -1062,6 +1069,38 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
     expect(sounds()).toHaveLength(1);
+  }, TEST_LIMIT);
+
+  // The driver alone says when the page opens (`driver.rs`): one more try after the first, whoever waits for the page.
+  test("with_nothing_at_the_pages_address_the_home_opens_two_pages_says_so_and_comes_back_by_itself", async () => {
+    const said = (what: string) => readFileSync(join(process.env.LINEA_CACHE_DIR!, "app.log"), "utf8").split(what).length - 1;
+    const [OPENS, FAILS, LEFT] = ["the YouTube Music page opens", "no Home came", "signed out of YouTube Music"];
+    const shelves = async () => Number(await evaluate("String(document.querySelectorAll('[data-home] h2').length)"));
+    await reset();
+    await play("lineaplong1");
+    await showTheClip();
+    await ctlOk("click", "[data-action=home]");
+    expect(await until(async () => (await surface()) === "home" && (await shelves()) >= 2)).toBe(true);
+    ytmusic!.stop();
+    const [opened, failed, left] = [OPENS, FAILS, LEFT].map(said);
+    try {
+      // The page goes, what there was of the Home too, and it is asked for again.
+      await evaluate("(window.__TAURI_INTERNALS__.invoke('music_sign_out'), '')");
+      expect(await until(async () => said(LEFT) > left)).toBe(true);
+      const askedAt = Date.now();
+      expect(await until(async () => said(FAILS) > failed)).toBe(true);
+      console.log(`MEASURE with nothing there, the Home says so after ${Date.now() - askedAt} ms`);
+      expect(said(OPENS) - opened).toBe(2);
+      expect(Date.now() - askedAt).toBeLessThan(12_000); // each of two pages is given 3 s
+      expect(await until(async () => (await evaluate("String(document.querySelector('[data-action=retryHome]') !== null)")) === "true")).toBe(true);
+    } finally {
+      ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl!).port), {}, innertubeUrl);
+      mark = 0;
+    }
+    expect(await until(async () => (await shelves()) >= 2)).toBe(true); // with nobody asking
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await until(async () => (await surface()) === "youtube")).toBe(true);
   }, TEST_LIMIT);
 
   for (const [name, end] of [
