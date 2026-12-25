@@ -120,6 +120,8 @@ struct Inner {
     sought: Option<(u64, u64)>,
     /// [`Wants::orders`].
     orders: u64,
+    /// [`Wants::moved_on`].
+    moved_on: u64,
     /// [`Wants::awaits`] as the last step left it ([`YouTubePlayer::whose_wait_is_told_to`]).
     waited: Option<u64>,
     /// Which recording of a song plays, when it has both ([`YouTubePlayer::set_recording`]).
@@ -235,6 +237,7 @@ impl Inner {
         }
         if matches!(command, PlayerCommand::Load { .. } | PlayerCommand::Play) {
             self.orders += 1;
+            self.moved_on += 1;
         }
         match command {
             PlayerCommand::Show => self.open(fx),
@@ -420,9 +423,16 @@ impl Inner {
     /// minimized or in sight, unless nothing was wanted playing ([`Intent::goes_on`]).
     fn advance(&mut self, fx: &mut Effects) {
         match self.queue.next_playable() {
-            Some(next) => self.load(next, self.intent.goes_on(), fx),
+            Some(next) => self.by_itself(|inner| inner.load(next, inner.intent.goes_on(), fx)),
             None => self.status = PlayerStatus::Ended,
         }
+    }
+
+    /// What `go` does is nothing the person asked for ([`Wants::moved_on`]).
+    fn by_itself(&mut self, go: impl FnOnce(&mut Self)) {
+        let moved_on = self.moved_on;
+        go(self);
+        self.moved_on = moved_on;
     }
 
     /// The current item is at `position_ms` when the engine comes: in the queue, in its paused clock and in the waiting
@@ -489,6 +499,7 @@ impl Inner {
     /// The window is hidden: stop, and give the clock back to the system ([`YouTubePlayer::hide`]).
     fn hide(&mut self, fx: &mut Effects) {
         self.window_visible = false;
+        self.moved_on += 1;
         let alive = self.shown || self.frame_ready || self.pending.is_some() || self.last.is_some() || self.status != PlayerStatus::Idle;
         if !alive {
             return;
@@ -635,6 +646,7 @@ impl YouTubePlayer {
             engine_failed: false,
             sought: None,
             orders: 0,
+            moved_on: 0,
             waited: None,
             session: 0,
             pending: None,
@@ -1089,7 +1101,7 @@ impl YouTubePlayer {
                 }));
             inner.last = Some(report);
             if inner.turns_after_ad {
-                inner.turn(fx);
+                inner.by_itself(|inner| inner.turn(fx));
             }
         })
     }
@@ -1107,6 +1119,7 @@ impl YouTubePlayer {
     /// without waiting for a report that may never come.
     pub fn leave(&self) {
         self.step(|inner, fx| {
+            inner.moved_on += 1;
             inner.send(PlayerCommand::Pause, fx);
             if matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Loading | PlayerStatus::Buffering) {
                 inner.status = PlayerStatus::Paused;
@@ -1194,7 +1207,7 @@ impl YouTubePlayer {
     }
 
     pub fn wants(&self) -> Wants {
-        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders })
+        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders, moved_on: inner.moved_on })
     }
 
     /// The engine itself failed, by no fault of the song: the queue stops where it is with `Failed { reason }`, and

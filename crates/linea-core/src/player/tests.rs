@@ -3098,6 +3098,32 @@ fn an_order_is_the_persons_or_the_queues_and_never_a_reload() {
     assert!(!rig.player.wants().shown);
 }
 
+/// A list that is still being read plays unless the person moved on meanwhile.
+#[test]
+fn the_person_moves_on_with_an_order_a_closed_window_or_a_mode_left_and_never_by_the_queue() {
+    type Does = fn(&Rig);
+    let moves = |does: Does, rig: Rig| {
+        let before = rig.player.wants().moved_on;
+        does(&rig);
+        rig.player.wants().moved_on > before
+    };
+    // Nothing of the player is alive: closing the window stops nothing, and still says so.
+    let idle = || Rig::new(queue_of(&["a", "b"]));
+    for (does, name) in [(|rig: &Rig| rig.player.hide()) as Does, |rig| rig.player.set_window(false, false), |rig| rig.player.leave()].into_iter().zip(["hidden", "seen hidden", "left"]) {
+        assert!(moves(does, idle()), "{name}, idle");
+        assert!(moves(does, playing(&["a", "b"], 0)), "{name}, playing");
+    }
+    assert!(moves(|rig| drop(rig.player.queue(QueueOp::Play { index: 1 })), playing(&["a", "b"], 0)));
+    assert!(moves(|rig| assert!(rig.player.act(PlaybackAction::Play, T)), playing(&["a", "b"], 0)));
+    assert!(!moves(|rig| rig.player.set_window(true, true), playing(&["a", "b"], 0)), "minimized");
+    assert!(!moves(|rig| assert!(rig.player.act(PlaybackAction::Pause, T)), playing(&["a", "b"], 0)));
+    let ends: Does = |rig| {
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+        assert_eq!(rig.player.state().current, Some(1));
+    };
+    assert!(!moves(ends, playing(&["a", "b"], 0)), "the song ended, and the queue went on");
+}
+
 // The two recordings of a song: its own and its clip.
 
 /// The song `id`, whose clip is `<id>-clip`, 30 s longer.
