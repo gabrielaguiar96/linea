@@ -178,7 +178,7 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Re
             }
         }
     }
-    let http = |e: reqwest::Error| ArtworkFetchError::Http(e.to_string());
+    let http = |e: reqwest::Error| ArtworkFetchError::Http(e.without_url().to_string());
     let mut response = pictures_client().get(url).send().await.map_err(http)?;
     if !response.status().is_success() {
         return Err(ArtworkFetchError::Http(format!("status {}", response.status())));
@@ -199,8 +199,8 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Re
     }
     let encoded = encode(&bytes)?;
     // The cache is an optimization: failing to write it must not lose the cover.
-    if kind == ImageKind::Cover && std::fs::create_dir_all(dir).is_ok() {
-        let _ = std::fs::write(&path, &bytes);
+    if kind == ImageKind::Cover {
+        let _ = crate::write_atomic(&path, &bytes);
     }
     Ok(encoded)
 }

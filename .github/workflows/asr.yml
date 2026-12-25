@@ -30,6 +30,9 @@ env:
   # The model (504 MB) is cached across runs, keyed on its sha256.
   MODEL_CACHE_KEY: cohere-transcribe-2-nano-q8_0-190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037
 
+permissions:
+  contents: read
+
 jobs:
   asr-windows:
     runs-on: windows-2025

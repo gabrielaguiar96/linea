@@ -39,11 +39,15 @@
 # The command gets LINEA_APP_PID, the id of the process started (for an AppImage, its launcher; the
 # app's own id is the state's `control.pid`).
 # LINEA_APP_BIN runs another build of the app (a packaged one, with the control feature) instead of
-# target/debug/linea.
+# target/debug/linea. An .AppImage is run as the file it is, so that its runtime says to the app where it is
+# (APPIMAGE), and unpacks itself instead of mounting (a container has no FUSE).
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="${LINEA_APP_BIN:-$ROOT/target/debug/linea}"
-[ -x "$APP" ] || { echo "missing $APP (cargo build -p linea --features control,tauri/custom-protocol)" >&2; exit 2; }
+[ "${LINEA_HEADLESS_ONLY:-}" = 1 ] || [ -x "$APP" ] || { echo "missing $APP (cargo build -p linea --features control,tauri/custom-protocol)" >&2; exit 2; }
+case "$APP" in
+  *.AppImage) export APPIMAGE_EXTRACT_AND_RUN=1 ;;
+esac
 LINEA_SYNC_OFFLINE="${LINEA_SYNC_OFFLINE:-1}"
 case "$LINEA_SYNC_OFFLINE" in
   0 | 1) ;;
@@ -123,6 +127,17 @@ export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}" LINEA_HEADLESS_ONLY="${LINEA_HE
 
 dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -c '
   PID=
+  # The app that answers on the port, if it is this run’s: what was started, or a descendant of it (an AppImage’s
+  # launcher starts the app). The port may be of another run on the same machine, which is not to be tested nor ended here.
+  own() {
+    answers="$(curl -sf -m 5 "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/state" | sed -n "s/.*\"pid\":\([0-9][0-9]*\).*/\1/p")"
+    of="$answers"
+    while [ "${of:-0}" -gt 1 ]; do
+      [ "$of" != "$PID" ] || { echo "$answers"; return 0; }
+      of="$(sed "s/.*) [A-Za-z] \([0-9]*\).*/\1/" "/proc/$of/stat" 2>/dev/null)"
+    done
+    return 1
+  }
   if [ "$LINEA_HEADLESS_ONLY" != "1" ]; then
     "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
     PID=$!
@@ -136,6 +151,10 @@ dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -
       fi
       sleep 0.5
     done
+    if ! own >/dev/null; then
+      echo "run-linux.sh: another app answers on port $LINEA_CONTROL_PORT, not the one of this run" >&2
+      kill $PID 2>/dev/null; wait $PID 2>/dev/null; exit 3
+    fi
     # On screen, with its first screen decided (src-tauri/src/opening.rs): the command meets an open window.
     tries=0
     until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/window" | grep -q "\"visible\":true"; do
@@ -154,7 +173,9 @@ dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -
     ffmpeg -y -loglevel error -f x11grab -video_size "${LINEA_XVFB_SCREEN:-1280x800}" -i "$DISPLAY" -frames:v 1 "$LINEA_SHOT"
   fi
   if [ -n "$PID" ]; then
-    kill $PID 2>/dev/null
+    # The app itself is told to end, and what started it (an AppImage launcher, which deletes what it unpacked) ends with it.
+    # Gone already, or not answering: there is only what was started.
+    kill $(own || echo $PID) 2>/dev/null
     wait $PID 2>/dev/null # gone before its cache is deleted
   fi
   exit $STATUS

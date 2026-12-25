@@ -16,6 +16,8 @@ use tauri::{AppHandle, Manager};
 use crate::app_state::{now_ms, AppContext};
 use crate::control::local_audio::{GivenAudio, GivenCaptions};
 use crate::player::commands::{add_result, choose, queue, search, set_mode};
+use crate::port::{self, Serving};
+use crate::update::{self, ExitReason};
 use crate::window_size::Size;
 
 pub const PREFIX: &str = "/__linea_control/";
@@ -100,10 +102,27 @@ pub enum ControlRequest {
     Captions { video_id: String, lang: String, file: PathBuf },
     /// A report of a browser's tab, as the bridge takes it from the extension.
     ExtensionReport(Box<BrowserReport>),
+    /// New versions (`update`): what the app says of them, a look now, their page, and the restart that installs one.
+    Update,
+    UpdateCheck,
+    UpdateOpen,
+    /// The app ends, once this is answered ([`leaves`]).
+    Leave(Leaving),
     /// Click the first element matching a CSS selector (spec 7.4: drive the UI without a mouse).
     Click(String),
     /// Evaluate a JavaScript expression in the window and return it as a string (debugging).
     Eval(String),
+}
+
+/// The way out a request asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    /// The tray's "Quit Linea" and "Restart now".
+    Quit,
+    Restart,
+    /// Cmd-Q's.
+    #[cfg(target_os = "macos")]
+    System,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,6 +260,13 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             serde_json::from_str::<CaptionsBody>(body).map(|b| ControlRequest::Captions { video_id: b.video_id, lang: b.lang, file: b.file }).map_err(bad)
         }
         ("POST", Some("extension/report")) => serde_json::from_str(body).map(|report| ControlRequest::ExtensionReport(Box::new(report))).map_err(bad),
+        ("GET", Some("update")) => Ok(ControlRequest::Update),
+        ("POST", Some("update/check")) => Ok(ControlRequest::UpdateCheck),
+        ("POST", Some("update/open")) => Ok(ControlRequest::UpdateOpen),
+        ("POST", Some("update/restart")) => Ok(ControlRequest::Leave(Leaving::Restart)),
+        ("POST", Some("quit")) => Ok(ControlRequest::Leave(Leaving::Quit)),
+        #[cfg(target_os = "macos")]
+        ("POST", Some("quit?as=system")) => Ok(ControlRequest::Leave(Leaving::System)),
         ("POST", Some("eval")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::Eval(b.expression)).map_err(bad),
         ("POST", Some("click")) => serde_json::from_str::<ClickBody>(body).map(|b| ControlRequest::Click(b.selector)).map_err(bad),
         _ => Err(RouteError::NotFound),
@@ -257,20 +283,42 @@ pub(super) fn listen_on(port: u16) -> std::io::Result<tiny_http::Server> {
     tiny_http::Server::http(("127.0.0.1", port)).map_err(|error| std::io::Error::other(format!("the control server cannot listen on 127.0.0.1:{port}: {error}")))
 }
 
-/// Answers `server`'s requests in its own thread.
+/// Answers `server`'s requests in its own thread, until the app ends (`port::leave_all`).
 pub fn start(app: AppHandle, server: tiny_http::Server) {
-    std::thread::spawn(move || {
-        for mut request in server.incoming_requests() {
-            let mut body = String::new();
-            let _ = request.as_reader().read_to_string(&mut body);
-            let (status, payload) = handle(&app, route(request.method().as_str(), request.url(), &body));
-            let mut response = tiny_http::Response::from_string(payload).with_status_code(status);
-            if let Ok(header) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
-                response.add_header(header);
-            }
-            let _ = request.respond(response);
+    let of = app.clone();
+    let serving = Serving::new(server, move |mut request| {
+        let mut body = String::new();
+        let _ = request.as_reader().read_to_string(&mut body);
+        let asked = route(request.method().as_str(), request.url(), &body);
+        let leaving = leaves(&asked);
+        let (status, payload) = handle(&app, asked);
+        let mut response = tiny_http::Response::from_string(payload).with_status_code(status);
+        if let Ok(header) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
+            response.add_header(header);
+        }
+        let _ = request.respond(response);
+        if let Some(leaving) = leaving {
+            leave(&app, leaving);
         }
     });
+    of.state::<port::Open>().keep(serving);
+}
+
+/// What is done only after the answer went: the process that would send it is ending.
+pub(super) fn leaves(request: &Result<ControlRequest, RouteError>) -> Option<Leaving> {
+    match request {
+        Ok(ControlRequest::Leave(leaving)) => Some(*leaving),
+        _ => None,
+    }
+}
+
+fn leave(app: &AppHandle, leaving: Leaving) {
+    match leaving {
+        Leaving::Quit => crate::app_exit::quit(app, ExitReason::Quit),
+        Leaving::Restart => crate::app_exit::quit(app, ExitReason::RestartNow),
+        #[cfg(target_os = "macos")]
+        Leaving::System => crate::app_exit::terminate(),
+    }
 }
 
 fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16, String) {
@@ -362,6 +410,16 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 None => (504, r#"{"error":"the sheet did not answer"}"#.into()),
             }
         }
+        Ok(ControlRequest::Update) => (200, serde_json::to_string(&update::update_state(app.clone())).unwrap_or_default()),
+        Ok(ControlRequest::UpdateCheck) => {
+            update::look_now(app);
+            (202, String::new())
+        }
+        Ok(ControlRequest::UpdateOpen) => {
+            update::update_open_release(app.clone());
+            (202, String::new())
+        }
+        Ok(ControlRequest::Leave(_)) => (202, String::new()),
         Ok(ControlRequest::Home) => (200, app.state::<AppContext>().home.made_of().to_string()),
         Ok(ControlRequest::ExtensionReport(report)) => match crate::bridge::server::take_report(*report, &context.bridge) {
             Some(reply) => (200, serde_json::to_string(&reply).unwrap_or_default()),

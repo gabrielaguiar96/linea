@@ -28,6 +28,9 @@ env:
   LINEA_EXTENSION_GATE: "1"
   LINEA_GATE_OUT: gate.jsonl
 
+permissions:
+  contents: read
+
 jobs:
   gate:
     strategy:

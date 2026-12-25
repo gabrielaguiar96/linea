@@ -6,8 +6,10 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WindowEvent, Wry};
 
 use crate::app_state::AppContext;
+use crate::app_exit::quit;
 use crate::bridge::preference::Preferences;
-use crate::player::window::{hide_main, quit, toggle_main};
+use crate::player::window::{hide_main, toggle_main};
+use crate::update::{self, ExitReason, Status, UpdateState};
 
 /// A test run nobody sees, on a Mac someone is using (`control::background`): the window takes no focus, the
 /// menu bar gets no icon. Never in a release.
@@ -26,13 +28,46 @@ pub struct TrayLabels {
     pub strip: &'static str,
     pub sign_out: &'static str,
     pub quit: &'static str,
+    pub check_updates: &'static str,
+    pub restart: &'static str,
+    /// Around the version: ready, and only told.
+    ready: (&'static str, &'static str),
+    available: (&'static str, &'static str),
+}
+
+/// What the tray says of a new version.
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateLine {
+    /// It waits for the app to end; "Restart now" is under it.
+    Ready(String),
+    /// Its page opens by it.
+    Available(String),
+}
+
+fn update_line(labels: &TrayLabels, status: &Status) -> Option<UpdateLine> {
+    let around = |(before, after): (&str, &str), version: &str| format!("{before}{version}{after}");
+    match status {
+        Status::Ready { version } => Some(UpdateLine::Ready(around(labels.ready, version))),
+        Status::Available { version, .. } => Some(UpdateLine::Available(around(labels.available, version))),
+        _ => None,
+    }
 }
 
 pub fn tray_labels(locale: Option<&str>) -> TrayLabels {
     if locale.is_some_and(|l| l.to_lowercase().starts_with("pt")) {
-        TrayLabels { toggle: "Mostrar/Esconder letra", youtube: "YouTube", strip: "Letra no vídeo do navegador", sign_out: "Sair do YouTube Music", quit: "Sair do Linea" }
+        TrayLabels { toggle: "Mostrar/Esconder letra", youtube: "YouTube", strip: "Letra no vídeo do navegador", sign_out: "Sair do YouTube Music", quit: "Sair do Linea",
+            check_updates: "Procurar atualizações automaticamente",
+            restart: "Reiniciar agora",
+            ready: ("Linea ", " pronto: entra quando você sair"),
+            available: ("Linea ", " disponível: ver novidades"),
+        }
     } else {
-        TrayLabels { toggle: "Show/Hide lyrics", youtube: "YouTube", strip: "Lyrics on the browser's video", sign_out: "Sign out of YouTube Music", quit: "Quit Linea" }
+        TrayLabels { toggle: "Show/Hide lyrics", youtube: "YouTube", strip: "Lyrics on the browser's video", sign_out: "Sign out of YouTube Music", quit: "Quit Linea",
+            check_updates: "Check for updates automatically",
+            restart: "Restart now",
+            ready: ("Linea ", " is ready: it goes in when you quit"),
+            available: ("Linea ", " is available: see what's new"),
+        }
     }
 }
 
@@ -72,6 +107,43 @@ fn turn_strip(app: &AppHandle) {
     tray_strip(app, attach_to_video);
 }
 
+/// The tray's lines of a new version, in the menu only while there is something to say.
+struct UpdateItems {
+    menu: Menu<Wry>,
+    labels: TrayLabels,
+    /// The one after them.
+    before: MenuItem<Wry>,
+    ready: MenuItem<Wry>,
+    restart: MenuItem<Wry>,
+    available: MenuItem<Wry>,
+}
+
+impl UpdateItems {
+    fn show(&self, status: &Status) -> tauri::Result<()> {
+        for item in [&self.ready, &self.restart, &self.available] {
+            if self.menu.get(item.id()).is_some() {
+                self.menu.remove(item)?;
+            }
+        }
+        let (items, text): (&[&MenuItem<Wry>], _) = match update_line(&self.labels, status) {
+            Some(UpdateLine::Ready(text)) => (&[&self.ready, &self.restart], text),
+            Some(UpdateLine::Available(text)) => (&[&self.available], text),
+            None => return Ok(()),
+        };
+        items[0].set_text(text)?;
+        let at = self.menu.items()?.iter().position(|item| item.id() == self.before.id()).unwrap_or(0);
+        items.iter().enumerate().try_for_each(|(i, item)| self.menu.insert(*item, at + i))
+    }
+}
+
+pub fn tray_update(app: &AppHandle, state: &UpdateState) {
+    if let Some(items) = app.try_state::<UpdateItems>() {
+        if let Err(error) = items.show(&state.status) {
+            tracing::warn!(%error, "the tray does not say of the new version");
+        }
+    }
+}
+
 /// The tray icon. A desktop without a tray (a bare virtual display) just runs without one.
 pub fn install_tray(app: &AppHandle) {
     if out_of_sight() {
@@ -89,14 +161,36 @@ pub fn install_tray(app: &AppHandle) {
         let menu = Menu::with_items(app, &[&toggle_item, &youtube_item, &strip_item, &sign_out_item, &quit_item])?;
         app.manage(SignOut(sign_out_item));
         app.manage(OnVideo(strip_item));
-        let mut tray = TrayIconBuilder::with_id("linea").menu(&menu).tooltip("Linea").on_menu_event(|app, event| match event.id.as_ref() {
+        let checks_item = CheckMenuItem::with_id(app, "check-updates", labels.check_updates, true, crate::settings::get_settings().check_updates, None::<&str>)?;
+        if update::looks(app) {
+            menu.insert(&checks_item, 4)?;
+            let line = |id: &str, text: &str, enabled| MenuItem::with_id(app, id, text, enabled, None::<&str>);
+            app.manage(UpdateItems {
+                menu: menu.clone(),
+                labels,
+                before: quit_item,
+                ready: line("update-ready", "", false)?,
+                restart: line("update-restart", labels.restart, true)?,
+                available: line("update-available", "", true)?,
+            });
+        }
+        let mut tray = TrayIconBuilder::with_id("linea").menu(&menu).tooltip("Linea").on_menu_event(move |app, event| match event.id.as_ref() {
             "toggle" => toggle_main(app),
             "youtube" => open_youtube(app),
             "strip" => turn_strip(app),
             "sign-out" => crate::ytmusic::account::music_sign_out(app.clone()),
-            "quit" => quit(app),
+            "check-updates" => update::set_wanted(app, checks_item.is_checked().unwrap_or(true)),
+            "update-restart" => quit(app, ExitReason::RestartNow),
+            "update-available" => update::update_open_release(app.clone()),
+            "quit" => quit(app, ExitReason::Quit),
             _ => {}
         });
+        // The menu bar paints a shape in its own color; the other systems' trays show the app's icon.
+        #[cfg(target_os = "macos")]
+        {
+            tray = tray.icon_templated(tauri::include_image!("icons/menu-bar.png"));
+        }
+        #[cfg(not(target_os = "macos"))]
         if let Some(icon) = app.default_window_icon() {
             tray = tray.icon(icon.clone());
         }
@@ -136,5 +230,21 @@ mod tests {
         assert_eq!((tray_labels(Some("pt-BR")).sign_out, tray_labels(None).sign_out), ("Sair do YouTube Music", "Sign out of YouTube Music"));
         assert_eq!((tray_labels(Some("pt-BR")).strip, tray_labels(None).strip), ("Letra no vídeo do navegador", "Lyrics on the browser's video"));
         assert_eq!((tray_labels(Some("pt-BR")).youtube, tray_labels(Some("en-US")).youtube), ("YouTube", "YouTube"));
+        assert_eq!((tray_labels(Some("pt-BR")).check_updates, tray_labels(None).check_updates), ("Procurar atualizações automaticamente", "Check for updates automatically"));
+        assert_eq!((tray_labels(Some("pt-BR")).restart, tray_labels(None).restart), ("Reiniciar agora", "Restart now"));
+    }
+
+    #[test]
+    fn tray_says_only_a_version_that_is_there() {
+        let line = |locale, status: Status| update_line(&tray_labels(locale), &status);
+        let version = || "0.0.2".to_string();
+        assert_eq!(line(Some("pt-BR"), Status::Ready { version: version() }), Some(UpdateLine::Ready("Linea 0.0.2 pronto: entra quando você sair".into())));
+        assert_eq!(line(None, Status::Ready { version: version() }), Some(UpdateLine::Ready("Linea 0.0.2 is ready: it goes in when you quit".into())));
+        let available = || Status::Available { version: version(), notes: None, url: String::new() };
+        assert_eq!(line(Some("pt-BR"), available()), Some(UpdateLine::Available("Linea 0.0.2 disponível: ver novidades".into())));
+        assert_eq!(line(None, available()), Some(UpdateLine::Available("Linea 0.0.2 is available: see what's new".into())));
+        for quiet in [Status::Idle, Status::Checking, Status::UpToDate, Status::Downloading { version: version(), percent: Some(3) }] {
+            assert_eq!(line(None, quiet), None);
+        }
     }
 }

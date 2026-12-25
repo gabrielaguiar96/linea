@@ -1,7 +1,6 @@
 //! The bridge's server: two routes, each of them for the extension alone (`security`).
 use std::io::Read;
 use std::sync::{Arc, OnceLock};
-use std::thread::JoinHandle;
 
 use linea_core::browser::{validate, BridgeStatus, BrowserCell, BrowserReport};
 use serde::{Deserialize, Serialize};
@@ -9,6 +8,7 @@ use tiny_http::{Header, Request, Response, Server};
 
 use super::preference::{PreferenceStore, Preferences};
 use super::security::{check, Head, MAX_BODY_BYTES};
+use crate::port::Serving;
 
 /// What the tab that reported is told: whether the lyrics are on its video, and whether YouTube's own captions go meanwhile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -55,34 +55,11 @@ impl Served {
     }
 }
 
-/// Serves until it is dropped.
-pub struct BridgeServer {
-    server: Arc<Server>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for BridgeServer {
-    fn drop(&mut self) {
-        self.server.unblock();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-#[cfg(test)]
-impl BridgeServer {
-    /// Its address, as the `Host` of a request names it.
-    pub fn host(&self) -> String {
-        self.server.server_addr().to_string()
-    }
-}
-
 /// Listens on `127.0.0.1:port`. `None`: something else has the port, the cell says so, and the app goes on without the
 /// extension.
-pub fn start(port: u16, served: Arc<Served>) -> Option<BridgeServer> {
+pub fn start(port: u16, served: Arc<Served>) -> Option<Serving> {
     let server = match Server::http(("127.0.0.1", port)) {
-        Ok(server) => Arc::new(server),
+        Ok(server) => server,
         Err(error) => {
             tracing::warn!(%error, port, "the browser's extension has no way in: the port is taken");
             served.cell.set_bridge(BridgeStatus::PortBusy);
@@ -90,13 +67,8 @@ pub fn start(port: u16, served: Arc<Served>) -> Option<BridgeServer> {
         }
     };
     served.cell.set_bridge(BridgeStatus::On);
-    let (requests, host) = (server.clone(), server.server_addr().to_string());
-    let thread = std::thread::spawn(move || {
-        for request in requests.incoming_requests() {
-            answer(request, &host, &served);
-        }
-    });
-    Some(BridgeServer { server, thread: Some(thread) })
+    let host = server.server_addr().to_string();
+    Some(Serving::new(server, move |request| answer(request, &host, &served)))
 }
 
 struct Answer {

@@ -17,7 +17,7 @@ e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem núm
 | 2. O `fetch` de uma página é recusado (só o preflight sai) | sim | sim | sim |
 | 2. A página sabe se a janela dela está na frente | sim | sim ⁶ | sim |
 | 3. Erro da posição do vídeo a 1× | 0 px | 0 px | 0 px ⁴ |
-| 3. A 1,5× e a 2× | 1,5 px e 0 px | 1,8 px a 1,5× (Edge: 0,5 px) ⁵ | falta medir (Retina) |
+| 3. A 1,5× e a 2× | 1,5 px e 0 px | 1,8 px a 1,5× (Edge: 0,5 px) ⁵ | 0 px a 2× (Retina) ⁷ |
 | 3. Com a barra de favoritos | igual | igual | igual |
 | 4. Erro da faixa posta no lugar calculado | 0 px; 1 px a 1,5× | 0 px; 2 px a 1,5× | 0 px ⁴ |
 | 4. O clique atravessa a faixa | sim ¹ | sim | sim |
@@ -41,6 +41,9 @@ comum, com ícone no Dock, e a janela dele não entra no espaço de tela cheia d
 mode", que só existe com a extensão carregada de uma pasta. Visto pelo nome da janela nas quatro
 rodadas do CI que o leram. Com o foco nele a faixa não entra, como com o foco em qualquer outra janela: a suíte do app espera
 que ele venha e devolve a página à frente antes de pedir a faixa.
+
+⁷ No Mac do dono (macOS 27, tela de 1470 × 840 a 2×), em 2026-12-25: a faixa a 0 px do vídeo nos três lugares da tela, com e sem a
+barra de favoritos. O vídeo de 1280 × 720 não coube nela. O foco não se perdeu, e a tela cheia foi dita.
 
 ## O app de verdade a 150 % (Windows 11, 2026-12-25)
 
@@ -172,9 +175,9 @@ frente, com o mesmo vídeo. No log, o Windows teve uma só sessão do navegador 
 - **No anúncio**, o `mediaSession` e o sistema mostram o título, o artista e a duração **do anúncio**, tocando, e o sistema se
   atrasa até 2 s. O `videoDetails` já é o do vídeo desde cerca de 130 ms depois da troca. É de onde vêm os nomes durante o
   anúncio, e a regra está no plano (Global Constraints).
-- Falta medir: com a conta do dono, no Mac.
-- `scripts/extension/owner-mac.ts` mede o resto no Mac de uma pessoa, sem conta: a tela Retina, os nomes e uma recarga da página. O
-  `--check` diz o que falta sem abrir nada, e uma rodada interrompida não deixa nada (`tests/extension/owner-mac.e2e.test.ts`, no CI).
+- **No Mac, não medido** (2026-12-25): ao perfil novo e sem conta do `scripts/extension/owner-mac.ts`, o YouTube respondeu com a tela
+  anti-robô logo no primeiro vídeo, e a rodada parou ali, como deve. Não se repete: o YouTube de verdade no Mac é o dono a usar a
+  extensão no navegador dele. A tela Retina, que não depende do YouTube, foi medida (nota 7).
 
 ## A extensão e o app no YouTube de verdade (Linux, 2026-12-25)
 

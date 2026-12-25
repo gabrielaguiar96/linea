@@ -107,12 +107,38 @@ async fn ytimg_thumbnails_are_not_kept_on_disk() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a cover is kept on disk");
 }
 
+/// Another Linea may be reading it: what it opened stays whole, for half a cover would pass for one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cover_never_changes_under_who_reads_it() {
+    use std::io::Read;
+    let dir = tempfile::tempdir().unwrap();
+    let url = serve(&[0xFF, 0xD8, 0xFF, 1]).await;
+    fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap();
+    let kept = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
+    std::fs::write(&kept, b"of before, and no picture").unwrap();
+    let mut reader = std::fs::File::open(&kept).unwrap();
+    fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap();
+    let mut read = Vec::new();
+    reader.read_to_end(&mut read).unwrap();
+    assert_eq!(read, b"of before, and no picture");
+    assert_eq!(std::fs::read(&kept).unwrap(), [0xFF, 0xD8, 0xFF, 1]);
+}
+
 #[tokio::test]
 async fn data_url_refuses_before_any_download() {
     let dir = tempfile::tempdir().unwrap();
     let refused = artwork_data_url("https://evil.example/somebody.jpg?token=1", dir.path()).await.unwrap_err();
     assert_eq!(refused, ArtworkFetchError::NotAllowed("evil.example".into()));
     assert_eq!(refused.to_string(), "no picture is taken from evil.example", "the host alone");
+}
+
+/// The error reaches the log (`artwork_data_url` of the app), and a picture's address says what plays.
+#[tokio::test]
+async fn a_failed_download_never_says_the_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let Err(ArtworkFetchError::Http(error)) = fetch_data_url("http://127.0.0.1:1/vi/a-video/hq.jpg", dir.path(), ImageKind::Cover).await else { panic!("nothing answers there") };
+    assert!(!error.contains("a-video") && !error.contains("127.0.0.1"), "{error}");
 }
 
 /// A local server answering every request with `head` + `body` as given (status line included).

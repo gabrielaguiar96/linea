@@ -3,7 +3,6 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use linea_core::browser::{extension_id_from_key, BridgeStatus, BrowserCell};
 use serde_json::{json, Value};
@@ -11,10 +10,11 @@ use serde_json::{json, Value};
 use super::invite::invited;
 use super::preference::PreferenceStore;
 use super::security::{EXTENSION_ORIGINS, MAX_BODY_BYTES};
-use super::server::{start, BridgeServer, Served};
+use super::server::{start, Served};
+use crate::port::Serving;
 
 struct Bridge {
-    server: BridgeServer,
+    server: Serving,
     cell: BrowserCell,
     dir: tempfile::TempDir,
 }
@@ -236,19 +236,6 @@ fn a_busy_port_leaves_the_app_running() {
     let (cell, dir) = (BrowserCell::default(), tempfile::tempdir().unwrap());
     assert!(start(taken.local_addr().unwrap().port(), served(&cell, &dir)).is_none());
     assert_eq!(cell.state(0).bridge, BridgeStatus::PortBusy);
-}
-
-#[test]
-fn a_dropped_bridge_lets_go_of_its_port() {
-    let bridge = bridge();
-    let host = bridge.server.host();
-    drop(bridge.server);
-    // Tiny_http only wakes its listening thread, which closes the port right after.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while TcpStream::connect(&host).is_ok() {
-        assert!(Instant::now() < deadline, "the port is still taken");
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 #[test]

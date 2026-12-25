@@ -508,7 +508,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `bridge::preference::PreferenceStore::{open(dir), get(), set(Preferences)}`, dono do `extension.json` (`Preferences { attach_to_video }`).
   - `bridge::server`:
     - `Served { cell, preferences, reply }`, o que a ponte serve; o controle usa o mesmo (`AppContext.bridge`);
-    - `start(port: u16, served: Arc<Served>) -> Option<BridgeServer>`: `None` com a porta ocupada, e o `bridge` da célula fica `PortBusy`; no bind certo, `On`. Uma thread atende até o `drop`;
+    - `start(port: u16, served: Arc<Served>) -> Option<Serving>` (`src-tauri/src/port.rs`): `None` com a porta ocupada, e o `bridge` da célula fica `PortBusy`; no bind certo, `On`. Uma thread atende até o `drop`, que devolve a porta; o app fá-lo no `RunEvent::Exit`, antes de "Reiniciar agora" abrir o próximo;
     - `Reply { attached: bool, hide_captions: bool }`, calculado pelo app para a aba que pediu (`BrowserCell::attached_to`);
     - `take_report(report, &Served) -> Option<Reply>`: o caminho único do relatório, da ponte e do controle.
   - `AppState.browser: Option<BrowserState>`, o da Task 2 (`None` sem extensão configurada); o `attach_blocked` vem da Task 5, uma das variantes de `AttachBlocked`.
@@ -767,7 +767,7 @@ Este texto descreve o que ficou (2026-12-25); o anterior listava 15 testes, e ho
   - o tempo do id e da faixa colada;
   - o erro da posição;
   - a camada de letra.
-  - **Linux, feito** (2026-12-25): os números estão em `docs/spikes/extension-gate.md`. No Mac do dono, `scripts/extension/owner-mac.ts`, quando ele quiser.
+  - **Linux, feito** (2026-12-25): os números estão em `docs/spikes/extension-gate.md`. No Mac do dono (2026-12-25) a tela Retina passou, e o YouTube respondeu com a tela anti-robô: ali quem o prova é o dono, com a extensão no navegador dele.
 - [ ] **Step 3: Pacote.**
   - O `extension/` sem compactação, carregado no Chrome for Testing e no Edge (VM Windows), tem o id de dev (`extension_id_from_key` do `key`).
   - O zip do CI não tem `key` no manifesto, e o resto do manifesto é igual ao do repo (`the_store_zip_has_no_key`).
