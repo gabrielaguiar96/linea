@@ -14,11 +14,10 @@
   import { VIDEO_RADIUS } from "../player/layout";
   import { PagePlace } from "../player/pagePlace.svelte";
   import SearchResults from "../player/SearchResults.svelte";
-  import AccountMenu from "./AccountMenu.svelte";
   import Card from "./Card.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf, retryAfterMs, rowsOf } from "./home";
+  import { adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, isSearch, keyOf, retryAfterMs, rowsOf } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
@@ -39,6 +38,8 @@
     onPlayed,
     onSong,
     onSignIn,
+    onAccount,
+    onSignOut,
     onPlayPause,
     onPrevious,
     onNext,
@@ -61,6 +62,9 @@
     /** Back to the song's own screen. */
     onSong: () => void;
     onSignIn: () => void;
+    /** Whether somebody is signed in, whenever that changes: the way out is in the window's bar. */
+    onAccount: (signedIn: boolean) => void;
+    onSignOut: () => void;
     onPlayPause: () => void;
     onPrevious: () => void;
     onNext: () => void;
@@ -87,7 +91,6 @@
   /** The list whose songs are on their way, and the one that did not open. */
   let opening = $state<string | null>(null);
   let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
-  const hour = new Date().getHours();
 
   /** The person asked again: it is being looked for, until there is an answer. */
   let again = $state(false);
@@ -160,7 +163,9 @@
   }
   const add = (result: SearchResult): Promise<unknown> => (offline ? Promise.resolve() : invoke("player_add", { result, next: false, play: false }));
 
-  const onSignOut = () => void (offline || invoke("music_sign_out"));
+  $effect(() => {
+    if (home) onAccount(home.signedIn);
+  });
 
   function onKey(event: KeyboardEvent) {
     const at = (event.target as HTMLElement).closest<HTMLElement>("[data-at]")?.dataset.at?.split(",").map(Number);
@@ -184,7 +189,7 @@
   <div class="found" style:top="{TOP_BAR.height}px" style:bottom="{listBottom}px" data-home-found><SearchResults view={search} onPlay={(result) => void choose(result)} onAdd={add} /></div>
 {/if}
 <!-- Under a list, the shelves stay where they were. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   class="home"
   class:covered={searched || panel !== undefined}
@@ -197,15 +202,11 @@
   bind:this={scroller}
   onscroll={nearEnd}
   onkeydown={onKey}
+  role="region"
+  aria-label={t("home")}
   data-home={shows}
   data-tauri-drag-region
 >
-  {#if shows !== "failed" || home?.signedIn}
-    <div class="title">
-      <h1 style:font-size="{HOME.titlePx}px" data-contrast="meta">{t(homeTitle(home?.signedIn ?? false, hour))}</h1>
-      {#if home?.signedIn}<AccountMenu {onSignOut} />{/if}
-    </div>
-  {/if}
   {#if shows === "failed"}
     <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
   {:else if shows === "loading"}
@@ -327,26 +328,8 @@
   .shelf::-webkit-scrollbar {
     display: none;
   }
-  h1,
   h2 {
     margin: 0;
-  }
-  .title {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    height: 30px;
-    padding: 0 var(--side);
-  }
-  h1 {
-    font-weight: 750;
-    letter-spacing: -0.018em;
-    line-height: 30px;
-  }
-  .row {
-    margin-top: 12px;
   }
   .row + .row {
     margin-top: 20px;
@@ -446,9 +429,6 @@
     display: grid;
     place-items: center;
     height: 100%;
-  }
-  .title + .failed {
-    height: calc(100% - 30px);
   }
   .notice {
     position: absolute;

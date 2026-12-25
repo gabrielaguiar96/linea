@@ -627,6 +627,9 @@
     return () => clearTimeout(timer);
   });
 
+  /** Somebody is signed in, as the Home on the screen says. */
+  let account = $state(false);
+  const signOut = () => void (fixture || invoke("music_sign_out"));
   const sheetShown = $derived(signIn !== "closed" && surface === "home");
   $effect(() => {
     if (!fixture && signIn !== "closed" && !sheetShown) void invoke("music_sign_in_cancel");
@@ -952,6 +955,7 @@
         radio={queued}
         onQueue={queueOp}
         onAutoplay={setAutoplay}
+        onSignOut={surface === "home" && account ? signOut : undefined}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
@@ -968,6 +972,8 @@
               onPlayed={goOn}
               onSong={() => goOn(null)}
               onSignIn={() => void (fixture || invoke("music_sign_in"))}
+              onAccount={(signedIn) => (account = signedIn)}
+              onSignOut={signOut}
               onPlayPause={() => act({ kind: "playPause" })}
               onPrevious={() => act({ kind: "previous" })}
               onNext={() => act({ kind: "next" })}

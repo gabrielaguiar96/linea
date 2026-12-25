@@ -242,6 +242,13 @@ export const SHOTS: Shot[] = [
   { fixture: "home", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
   { fixture: "home", width: 440, height: 560, group: "home", tones: ["dark"], check: true, name: "home-440", optics: BAR },
   { fixture: "home-signed-in", width: 360, height: 420, group: "home", tones: ["dark"], check: true, name: "home-360", optics: BAR },
+  // The account's "…", last in the bar, and without one, at the owner's size and in the narrowest window.
+  // Pictures only: the window's edge cuts the second shelf's words as the list scrolls (the gate is on the other sizes).
+  { fixture: "home", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-820", optics: BAR },
+  { fixture: "home-grid", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-account-820", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
+  { fixture: "home", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-360-470", optics: BAR, dom: [{ selector: "[data-action=account]", count: 0 }] },
+  { fixture: "home-grid", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-account-360", optics: BAR },
+  { fixture: "home-song-account", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-song-account-360", optics: BAR },
   { fixture: "home", width: 1280, height: 800, group: "home", tones: ["dark"], check: true, name: "home-1280", optics: BAR },
   { fixture: "home-song", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
   { fixture: "home-signed-in", width: 960, height: 600, group: "home", tones: ["dark"], check: true, optics: BAR },

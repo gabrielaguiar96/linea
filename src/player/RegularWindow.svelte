@@ -35,6 +35,7 @@
     radio,
     onQueue,
     onAutoplay,
+    onSignOut,
     content,
   }: {
     panels: Panels;
@@ -60,6 +61,8 @@
     /** A queue row's play, move or remove (App's one `player_queue`). */
     onQueue: (op: QueueOp) => void;
     onAutoplay: (on: boolean) => void;
+    /** Home's, with somebody signed in (`PlayerChrome`). */
+    onSignOut?: () => void;
     /** The window's surface, given the panel to show in the lyrics' place (`undefined`: the lyrics). */
     content: Snippet<[Snippet | undefined]>;
   } = $props();
@@ -74,7 +77,7 @@
 {/if}
 <!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
 <div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
-  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} />
+  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} {onSignOut} />
 </div>
 
 {#snippet body()}
