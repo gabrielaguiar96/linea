@@ -50,6 +50,11 @@ fn server_command(bin: &Path, model: &Path, port: u16) -> Command {
     command.args(["-c", CONTEXT, "--parallel", "1", "-t", &threads.to_string()]);
     // No copies of past conversations in memory (8 GB of them by default), no web page, nothing from the network.
     command.args(["--cache-ram", "0", "--no-ui", "--offline"]);
+    // Read, and not mapped: a CPU keeps the weights in an order of its own, and a graphics card in its memory, so the file's
+    // pages would be there a second time. The Mac's GPU uses the pages themselves.
+    if !cfg!(target_os = "macos") {
+        command.args(["--load-mode", "none"]);
+    }
     command
 }
 
