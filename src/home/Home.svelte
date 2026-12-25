@@ -18,7 +18,7 @@
   import Card from "./Card.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf, retryAfterMs, rowsOf } from "./home";
+  import { adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf, retryAfterMs, rowsOf } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
@@ -236,7 +236,7 @@
             <div class="shelf">
               {#each shelf.items as item, at (`${at}:${keyOf(item)}`)}
                 <div data-at="{rowAt},{cards(row, nth) + at}">
-                  <Card {item} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
+                  <Card {item} side={coverSide(width)} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
                 </div>
               {/each}
             </div>
