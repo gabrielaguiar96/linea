@@ -111,7 +111,7 @@
   /** The item of Linea's player that is the window's track; `null` when the track is another player's. */
   const playerItem = $derived(player === null || player.current === null || (!fixture && view.videoId === null) ? null : (player.queue[player.current] ?? null));
   /** The other recording, just asked for: the player turns to it in a moment, or once its ad is over. */
-  let turning = $state<Turning | null>(null);
+  let turning = $state.raw<Turning | null>(null);
   /** The recording that plays, or is to; `null` for another player's track. */
   const recording = $derived(playerItem === null ? null : turning?.ids.includes(playerItem.videoId) ? turning.view : recordingOf(playerItem, player?.clip));
   /** What two columns show of this track. */
@@ -384,9 +384,11 @@
   function pressed(button: FormButton) {
     if (fixture) return;
     if (button === "music" || button === "video") {
-      if (playerItem !== null) turning = turnTo(playerItem, button);
+      const asked = playerItem && (turning = turnTo(playerItem, button, turning));
       if (settings.playerView !== button) saveSettings({ ...settings, playerView: button });
-      void invoke("player_recording", { view: button }).catch(() => (turning = null));
+      void invoke("player_recording", { view: button }).catch(() => {
+        if (turning === asked) turning = null; // and not what was pressed after it
+      });
       if (button === "music") return; // the window stays in its form (`settleTwo`)
     }
     inWindow(async () => {
@@ -395,9 +397,11 @@
       const at = placeNow(now);
       const from = formAt(at);
       const form = press(button, { form: from, twoColumns: settings.twoColumns });
-      if (form === from) return;
       const fixed = compactForm !== null;
-      const shows = from !== "two" && hasTrack ? two : twoShown;
+      // The mini-player has no clip: from there it opens at once, also to the form it came from.
+      const opens = fixed && button === "video" && hasTrack;
+      if (form === from && !opens) return;
+      const shows = (from !== "two" || opens) && hasTrack ? two : twoShown;
       if (form === "bar") {
         const { width } = fixed ? sizeOf(from as TallForm, twoShown, away ?? settings, now.room) : at;
         away = null;
