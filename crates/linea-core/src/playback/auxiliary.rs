@@ -1,0 +1,51 @@
+//! The lines under the lyrics' own: what the person wants of them, and how the lyrics of the current track read. The hub
+//! (`hub.rs`) says when.
+use serde::{Deserialize, Serialize};
+
+use crate::lang::romanize::{applies, romanize_lines, Romanization};
+use crate::types::LyricLine;
+
+/// Which auxiliary lines the person wants. One that a file or a caller leaves out is as nobody chose it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AuxPrefs {
+    /// How a line in Japanese, Chinese or Korean reads, in Latin letters.
+    pub romanize: bool,
+}
+
+impl Default for AuxPrefs {
+    fn default() -> Self {
+        Self { romanize: true }
+    }
+}
+
+/// How the lyrics as found read, of one text of them: their times say nothing here.
+pub(super) enum Reading {
+    /// Nobody asked: there are no lyrics, or the person had it off as they came.
+    Unread,
+    Asked,
+    /// Empty: they are in Latin letters already.
+    Read(Romanization),
+}
+
+impl Reading {
+    pub(super) fn lines(&self) -> Option<&Romanization> {
+        match self {
+            Self::Read(lines) if !lines.is_empty() => Some(lines),
+            _ => None,
+        }
+    }
+}
+
+/// Reads `lines` off the async threads: the first Japanese lyrics of a run open the dictionary (~50 ms). Lyrics with
+/// nothing to read are answered at once.
+pub(super) async fn read(lines: &[LyricLine]) -> Romanization {
+    if !applies(lines) {
+        return Romanization::new();
+    }
+    let lines = lines.to_vec();
+    tokio::task::spawn_blocking(move || romanize_lines(&lines)).await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "the lyrics were not romanized");
+        Romanization::new()
+    })
+}

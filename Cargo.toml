@@ -25,3 +25,14 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sentencepiece-sys]
 opt-level = 3
+# The Japanese dictionary is unpacked at its first line (linea-core's lang::romanize): seconds unoptimized, on a budget of 3 s.
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.lindera-dictionary]
+opt-level = 3
+[profile.dev.package.lindera-segmenter]
+opt-level = 3

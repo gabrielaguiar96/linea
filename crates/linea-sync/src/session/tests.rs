@@ -728,38 +728,6 @@ fn the_synthetic_lyrics_read_as_english() {
     assert_eq!(language_of(&synced_lines()), Some("en"));
 }
 
-fn lines_of(texts: &[&str]) -> Vec<LyricLine> {
-    texts.iter().map(|t| LyricLine { id: String::new(), text: t.to_string(), timestamp_ms: None }).collect()
-}
-
-#[test]
-fn language_from_lyrics() {
-    let cases: [(&[&str], &str); 7] = [
-        (&["너를 처음 만난 그날 밤", "내 마음은 하늘을 날았어"], "ko"),
-        (&["君と見た夜空を忘れない", "あの日の約束を"], "ja"),
-        // More kanji than kana: still Japanese.
-        (&["永遠不変愛情世界時間空中", "夢の"], "ja"),
-        (&["我们一起走过的那些年", "月光照亮回家的路"], "zh"),
-        (&["Eu sei que vou te amar por toda a minha vida", "Não há saudade que não passe com você aqui"], "pt"),
-        (&["Quiero bailar contigo toda la noche", "Y olvidar que el mundo se acaba mañana"], "es"),
-        (&["I will always remember the night we met", "When the stars were shining over the town"], "en"),
-    ];
-    for (texts, expected) in cases {
-        assert_eq!(language_of(&lines_of(texts)), Some(expected), "{texts:?}");
-    }
-    // A song has the language of most of it, whatever it borrows.
-    let english = "I will always remember the night we met when the stars were shining over the town";
-    let chinese = ["我们一起走过的那些年", "月光照亮回家的路", "风吹过你的长发", "我还在原地等你"];
-    let korean = ["너를 처음 만난 그날 밤", "내 마음은 하늘을 날았어"];
-    let of = |lines: &[&str]| language_of(&lines_of(lines));
-    assert_eq!(of(&[english, english, english, "사랑해"]), Some("en"), "one Korean line");
-    assert_eq!(of(&[english, english, english, "愛してる"]), Some("en"), "one Japanese line");
-    assert_eq!(of(&[&chinese[..], &["鮮の味"]].concat()), Some("zh"), "a の in Chinese");
-    assert_eq!(of(&[korean[0], korean[1], english, "忘れない"]), Some("ko"), "Korean, with a chorus in English");
-    assert_eq!(of(&["Eu sei que vou te amar por toda a minha vida", "Não há saudade que não passe com você aqui", "東京"]), Some("pt"));
-    assert_eq!(language_of(&lines_of(&["Szeretlek téged, mint a nap a földet és az éjszaka csendes"])), None);
-}
-
 #[tokio::test(start_paused = true)]
 async fn words_are_cached_per_video_id() {
     let first = Rig::new(FakeFetcher::with_id("vid-a"));

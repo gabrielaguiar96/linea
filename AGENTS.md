@@ -387,6 +387,18 @@ person wrote for the video, only correct their timing.
   tags and publishes. The repository's variable `LINEA_MAC_SIGNING` says how the Mac's is signed: `adhoc`, or
   `developer-id`, refused until the notarization is written (the plan's Task 8).
 
+## Under each line of the lyrics
+
+- **How a line in Japanese, Chinese or Korean reads** (`crates/linea-core/src/lang/romanize/`): rules and dictionaries in the
+  app, with nothing downloaded. The script of each stretch says who reads it, and the language of the whole lyrics only decides
+  the Han (`lang::language_of`, the one owner of the language, the audio sync's too). It comes in the same state as the lyrics
+  (`LyricsState.romanization`), in every form but the bar and the strip on a video, which are one line.
+- The dictionaries are files of the repository, made by `scripts/dictionaries/` (`make-ipadic.sh`, `make-pinyin.ts`): never edit
+  them by hand. A reading that is wrong is put right in the tables of those scripts, or in `ja.rs`. To read some lines:
+  `cargo run -p linea-core --release --example romanize -- FILE`.
+- What the person wants there is `aux-lines.json` (`src-tauri/src/aux_settings.rs`), changed by the tray and by
+  `linea-ctl aux --romanize on|off` through the same `set_aux`. No file may be called `aux.*`: Windows takes none by that name.
+
 ## Speech runtime
 
 One model and one runtime, everywhere (decided 2026-12-07):

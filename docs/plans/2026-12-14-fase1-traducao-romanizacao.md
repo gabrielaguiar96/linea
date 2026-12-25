@@ -8,7 +8,7 @@
 - **Língua da letra, um dono só.** O `language_of` de hoje (`crates/linea-sync/src/session/lang.rs:26`, que decide pela escrita e depois pelo `whatlang`) muda para o `linea-core` e passa a servir a sincronia, a romanização e a tradução. Não nasce um segundo detector.
 - **Romanização (pura, `linea-core`):** `lang::romanize`.
   - japonês: análise morfológica com dicionário (Lindera + IPADIC), leitura em kana e depois romaji;
-  - chinês: pinyin caractere a caractere;
+  - chinês: pinyin, com as leituras de palavra de uma lista de frases;
   - coreano: romanização revisada com as regras de som, escrita no próprio repo.
 
   O romanizador é escolhido pela escrita de cada trecho:
@@ -30,7 +30,7 @@
   - A escolha de GPU continua uma só: o `llama-server` lê o mesmo `backend.json`. Não há segunda sondagem.
   - Ganha uma trava de prioridade (`Accelerator`): um pedaço do ASR que espera passa na frente do próximo lote de tradução.
 - **Estado:** a romanização e a tradução ficam em campos paralelos do `LyricsState`, indexados pelo id da linha. O texto das linhas não muda: a tradução fica fora do `LyricLine`, porque o `sameLines` de `src/lib/state.ts:78-87` só compara id, texto, tempo e palavras. Os ids sobrevivem aos `Times` da sincronia, porque o `with_times` clona o documento original e só troca os tempos (`crates/linea-core/src/playback/sync.rs:72`).
-- **UI:** a linha auxiliar fica sob a original nos modos Coluna e Wide e não aparece na Barra. A lista da letra é o `LyricLines.svelte`, que já desenha a linha auxiliar pela prop `aux: Record<string, string[]>` (a romanização e depois a tradução; os números moram no `AUX` de `src/lib/look.ts`). O plano 6 só alimenta essa prop a partir do `state`, no `App.svelte`, para o `<PlayingTwoCol>` (Coluna e Wide). O `PlayerLyrics` do modo YouTube não ganha a prop `aux`, e o `LyricLines` dele fica com o padrão `null`, porque o plano 6 diz Coluna e Wide.
+- **UI:** a linha auxiliar fica sob a original em uma coluna e em duas, com a capa ou com o clipe ao lado, e não aparece na Barra nem na faixa sobre o vídeo do navegador, que são uma linha só. Uma árvore só desenha as formas (`src/lib/Playing.svelte`), e a lista da letra é o `LyricLines.svelte`, com a prop `aux: Record<string, string[]>` (a romanização e depois a tradução; os números moram no `AUX` de `src/lib/look.ts`). Quem a monta do `state` é o `auxLines` de `src/lib/auxLines.ts`.
 
 **Tech Stack:** Rust (tokio, reqwest, serde, `lindera` com IPADIC, `pinyin`, `ct2rs`; versões a fixar no portão), llama.cpp `llama-server` (release fixada), Qwen3 4B Instruct 2507 GGUF, Opus-MT convertido para CTranslate2, Svelte 5, TypeScript e bun para o e2e.
 
@@ -128,7 +128,7 @@
 
     Sem hífens.
   - **Por trecho:** só Hangul, kana e Han são romanizados, pela regra do romanizador acima. Latim, números e pontuação passam como estão. Uma linha sem trecho a romanizar não ganha linha auxiliar. Linha instrumental e linha vazia também não.
-  - **Limite conhecido do chinês:** o pinyin caractere a caractere dá a leitura mais comum aos caracteres de várias leituras (了, 行, 长, 重, 得, 地). A Task 1 confere se o crate `pinyin` ou um segmentador por palavra (`jieba-rs`, a verificar) resolve isso sem mais download. Enquanto não, o limite fica declarado (decisão 2).
+  - **Limite conhecido do chinês:** uma lista de 7302 frases dá a leitura dos caracteres de várias leituras (行, 长, 重, 乐) dentro das palavras dela; fora delas vale a leitura mais comum. Em 89 mil frases do corpus CPP, um caractere ambíguo por frase, acerta 87,9 % (84,2 % sem a lista, numa amostra de 20 mil).
   - **Dicionário japonês embutido no binário** (decisão 3 do dono; é o que mantém a romanização pura, síncrona e sem estado de download), se custar ≤ 25 MB no executável. Acima disso, volta ao dono com o número.
 - **Tradução** (spec 4.6):
   - **Modelos** (spec 4.6; as revisões e os sha256 são fixados na Task 1 e escritos na Task 5):
@@ -351,7 +351,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 
 **Files:**
 - **Create:**
-  - `crates/linea-core/src/lang/{mod.rs,detect.rs,script.rs,romanize/mod.rs,romanize/ja.rs,romanize/zh.rs,romanize/ko.rs,tests.rs}`;
+  - `crates/linea-core/src/lang/{mod.rs,detect.rs,romanize/mod.rs,romanize/ja.rs,romanize/kana.rs,romanize/zh.rs,romanize/ko.rs,tests.rs}`;
   - `crates/linea-core/examples/romanize.rs`: lê um arquivo de linhas, decide a língua pelo `language_of` e imprime cada linha com a romanização embaixo (a amostra do Step 4).
 - **Modify:**
   - `crates/linea-core/{Cargo.toml,src/lib.rs}`: `whatlang = "0.16"`, `lindera` com o IPADIC embutido (decisão 3 do dono), `pinyin`;
@@ -361,7 +361,6 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 **Interfaces:**
 - **Produces:**
   - `lang::language_of(lines: &[&str]) -> Option<&'static str>`: a regra de `lang.rs:26` sem mudança, sobre textos.
-  - `lang::script::{is_kana, is_hangul, is_han}`.
   - `lang::romanize::romanize_line(language: &str, text: &str) -> Option<String>`: segue só a regra por trecho das Global Constraints. O `language` é a língua do documento e só decide o Han. Não há atalho "língua fora de `ja`/`zh`/`ko` dá `None`": Hangul e kana são romanizados em qualquer documento. `None` só quando a linha não tem trecho a romanizar.
   - `lang::romanize::romanize_lines(language: &str, lines: &[(String, String)]) -> HashMap<String, String>`: recebe pares (id, texto) e devolve id → romanização, só para as linhas com romanização.
   - O tokenizador japonês é criado uma vez por processo (`OnceLock`).
@@ -589,7 +588,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 ### Task 7: A linha auxiliar na janela e os controles
 
 **Files:**
-- **Create:** `src/lib/auxLines.ts`, `src/lib/auxLines.test.ts`.
+- **Create:** `src/lib/auxLines.ts`, `src/lib/auxLines.test.ts` (já existem, da romanização).
 - **Modify:**
   - `src/lib/{state.ts,state.test.ts,i18n.ts,i18n.test.ts,PlayingTwoCol.svelte,LyricLines.svelte,SyncPill.svelte}`: o `PlayingTwoCol` ganha a prop `notice: string | null` e a repassa ao `LyricLines`, que a passa ao `SyncPill` (o `LyricLines` é quem renderiza o `<SyncPill>`, ao lado do `pill`, e ganha a mesma prop `notice`, separada do `pill` para não misturar o selo da sincronia, que o e2e lê por `data-sync-status`, com o aviso); o `SyncPill` desenha a segunda pílula. A linha auxiliar e a prop `aux` do `LyricLines` já existem e não mudam;
   - `src/lib/fixtures.ts`: o `PfbFixture` já tem o `aux?` (o redesenho o trouxe; o plano 6 só o preenche) e ganha `approximateTiming?` e `notice?`, e entra a fixture `playing2col-notice-approx`, com as capas de `COVERS`, o selo de tempo aproximado e o aviso de preparo ao mesmo tempo, e romanização e tradução em duas linhas;
@@ -696,6 +695,19 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 - [ ] **Step 6:** commit `test(aux): romanização e tradução em background; modelo real; docs`.
 
 ---
+
+## A romanização, como ficou (2026-12-25)
+
+Feita antes da tradução, em um PR só dela: a Task 1 no Step 6, a Task 3, e das Tasks 4, 7 e 8 a parte da romanização. O texto acima foi corrigido onde o código de hoje o contradiz; os números de linha e os nomes `PlayingTwoCol`, `DockBar` e `PlayerLyrics` são de antes do redesenho (hoje `src/lib/Playing.svelte`, para todas as formas).
+
+- **Nomes:** nenhum arquivo se chama `aux.*`. O Windows reserva `aux` com qualquer extensão, e um checkout ou uma gravação com esse nome falha lá. Por isso `aux-lines.json`, `auxLines.ts`, `playback/auxiliary.rs`. `aux_settings.rs`, a rota `aux` e o subcomando `aux` podem.
+- **Dicionário japonês (Step 6):** o IPADIC embutido pelo Lindera como ele vem pesa 47,5 MB e reprovaria. Só com o que a leitura usa (a classe e a leitura de cada palavra), e comprimido, são 7,3 MB. Com a romanização inteira, o app de release passa de 17,4 para 25,4 MB (+8,0 MB, Linux), e usa ~23 MB de RAM a mais depois da primeira letra japonesa. `scripts/dictionaries/make-ipadic.sh` o refaz.
+- **Chinês (Step 6):** o crate `pinyin` por caractere e a lista `phrases.txt` (188 KB, de `scripts/dictionaries/make-pinyin.ts`), pelo maior casamento. O `jieba-rs` não entrou: com ele o acerto sobe 0,1 a 0,2 ponto. A lista grande do mesmo projeto subiria 1,5 ponto, mas junta dados de licenças que não cabem aqui (CC-CEDICT e zdic).
+- **Tempo:** 25 linhas japonesas, 52 ms na primeira letra e 0,2 ms depois; 20 chinesas, 2,2 ms e 0,04 ms; 15 coreanas, 0,05 ms (release, Linux).
+- **Estado:** `LyricsState.romanization`, por id da linha, calculada antes do lock nos dois caminhos que põem a letra (o laço e o "Tentar de novo"). Ligada no meio da faixa, o `tick` lê a letra que ainda não foi lida: ele olha o estado (`Reading::Unread`), e não há marca de "pendente". A tradução entra ao lado, em `AuxPrefs`, `AuxChange`, `LyricsState` e `auxLines`.
+- **Preferência:** `AuxStore` guarda e grava; `set_aux` é o único caminho (bandeja e CLI). Não há `get_aux` nem `set_aux` para a página: ela só recebe o estado.
+- **Fonte:** a Inter do app não tinha as vogais com tom do pinyin; `public/fonts/inter-variable-pinyin.woff2` (3,6 KB) tem as 18 que faltavam, da mesma versão.
+- **Limites:** o ㄴ que o coreano insere em palavras compostas só entra nas de 잎 (꽃잎); 得 no sentido de "ter de" (děi) sai "de"; um nome próprio japonês sai pela leitura mais comum do dicionário.
 
 ## Decisões do dono
 

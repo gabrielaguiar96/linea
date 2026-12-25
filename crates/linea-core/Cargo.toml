@@ -19,6 +19,13 @@ sha2 = "0.10"
 base64 = "0.22"
 unicode-normalization = "0.1"
 tempfile = "3"
+# The language of the lyrics and how they read in Latin letters (lang). `ipadic.bin.gz` is in the format of this very
+# Lindera: another version of it needs the dictionary packed again (scripts/dictionaries/make-ipadic.sh).
+whatlang = "0.16"
+lindera-dictionary = { version = "=7.4.3", default-features = false }
+lindera-segmenter = { version = "=7.4.3", default-features = false }
+flate2 = "1"
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util", "time", "net", "io-util"] }

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
-use zh::to_simplified;
+pub(crate) use zh::to_simplified;
 
 /// Han, Hiragana or Katakana (the Unicode script blocks of `\p{Script=...}`).
 pub fn is_cjk(ch: char) -> bool {

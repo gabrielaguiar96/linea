@@ -51,6 +51,15 @@ describe("applyState", () => {
     expect(view.activeIndex).toBeNull();
   });
 
+  test("how the lines read comes with them, keeps its object, and goes with them", () => {
+    const lyrics = { ...wire().lyrics, romanization: { l0: "yoru no umi" } };
+    const first = applyState(initialView, wire({ lyrics }));
+    expect(first.aux).toEqual({ l0: ["yoru no umi"] });
+    expect(applyState(first, wire({ lyrics: { ...lyrics, romanization: { l0: "yoru no umi" } } })).aux).toBe(first.aux);
+    expect(applyState(first, wire()).aux).toBeNull();
+    expect(applyState(first, wire({ lyrics: { ...lyrics, status: "loading", document: null } })).aux).toBeNull();
+  });
+
   test("the same document keeps the same lines array between ticks", () => {
     const first = applyState(initialView, wire());
     const second = applyState(first, wire({ activeLine: 0 }));
