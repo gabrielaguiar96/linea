@@ -184,8 +184,10 @@
     align-items: center;
     justify-content: space-between;
   }
-  /* Its right edge is the rows' own controls'. */
+  /* Its right edge is the rows' own controls'; its middle, the heading's capitals', which are under the middle of their box. */
   .switch {
+    position: relative;
+    top: 3px;
     flex: none;
     height: 24px;
     margin-right: 10px;
