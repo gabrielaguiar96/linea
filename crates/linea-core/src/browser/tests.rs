@@ -409,13 +409,15 @@ fn geometry() -> Geometry {
         screen_y: 40.0,
         outer_width: 1_400.0,
         outer_height: 900.0,
+        screen: Area { x: -1_440.0, y: 0.0, width: 1_440.0, height: 900.0 },
         inner_width: 1_400.0,
         inner_height: 780.0,
         device_pixel_ratio: 2.0,
         zoom: 1.0,
-        video: VideoRect { x: 24.0, y: -300.5, width: 640.0, height: 360.0 },
+        video: Area { x: 24.0, y: -300.5, width: 640.0, height: 360.0 },
         controls_visible: false,
         fullscreen: false,
+        page_at: Some(Point { x: 8.0, y: 80.0 }),
     }
 }
 

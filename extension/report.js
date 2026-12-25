@@ -95,7 +95,9 @@
 
   function readPlace() {
     const video = linea.videoGeometry.pickVideo();
-    return video && JSON.stringify(linea.videoGeometry.readGeometry(video));
+    const geometry = video && linea.videoGeometry.readGeometry(video);
+    // The pointer moves and the page does not.
+    return geometry && JSON.stringify({ ...geometry, pointer: geometry.pointer !== null });
   }
 
   /** What plays, by the names the system is told at this same moment. */

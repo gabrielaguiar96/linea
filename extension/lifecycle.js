@@ -32,6 +32,7 @@
     on(window, "message", player.handlePageMessage);
     for (const type of ["resize", "focus", "blur"]) on(window, type, burst);
     for (const type of ["fullscreenchange", "visibilitychange"]) on(document, type, burst);
+    on(window, "pointermove", videoGeometry.pointerMoved, true);
     // What a video says of itself does not bubble.
     on(document, "seeked", schedule, true);
     every(report.REPORT_INTERVAL_MS, schedule);

@@ -45,8 +45,14 @@ describe("the way to the app", () => {
     const { requests, send } = worker({ zoom: async (tab) => (asked.push(tab), 1.5) });
     await send({ type: "LINEA_REPORT", report: { v: 1, geometry: { innerWidth: 800 } } }, TAB);
     await send({ type: "LINEA_REPORT", report: { v: 1, geometry: null } }, TAB);
-    expect(requests.map(({ body }) => body.geometry)).toEqual([{ innerWidth: 800, zoom: 1.5 }, null]);
+    expect(requests.map(({ body }) => body.geometry)).toEqual([{ innerWidth: 800, zoom: 1.5, pageAt: null }, null]);
     expect(asked).toEqual([7]);
+  });
+
+  test("of_the_pointer_only_where_the_page_starts_leaves_the_browser", async () => {
+    const { requests, send } = worker({ zoom: async () => 1.25 });
+    await send({ type: "LINEA_REPORT", report: { v: 1, geometry: { innerWidth: 805, pointer: { x: 681, y: 369, clientX: 239.2, clientY: 180.8 } } } }, TAB);
+    expect(requests[0].body.geometry).toEqual({ innerWidth: 805, zoom: 1.25, pageAt: { x: 382, y: 143 } });
   });
 
   test("a_tab_gone_meanwhile_says_nothing", async () => {

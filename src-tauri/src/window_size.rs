@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{LogicalPosition, LogicalSize, Monitor, PhysicalPosition, PhysicalSize, Position, Window};
 
+use crate::attached::screens::Screen;
 use crate::pointer::{Drag, coming, drag, tells_release};
 
 /// A size in the page's own pixels.
@@ -73,6 +74,15 @@ pub fn window_frame(window: &Window) -> tauri::Result<Frame> {
 fn work_area(monitor: &Monitor) -> Option<Frame> {
     let area = monitor.work_area();
     real_area(frame_in(desktop_unit(monitor.scale_factor()), area.position, area.size))
+}
+
+/// Every screen there is, each with its scale.
+pub fn screens(window: &Window) -> Vec<Screen> {
+    let screen = |monitor: &Monitor| {
+        let whole = real_area(frame_in(desktop_unit(monitor.scale_factor()), *monitor.position(), *monitor.size()))?;
+        Some(Screen { whole, work: work_area(monitor)?, scale: monitor.scale_factor() })
+    };
+    window.available_monitors().unwrap_or_default().iter().filter_map(screen).collect()
 }
 
 /// `None` for a screen that is gone: tao answers 0 × 0 at 0,0 for one unplugged since it was asked about, and no

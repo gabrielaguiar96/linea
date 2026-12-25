@@ -4,7 +4,7 @@
 use linea_core::browser::{AttachBlocked, BrowserReport, Geometry};
 use linea_core::playback::LyricsStatus;
 
-use super::geometry::{strip_frame, visible_ratio};
+use super::geometry::visible_ratio;
 
 const VIDEO_LEAST: (f64, f64) = (480.0, 270.0);
 /// How much of the video the page has to show for the strip to go on it, and to stay.
@@ -26,6 +26,8 @@ pub struct Input<'a> {
     pub matched: Option<&'a BrowserReport>,
     /// What the tab the strip is on says now, its video the track or not.
     pub own: Option<&'a BrowserReport>,
+    /// It is known where on the screen the strip would be.
+    pub placed: bool,
     pub lyrics: LyricsStatus,
     /// They have times. Ones that have none are not for the strip, which shows one line at a time, until they do.
     pub timed: bool,
@@ -99,7 +101,7 @@ fn reason(input: Input, on: bool) -> Option<Reason> {
         (!report.window_focused, AttachBlocked::Unfocused),
         (is_small(geometry), AttachBlocked::Small),
         (visible_ratio(geometry) < if on { STAY_RATIO } else { ENTER_RATIO }, AttachBlocked::Hidden),
-        (strip_frame(geometry, 1.0).is_none(), AttachBlocked::Place),
+        (!input.placed, AttachBlocked::Place),
         (input.matched.is_some() && !lyrics, AttachBlocked::NoLyrics),
     ];
     if let Some((_, blocked)) = tab.into_iter().find(|(is, _)| *is) {

@@ -18,11 +18,17 @@ async function ask(route, body) {
   }
 }
 
+/** Where the page starts in the browser's window, by one place of the pointer. The pointer's own stays in the browser. */
+const pageAt = ({ x, y, clientX, clientY }, zoom) => ({ x: x - clientX * zoom, y: y - clientY * zoom });
+
 /** A tab's report, with what its page cannot know: which tab it is, and its zoom. */
 async function report({ geometry, ...said }, tabId) {
-  const zoom = geometry && (await chrome.tabs.getZoom(tabId).catch(() => null));
+  if (!geometry) return ask("report", { ...said, geometry: null, tabId });
+  const zoom = await chrome.tabs.getZoom(tabId).catch(() => null);
   // The tab is gone meanwhile.
-  return zoom === null && geometry ? null : ask("report", { ...said, geometry: geometry && { ...geometry, zoom }, tabId });
+  if (zoom === null) return null;
+  const { pointer, ...raw } = geometry;
+  return ask("report", { ...said, geometry: { ...raw, zoom, pageAt: pointer ? pageAt(pointer, zoom) : null }, tabId });
 }
 
 function asked(message, sender) {

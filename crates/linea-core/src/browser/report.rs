@@ -57,6 +57,8 @@ pub struct Geometry {
     pub screen_y: f64,
     pub outer_width: f64,
     pub outer_height: f64,
+    /// The work area of the screen the window is on, in the browser's units: Windows has no other word for which screen it is.
+    pub screen: Area,
     pub inner_width: f64,
     pub inner_height: f64,
     /// The screen's scale times the page's zoom.
@@ -64,7 +66,10 @@ pub struct Geometry {
     /// The tab's zoom, which the page itself cannot tell from the screen's scale.
     #[serde(default = "no_zoom")]
     pub zoom: f64,
-    pub video: VideoRect,
+    /// Where the page starts in the browser's window, by the pointer's last move over it; `None` until it moves.
+    #[serde(default)]
+    pub page_at: Option<Point>,
+    pub video: Area,
     /// YouTube's own controls are over the video now.
     pub controls_visible: bool,
     pub fullscreen: bool,
@@ -74,9 +79,16 @@ fn no_zoom() -> f64 {
     1.0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct VideoRect {
+pub struct Area {
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -136,8 +148,8 @@ pub fn validate(report: &BrowserReport) -> Result<(), ReportError> {
 
 impl Geometry {
     fn is_possible(&self) -> bool {
-        let places = [self.screen_x, self.screen_y, self.video.x, self.video.y];
-        let sizes = [self.outer_width, self.outer_height, self.inner_width, self.inner_height, self.video.width, self.video.height];
-        places.iter().all(|n| n.is_finite()) && sizes.iter().all(|n| n.is_finite() && *n >= 0.0) && [self.device_pixel_ratio, self.zoom].iter().all(|n| n.is_finite() && *n > 0.0)
+        let places = [self.screen_x, self.screen_y, self.screen.x, self.screen.y, self.video.x, self.video.y];
+        let sizes = [self.outer_width, self.outer_height, self.inner_width, self.inner_height, self.screen.width, self.screen.height, self.video.width, self.video.height];
+        places.iter().all(|n| n.is_finite()) && self.page_at.is_none_or(|at| at.x.is_finite() && at.y.is_finite()) && sizes.iter().all(|n| n.is_finite() && *n >= 0.0) && [self.device_pixel_ratio, self.zoom].iter().all(|n| n.is_finite() && *n > 0.0)
     }
 }

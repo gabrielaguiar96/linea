@@ -92,7 +92,7 @@ export function page({ url = YOUTUBE, videos = [video()], select = {}, session =
     }
   }
   const sandbox = {
-    window, document, URL, location: new URL(url), navigator: { mediaSession: { metadata: session } }, Date: PageDate, console,
+    window, document, URL, screen: { availLeft: 0, availTop: 25, availWidth: 1512, availHeight: 900 }, location: new URL(url), navigator: { mediaSession: { metadata: session } }, Date: PageDate, console,
     setTimeout: time.setTimeout, setInterval: time.setInterval, clearTimeout: time.clear, clearInterval: time.clear,
     requestAnimationFrame: (run) => time.setTimeout(run, 16),
     chrome: { runtime: { id: "linea", sendMessage: async (message) => (sent.push(structuredClone(message)), reply(message)) }, storage },

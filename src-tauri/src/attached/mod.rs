@@ -6,6 +6,7 @@
 //! it is not any more, it gives it back ([`strip_leave`]). In between nothing else sizes it.
 pub mod geometry;
 pub mod policy;
+pub mod screens;
 #[cfg(test)]
 mod tests;
 
@@ -155,11 +156,19 @@ pub fn refresh(app: &AppHandle) {
     let window_hidden = !crate::player::window::is_open() || !context.window_watch.on_screen();
     // Asked of the main thread, which may be waiting for the strip: before it is held.
     let own_scale = window.scale_factor().unwrap_or(1.0);
+    let screens = if cfg!(windows) { window_size::screens(&window) } else { vec![] };
     let mut held = context.strip.held();
     let own = held.tab.and_then(|tab| cell.tab(tab, now_ms));
+    let report = matched.as_ref().or(own.as_ref());
+    let frame = report.and_then(|report| report.geometry.as_ref()).and_then(|g| {
+        let scale = geometry::screen_scale(g);
+        let (x, y) = if cfg!(windows) { screens::shift(&g.screen, scale, &screens)? } else { (0.0, 0.0) };
+        geometry::strip_frame(g, unit(own_scale, scale)).map(|frame| Frame { x: frame.x + x, y: frame.y + y, ..frame })
+    });
     let input = Input {
         matched: matched.as_ref(),
         own: own.as_ref(),
+        placed: frame.is_some(),
         lyrics: state.lyrics.status,
         timed,
         players: state.now_playing.as_ref().is_some_and(|np| np.is_lineas()),
@@ -169,8 +178,6 @@ pub fn refresh(app: &AppHandle) {
         supported: held.supported,
     };
     let attach = decide(input, held.attach, now_ms);
-    let report = matched.as_ref().or(own.as_ref());
-    let frame = report.and_then(|report| report.geometry.as_ref()).and_then(|g| geometry::strip_frame(g, unit(own_scale, geometry::screen_scale(g))));
     let act = held.decided(attach, report, frame, now_ms);
     cell.set_attach(held.is_on(), attach.blocked, timed);
     let shows = (held.shown_wanted != Some(wanted)).then_some(wanted);
@@ -200,7 +207,7 @@ pub fn refresh(app: &AppHandle) {
 }
 
 /// How many of the desktop's units one of the browser's is (`Frame`'s space): the Mac has points for both, Windows real
-/// pixels, and GTK pixels over its own whole scale (`own_scale`).
+/// pixels (and [`screens`] says from where), and GTK pixels over its own whole scale (`own_scale`).
 fn unit(own_scale: f64, screen_scale: f64) -> f64 {
     if cfg!(target_os = "macos") {
         1.0

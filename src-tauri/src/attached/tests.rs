@@ -1,7 +1,8 @@
-use linea_core::browser::{AttachBlocked, BrowserReport, Geometry, Provider, VideoRect, REPORT_VERSION};
+use linea_core::browser::{AttachBlocked, BrowserReport, Geometry, Point, Provider, Area, REPORT_VERSION};
 use linea_core::playback::LyricsStatus;
 
 use super::geometry::{screen_scale, strip_frame, visible_ratio};
+use super::screens::{shift, Screen};
 use super::policy::{decide, Attach, Input};
 use super::{Act, Held, Stage, GIVES_BACK_WITHIN_MS};
 use crate::window_size::Frame;
@@ -13,11 +14,13 @@ fn geometry() -> Geometry {
         screen_y: 50.0,
         outer_width: 1416.0,
         outer_height: 988.0,
+        screen: Area { x: 0.0, y: 0.0, width: 1920.0, height: 1040.0 },
         inner_width: 1400.0,
         inner_height: 900.0,
         device_pixel_ratio: 1.0,
         zoom: 1.0,
-        video: VideoRect { x: 24.0, y: 56.0, width: 1280.0, height: 720.0 },
+        page_at: None,
+        video: Area { x: 24.0, y: 56.0, width: 1280.0, height: 720.0 },
         controls_visible: false,
         fullscreen: false,
     }
@@ -53,7 +56,7 @@ fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
 const ON: Attach = Attach { on: true, blocked: None, bad_since: None, settles_at: None };
 
 fn input(report: &BrowserReport) -> Input<'_> {
-    Input { matched: Some(report), own: Some(report), lyrics: LyricsStatus::Found, timed: true, players: false, window_hidden: false, at_home: false, wanted: true, supported: true }
+    Input { matched: Some(report), own: Some(report), placed: report.geometry.as_ref().is_some_and(|g| strip_frame(g, 1.0).is_some()), lyrics: LyricsStatus::Found, timed: true, players: false, window_hidden: false, at_home: false, wanted: true, supported: true }
 }
 
 /// What the rule says of `change` made to a report and to the app, with the strip on the video for long or not yet.
@@ -78,7 +81,7 @@ fn the_strip_is_at_the_left_of_the_videos_foot() {
 #[test]
 fn the_strip_sits_above_the_controls() {
     assert_eq!(strip_frame(&Geometry { controls_visible: true, ..geometry() }, 1.0).unwrap().y, 754.0);
-    let video = VideoRect { x: 24.0, y: 56.0, width: 480.0, height: 200.0 };
+    let video = Area { x: 24.0, y: 56.0, width: 480.0, height: 200.0 };
     assert_eq!(strip_frame(&Geometry { controls_visible: true, video, ..geometry() }, 1.0).unwrap().y, 50.0 + 80.0 + 56.0 + 200.0 - 60.0 - 72.0, "30 % of a small one");
 }
 
@@ -90,7 +93,7 @@ fn the_pages_zoom_moves_nothing_but_the_video() {
         inner_height: 720.0,
         device_pixel_ratio: 2.5,
         zoom: 1.25,
-        video: VideoRect { x: 19.2, y: 44.8, width: 1024.0, height: 576.0 },
+        video: Area { x: 19.2, y: 44.8, width: 1024.0, height: 576.0 },
         ..geometry()
     };
     assert_eq!(screen_scale(&zoomed), 2.0);
@@ -101,20 +104,77 @@ fn the_pages_zoom_moves_nothing_but_the_video() {
 #[test]
 fn of_a_video_half_out_of_the_page_the_strip_is_on_the_half_there_is() {
     // Scrolled: its foot is 156 px under the page's.
-    let low = Geometry { video: VideoRect { x: 24.0, y: 336.0, width: 1280.0, height: 720.0 }, controls_visible: true, ..geometry() };
+    let low = Geometry { video: Area { x: 24.0, y: 336.0, width: 1280.0, height: 720.0 }, controls_visible: true, ..geometry() };
     assert_eq!(strip_frame(&low, 1.0).unwrap().y, 50.0 + 80.0 + 900.0 - 72.0);
     assert!((visible_ratio(&low) - 564.0 / 720.0).abs() < 1e-9);
-    assert_eq!(visible_ratio(&Geometry { video: VideoRect { y: 2_000.0, ..geometry().video }, ..geometry() }), 0.0);
+    assert_eq!(visible_ratio(&Geometry { video: Area { y: 2_000.0, ..geometry().video }, ..geometry() }), 0.0);
 }
 
 #[test]
-fn beside_a_panel_of_the_browsers_or_over_its_tools_no_place_is_known() {
+fn beside_a_panel_of_the_browsers_or_over_its_tools_no_place_is_known_until_the_pointer_moves() {
     assert_eq!(strip_frame(&Geometry { inner_width: 1040.0, ..geometry() }, 1.0), None);
     assert_eq!(strip_frame(&Geometry { inner_height: 600.0, ..geometry() }, 1.0), None);
     assert_eq!(strip_frame(&Geometry { outer_width: 900.0, ..geometry() }, 1.0), None, "a page wider than its window");
     // Maximized, or on a Mac: no border at all.
     assert!(strip_frame(&Geometry { outer_width: 1400.0, outer_height: 980.0, ..geometry() }, 1.0).is_some());
     assert_eq!(strip_frame(&Geometry { screen_x: 1e12, ..geometry() }, 1.0), None);
+}
+
+/// Its screens, and where the browser starts each.
+type Desk<'a> = (&'a str, &'a [(Screen, (f64, f64))]);
+
+/// Windows' screens in real pixels, a taskbar of 48 at each foot, and where Chromium starts each in its own space.
+#[test]
+fn on_windows_each_screen_has_its_own_way_to_real_pixels() {
+    let screen = |x, y, width, height, scale| Screen { whole: frame(x, y, width, height), work: frame(x, y, width, height - 48.0), scale };
+    let desks: [Desk; 6] = [
+        ("one scale", &[(screen(0.0, 0.0, 2560.0, 1440.0, 1.5), (0.0, 0.0)), (screen(2560.0, 0.0, 2560.0, 1440.0, 1.5), (1706.67, 0.0))]),
+        ("a finer one at the right", &[(screen(0.0, 0.0, 1920.0, 1080.0, 1.0), (0.0, 0.0)), (screen(1920.0, 0.0, 2560.0, 1440.0, 1.5), (1920.0, 0.0))]),
+        ("one at the left, lower down", &[(screen(0.0, 0.0, 2880.0, 1800.0, 2.0), (0.0, 0.0)), (screen(-1920.0, 300.0, 1920.0, 1080.0, 1.0), (-1920.0, 150.0))]),
+        ("their feet together", &[(screen(0.0, 0.0, 1920.0, 1080.0, 1.0), (0.0, 0.0)), (screen(1920.0, -360.0, 2560.0, 1440.0, 1.5), (1920.0, 120.0))]),
+        ("two alike beside a laptop", &[
+            (screen(0.0, 0.0, 2880.0, 1800.0, 2.0), (0.0, 0.0)),
+            (screen(2880.0, 0.0, 1920.0, 1080.0, 1.0), (1440.0, 0.0)),
+            (screen(4800.0, 0.0, 1920.0, 1080.0, 1.0), (3360.0, 0.0)),
+        ]),
+        ("two alike, one at each side", &[
+            (screen(0.0, 0.0, 2880.0, 1800.0, 2.0), (0.0, 0.0)),
+            (screen(-1920.0, 0.0, 1920.0, 1080.0, 1.0), (-1920.0, 0.0)),
+            (screen(2880.0, 0.0, 1920.0, 1080.0, 1.0), (1440.0, 0.0)),
+        ]),
+    ];
+    for (what, desk) in desks {
+        let screens: Vec<Screen> = desk.iter().map(|(screen, _)| *screen).collect();
+        for (screen, (x, y)) in desk {
+            // A window 100, 60 of real pixels into it, as the page says it.
+            let (window_x, window_y) = (x + 100.0 / screen.scale, y + 60.0 / screen.scale);
+            let its = Area { x: *x, y: *y, width: (screen.work.width / screen.scale).ceil(), height: (screen.work.height / screen.scale).ceil() };
+            let (dx, dy) = shift(&its, screen.scale, &screens).expect(what);
+            let off = (window_x * screen.scale + dx - screen.whole.x - 100.0).abs().max((window_y * screen.scale + dy - screen.whole.y - 60.0).abs());
+            assert!(off <= 1.0, "{what}: {off} px off on {screen:?}");
+        }
+    }
+    let (laptop, big) = (screen(0.0, 0.0, 2880.0, 1800.0, 2.0), screen(2880.0, 0.0, 1920.0, 1080.0, 1.0));
+    assert_eq!(shift(&Area { x: 1440.0, y: 0.0, width: 1280.0, height: 672.0 }, 1.0, &[laptop, big]), None, "a screen that is not there any more");
+}
+
+#[test]
+fn beside_a_panel_the_pointer_says_where_the_page_starts() {
+    // As measured in Chrome, the panel at the left and at the right, and in Edge with its tabs at the side.
+    let chrome = Geometry { screen_x: 40.0, screen_y: 60.0, outer_width: 1400.0, outer_height: 800.0, inner_width: 1006.0, inner_height: 645.0, ..geometry() };
+    let at = |x, y, g: &Geometry| strip_frame(&Geometry { page_at: Some(Point { x, y }), ..g.clone() }, 1.0);
+    let foot = 60.0 + 143.0 + 645.0 - 72.0;
+    assert_eq!(at(382.0, 143.0, &chrome), Some(frame(40.0 + 382.0 + 24.0, foot, 320.0, 72.0)));
+    assert_eq!(at(12.0, 143.0, &chrome), Some(frame(40.0 + 12.0 + 24.0, foot, 320.0, 72.0)));
+    let zoomed = Geometry { inner_width: 805.0, inner_height: 516.0, device_pixel_ratio: 1.25, zoom: 1.25, ..chrome.clone() };
+    assert_eq!(at(382.0, 143.0, &zoomed).unwrap().x, 40.0 + 382.0 + 30.0);
+    let edge = Geometry { inner_width: 1139.0, inner_height: 711.0, ..chrome.clone() };
+    assert_eq!(at(253.0, 81.0, &edge).unwrap().x, 40.0 + 253.0 + 24.0);
+    // A page out of its window is none.
+    assert_eq!(at(500.0, 143.0, &chrome), None);
+    assert_eq!(at(382.0, 200.0, &chrome), None);
+    // With nothing beside the page its sizes say it, as they always did.
+    assert_eq!(at(300.0, 200.0, &geometry()), strip_frame(&geometry(), 1.0));
 }
 
 // --- Whether ---
@@ -203,7 +263,7 @@ fn out_of_the_full_screen_it_waits_for_the_browsers_window_to_settle() {
 fn a_page_zoomed_out_does_not_make_a_big_video_small() {
     // 960 × 540 on the screen, 480 × 270 in a page at 200 %.
     let at_200 = |r: &mut BrowserReport| {
-        r.geometry = Some(Geometry { inner_width: 700.0, inner_height: 450.0, zoom: 2.0, device_pixel_ratio: 2.0, video: VideoRect { x: 10.0, y: 30.0, width: 300.0, height: 169.0 }, ..geometry() });
+        r.geometry = Some(Geometry { inner_width: 700.0, inner_height: 450.0, zoom: 2.0, device_pixel_ratio: 2.0, video: Area { x: 10.0, y: 30.0, width: 300.0, height: 169.0 }, ..geometry() });
     };
     assert!(said(Attach::default(), at_200).on);
 }

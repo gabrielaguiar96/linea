@@ -12,7 +12,7 @@ pub const STRIP_H: f64 = 72.0;
 const CONTROLS_SHARE: f64 = 0.30;
 const CONTROLS_MOST: f64 = 80.0;
 /// A browser's own border at each side is thinner than this. More is something of its own beside the page (a panel, tabs, its
-/// tools), and then where the page starts is anybody's guess.
+/// tools), and then the sizes do not say where the page starts.
 const BORDER_MOST: f64 = 16.0;
 /// Its tabs, address, bookmarks and notices are not taller than this. More is its tools under the page.
 const TOP_MOST: f64 = 220.0;
@@ -50,14 +50,27 @@ pub fn visible_ratio(g: &Geometry) -> f64 {
     if whole.area() > 0.0 { seen.area() / whole.area() } else { 0.0 }
 }
 
-/// Where the page's view starts in the browser's window. The browser says how big the two are, not where one is in the
-/// other: its foot has a border as wide as each side's (exact on the three systems, `docs/spikes/extension-gate.md`).
+/// Where the page's view starts in the browser's window: by the two sizes when the page is all there is under the browser's
+/// top, and otherwise by the pointer, once it has moved over the page.
 fn view(g: &Geometry) -> Option<(f64, f64)> {
+    by_sizes(g).or_else(|| by_pointer(g))
+}
+
+/// The browser says how big the two are, not where one is in the other: its foot has a border as wide as each side's (exact
+/// on the three systems, `docs/spikes/extension-gate.md`).
+fn by_sizes(g: &Geometry) -> Option<(f64, f64)> {
     let border = (g.outer_width - g.inner_width * g.zoom) / 2.0;
     let top = g.outer_height - g.inner_height * g.zoom - border;
     // A pixel under: the page's size is rounded in its own, zoomed, pixels.
     let least = -g.zoom.max(1.0);
     ((least..=BORDER_MOST).contains(&border) && (least..=TOP_MOST).contains(&top)).then_some((border.max(0.0), top.max(0.0)))
+}
+
+/// Exact too, whatever is beside the page and at whichever side (the same document).
+fn by_pointer(g: &Geometry) -> Option<(f64, f64)> {
+    let at = g.page_at?;
+    let holds = |start: f64, page: f64, window: f64| start >= -1.0 && start + page * g.zoom <= window + g.zoom.max(1.0);
+    (holds(at.x, g.inner_width, g.outer_width) && holds(at.y, g.inner_height, g.outer_height)).then_some((at.x, at.y))
 }
 
 /// The scale the browser's window is drawn at: the page's own, without its zoom.
