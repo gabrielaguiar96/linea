@@ -5,7 +5,7 @@
 import { type Size, fitPlayer } from "../player/fit";
 import { pictureKind } from "../player/thumb";
 import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
-import { WIDTH_TWO_COLUMN_MIN, WINDOW_PRESETS } from "./design";
+import { WIDE_SIZE, WIDTH_TWO_COLUMN_MIN } from "./design";
 import { isDockSurface } from "./dock";
 import type { QueueItem } from "./state";
 
@@ -109,11 +109,12 @@ export function kept(settings: WindowSettings, size: Size, two: TwoColumns): Win
   }
 }
 
-/** The size the window takes in a form: the person's last one there. The clip's hugs its content and is whole on the screen. */
+/** The size the window takes in a form: the person's last one there, no bigger than the screen it is on. The clip's hugs its content. */
 export function sizeOf(form: TallForm, two: TwoColumns, settings: WindowSettings, room: Size): Size {
   const saved = (size: [number, number] | null, first: Size) => (size === null ? { ...first } : { width: size[0], height: size[1] });
-  if (form === "one") return saved(settings.lastColumnSize, COLUMN_SIZE);
-  if (two === "cover") return saved(settings.lastWideSize, WINDOW_PRESETS.twoColumn);
+  const inside = ({ width, height }: Size) => ({ width: Math.min(width, Math.floor(room.width)), height: Math.min(height, Math.floor(room.height)) });
+  if (form === "one") return inside(saved(settings.lastColumnSize, COLUMN_SIZE));
+  if (two === "cover") return inside(saved(settings.lastWideSize, WIDE_SIZE));
   const { width, height } = saved(settings.lastPlayerSize, PLAYER_DEFAULT_SIZE);
   const size = { width: Math.max(WIDTH_TWO_COLUMN_MIN, width), height: Math.max(PLAYER_MIN_SIZE.height, height) };
   return fitPlayer(size, size, room);

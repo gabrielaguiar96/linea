@@ -20,6 +20,8 @@
    * Bare stroke icons (16 px, 1.6 wide, white 75%), no circle, no border, no glass bubble; what is lit has a white 16%
    * fill and 7 px corners. Every button keeps its `aria-label` and its `title`. It takes the height its parent gives
    * (`height: 100%`). The two groups sit in one wrapper 10 px in from each side, the bar's optical group (`top-bar`).
+   * "Music | Video" is there at every width: its words closer to their edges in a narrow bar, and two icons where three
+   * forms leave them no room.
    * The buttons are 30 px apart centre to centre (`TOP_BAR.gap`). Each group of tabs is its own tablist.
    *
    * Dragging the bar moves the window: the bar, the wrapper and its spacer carry `data-tauri-drag-region`;
@@ -56,8 +58,8 @@
     bar: { icon: "dock", action: "dock", label: () => t("dock") },
   };
   const VIEWS = [
-    { id: "music", label: () => t("viewMusic") },
-    { id: "video", label: () => t("viewVideo") },
+    { id: "music", icon: "note", label: () => t("viewMusic") },
+    { id: "video", icon: "clip", label: () => t("viewVideo") },
   ] as const;
 </script>
 
@@ -91,10 +93,11 @@
 
     <div class="group">
       {#if forms?.view}
-        <div class="views" role="group" aria-label={t("playerView")}>
+        <div class="views" class:views--tight={forms.shown.length === 3} role="group" aria-label={t("playerView")}>
           {#each VIEWS as view (view.id)}
-            <button class="view" class:lit={forms.view === view.id} type="button" aria-pressed={forms.view === view.id} data-view={view.id} onclick={() => forms.onPress(view.id)}>
-              <span data-contrast="control">{view.label()}</span>
+            <button class="view" class:lit={forms.view === view.id} type="button" aria-pressed={forms.view === view.id} aria-label={view.label()} title={view.label()} data-view={view.id} onclick={() => forms.onPress(view.id)}>
+              <span class="view__word" data-contrast="control">{view.label()}</span>
+              <span class="view__icon"><StrokeIcon name={view.icon} size={14} contrast="control" /></span>
             </button>
           {/each}
         </div>
@@ -194,14 +197,8 @@
     outline-offset: 1px;
   }
 
-  /* Too narrow for all of it: the two columns' button and the tabs come first. */
   .bar {
     container-type: inline-size;
-  }
-  @container (max-width: 400px) {
-    .views {
-      display: none !important;
-    }
   }
   .views {
     display: flex;
@@ -212,6 +209,8 @@
     background: rgba(0, 0, 0, 0.24);
   }
   .view {
+    display: grid;
+    place-items: center;
     height: 24px;
     padding: 0 8px;
     border: 0;
@@ -231,6 +230,30 @@
   .view:focus-visible {
     outline: 1px solid rgba(255, 255, 255, 0.85);
     outline-offset: 1px;
+  }
+  .view__icon {
+    display: none;
+  }
+  @container (max-width: 400px) {
+    .views {
+      margin-inline-end: 2px;
+    }
+    .view {
+      padding: 0 5px;
+    }
+  }
+  /* The rest of the bar, its three forms with it, takes 276 px of the width: the two halves have what is left of it. */
+  @container (max-width: 379px) {
+    .views--tight .view {
+      width: clamp(19px, calc((100cqw - 276px - 6px) / 2), 30px);
+      padding: 0;
+    }
+    .views--tight .view__word {
+      display: none;
+    }
+    .views--tight .view__icon {
+      display: grid;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
