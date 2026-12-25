@@ -128,9 +128,8 @@ where
         return Ok(choice.backend);
     }
     let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
-    std::fs::create_dir_all(models_dir)?;
     let json = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other)?;
-    std::fs::write(&path, json)?;
+    linea_core::write_atomic(&path, &json)?;
     Ok(backend)
 }
 
