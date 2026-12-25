@@ -103,8 +103,11 @@ describe.if(process.env.LINEA_E2E_UPDATE === "1")("a new version", () => {
     const own = await ready();
     const { pid } = (await state()).control;
     await ctl("update", "restart");
-    await own.answers(pid);
+    const next = await own.answers(pid);
     expect((await update()).current).toBe("0.0.2");
+    // It took the one place there is for a Linea, which the one before had: another start leaves it to this one.
+    expect(await own.startedAgain()).toBe(0);
+    expect((await state()).control.pid).toBe(next);
   }, LIMIT);
 
   test.if(process.platform === "linux")("with_no_tray_the_home_restarts_on_the_new_version", async () => {
