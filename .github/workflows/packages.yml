@@ -8,6 +8,9 @@ on:
       release:
         type: boolean
         default: false
+      linux-only:
+        type: boolean
+        default: false
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -31,6 +34,7 @@ permissions:
 
 jobs:
   package-macos:
+    if: ${{ !inputs.linux-only }}
     runs-on: macos-15
     env:
       # A pull request's release build is not the one a person downloads, and goes without the slow whole-program optimization.
@@ -150,6 +154,7 @@ jobs:
           retention-days: 14
 
   package-windows:
+    if: ${{ !inputs.linux-only }}
     runs-on: windows-2025
     env:
       CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
@@ -250,7 +255,9 @@ jobs:
           gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
         timeout-minutes: 15
       - run: bun install --frozen-lockfile
-      - run: bunx tauri build --debug --features control --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - run: |
+          config="$(sh scripts/release/stage-linux.sh "$RUNNER_TEMP/stage")"
+          bunx tauri build --debug --features control --bundles appimage --config "$config" --config '{"bundle":{"createUpdaterArtifacts":false}}'
       # (tar keeps what may run as such, which the artifact's zip does not.)
       - run: tar -czf control.tgz target/debug/bundle/appimage/*.AppImage target/debug/linea
       - uses: actions/upload-artifact@v6

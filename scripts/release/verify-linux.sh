@@ -40,5 +40,8 @@ look "$OUT/squashfs-root" "the AppImage"
 for plugin in app audioconvert audioresample autodetect coreelements isomp4 libav matroska opus playback typefindfunctions videoparsersbad vpx aom; do
   [ -s "$OUT/squashfs-root/usr/lib/gstreamer-1.0/libgst$plugin.so" ] || fail "the AppImage has no GStreamer plugin $plugin"
 done
+for library in libgomp.so.1 libssl.so.3 libcrypto.so.3; do
+  [ -s "$OUT/squashfs-root/usr/lib/Linea/translator/$library" ] || fail "the AppImage has no $library for the translator"
+done
 ls -l "$DEB" "$APPIMAGE" | awk '{ print $5, $NF }'
 echo "verify-linux: ok"

@@ -4,6 +4,11 @@ name: package
 
 on:
   workflow_dispatch:
+    inputs:
+      linux-only:
+        description: The Linux packages and the clean system alone
+        type: boolean
+        default: false
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -23,6 +28,7 @@ on:
       - THIRD_PARTY.md
       - scripts/headless/run-linux.sh
       - tests/e2e/packaged.e2e.test.ts
+      - tests/e2e/translator-ends.e2e.test.ts
       - tests/e2e/update.e2e.test.ts
       - tests/release/**
       - .github/workflows/package.yml
@@ -41,15 +47,18 @@ jobs:
   packages:
     if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/packages.yml
+    with:
+      linux-only: ${{ inputs.linux-only || false }}
 
   update:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && !inputs.linux-only }}
     uses: ./.github/workflows/update-e2e.yml
     with:
       macos: true
 
   release-dry-run:
     needs: packages
+    if: ${{ !inputs.linux-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
