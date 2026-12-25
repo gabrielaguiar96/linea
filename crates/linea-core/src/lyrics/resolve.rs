@@ -32,8 +32,8 @@ pub struct Resolution {
     pub document: Option<LyricDocument>,
     pub origin: ResolutionOrigin,
     pub elapsed_ms: u64,
-    /// No document, and a source failed or ran out of budget: the miss may be the network's,
-    /// so trying again can still find the lyrics.
+    /// Neither LRCLIB nor NetEase gave lyrics, and one of them failed or ran out of budget: the miss may be the
+    /// network's, so trying again can still find lyrics, better ones where YouTube Music's (`Ytm`) are the document.
     pub provider_failed: bool,
 }
 
@@ -158,10 +158,11 @@ impl Resolver {
                 done(Some(doc), ResolutionOrigin::Lrclib)
             }
             Some(doc) => done(Some(doc), ResolutionOrigin::NetEase),
-            None => match if let Some(document) = last { document } else { ytm.await } {
-                Some(doc) => done(Some(doc), ResolutionOrigin::Ytm),
-                None => Resolution { provider_failed: lrclib_failed || netease_failed, ..done(None, ResolutionOrigin::NotFound) },
-            },
+            None => {
+                let document = if let Some(document) = last { document } else { ytm.await };
+                let origin = if document.is_some() { ResolutionOrigin::Ytm } else { ResolutionOrigin::NotFound };
+                Resolution { provider_failed: lrclib_failed || netease_failed, ..done(document, origin) }
+            }
         }
     }
 }

@@ -24,6 +24,8 @@ pub struct Input<'a> {
     /// What the tab the strip is on says now, its video the track or not.
     pub own: Option<&'a BrowserReport>,
     pub lyrics: LyricsStatus,
+    /// They have times. Ones that have none are not for the strip, which shows one line at a time, until they do.
+    pub timed: bool,
     /// Linea's own player has the clock.
     pub players: bool,
     pub window_hidden: bool,
@@ -79,7 +81,7 @@ fn reason(input: Input, on: bool) -> Option<Reason> {
     if report.ad {
         return Some((Some(AttachBlocked::Ad), 0));
     }
-    let lyrics = input.lyrics == LyricsStatus::Found || (on && input.lyrics == LyricsStatus::Loading);
+    let lyrics = (input.lyrics == LyricsStatus::Found && input.timed) || (on && input.lyrics == LyricsStatus::Loading);
     let tab = [
         (!report.page_visible, AttachBlocked::Hidden),
         (!report.window_focused, AttachBlocked::Unfocused),

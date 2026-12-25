@@ -159,6 +159,9 @@ struct Current {
     lookup: u64,
     /// Nothing was found without the id, which came later: the lookup with it is under way, and nothing on the screen says so.
     asking_again: bool,
+    /// The lyrics found are YouTube Music's, which have no times, and a source that may have some with them failed: it is
+    /// asked again while these have none ([`Current::may_get_better`]), and nothing on the screen says so.
+    stand_in: bool,
     /// Bumped with `epoch`, at every turn to the other recording and when a sync starts over with the video's id: a sync's
     /// update only lands in its own.
     recording: u64,
@@ -200,15 +203,23 @@ impl Current {
         Lookup { epoch: self.epoch, number: self.lookup }
     }
 
-    /// Whether the result of `lookup` may land: its track is the current one, and has no lyrics yet. Lyrics found land
-    /// whichever lookup found them; a miss, only the newest one's, and once.
-    fn takes(&self, lookup: Lookup, found: bool) -> bool {
+    /// Whether `resolution`, of `lookup`, may land: its track is the current one, and has no lyrics yet, or ones that
+    /// only stand in for lyrics with times. Lyrics found land whichever lookup found them; a miss, only the newest one's,
+    /// and once.
+    fn takes(&self, lookup: Lookup, resolution: &Resolution) -> bool {
+        let found = resolution.document.is_some();
         let open = match self.lyrics.status {
             LyricsStatus::Loading | LyricsStatus::Retrying => true,
             LyricsStatus::NotFound => self.asking_again,
-            LyricsStatus::Found | LyricsStatus::Idle => false,
+            LyricsStatus::Found => return self.epoch == lookup.epoch && self.may_get_better() && resolution.document.as_ref().is_some_and(|document| document.synced),
+            LyricsStatus::Idle => false,
         };
         self.epoch == lookup.epoch && open && (found || self.lookup == lookup.number)
+    }
+
+    /// Whether lyrics with times would be better than the ones found: not once these have their own, heard in the audio.
+    fn may_get_better(&self) -> bool {
+        self.stand_in && self.heard.is_empty()
     }
 
     /// The lyrics as found, whose times are of the recording they were asked for (`request`), in the one that plays: by the
@@ -361,7 +372,7 @@ impl PlaybackHub {
 
     pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
         let HubOptions { artwork, sync, player, browser } = options;
-        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
+        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, player, browser, current: Mutex::new(current) }) }
     }
 
@@ -473,7 +484,7 @@ impl PlaybackHub {
                 }
                 current.lyrics = if np.is_some() { LyricsState::loading() } else { LyricsState::idle() };
                 current.request = request.clone();
-                current.asking_again = false;
+                (current.asking_again, current.stand_in) = (false, false);
                 current.artwork = self.pending_artwork(owner.as_ref());
                 current.original = None;
                 current.sync = TrackSync::None; // stops the previous track's session, or drops its pending one
@@ -563,8 +574,8 @@ fn artist_wait(np: &NowPlaying) -> Duration {
 }
 
 /// Resolve the lyrics of a track by one `lookup`; on a source failure, try again with backoff
-/// while that track is still the current one and its lyrics still wait for a retry (`Retrying`: lyrics
-/// found by "Try again", `PlaybackHub::retry_lyrics`, end the loop). Holds only a `Weak`, so a dropped
+/// while that track is still the current one and its lyrics still wait for a retry (`Retrying`, or YouTube Music's
+/// standing in: lyrics found by "Try again", `PlaybackHub::retry_lyrics`, end the loop). Holds only a `Weak`, so a dropped
 /// hub stops it. Each result lands through `apply_resolution_to`.
 async fn resolve_with_retry(shared: Weak<Shared>, lookup: Lookup, request: LyricsTrackRequest, wait: Duration) {
     if !wait.is_zero() {
@@ -598,7 +609,7 @@ async fn resolve_with_retry(shared: Weak<Shared>, lookup: Lookup, request: Lyric
 
 /// Whether the lyrics still wait for a retry of this lookup.
 fn still_retrying(current: &Current, lookup: Lookup) -> bool {
-    current.epoch == lookup.epoch && current.lookup == lookup.number && current.lyrics.status == LyricsStatus::Retrying
+    current.epoch == lookup.epoch && current.lookup == lookup.number && (current.lyrics.status == LyricsStatus::Retrying || current.may_get_better())
 }
 
 /// Lands one resolution of the lyrics of a track, the loop's and "Try again"'s alike: the
@@ -606,14 +617,21 @@ fn still_retrying(current: &Current, lookup: Lookup) -> bool {
 /// `live` is the source's track as read when the resolution came back. It lands only while the lyrics of
 /// that track are still unsettled ([`Current::takes`]), so a late result, the loop's or the button's,
 /// never turns found lyrics back into a retry. `true` while the lyrics are to be tried again (a source
-/// failed and found nothing).
+/// failed, and there are none or only YouTube Music's).
 fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolution, live: Option<&NowPlaying>) -> bool {
     let mut current = shared.current();
-    if !current.takes(lookup, resolution.document.is_some()) {
-        return false; // another track, or already settled by another path
+    let retry = resolution.provider_failed;
+    if !current.takes(lookup, &resolution) {
+        // Another track, or already settled by another path; or lyrics that stand in, and still do while a source fails.
+        return retry && still_retrying(&current, lookup);
+    }
+    if current.lyrics.status == LyricsStatus::Found {
+        current.recording += 1; // the session of the ones they replace is of other lines
+        current.background = None;
+        current.done.clear();
     }
     current.asking_again = false;
-    let retry = resolution.document.is_none() && resolution.provider_failed;
+    current.stand_in = retry && resolution.document.is_some();
     let status = match (&resolution.document, retry) {
         (Some(_), _) => LyricsStatus::Found,
         (None, true) => LyricsStatus::Retrying,

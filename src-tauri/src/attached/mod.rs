@@ -151,6 +151,7 @@ pub fn refresh(app: &AppHandle) {
     let cell: &BrowserCell = &context.bridge.cell;
     let matched = cell.matched().filter(|_| state.now_playing.is_some());
     let wanted = context.bridge.preferences.get().attach_to_video;
+    let timed = state.lyrics.document.as_ref().is_some_and(|document| document.synced);
     let window_hidden = !crate::player::window::is_open() || !context.window_watch.on_screen();
     // Asked of the main thread, which may be waiting for the strip: before it is held.
     let own_scale = window.scale_factor().unwrap_or(1.0);
@@ -160,6 +161,7 @@ pub fn refresh(app: &AppHandle) {
         matched: matched.as_ref(),
         own: own.as_ref(),
         lyrics: state.lyrics.status,
+        timed,
         players: state.now_playing.as_ref().is_some_and(|np| np.is_lineas()),
         window_hidden,
         at_home: held.at_home,
@@ -170,7 +172,6 @@ pub fn refresh(app: &AppHandle) {
     let report = matched.as_ref().or(own.as_ref());
     let frame = report.and_then(|report| report.geometry.as_ref()).and_then(|g| geometry::strip_frame(g, unit(own_scale, geometry::screen_scale(g))));
     let act = held.decided(attach, report, frame, now_ms);
-    let timed = state.lyrics.document.as_ref().is_some_and(|document| document.synced);
     cell.set_attach(held.is_on(), attach.blocked, timed);
     let shows = (held.shown_wanted != Some(wanted)).then_some(wanted);
     held.shown_wanted = Some(wanted);

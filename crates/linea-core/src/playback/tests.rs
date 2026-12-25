@@ -1894,3 +1894,124 @@ async fn the_state_carries_the_browser_cell() {
     assert_eq!(cell.state(0).attach_blocked, Some(AttachBlocked::Unfocused));
     assert_eq!(PlaybackHub::new(Arc::new(FakeSource::default()), resolver()).state(0).browser, None, "no extension in this app");
 }
+
+// YouTube Music's lyrics, which have no times, while LRCLIB fails: "it failed" is not "it has none".
+
+#[derive(Clone, Copy, PartialEq)]
+enum Says {
+    Fails,
+    None,
+    Plain,
+    Timed,
+}
+
+/// LRCLIB that says each of these in turn, and the last one from then on.
+struct InTurn {
+    says: Vec<Says>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl LyricsProvider for InTurn {
+    fn name(&self) -> &'static str {
+        "lrclib"
+    }
+    async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let says = self.says[call.min(self.says.len() - 1)];
+        let mut document = LyricDocument { source: "lrclib".into(), track_title: track.title.clone(), artist: track.artist.clone(), ..synced_doc(&LRC) };
+        match says {
+            Says::Fails => return Err(ProviderError::Http("connection refused".into())),
+            Says::None => return Ok(None),
+            Says::Plain => untimed(&mut document),
+            Says::Timed => {}
+        }
+        Ok(Some(ProviderHit { document, exact: true }))
+    }
+}
+
+fn untimed(document: &mut LyricDocument) {
+    document.synced = false;
+    document.lines.iter_mut().for_each(|line| line.timestamp_ms = None);
+}
+
+/// YouTube Music's: two lines, with no times.
+struct Ytm;
+
+#[async_trait]
+impl LyricsProvider for Ytm {
+    fn name(&self) -> &'static str {
+        "ytm"
+    }
+    async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        let mut document = LyricDocument { source: "ytm".into(), ..synced_doc(&LRC[..2]) };
+        untimed(&mut document);
+        Ok(Some(ProviderHit { document, exact: true }))
+    }
+}
+
+/// The video plays, and LRCLIB `says` these: the state once lyrics are shown.
+async fn standing_in(says: &[Says]) -> (PlaybackHub, AppState, Arc<FakeSync>, impl Fn() -> usize, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let lrclib = InTurn { says: says.to_vec(), calls: calls.clone() };
+    let resolver = Resolver::with_ytm(Arc::new(lrclib), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()), Some(Arc::new(Ytm)));
+    let fake = Arc::new(FakeSource::default());
+    let sync = Arc::new(FakeSync::default());
+    let hub = PlaybackHub::with_sync(fake.clone(), Arc::new(resolver), None, sync.clone());
+    fake.set(Some(in_browser(Some(CLIP))));
+    let state = found(&hub).await;
+    (hub, state, sync, move || calls.load(std::sync::atomic::Ordering::SeqCst), dir)
+}
+
+fn origin(state: &AppState) -> (LyricsStatus, Option<ResolutionOrigin>, bool) {
+    (state.lyrics.status, state.lyrics.origin, state.lyrics.document.as_ref().is_some_and(|document| document.synced))
+}
+const FROM_YTM: (LyricsStatus, Option<ResolutionOrigin>, bool) = (LyricsStatus::Found, Some(ResolutionOrigin::Ytm), false);
+
+#[tokio::test(start_paused = true)]
+async fn youtube_musics_lyrics_give_way_to_timed_ones_once_lrclib_answers() {
+    let (hub, state, sync, calls, _dir) = standing_in(&[Says::Fails, Says::Fails, Says::Timed]).await;
+    assert_eq!((origin(&state), calls()), (FROM_YTM, 1), "shown at once");
+    let mut seen = vec![];
+    for _ in 0..200 {
+        seen.push(origin(&hub.tick(0).await));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    seen.dedup();
+    assert_eq!(seen, [FROM_YTM, (LyricsStatus::Found, Some(ResolutionOrigin::Lrclib), true)], "and nothing in between");
+    let sessions = sync.sessions();
+    assert_eq!(sessions.iter().map(|s| s.request.lines.len()).collect::<Vec<_>>(), [2, 3], "each text is synced as it is");
+    assert!(sessions[0].tx.is_closed(), "the first text's session is over");
+    deliver(&sessions[1], SyncEvent::Times(vec![Some(1_000), Some(2_000), Some(3_000)])).await;
+    assert_eq!(shown_times(&hub.state(0)), [Some(1_000), Some(2_000), Some(3_000)]);
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(calls(), 3, "nothing better to ask for");
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_real_none_ends_the_retries_while_youtube_musics_stand_in() {
+    let (hub, _, sync, calls, _dir) = standing_in(&[Says::Fails, Says::Fails, Says::Fails, Says::None, Says::Timed]).await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!((origin(&hub.tick(0).await), calls(), sync.sessions().len()), (FROM_YTM, 4, 1));
+    let (hub, _, _sync, calls, _dir) = standing_in(&[Says::Fails]).await;
+    tokio::time::sleep(Duration::from_secs(100)).await;
+    assert_eq!((origin(&hub.tick(0).await), calls()), (FROM_YTM, 7), "2, 4, 8, 16, 30 and 30 s");
+}
+
+#[tokio::test(start_paused = true)]
+async fn lyrics_with_no_times_either_never_replace_youtube_musics() {
+    let (hub, _, sync, calls, _dir) = standing_in(&[Says::Fails, Says::Plain]).await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!((origin(&hub.tick(0).await), calls(), sync.sessions().len()), (FROM_YTM, 2, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn youtube_musics_lyrics_timed_by_the_audio_are_never_replaced() {
+    let (hub, _, sync, calls, _dir) = standing_in(&[Says::Fails, Says::Fails, Says::Timed]).await;
+    deliver(&sync.sessions()[0], SyncEvent::Times(vec![Some(1_000), Some(2_000)])).await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    let state = hub.tick(0).await;
+    assert_eq!(origin(&state), (LyricsStatus::Found, Some(ResolutionOrigin::Ytm), true));
+    assert_eq!((shown_times(&state), calls(), sync.sessions().len()), (vec![Some(1_000), Some(2_000)], 1, 1));
+}
