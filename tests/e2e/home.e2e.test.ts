@@ -13,6 +13,7 @@ import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
+import { preferMotion } from "./line-step";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
 type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; status: { status: string } } | null };
@@ -117,11 +118,13 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the song's screen", async () => (await surface()) === "column");
   }, 120_000);
 
+  /** The background is one cover, and it is the picture at `of`. */
+  const behind = async (of: string) => (await evaluate(`(() => { const [img, ...more] = [...document.querySelectorAll('[data-home-backdrop] img')].map((i) => i.src); const cover = document.querySelector(${JSON.stringify(of)}); return String(more.length === 0 && !!img && img === cover?.src); })()`)) === "true";
+  const FIRST = "[data-home] section .card__cover img";
+
   test("the_background_is_the_songs_cover_and_passes_to_the_next_ones", async () => {
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
-    /** The background is one cover, and it is the picture at `of`. */
-    const behind = async (of: string) => (await evaluate(`(() => { const [img, ...more] = [...document.querySelectorAll('[data-home-backdrop] img')].map((i) => i.src); const cover = document.querySelector(${JSON.stringify(of)}); return String(more.length === 0 && !!img && img === cover?.src); })()`)) === "true";
     const SONG = "[data-home-song] .song__cover img";
     const play = async (id: string, title: string) => {
       const at = async () => (await state()).player!.queue.findIndex((item) => item.videoId === id);
@@ -131,6 +134,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     };
     await play("lineaplay01", "Linea player one");
     await until("the song's cover behind", () => behind(SONG));
+    // With the motion whole, whatever the machine asks for.
+    console.log(`MEASURE motion ${process.platform}: the machine asks for ${await preferMotion(evaluate, "full")}`);
     // Every frame from here on: how much there is of each background, and which cover it is.
     await evaluate(`(() => { const covers = []; const seen = window.__behind = []; const look = () => {
       const now = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const src = layer.querySelector('img')?.src; if (src && !covers.includes(src)) covers.push(src); return [src ? covers.indexOf(src) : -1, Number(getComputedStyle(layer).opacity)]; });
@@ -152,9 +157,10 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(passage.every(([under]) => under[0] >= 0 && under[1] === 1)).toBe(true);
     expect(passage.filter((now) => now.length === 2 && now[1][1] > 0 && now[1][1] < 1 && now[1][0] === 1).length).toBeGreaterThan(3);
     expect(new Set(passage.flat().map(([cover]) => cover).filter((cover) => cover >= 0)).size).toBe(2);
+    await preferMotion(evaluate, null);
     // No song: the first cover there is.
     await ctlOk("player", "clear");
-    await until("the first cover behind", () => behind("[data-home] section .card__cover img"));
+    await until("the first cover behind", () => behind(FIRST));
     expect((await seen()).every(([under]) => under[0] >= 0 && under[1] === 1)).toBe(true);
     await play("lineaplay01", "Linea player one");
     await until("the song's screen", async () => {
@@ -604,6 +610,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("all of them", async () => said(LEFT) + said(STAYED) >= left + stayed + 3);
     expect(said(STAYED)).toBe(stayed);
     await until("a Home of nobody's", async () => (await titles()).length >= 2);
+    // The background goes with the Home: with no song it is the first cover of this one, wherever else it has the last one's.
+    await ctlOk("player", "clear");
+    await until("the first cover behind", () => behind(FIRST));
   }, 120_000);
 
   test("a_page_whose_document_is_slow_to_come_is_waited_for", async () => {
