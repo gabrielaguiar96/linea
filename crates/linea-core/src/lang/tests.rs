@@ -185,6 +185,7 @@ fn a_phrase_is_found_in_traditional_characters_too() {
         ("哪吒", "né zhā"),
         ("乾坤", "qián kūn"),
         ("朗朗乾坤", "lǎng lǎng qián kūn"),
+        ("扭轉乾坤", "niǔ zhuǎn qián kūn"),
         ("睡不著", "shuì bù zháo"),
         ("睡不着", "shuì bù zháo"),
         ("別著急", "bié zháo jí"),

@@ -113,7 +113,7 @@
 
     Sem hífens.
   - **Por trecho:** só Hangul, kana e Han são romanizados, pela regra do romanizador acima. Latim, números e pontuação passam como estão. Uma linha sem trecho a romanizar não ganha linha auxiliar. Linha instrumental e linha vazia também não.
-  - **Limite conhecido do chinês:** uma lista de 7368 frases dá a leitura dos caracteres de várias leituras (行, 长, 重, 乐) dentro das palavras dela; fora delas vale a leitura mais comum. Em 89 mil frases do corpus CPP, um caractere ambíguo por frase, acerta 87,8 % (84,2 % sem a lista, numa amostra de 20 mil).
+  - **Limite conhecido do chinês:** uma lista de 7364 frases dá a leitura dos caracteres de várias leituras (行, 长, 重, 乐) dentro das palavras dela; fora delas vale a leitura mais comum. Em 89 mil frases do corpus CPP, um caractere ambíguo por frase, acerta 87,8 % (84,2 % sem a lista, numa amostra de 20 mil).
   - **Dicionário japonês embutido no binário** (decisão 3 do dono; é o que mantém a romanização pura, síncrona e sem estado de download), se custar ≤ 25 MB no executável. Acima disso, volta ao dono com o número.
 - **Tradução** (spec 4.6):
   - **Modelos** (spec 4.6; as revisões e os sha256 são fixados na Task 1 e escritos na Task 5):
