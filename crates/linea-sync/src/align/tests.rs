@@ -168,6 +168,22 @@ fn repeated_chorus_picks_the_nearest_repetition() {
 }
 
 #[test]
+fn lyrics_no_song_has_are_not_compared_and_a_long_one_is() {
+    // Six minutes of a word every 200 ms, sung as written: each line is where it was heard.
+    let text = |i: usize| (0..6).map(|w| format!("w{}x{}", (i * 6 + w) % 997, w)).collect::<Vec<_>>().join(" ");
+    let lines: Vec<LyricLine> = (0..300).map(|i| line(&text(i), Some(i as u64 * 1_200))).collect();
+    let words: Vec<Word> = (0..300)
+        .flat_map(|i| text(i).split(' ').map(str::to_string).enumerate().map(|(w, t)| word(&t, (i * 1_200 + w * 200) as u64 + 500)).collect::<Vec<_>>())
+        .collect();
+    let anchors = word_anchors(&lines, &words);
+    assert_eq!(anchors.len(), 300);
+    assert!(anchors.iter().all(|a| a.audio_ms == a.lyric_ms + 500));
+    // A file of no song: 72 thousand words.
+    let endless: Vec<LyricLine> = (0..40).flat_map(|_| lines.clone()).collect();
+    assert!(word_anchors(&endless, &words).is_empty());
+}
+
+#[test]
 fn early_gate_needs_three_inliers_and_two_unique_lines() {
     let lines = vec![
         line("first unique line", Some(10_000)),
