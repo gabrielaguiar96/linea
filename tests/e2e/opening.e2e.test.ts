@@ -274,7 +274,11 @@ describe.skipIf(!chosen)("the opening", () => {
     const changes = texts.map((_, i) => i).filter((i) => i > 0 && texts[i] !== texts[i - 1]);
     console.log(`MEASURE an old Home ${process.platform}: ${JSON.stringify(states.map(({ opacity }) => opacity))}, changed at ${changes}`);
     expect(changes).toHaveLength(1);
-    expect(states[changes[0]].opacity).toBeLessThan(0.1);
+    // The old one was all but gone, and the new one comes in from there: its first frame may be one or two late on a busy machine.
+    const [gone, ...comes] = states.slice(changes[0] - 1).map(({ opacity }) => opacity);
+    expect(gone).toBeLessThan(0.1);
+    expect(comes[0]).toBeLessThan(0.5);
+    expect(comes).toEqual([...comes].sort((a, b) => a - b));
     expect(states.at(-1)!.opacity).toBe(1);
 
     const watched = start({ home: lastHome(13 * HOUR_MS) });

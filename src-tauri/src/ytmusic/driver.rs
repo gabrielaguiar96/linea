@@ -590,6 +590,9 @@ impl Driver {
 
     fn tick(&mut self, now: Now, fx: &mut Vec<Effect>) {
         self.silent = self.silent.saturating_add(1);
+        if self.silent == WAKES && self.page != Page::Called {
+            tracing::info!(page = ?self.page, asked = self.asked.is_some(), "the YouTube Music page is silent for 5 s");
+        }
         if self.page == Page::Ready && self.may_sleep && self.silent >= QUIET {
             self.page = Page::Asleep;
             if awaited(now) {
