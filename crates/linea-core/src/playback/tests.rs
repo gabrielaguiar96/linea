@@ -171,7 +171,7 @@ impl LyricsProvider for ScriptedProvider {
         doc.source = "lrclib".into();
         doc.track_title = track.title.clone();
         doc.artist = track.artist.clone();
-        Ok(Some(ProviderHit { document: doc, exact: true }))
+        Ok(Some(ProviderHit { document: doc, exact: true, ..Default::default() }))
     }
 }
 
@@ -302,7 +302,7 @@ impl LyricsProvider for FlakyProvider {
         doc.source = "lrclib".into();
         doc.track_title = track.title.clone();
         doc.artist = track.artist.clone();
-        Ok(Some(ProviderHit { document: doc, exact: true }))
+        Ok(Some(ProviderHit { document: doc, exact: true, ..Default::default() }))
     }
 }
 
@@ -791,7 +791,7 @@ impl LyricsProvider for LyricsAt {
         doc.source = "lrclib".into();
         doc.track_title = track.title.clone();
         doc.artist = track.artist.clone();
-        Ok(Some(ProviderHit { document: doc, exact: true }))
+        Ok(Some(ProviderHit { document: doc, exact: true, ..Default::default() }))
     }
 }
 

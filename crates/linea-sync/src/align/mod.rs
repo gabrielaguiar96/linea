@@ -5,8 +5,6 @@ mod anchors;
 mod chunks;
 mod gate;
 mod sections;
-mod tokenize;
-mod zh;
 
 #[cfg(test)]
 mod tests;
@@ -14,7 +12,7 @@ mod tests;
 pub use anchors::{align_unsynced, word_anchors};
 pub use chunks::{chunk_plan, merge_words};
 pub use gate::{early_offset_gate, line_times};
-pub use tokenize::tokenize;
+pub use linea_core::text::tokens as tokenize;
 
 /// A transcribed word with its time range in the audio.
 #[derive(Debug, Clone, PartialEq)]

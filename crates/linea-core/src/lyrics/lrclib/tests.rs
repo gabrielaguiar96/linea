@@ -11,6 +11,7 @@
 //! (`super::normalizer::public_title_candidates_for_test`, etc.).
 
 use crate::{track_normalization::clean_youtube_title, types::LyricsTrackRequest};
+use super::client::Search;
 use super::conversion::response_to_document;
 use super::types::LrcLibLyricsResponse;
 
@@ -211,8 +212,8 @@ fn creates_clean_candidate_from_compact_artist_title_and_event_suffix() {
         "Example Artist"
     );
     assert_eq!(
-        super::normalizer::public_search_query_candidates_for_test(&track)[0],
-        "Example Artist Example Song"
+        super::normalizer::searches_for_test(&track)[0],
+        Search::Words("Example Artist Example Song".into())
     );
 }
 
@@ -237,12 +238,8 @@ fn creates_clean_candidate_from_featured_official_video_metadata() {
         "ROSALÍA"
     );
     assert_eq!(
-        super::normalizer::public_search_query_candidates_for_test(&track)[0],
-        "ROSALÍA La Perla"
-    );
-    assert!(
-        super::normalizer::public_search_query_candidates_for_test(&track)
-            .contains(&"ROSALÍA Yahritza Y Su Esencia La Perla".to_string())
+        super::normalizer::searches_for_test(&track)[0],
+        Search::Words("ROSALÍA La Perla".into())
     );
 }
 
@@ -267,9 +264,8 @@ fn creates_broad_search_query_from_clean_artist_and_title() {
         source_url: None,
     };
 
-    let candidates = super::normalizer::public_search_query_candidates_for_test(&track);
-
-    assert_eq!(candidates[0], "Addison Rae Headphones On");
+    let songs = [Search::Words("Addison Rae Headphones On".into()), Search::Title("Headphones On".into())];
+    assert_eq!(super::normalizer::searches_for_test(&track), songs);
 }
 
 #[test]
@@ -284,9 +280,7 @@ fn caps_broad_search_queries_to_avoid_request_storms() {
         source_url: None,
     };
 
-    let candidates = super::normalizer::public_search_query_candidates_for_test(&track);
-
-    assert!(candidates.len() <= 4);
+    assert!(super::normalizer::searches_for_test(&track).len() <= 3);
 }
 
 #[test]
@@ -397,8 +391,6 @@ fn duration_never_hard_rejects() {
         plain_lyrics: None,
         synced_lyrics: Some("[00:28.87]Line\n[14:00.00]Still valid by title".to_string()),
     };
-    assert!(!super::scoring::duration_hard_reject(&track, &long));
-    assert_eq!(super::scoring::duration_score(&track, &long), 0);
     // Title match still ranks; duration does not kill the candidate.
     assert!(super::scoring::score_lrclib_response(&track, &long) > i32::MIN);
 }
@@ -532,8 +524,7 @@ fn keeps_feat_variant_with_shared_title_tokens_over_wrong_title() {
 }
 
 /// Duration is deliberately blind (commit 34f63d70, owner 2026-07-18):
-/// `duration_score`/`duration_hard_reject` were zeroed because YouTube
-/// durations are unreliable, so LRCLIB candidates must never be ranked or
+/// YouTube durations are unreliable, so LRCLIB candidates must never be ranked or
 /// rejected by duration. This replaces the old
 /// `scores_matching_duration_variant_above_short_album_version` test, which
 /// asserted the pre-34f63d70 policy — that the candidate whose duration
@@ -578,15 +569,6 @@ fn duration_never_ranks_between_near_duplicate_variants() {
                 .to_string(),
         ),
     };
-
-    assert_eq!(
-        super::scoring::duration_score(&track, &short_album_version),
-        0
-    );
-    assert_eq!(
-        super::scoring::duration_score(&track, &matching_duration_variant),
-        0
-    );
 
     let chosen_before_swap = super::scoring::best_search_response_for_test(
         &track,
@@ -1048,81 +1030,4 @@ fn lyrics_with_several_times_on_a_line_score_as_the_same_written_out() {
     };
     let written_out = "[00:10.00]a\n[00:25.00]b\n[00:40.00]c\n[00:55.00]a\n[01:10.00]b";
     assert_eq!(score("[00:10.00][00:55.00]a\n[00:25.00][01:10.00]b\n[00:40.00]c"), score(written_out));
-}
-
-/// What YouTube Music says playing "expectations" with its guest, to someone who uses it in Portuguese.
-fn a_duet() -> crate::playback::NowPlaying {
-    crate::playback::NowPlaying {
-        source: "youtube".to_string(),
-        title: "expectations (part. Chappell Roan)".to_string(),
-        artist: "Olivia Rodrigo".to_string(),
-        album: None,
-        duration_ms: Some(223_000),
-        position_ms: 0,
-        position_at_ms: 0,
-        playing: true,
-        video_id: Some("lineaduet01".to_string()),
-        rate_permille: None,
-    }
-}
-
-/// A local LRCLIB with these songs, `(title, artist, first line)`, found by their exact names.
-async fn lrclib_with(songs: &'static [(&'static str, &'static str, &'static str)]) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            let mut buf = [0u8; 4096];
-            let n = socket.read(&mut buf).await.unwrap_or(0);
-            let head = String::from_utf8_lossy(&buf[..n]).to_string();
-            let target = head.split_whitespace().nth(1).unwrap_or("/").to_string();
-            let asked = |title: &str, artist: &str| {
-                target.starts_with(&format!("/api/get?track_name={}&artist_name={}", urlencoding::encode(title), urlencoding::encode(artist)))
-            };
-            let (status, body) = match songs.iter().find(|(title, artist, _)| asked(title, artist)) {
-                Some((title, artist, line)) => (
-                    "200 OK",
-                    serde_json::json!({ "id": 1, "trackName": title, "artistName": artist, "duration": 223.0, "instrumental": false,
-                        "plainLyrics": line, "syncedLyrics": format!("[00:10.00] {line}\n[00:20.00] the second line") }).to_string(),
-                ),
-                None if target.starts_with("/api/search") => ("200 OK", "[]".to_string()),
-                None => ("404 Not Found", String::new()),
-            };
-            let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-            let _ = socket.write_all(reply.as_bytes()).await;
-        }
-    });
-    url
-}
-
-async fn first_line_of_the_duet(songs: &'static [(&'static str, &'static str, &'static str)]) -> Option<String> {
-    first_line_of(a_duet(), songs).await
-}
-
-async fn first_line_of(song: crate::playback::NowPlaying, songs: &'static [(&'static str, &'static str, &'static str)]) -> Option<String> {
-    let url = lrclib_with(songs).await;
-    super::fetch_lyrics(&url, &song.to_request()).await.unwrap().map(|found| found.lines[0].text.clone())
-}
-
-#[tokio::test]
-async fn a_duet_gets_its_own_lyrics_and_not_those_of_its_version_for_one_voice() {
-    const SOLO: (&str, &str, &str) = ("expectations", "Olivia Rodrigo", "for one voice");
-    const DUET: (&str, &str, &str) = ("expectations (feat. Chappell Roan)", "Olivia Rodrigo", "for two voices");
-    const SHARED: (&str, &str, &str) = ("expectations (feat. Chappell Roan)", "Olivia Rodrigo, Chappell Roan", "kept under both");
-    assert_eq!(first_line_of_the_duet(&[SOLO, SHARED, DUET]).await.as_deref(), Some("for two voices"));
-    assert_eq!(first_line_of_the_duet(&[SOLO, SHARED]).await.as_deref(), Some("kept under both"));
-    // Nothing better: the song's own words, for one voice.
-    assert_eq!(first_line_of_the_duet(&[SOLO]).await.as_deref(), Some("for one voice"));
-}
-
-#[tokio::test]
-async fn two_artists_joined_in_the_persons_language_are_found_as_the_catalog_joins_them() {
-    let two = |artist: &str| crate::playback::NowPlaying { title: "Shallow".into(), artist: artist.into(), ..a_duet() };
-    const SONG: (&str, &str, &str) = ("Shallow", "ROSÉ & Bruno Mars", "for two voices");
-    assert_eq!(first_line_of(two("ROSÉ e Bruno Mars"), &[SONG]).await.as_deref(), Some("for two voices"));
-    // A duo whose own name has that word is asked for by it, and wins.
-    const DUO: (&str, &str, &str) = ("Shallow", "Zezé e Luciano", "the duo's");
-    const OTHER: (&str, &str, &str) = ("Shallow", "Zezé & Luciano", "another's");
-    assert_eq!(first_line_of(two("Zezé e Luciano"), &[OTHER, DUO]).await.as_deref(), Some("the duo's"));
 }

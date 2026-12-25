@@ -10,6 +10,7 @@ use tokio::time::{timeout, Instant};
 use super::cache::LyricsCache;
 use super::guards::*;
 use super::provider::{LyricsProvider, ProviderHit};
+use crate::track_normalization::{clean_youtube_title, split_artist_title_parts};
 use crate::types::{doc_relevance_score, song_title_recall, LyricDocument, LyricsTrackRequest};
 
 /// Per-provider budget: lyrics must reach the screen in < 3 s (spec goal 1).
@@ -60,6 +61,7 @@ impl Resolver {
             elapsed_ms: start.elapsed().as_millis() as u64,
             provider_failed: false,
         };
+        let track = &with_artist(track);
         if track.title.trim().is_empty() || track.artist.trim().is_empty() {
             return done(None, ResolutionOrigin::NotFound);
         }
@@ -94,8 +96,9 @@ impl Resolver {
         };
         // Each source's lyrics are judged on their own, before the choice: lyrics that are not the track's never win it
         // over the ones that are, only to be dropped after.
-        let stands = |ProviderHit { document, exact }: ProviderHit| {
-            if doc_relevance_score(&track.title, &track.artist, &document) < MIN_DOC_RELEVANCE || document_has_clear_artist_mismatch(track, &document) {
+        let stands = |ProviderHit { document, exact, duration_ms, .. }: ProviderHit| {
+            let unlike = !exact && doc_relevance_score(&track.title, &track.artist, &document) < MIN_DOC_RELEVANCE;
+            if unlike || document_has_clear_artist_mismatch(track, &document, duration_ms) {
                 return None;
             }
             if lrclib_doc_fails_content_recall(track, &document, exact) {
@@ -106,7 +109,10 @@ impl Resolver {
         };
         let lrclib = async {
             let (hit, failed) = fetch(&self.lrclib).await;
+            let unanswered = hit.as_ref().is_some_and(|hit| hit.unanswered);
             let document = hit.and_then(stands);
+            // Another song's, found where the question for this one got no answer: that is no miss.
+            let failed = failed || document.is_none() && unanswered;
             if document.is_some() {
                 foreseen();
             }
@@ -135,6 +141,18 @@ impl Resolver {
             None => Resolution { provider_failed: lrclib_failed || netease_failed, ..done(None, ResolutionOrigin::NotFound) },
         }
     }
+}
+
+/// A player may report no artist, and have it in the title ("Artist - Title").
+fn with_artist(track: &LyricsTrackRequest) -> LyricsTrackRequest {
+    let mut track = track.clone();
+    if track.artist.trim().is_empty() {
+        let cleaned = clean_youtube_title(&track.title);
+        if let Some((artist, title)) = split_artist_title_parts(&cleaned) {
+            (track.artist, track.title) = (artist.trim().to_string(), title.trim().to_string());
+        }
+    }
+    track
 }
 
 #[cfg(test)]

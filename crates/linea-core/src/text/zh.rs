@@ -33,6 +33,6 @@ fn table() -> &'static HashMap<char, char> {
     })
 }
 
-pub(crate) fn to_simplified(ch: char) -> char {
+pub(super) fn to_simplified(ch: char) -> char {
     table().get(&ch).copied().unwrap_or(ch)
 }

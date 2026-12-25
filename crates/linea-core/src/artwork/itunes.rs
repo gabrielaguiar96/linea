@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use super::ArtworkProvider;
 use crate::lyrics::ProviderError;
+use crate::track_normalization::is_upload_label;
 
 pub const ITUNES_SEARCH_URL: &str = "https://itunes.apple.com/search";
 const ITUNES_TIMEOUT: Duration = Duration::from_secs(8);
@@ -72,63 +73,16 @@ pub fn identity_key(title: &str, artist: &str) -> Option<String> {
     Some(format!("{title}|{}", normalize(artist)))
 }
 
-/// O conteúdo entre parênteses menciona vídeo/áudio/visualizer?
-/// É o miolo `(official|lyric[ -]?video|audio|visualizer|music video)` do regex
-/// Swift, sem regex — o crate `regex` não é dependência deste projeto.
-fn content_mentions_video(content: &str) -> bool {
-    let low = content.to_lowercase();
-    low.contains("official")
-        || low.contains("audio")
-        || low.contains("visualizer")
-        || low.contains("music video")
-        // `lyric[ -]?video`: as três grafias que o opcional produz.
-        || low.contains("lyricvideo")
-        || low.contains("lyric video")
-        || low.contains("lyric-video")
-}
-
-/// `AlbumArtResolver.strippedVideoSuffix` (:204-218): remove o bloco final
-/// `(…)`/`[…]` quando ele é rótulo de vídeo. Nomes legítimos que contêm essas
-/// palavras no MEIO ficam intactos.
-///
-/// Transcrição sem regex do padrão
-/// `[(\[][^)\]]*(rótulo)[^)\]]*[)\]]\s*$` (case-insensitive): como o miolo não
-/// pode conter fechador e o casamento é ancorado no fim, o bloco vai de um
-/// abridor até o último caractere, sem nenhum fechador no meio.
-///
-/// `firstMatch` do NSRegularExpression devolve o casamento MAIS À ESQUERDA, e é
-/// por isso que a varredura de trás para frente NÃO para no primeiro abridor
-/// que encontra: com um parêntese desemparelhado ("A (foo (Official Video)") o
-/// Swift casa a partir do abridor mais à esquerda e devolve "A", não "A (foo".
-/// Só um fechador interrompe a varredura — daí para trás nenhum abridor serve.
+/// O título sem o bloco final `(…)`/`[…]` quando ele é rótulo do vídeo (`is_upload_label`, a mesma regra da letra).
+/// Nomes legítimos com essas palavras no meio ficam intactos.
 pub fn stripped_video_suffix(title: &str) -> String {
-    let trimmed = title.trim();
-    match trimmed.chars().next_back() {
-        Some(')') | Some(']') => {}
-        _ => return trimmed.to_string(),
-    }
-    // `)` e `]` são ASCII: o fechador ocupa exatamente o último byte.
-    let close_at = trimmed.len() - 1;
-    let mut open_at = None;
-    for (index, character) in trimmed[..close_at].char_indices().rev() {
-        match character {
-            ')' | ']' => break,
-            '(' | '[' => open_at = Some(index),
-            _ => {}
-        }
-    }
-    let Some(open_at) = open_at else {
-        return trimmed.to_string();
-    };
-    if !content_mentions_video(&trimmed[open_at + 1..close_at]) {
-        return trimmed.to_string();
-    }
-    let head = trimmed[..open_at].trim();
-    if head.is_empty() {
-        trimmed.to_string()
-    } else {
-        head.to_string()
-    }
+    let title = title.trim();
+    let label = title.strip_suffix([')', ']']).and_then(|open| {
+        let at = open.rfind(['(', '[', ')', ']'])?;
+        (open[at..].starts_with(['(', '[']) && is_upload_label(&open[at + 1..])).then_some(at)
+    });
+    // Um título que é só o rótulo é o nome da música.
+    label.map(|at| title[..at].trim()).filter(|head| !head.is_empty()).unwrap_or(title).to_string()
 }
 
 /// Índice logo após o `bb` quando `bytes[at]` inicia `/\d+x\d+bb`; senão `None`.
@@ -361,7 +315,7 @@ impl ArtworkProvider for ItunesArtwork {
             .send()
             .await?
             .error_for_status()?;
-        let payload = response.json::<ItunesSearchResponse>().await?;
+        let payload = crate::http::read_json::<ItunesSearchResponse>(response).await?;
         let best = pick_best_itunes_result(&candidates_from_payload(payload), title, artist.trim());
         self.known.lock().unwrap_or_else(|e| e.into_inner()).insert(key, best.clone());
         Ok(best)
