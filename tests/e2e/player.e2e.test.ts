@@ -287,16 +287,16 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await inForm("two");
     await searchInUi("linea song", 1);
     expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.textContent ?? ''")).toMatch(/^(Song|Música)$/);
-    // Whole, filling its square.
+    // Whole, filling its square, asked for at the row's own size (`rowPicture`).
     expect(await until(async () => (await evaluate(ROW_ART_DRAWN(1))) === "true", 10_000)).toBe(true);
     const art = JSON.parse(
       await still(
         "(() => { const t = document.querySelector('[data-result-index] [data-thumb]'); const i = t.querySelector('img'); const size = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }; return JSON.stringify({ kind: t.dataset.thumb, src: i.src.slice(0, 22), natural: [i.naturalWidth, i.naturalHeight], box: size(t), drawn: size(i) }); })()",
       ),
     );
-    expect(art).toEqual({ kind: "song", src: "data:image/png;base64,", natural: [544, 544], box: [56, 56], drawn: [56, 56] });
+    expect(art).toEqual({ kind: "song", src: "data:image/png;base64,", natural: [120, 120], box: [56, 56], drawn: [56, 56] });
     expect(JSON.parse(await evaluate(CARD_FILTERS))).toEqual([]);
-    expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w544-h544-l90-rj");
+    expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w120-h120-l90-rj");
     // In a narrow card the ＋ is on the title's row, the length stays whole and the card keeps its height.
     await sized(810, 423);
     await still(ADD_PLACEMENT);

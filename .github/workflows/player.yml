@@ -81,24 +81,29 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg curl
         timeout-minutes: 15
       - run: bun install --frozen-lockfile && bun run build
-      - run: cargo build -p linea --features control,tauri/custom-protocol
+      - id: ready
+        run: cargo build -p linea --features control,tauri/custom-protocol
       - name: Player end-to-end in the background (Xvfb, no audio, fake page and searches)
         timeout-minutes: 20
         env:
           LINEA_SHOT: player-linux.png
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
-      # Each suite has its own app instance.
+      # Each suite has its own app instance, and runs even when the one before it failed (here and on the
+      # other systems): one failure must not hide the others. Only a broken setup stops them all.
       - name: YouTube Music page end-to-end in the background (Xvfb, no audio, fake page and searches)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 15
         run: >-
           LINEA_E2E_YTMUSIC=1
           sh scripts/headless/run-linux.sh "bun test tests/e2e/ytmusic.e2e.test.ts"
       - name: Linea's Home end-to-end in the background (Xvfb, no audio, fake page and searches)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 5
         run: >-
           LINEA_E2E_HOME=1
           sh scripts/headless/run-linux.sh "bun test tests/e2e/home.e2e.test.ts"
       - name: The opening end-to-end (Xvfb; its own apps)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 5
         env:
           LINEA_E2E_OPENING: "1"
@@ -139,6 +144,7 @@ jobs:
       - name: mediaremote-adapter
         run: echo "LINEA_MEDIAREMOTE_DIR=$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")" >> "$GITHUB_ENV"
       - name: A background run never goes on without its watch
+        id: ready
         run: bun test scripts/macos/watch.test.ts
       # A CI machine: the app's window may open here (never on a developer's desktop).
       - name: Player end-to-end (the app's window on the CI machine, fake page and searches)
@@ -147,6 +153,7 @@ jobs:
           LINEA_ALLOW_WINDOWS: "1"
         run: env -u LINEA_MEDIAREMOTE_DIR bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
       - name: YouTube Music page end-to-end (the app's window on the CI machine, fake page and searches)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 15
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -154,6 +161,7 @@ jobs:
           LINEA_E2E_YTMUSIC=1 LINEA_E2E_SYSTEM=1 LINEA_YTMUSIC_STORED=1
           bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts
       - name: Linea's Home end-to-end (the app's window on the CI machine, fake page and searches)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 5
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -161,6 +169,7 @@ jobs:
           LINEA_E2E_HOME=1 LINEA_YTMUSIC_STORED=1
           bun scripts/run-app.ts bun test tests/e2e/home.e2e.test.ts
       - name: The opening end-to-end (its own apps, on the CI machine)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 5
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -193,7 +202,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
-      - run: cargo build -p linea-media --example probe
+      - id: ready
+        run: cargo build -p linea-media --example probe
       # A CI machine: the app's window may open here (never on a developer's desktop).
       - name: Player end-to-end (the app's window on the CI machine, fake page and searches)
         timeout-minutes: 20
@@ -201,6 +211,7 @@ jobs:
           LINEA_ALLOW_WINDOWS: "1"
         run: bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
       - name: YouTube Music page end-to-end (the app's window on the CI machine, fake page and searches)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 15
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -208,6 +219,7 @@ jobs:
           LINEA_E2E_YTMUSIC=1 LINEA_E2E_SYSTEM=1
           bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts
       - name: Linea's Home end-to-end (the app's window on the CI machine, fake page and searches)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 5
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -215,6 +227,7 @@ jobs:
           LINEA_E2E_HOME=1
           bun scripts/run-app.ts bun test tests/e2e/home.e2e.test.ts
       - name: The opening end-to-end (its own apps, on the CI machine)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 5
         env:
           LINEA_ALLOW_WINDOWS: "1"

@@ -69,7 +69,8 @@ jobs:
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
       - run: cargo clippy -p linea --all-targets --features control -- -D warnings
-      - run: cargo test -p linea --features control
+      - id: ready
+        run: cargo test -p linea --features control
       # The lyric sources are a local fake (tests/e2e/lyrics-fake.ts) for the app's whole life: the
       # base e2e's time limits measure the app, not LRCLIB's answer time.
       - name: End-to-end in the background (Xvfb, no audio, local LRCLIB)
@@ -80,8 +81,10 @@ jobs:
           LINEA_NETEASE_URL: http://127.0.0.1:17912
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e"
       # Its own app instance: the lyric sources are a local fake for the app's whole life, so the
-      # MPRIS test's time limit measures the app, not the network.
+      # MPRIS test's time limit measures the app, not the network. It runs even when the suite before it
+      # failed: one failure must not hide the others.
       - name: System player end-to-end in the background (Xvfb, no audio, local LRCLIB)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         env:
           LINEA_E2E: "1"
           LINEA_E2E_MEDIA: "1"
@@ -141,6 +144,7 @@ jobs:
         if: steps.model.outputs.cache-hit != 'true' || steps.crispasr.outputs.cache-hit != 'true'
         run: sh scripts/headless/provision-sync-runtime.sh "$LINEA_E2E_RUNTIME_DIR"
       - name: Sync end-to-end in the background (Xvfb, no audio)
+        id: sync
         env:
           LINEA_E2E: "1"
           LINEA_E2E_SYNC: "1"
@@ -151,7 +155,9 @@ jobs:
           LINEA_SHOT: sync-shot.png
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
       # A song of Linea's own player: its audio comes from the page that plays it, a local fake with a real media source.
+      # It runs even when the suite before it failed.
       - name: The page's audio end-to-end in the background (Xvfb, no audio)
+        if: ${{ !cancelled() && steps.sync.outcome != 'skipped' }}
         env:
           LINEA_E2E: "1"
           LINEA_E2E_PAGE_AUDIO: "1"
