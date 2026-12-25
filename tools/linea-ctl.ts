@@ -46,6 +46,7 @@
 //   linea-ctl player crash                 (ends the YouTube Music page's process)
 //   linea-ctl player autoplay on|off       (whether the queue goes on with similar songs)
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
+//   linea-ctl romanize on|off              (how the lyrics read, under them, as the tray's item)
 //   linea-ctl captions VIDEO_ID LANG FILE   (the captions somebody wrote for that video, in YouTube's json3, likewise)
 //
 // Port: $LINEA_CONTROL_PORT (default 17900).
@@ -180,6 +181,10 @@ export function buildRequest(argv: string[]): ControlRequest {
       if (!videoId || !lang || !file) throw new Error("captions needs a video id, a language and a json3 file");
       // The app's working directory is not this one.
       return { method: "POST", path: `${PREFIX}captions`, body: { videoId, lang, file: resolve(file) } };
+    }
+    case "romanize": {
+      if (rest.length !== 1 || (rest[0] !== "on" && rest[0] !== "off")) throw new Error("romanize takes on or off");
+      return { method: "POST", path: `${PREFIX}lyrics-under`, body: { romanize: rest[0] === "on" } };
     }
     case "update": {
       const [asked] = rest;
