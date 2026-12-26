@@ -12,6 +12,8 @@ use crate::prompt::runs_on;
 use crate::route::LANGUAGES;
 use crate::{route, Done, Engine, Target, Translator};
 
+/// Lines that one batch may see sung: 3 of a quick song, on a machine that takes 9 s for each.
+const MOST_WENT_BY: usize = 3;
 /// Events that wait to be read; a session goes on only as they are.
 const EVENTS: usize = 32;
 
@@ -64,9 +66,11 @@ async fn translate(request: TranslationRequest, playhead: Playhead, translator: 
     status(events, TranslationStatus::Translating { done: 0, total }).await;
     let mut said: Lines = vec![None; total];
     let (mut before, mut lost, mut asked) = (Vec::new(), false, vec![false; total]);
+    // Lines sung during the last batch.
+    let mut went_by = 0;
     loop {
         let now = *playhead.borrow();
-        let Some(batch) = next_batch(&asked, now, size) else { break };
+        let Some(batch) = next_batch(&asked, now, size, went_by) else { break };
         asked[batch.clone()].fill(true);
         let done = asked.iter().filter(|asked| **asked).count();
         match batch_of(&*translator, engine, source, target, &texts[batch.clone()], &before).await {
@@ -86,6 +90,8 @@ async fn translate(request: TranslationRequest, playhead: Playhead, translator: 
             }
             None => lost = true,
         }
+        // More than a few is a skip, and says nothing of how long a batch takes.
+        went_by = playhead.borrow().unwrap_or(0).checked_sub(now.unwrap_or(0)).filter(|lines| *lines <= MOST_WENT_BY).unwrap_or(0);
         status(events, TranslationStatus::Translating { done, total }).await;
     }
     // One with lines lost, to a server that failed or an answer that was none, is made again the next time.
@@ -119,12 +125,14 @@ fn percents(events: &Events) -> crate::Progress {
 }
 
 /// The lines that go next, `size` in a row at most: from the first one not `asked` yet of those from the line being sung to the
-/// end, or, with none left there, of those from the top. One line at a time, on a machine that is slow, the line after the one
-/// being sung goes before all: the one being sung is over as its translation comes. `None`: they all went.
-fn next_batch(asked: &[bool], playhead: Option<usize>, size: usize) -> Option<Range<usize>> {
+/// end, or, with none left there, of those from the top. One line at a time, on a machine that is slow, the first to go is the
+/// one that will come next as its translation is there: past the one being sung by as many as `went_by` during the last
+/// batch, and one more. With the one being sung first, each would come late for as long as the machine is behind. `None`: they
+/// all went.
+fn next_batch(asked: &[bool], playhead: Option<usize>, size: usize, went_by: usize) -> Option<Range<usize>> {
     let sung = playhead.filter(|line| *line < asked.len());
     let from = sung.unwrap_or(0);
-    let next = sung.filter(|_| size == 1).map(|line| line + 1).filter(|line| *line < asked.len());
+    let next = sung.filter(|_| size == 1).map(|line| line + went_by + 1).filter(|line| *line < asked.len());
     let first = next.into_iter().chain(from..asked.len()).chain(0..from).find(|line| !asked[*line])?;
     let row = asked[first..].iter().take(size.max(1)).take_while(|asked| !**asked).count();
     Some(first..first + row)

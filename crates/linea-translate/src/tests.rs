@@ -46,8 +46,8 @@ fn each_opus_engine_gets_its_own_token() {
 #[test]
 fn batch_size_follows_engine_and_backend() {
     for on_gpu in [true, false] {
-        assert_eq!(batch_size(Engine::OpusEnPt, on_gpu), 4);
-        assert_eq!(batch_size(Engine::OpusItcPt, on_gpu), 4);
+        assert_eq!(batch_size(Engine::OpusEnPt, on_gpu), 16);
+        assert_eq!(batch_size(Engine::OpusItcPt, on_gpu), 16);
     }
     assert_eq!((batch_size(Engine::Qwen, true), batch_size(Engine::Qwen, false)), (8, 1));
 }
@@ -589,6 +589,46 @@ async fn after_a_skip_the_lines_there_come_next() {
     assert_eq!(firsts, ["l0", "l4", "l17", "l8", "l12", "l16"]);
     assert_eq!(translator.asked.lock().unwrap().iter().map(|(lines, _)| lines.len()).sum::<usize>(), 20);
     assert_eq!(last_lines(&events).len(), 20);
+}
+
+/// A song that goes on for `lines_a_batch` lines as each line is translated.
+struct Sung {
+    playhead: watch::Sender<Option<usize>>,
+    lines_a_batch: usize,
+    /// Each line, with the one being sung as its translation came.
+    came: Mutex<Vec<(usize, usize)>>,
+}
+
+#[async_trait::async_trait]
+impl Translator for Sung {
+    async fn prepare(&self, _: Engine, _: Progress) -> Result<usize, TranslateError> {
+        Ok(1)
+    }
+
+    async fn translate(&self, _: Engine, _: &str, _: Target, lines: &[String], _: &[Done]) -> Result<Vec<Option<String>>, TranslateError> {
+        self.playhead.send_modify(|line| *line = line.map(|line| line + self.lines_a_batch));
+        self.came.lock().unwrap().push((lines[0][1..].parse().unwrap(), self.playhead.borrow().unwrap()));
+        Ok(vec![Some("x".into())])
+    }
+
+    fn release(&self) {}
+}
+
+/// On a machine that takes as long as two lines for each, half of them can have their translation in time, and those do.
+#[tokio::test]
+async fn a_slow_machine_translates_the_lines_it_has_time_for() {
+    for lines_a_batch in [1, 2, 3] {
+        let (_, cache, _dir) = four();
+        let (playhead, sung) = watch::channel(Some(0));
+        let translator = Arc::new(Sung { playhead, lines_a_batch, came: Mutex::default() });
+        let (request, _) = request(Some("ko"), 40, None);
+        all(run((request, sung), translator.clone(), cache)).await;
+        let came = translator.came.lock().unwrap().clone();
+        assert_eq!(came.len(), 40);
+        // The first one says how long a batch takes; what the song has no time for comes at the end.
+        let in_song = &came[1..36 / lines_a_batch];
+        assert!(in_song.iter().all(|(line, sung)| *line == sung + 1), "{lines_a_batch}: {came:?}");
+    }
 }
 
 /// With the line being sung first, each one would come as the next is sung already, for as long as the machine is behind.
