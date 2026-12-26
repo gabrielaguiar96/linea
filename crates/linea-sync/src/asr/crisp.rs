@@ -98,17 +98,22 @@ fn server_command(bin: &Path, model: &Path, port: u16) -> Command {
 }
 
 /// Stop a process without waiting for it here: dropping a `Guarded` waits until the process has
-/// ended (up to ~2 s on Unix), which must not happen on an async thread.
-fn stop_in_background(process: Guarded) {
+/// ended (up to ~2 s on Unix), which must not happen on an async thread. What comes with it is dropped right after that.
+fn stop_in_background(process: impl Send + 'static) {
     // If no thread can start, the closure, and the process with it, is dropped right here instead.
     let _ = std::thread::Builder::new().name("linea-asr-stop".into()).spawn(move || drop(process));
 }
+
+/// The room for the one server process there may be at a time. It goes with the process, and is free again only once that
+/// one has ended, whatever ended it (a rest, a failure, a start given up half way): two never hold the model at once.
+type Room = Arc<tokio::sync::Mutex<()>>;
 
 /// One server process, started and tied to Linea; stderr is drained into `tail`. Dropping it
 /// stops the process in the background.
 struct Running {
     port: u16,
-    process: Option<Guarded>,
+    /// The process and its [`Room`], dropped in this order.
+    process: Option<(Guarded, tokio::sync::OwnedMutexGuard<()>)>,
     tail: Tail,
 }
 
@@ -121,7 +126,7 @@ impl Drop for Running {
 }
 
 impl Running {
-    fn spawn(bin: &Path, model: &Path) -> Result<Self, AsrError> {
+    fn spawn(bin: &Path, model: &Path, room: tokio::sync::OwnedMutexGuard<()>) -> Result<Self, AsrError> {
         let port = free_port()?;
         let mut process = spawn_guarded(&mut server_command(bin, model, port), Stdio::null(), Stdio::piped())?;
         let tail = Tail::default();
@@ -129,11 +134,11 @@ impl Running {
             let (lines, ended) = (tail.clone(), tail.ended.clone());
             drain_lines(stderr, move |line| lines.push(line), move || ended.store(true, Ordering::SeqCst));
         }
-        Ok(Self { port, process: Some(process), tail })
+        Ok(Self { port, process: Some((process, room)), tail })
     }
 
     fn exited(&mut self) -> bool {
-        self.process.as_mut().is_none_or(|process| !matches!(process.try_wait(), Ok(None)))
+        self.process.as_mut().is_none_or(|(process, _)| !matches!(process.try_wait(), Ok(None)))
     }
 
     /// Poll `/health` until it answers 200 (the model is loaded), the process exits, or 90 s pass.
@@ -156,8 +161,9 @@ impl Running {
     }
 }
 
-async fn launch(bin: &Path, model: &Path, client: &reqwest::Client) -> Result<Running, AsrError> {
-    let mut running = Running::spawn(bin, model)?;
+/// Starts a server once the one before it is gone.
+async fn launch(bin: &Path, model: &Path, client: &reqwest::Client, room: &Room) -> Result<Running, AsrError> {
+    let mut running = Running::spawn(bin, model, room.clone().lock_owned().await)?;
     running.wait_healthy(client).await?;
     Ok(running)
 }
@@ -198,6 +204,7 @@ pub struct CrispServer {
     model: PathBuf,
     client: reqwest::Client,
     crashes: AtomicU32,
+    room: Room,
     state: tokio::sync::Mutex<State>,
 }
 
@@ -209,9 +216,10 @@ impl CrispServer {
         check_windows_runtime()?;
         // Local only: never through a proxy from the environment.
         let client = reqwest::Client::builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))?;
-        let running = launch(&bin, &model, &client).await?;
+        let room = Room::default();
+        let running = launch(&bin, &model, &client, &room).await?;
         let state = State { running: Some(running), backoff: Backoff::default() };
-        Ok(Self { bin, model, client, crashes: AtomicU32::new(0), state: tokio::sync::Mutex::new(state) })
+        Ok(Self { bin, model, client, crashes: AtomicU32::new(0), room, state: tokio::sync::Mutex::new(state) })
     }
 
     /// Failed requests and failed restarts so far.
@@ -220,8 +228,8 @@ impl CrispServer {
     }
 
     /// Stops the process, whose memory is then the machine's again; the next [`warm`](Transcriber::warm) or chunk starts it.
-    /// Its rest is no failure. `is_due` is asked under the server's lock: a session that begins after it says so waits here
-    /// for the server to stop, and starts it again. `false`: it is at work, not due, or not there.
+    /// Its rest is no failure. `is_due` is asked under the server's lock: a session that begins after it says so
+    /// starts another server, once this one is gone ([`Room`]). Nothing is waited for here. `false`: it is at work, not due, or not there.
     pub(crate) fn rest(&self, is_due: impl FnOnce() -> bool) -> bool {
         let Ok(mut state) = self.state.try_lock() else { return false };
         state.running.is_some() && is_due() && state.running.take().is_some() // stops in the background
@@ -229,7 +237,7 @@ impl CrispServer {
 
     /// Starts the process that is not there, and gives its port. A failed start counts as any other failure.
     async fn wake(&self, state: &mut State) -> Result<u16, AsrError> {
-        match launch(&self.bin, &self.model, &self.client).await {
+        match launch(&self.bin, &self.model, &self.client, &self.room).await {
             Ok(running) => Ok(state.running.insert(running).port),
             Err(error) => {
                 self.crashed(state, &error.to_string());
