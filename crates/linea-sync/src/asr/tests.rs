@@ -750,6 +750,10 @@ const FAKE_LOG_ENV: &str = "LINEA_FAKE_CRISPASR_LOG";
 #[cfg(unix)]
 const FAKE_TAIL_ENV: &str = "LINEA_FAKE_CRISPASR_TAIL";
 
+/// The fake does not go when it is asked to: only killed, 2 s later.
+#[cfg(unix)]
+const FAKE_STAYS_ENV: &str = "LINEA_FAKE_CRISPASR_STAYS";
+
 /// A `crispasr` stand-in in `dir`: a script that records each launch in `dir/launches`, then runs
 /// this test binary's `fake_crispasr_server` with the server arguments.
 #[cfg(unix)]
@@ -759,6 +763,9 @@ fn fake_crispasr(dir: &Path, env: &[(&str, &str)]) -> PathBuf {
     let mut script = format!("#!/bin/sh\necho launch >> '{}'\necho $$ >> '{}'\n", dir.join("launches").display(), dir.join("pids").display());
     for (key, value) in env {
         script += &format!("export {key}='{value}'\n");
+        if *key == FAKE_STAYS_ENV {
+            script += "trap '' TERM\n"; // what is ignored stays so across `exec`
+        }
     }
     script += &format!(
         "{FAKE_ARGS_ENV}=\"$*\" exec '{}' asr::tests::fake_crispasr_server --exact --ignored --nocapture\n",
@@ -967,6 +974,34 @@ async fn a_server_that_rests_is_gone_and_comes_back_for_the_next_session_or_chun
         assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3);
         assert_eq!((launches(dir.path()), server.crashes()), (launched + 1, 0), "no failure, and no wait for one");
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_comes_back_only_once_the_one_that_rests_is_gone() {
+    let (dir, server) = start_fake(&[(FAKE_STAYS_ENV, "1")]).await;
+    let pids = || server_pids(dir.path());
+    assert!(server.rest(|| true));
+    assert!(!reaped(pids()[0]), "the app's clock does not wait for it to go");
+    // A session that ends as it waits leaves nothing behind, and the next one waits all the same.
+    assert!(tokio::time::timeout(Duration::from_millis(200), server.warm()).await.is_err());
+    assert_eq!((launches(dir.path()), reaped(pids()[0])), (1, false));
+    server.warm().await.unwrap();
+    assert_eq!((launches(dir.path()), reaped(pids()[0])), (2, true));
+    // So does the one after a start that was given up half way.
+    assert!(server.rest(|| true));
+    let started = async {
+        while pids().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = started => {}
+        ready = server.warm() => panic!("ready before it was seen to start: {ready:?}"),
+    }
+    server.warm().await.unwrap();
+    assert_eq!((launches(dir.path()), reaped(pids()[2]), server.crashes()), (4, true, 0));
 }
 
 #[cfg(unix)]
