@@ -1,9 +1,9 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/lrclib/scoring.rs
 use super::super::guards::is_another_artists;
 use super::super::{parse_lrc_lines, parse_plain_lines, LyricLine, LyricsTrackRequest};
-use crate::text::{has_name, main_script, words};
+use crate::text::{has_name, has_other_letters, main_script, words};
 use super::normalizer::cleaned_featured_artists;
-use super::normalizer::{artist_candidates, title_candidates};
+use super::normalizer::{artist_candidates, titles_by};
 use super::types::{LrcLibLyricsResponse, LrcLibSelectionDiagnostic};
 
 pub(super) fn text_similarity_score(expected: &str, actual: &str) -> i32 {
@@ -118,7 +118,7 @@ pub(super) fn featured_artist_score(
 
 /// How well a response's title is the track's, by the best of the names the track may go by.
 fn title_score(track: &LyricsTrackRequest, response: &LrcLibLyricsResponse) -> i32 {
-    title_candidates(&track.title)
+    titles_by(track, &response.artist_name)
         .iter()
         .map(|candidate| text_similarity_score(candidate, &response.track_name))
         .max()
@@ -174,9 +174,15 @@ const OTHER_SCRIPT_PENALTY: i32 = -260;
 
 /// The script most of the song's lyrics are in, among the candidates that say its title. A song named in English may be sung
 /// in Japanese ("Lemon") or have a Chinese translation in the catalog ("Back to You", owner 2026-07-19): its title does not
-/// tell which, and what most people sent does. `None` when no script has more than half of them.
+/// tell which, and what most people sent does. One named in another alphabet is not sung in the Latin one while there is
+/// another: that is how it reads ("怪獣の花唄", which most people sent in romaji). `None` when no script has more than half of them.
 fn script_of_the_song(track: &LyricsTrackRequest, responses: &[LrcLibLyricsResponse]) -> Option<u32> {
-    let scripts: Vec<u32> = responses.iter().filter(|response| title_score(track, response) >= SAME_TITLE).filter_map(body_script).collect();
+    let named: Vec<_> = responses.iter().filter(|response| title_score(track, response) >= SAME_TITLE).collect();
+    let mut scripts: Vec<u32> = named.iter().copied().filter_map(body_script).collect();
+    let latin = main_script("a");
+    if named.iter().any(|response| has_other_letters(&response.track_name)) && scripts.iter().any(|script| Some(*script) != latin) {
+        scripts.retain(|script| Some(*script) != latin);
+    }
     let most = scripts.iter().copied().max_by_key(|script| scripts.iter().filter(|other| *other == script).count())?;
     (scripts.iter().filter(|script| **script == most).count() * 2 > scripts.len()).then_some(most)
 }
@@ -203,7 +209,7 @@ fn title_floor_penalty(track: &LyricsTrackRequest, title_score: i32) -> i32 {
     // Only judge when the request carries lyric-bearing title tokens. A request
     // with no usable title (channel-only, numeric, empty) cannot disqualify a
     // candidate on title overlap, so defer to the rest of the scoring.
-    let has_usable_title = title_candidates(&track.title)
+    let has_usable_title = titles_by(track, "")
         .iter()
         .flat_map(|candidate| words(candidate))
         .any(|token| token.chars().any(char::is_alphabetic));

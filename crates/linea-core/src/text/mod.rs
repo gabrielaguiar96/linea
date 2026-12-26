@@ -207,6 +207,26 @@ fn script_of(ch: char) -> Option<u32> {
     })
 }
 
+/// Whether `text` has letters of another alphabet than the Latin one.
+pub fn has_other_letters(text: &str) -> bool {
+    text.chars().any(|ch| ch.is_alphabetic() && !comparable(&ch.to_string(), "a"))
+}
+
+/// `text` parted where its script changes ("光年之外 LIGHT YEARS AWAY"), each part of two letters or more: one, or none, when it is
+/// all in one script. Kana and Han are the same one, Japanese.
+pub fn script_runs(text: &str) -> Vec<String> {
+    let mut runs: Vec<String> = Vec::new();
+    for ch in text.chars() {
+        let letter = ch.is_alphabetic();
+        let changes = letter && runs.last().is_some_and(|run| run.chars().rev().find(|c| c.is_alphabetic()).is_some_and(|last| !comparable(&last.to_string(), &ch.to_string())));
+        if runs.is_empty() || changes {
+            runs.push(String::new());
+        }
+        runs.last_mut().unwrap().push(ch);
+    }
+    runs.iter().map(|run| run.trim().to_string()).filter(|run| run.chars().filter(|c| c.is_alphabetic()).count() > 1).collect()
+}
+
 /// How much of a title is in a text, from 0 to 1: of its words, how many are said. What is written with no spaces, or has
 /// endings glued on (Hangul), is looked for by pairs of letters, whatever is around them. A title with no letters cannot be
 /// looked for, and is 1.

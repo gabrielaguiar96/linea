@@ -18,6 +18,9 @@ use crate::types::{doc_relevance_score, song_title_recall, LyricDocument, Lyrics
 /// Per-provider budget: lyrics must reach the screen in < 3 s (spec goal 1).
 pub const PROVIDER_BUDGET: Duration = Duration::from_millis(2800);
 
+/// Two texts that share this much of their words are of one song, whoever wrote them down.
+const SAME_TEXT: f64 = 0.5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ResolutionOrigin {
@@ -117,21 +120,23 @@ impl Resolver {
                 return None;
             }
             if lrclib_doc_fails_content_recall(track, &document, exact) {
-                tracing::debug!(source = %document.source, recall = song_title_recall(&track.title, &document), "dropped by title recall");
+                tracing::debug!(source = %document.source, recall = song_title_recall(&track.title, &track.artist, &document), "dropped by title recall");
                 return None;
             }
-            Some(document)
+            let evidence = evidence(track, &document.artist, exact);
+            Some((document, evidence))
         };
         let lrclib = async {
             let (hit, failed) = fetch(&self.lrclib).await;
             let unanswered = hit.as_ref().is_some_and(|hit| hit.unanswered);
-            let document = hit.and_then(stands);
+            let instrumental = hit.as_ref().is_some_and(|hit| hit.instrumental);
+            let standing = hit.filter(|hit| !hit.instrumental).and_then(stands);
             // Another song's, found where the question for this one got no answer: that is no miss.
-            let failed = failed || document.is_none() && unanswered;
-            if document.is_some() {
+            let failed = failed || standing.is_none() && unanswered && !instrumental;
+            if standing.is_some() {
                 foreseen();
             }
-            (document, failed, unanswered)
+            (standing, failed, unanswered, instrumental)
         };
         // By the video's own id, so there is no wrong song to guard against. Asked from the start, within the same budget, but
         // never waited for by lyrics the others have.
@@ -144,7 +149,7 @@ impl Resolver {
         let others = async { tokio::join!(lrclib, fetch(&self.netease)) };
         tokio::pin!(ytm, others);
         let mut last = None;
-        let ((lrclib_doc, lrclib_failed, lrclib_unanswered), (netease_hit, netease_failed)) = tokio::select! {
+        let ((lrclib_doc, lrclib_failed, lrclib_unanswered, instrumental), (netease_hit, netease_failed)) = tokio::select! {
             answers = &mut others => answers,
             document = &mut ytm => {
                 last = Some(document);
@@ -152,16 +157,17 @@ impl Resolver {
             }
         };
 
-        let selected = match (netease_hit.and_then(stands), lrclib_doc) {
-            (Some(netease), Some(lrclib)) => {
-                let overlap = lyrics_text_overlap_score(&netease, &lrclib);
-                if overlap < 0.3 && netease.lines.len() > lrclib.lines.len() {
-                    Some(netease) // sources disagree: the more complete one
-                } else {
-                    Some(lrclib) // agreement or partial agreement: LRCLIB has the better timing
-                }
+        let selected = match (netease_hit.filter(|_| !instrumental).and_then(stands), lrclib_doc) {
+            (Some((netease, netease_sure)), Some((lrclib, lrclib_sure))) => {
+                let alike = lyrics_text_overlap_score(&netease, &lrclib);
+                // Two texts: the surer one, and between two as sure the more complete.
+                let better_text = alike < 0.3 && (netease_sure, netease.lines.len()) > (lrclib_sure, lrclib.lines.len());
+                // One text, as sure: the one with the times of the recording that plays. The length chooses between two clocks,
+                // never between two songs. Otherwise LRCLIB's times are the better ones.
+                let better_times = alike >= SAME_TEXT && netease_sure >= lrclib_sure && netease.times_are_of(track.duration_ms) && !lrclib.times_are_of(track.duration_ms);
+                Some(if better_text || better_times { netease } else { lrclib })
             }
-            (netease, lrclib) => lrclib.or(netease),
+            (netease, lrclib) => lrclib.or(netease).map(|(document, _)| document),
         };
 
         match selected {
@@ -179,7 +185,7 @@ impl Resolver {
             None => {
                 let document = if let Some(document) = last { document } else { ytm.await };
                 let origin = if document.is_some() { ResolutionOrigin::Ytm } else { ResolutionOrigin::NotFound };
-                Resolution { provider_failed: lrclib_failed || netease_failed, ..done(document, origin) }
+                Resolution { provider_failed: !instrumental && (lrclib_failed || netease_failed), ..done(document, origin) }
             }
         }
     }
