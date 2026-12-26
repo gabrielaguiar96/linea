@@ -29,7 +29,8 @@ const LONGEST_MS: u64 = 3_600_000;
 /// A shorter one is no song's: the player has not read it yet.
 const SHORTEST_MS: u64 = 1_000;
 
-/// How long lyrics that were found wait, at most, for the same song asked for without its length: the two were asked at once.
+/// How long lyrics that were found wait, at most, for the other answers under the same names: they were all asked at once.
+/// Lyrics that came late wait less, or nothing ([`LATEST`]).
 const OTHER_WAIT: Duration = Duration::from_millis(500);
 
 /// Since the first question, the last moment for lyrics that were found to wait for anything: past [`PROVIDER_BUDGET`] they are lost.
@@ -80,10 +81,13 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
             let mut round = Round::new(asked.collect());
             match round.first(&mut failure, &mut instrumental).await {
                 Some(found) => {
-                    let (own_ms, told) = round.own_length(&found, &lengths, started).await;
+                    let by = (Instant::now() + OTHER_WAIT).min(started + LATEST);
+                    let (own_ms, told) = round.own_length(&found, &lengths, by).await;
+                    let (disputed, heard) = round.disputes(&found, by).await;
+                    let told = told && heard;
                     // Its title says the song is not in English, or it is there in two scripts under these names: the search
                     // knows what is sung.
-                    if has_other_letters(&found.track_name) && may_be_translated(&found) || round.disputes(&found) {
+                    if has_other_letters(&found.track_name) && may_be_translated(&found) || disputed {
                         translated = Some((found, own_ms, told));
                         break;
                     }
@@ -97,13 +101,10 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
     let asked = searches(track);
     let mut answers = asked.iter().map(|asked| Box::pin(search(base_url, track, asked))).collect::<Vec<_>>();
     let mut found: Vec<LrcLibLyricsResponse> = Vec::new();
-    // Lyrics already found are not lost to a slow search: they are shown in time, and asked for again the next time.
-    let in_time = match translated {
-        Some(_) => tokio::time::timeout_at(started + LATEST, join_all(&mut answers)).await.ok(),
-        None => Some(join_all(&mut answers).await),
-    };
-    let searched = in_time.is_some();
-    for answer in in_time.into_iter().flatten() {
+    // Lyrics already found are not lost to a slow search: what is there in time decides, and is asked for again the next time.
+    let answers = answers_by(&mut answers, translated.is_some().then_some(started + LATEST)).await;
+    let searched = answers.iter().all(Option::is_some);
+    for answer in answers.into_iter().flatten() {
         match answer {
             Ok(songs) => found.extend(songs.into_iter().filter(|song| !found.iter().any(|other| other.id == song.id)).collect::<Vec<_>>()),
             Err(error) => failure = Some(error),
@@ -118,7 +119,7 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
         let own_ms = own_length(&song, found.iter().filter(of_the_song));
         // The title and the artist asked for, as in `/api/get`, whatever else the names say.
         let exact = same_title(&track.title, &song.track_name, &[&track.artist, &song.artist_name]) && artist_verdict(&track.artist, &song.artist_name) != Verdict::Different;
-        hit(song, own_ms, exact, failure.is_some())
+        hit(song, own_ms, exact, failure.is_some() || !searched)
     });
     if let Some((found, own_ms, told)) = translated.filter(|(found, ..)| best.as_ref().is_none_or(|hit| !hit.exact || main_script(&hit.document.text()) == script_of(found))) {
         return Ok(hit(found, own_ms, true, failure.is_some() || !told || !searched));
@@ -212,15 +213,21 @@ impl<'a> Round<'a> {
 
     /// Whether the song `found` is there in another script too, under the same names: one of the two is a translation, or how it
     /// reads ("Zenzenzense" by RADWIMPS). What a title in another alphabet has in that alphabet is what is sung.
-    fn disputes(&self, found: &LrcLibLyricsResponse) -> bool {
-        let sung = has_other_letters(&found.track_name) && script_of(found) != main_script("a");
+    /// The others were asked at the same time, and are waited for until `by`; and whether they were all heard.
+    async fn disputes(&mut self, found: &LrcLibLyricsResponse, by: Instant) -> (bool, bool) {
+        if has_other_letters(&found.track_name) && script_of(found) != main_script("a") {
+            return (false, true);
+        }
         let artists = [found.artist_name.as_str()];
-        !sung && self.songs().any(|other| has_lyrics(other) && script_of(other) != script_of(found) && same_title(&found.track_name, &other.track_name, &artists))
+        let another = |answer: &Option<Answer>| matches!(answer, Some(Ok(Some(other))) if has_lyrics(other) && script_of(other) != script_of(found) && same_title(&found.track_name, &other.track_name, &artists));
+        let _ = tokio::time::timeout_at(by, self.until(|answers| answers.iter().any(another))).await;
+        let disputed = self.answers.iter().any(another);
+        (disputed, disputed || self.answers.iter().all(|answer| matches!(answer, Some(Ok(_)))))
     }
 
-    /// [`own_length`] of `found` against the same song asked for without its length, and whether that was answered: in
-    /// [`OTHER_WAIT`], or it is as `found` says, for now. Lyrics that came late do not wait ([`LATEST`]).
-    async fn own_length(&mut self, found: &LrcLibLyricsResponse, lengths: &[Option<u64>], started: Instant) -> (Option<u64>, bool) {
+    /// [`own_length`] of `found` against the same song asked for without its length, and whether that was answered: `by`
+    /// then, or it is as `found` says, for now.
+    async fn own_length(&mut self, found: &LrcLibLyricsResponse, lengths: &[Option<u64>], by: Instant) -> (Option<u64>, bool) {
         if times_of(found).is_none() {
             return (found.duration_ms(), true);
         }
@@ -230,7 +237,6 @@ impl<'a> Round<'a> {
             let shorter = |answer: &Option<Answer>| matches!(answer, Some(Ok(Some(song))) if song.duration_ms() < found.duration_ms() && own_length(found, [song].into_iter()) != found.duration_ms());
             of_any_length.clone().any(shorter) || of_any_length.all(|answer| matches!(answer, Some(Ok(_))))
         };
-        let by = (Instant::now() + OTHER_WAIT).min(started + LATEST);
         let _ = tokio::time::timeout_at(by, self.until(told)).await;
         (own_length(found, self.songs()), told(&self.answers))
     }
@@ -272,19 +278,22 @@ fn has_lyrics(song: &LrcLibLyricsResponse) -> bool {
     response_to_document(song.clone(), "lrclib").is_some()
 }
 
-/// Every answer, all asked at once.
-async fn join_all<T, F: Future<Output = T>>(asked: &mut [Pin<Box<F>>]) -> Vec<T> {
+/// Every answer, all asked at once; `by` a moment, when there is one, those there are.
+async fn answers_by<T, F: Future<Output = T>>(asked: &mut [Pin<Box<F>>], by: Option<Instant>) -> Vec<Option<T>> {
     let mut answers: Vec<Option<T>> = asked.iter().map(|_| None).collect();
-    poll_fn(|cx| {
+    let all = poll_fn(|cx| {
         for (question, answer) in asked.iter_mut().zip(&mut answers).filter(|(_, answer)| answer.is_none()) {
             if let Poll::Ready(answered) = question.as_mut().poll(cx) {
                 *answer = Some(answered);
             }
         }
         if answers.iter().all(Option::is_some) { Poll::Ready(()) } else { Poll::Pending }
-    })
-    .await;
-    answers.into_iter().flatten().collect()
+    });
+    match by {
+        Some(by) => drop(tokio::time::timeout_at(by, all).await),
+        None => all.await,
+    }
+    answers
 }
 
 #[cfg(test)]
@@ -293,6 +302,10 @@ mod tests {
 
     fn kept(id: i64, seconds: f64) -> LrcLibLyricsResponse {
         serde_json::from_value(serde_json::json!({ "id": id, "trackName": "Glass Bee", "artistName": "Mara Vale", "duration": seconds, "syncedLyrics": "[00:10.00] walking\n[00:50.00] home" })).unwrap()
+    }
+
+    fn by(started: Instant) -> Instant {
+        (Instant::now() + OTHER_WAIT).min(started + LATEST)
     }
 
     fn after(ms: u64, answer: Answer) -> Asked<'static> {
@@ -309,7 +322,7 @@ mod tests {
         let mut round = Round::new(vec![after(first, Ok(Some(kept(1, 217.0)))), after(then, other)]);
         let found = round.first(&mut None, &mut false).await.unwrap();
         assert_eq!(found.id, 1);
-        let (own, told) = round.own_length(&found, &[Some(217_000), None], started).await;
+        let (own, told) = round.own_length(&found, &[Some(217_000), None], by(started)).await;
         (own, told, started.elapsed().as_millis() as u64)
     }
 
@@ -332,7 +345,7 @@ mod tests {
         let started = Instant::now();
         let mut round = Round::new(vec![after(100, Ok(Some(kept(1, 217.0)))), after(100, Ok(Some(kept(1, 217.0)))), after(300, Ok(Some(kept(2, 198.0))))]);
         let found = round.first(&mut None, &mut false).await.unwrap();
-        assert_eq!(round.own_length(&found, &[Some(217_000), None, None], started).await, (Some(198_000), true));
+        assert_eq!(round.own_length(&found, &[Some(217_000), None, None], by(started)).await, (Some(198_000), true));
     }
 
     /// Who wrote the song is told before its first line, in some of them.
@@ -355,8 +368,22 @@ mod tests {
             let found = round.first(&mut None, &mut false).await.unwrap();
             assert!(may_be_translated(&found));
             assert_eq!(started.elapsed().as_millis(), 400);
-            round.own_length(&found, &[Some(217_000), None], started).await;
+            round.own_length(&found, &[Some(217_000), None], by(started)).await;
             assert_eq!(started.elapsed().as_millis(), 400);
+        }
+    }
+    /// How it reads may come first, and with no times: what is sung is on its way.
+    #[tokio::test(start_paused = true)]
+    async fn another_script_on_its_way_is_waited_for_a_little() {
+        let reads = || LrcLibLyricsResponse { synced_lyrics: None, plain_lyrics: Some("umi made aruita".into()), ..kept(1, 217.0) };
+        let sung = || LrcLibLyricsResponse { synced_lyrics: None, plain_lyrics: Some("海まで歩いた道".into()), ..kept(2, 198.0) };
+        for (then, answer, disputed, ms) in [(300, Some(sung()), (true, true), 300), (300, None, (false, true), 300), (300, Some(reads()), (false, true), 300), (5_000, Some(sung()), (false, false), 600)] {
+            let started = Instant::now();
+            let mut round = Round::new(vec![after(100, Ok(Some(reads()))), after(then, Ok(answer))]);
+            let found = round.first(&mut None, &mut false).await.unwrap();
+            let by = by(started);
+            assert_eq!(round.own_length(&found, &[Some(217_000), None], by).await, (Some(217_000), true));
+            assert_eq!((round.disputes(&found, by).await, started.elapsed().as_millis()), (disputed, ms));
         }
     }
 }
