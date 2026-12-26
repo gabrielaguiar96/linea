@@ -152,7 +152,7 @@ Faixa que não existe no YouTube fica com o tempo do LRCLIB no beta. A captura d
   - A regra de escolha é determinística pela língua da letra (seção 7.3) e coberta por teste.
   - Números e avaliação: `docs/spikes/sync-gate/results/translation.md`.
   - O idioma de destino é o do sistema, com troca nas configurações. [proposta]
-  - A qualidade esperada é "boa para entender", não poética.
+  - A qualidade esperada é "boa para entender", não poética. Às cegas (2026-12-26), o Qwen3 4B não chega lá em KO, JA e ZH: 35 a 52 % dos versos certos. A troca pelo Hy-MT3, recomendada em `translation.md`, espera o dono.
   - Só o modelo, sem misturar com traduções prontas das fontes, para não abrir um segundo caminho. [proposta]
 
 ### 4.7 Distribuição [proposta]

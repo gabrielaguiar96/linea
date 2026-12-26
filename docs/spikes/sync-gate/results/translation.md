@@ -213,7 +213,8 @@ certa ou errada (sentido certo **e** português ou inglês natural; gênero erra
 respostas já avaliadas: 454 de 460 tiveram a mesma nota. Quem avaliou foi um só, o agente. Com 56 versos por língua, uma diferença de menos de
 uns 10 pontos não diz nada. As condições foram escolhidas na primeira letra; a segunda foi escrita depois e serve de confirmação.
 
-Tudo com temperatura 0, a mesma semente e a gramática da escrita (abaixo), na mesma placa de vídeo (Vulkan).
+Tudo com temperatura 0 e a mesma semente, na mesma placa de vídeo (Vulkan), e com a gramática da escrita (abaixo), menos a primeira linha da
+tabela, que é o pedido de antes (`json_schema`): com a gramática ela dá a mesma nota.
 
 ## O que muda no Qwen3 4B
 
@@ -264,13 +265,18 @@ e Qwen3.5-4B (sem GGUF oficial), Gemma 4 E4B (5,2 GB e de uso geral).
 | zh (56) | 25 % | 55 % | 79 % | 82 % | **86 %** |
 | it, fr, de, nl, pl, vi, el, ar (8 cada) | 55 % | 69 % | 81 % | 89 % | **94 %** |
 
-| Para o inglês | Qwen, 8 linhas | Hy-MT3 1.8B Q8 | Hy-MT3 7B Q4 |
-|---|---|---|---|
-| ko (24) | 67 % | 88 % | **100 %** |
-| ja (24) | 71 % | 75 % | **92 %** |
-| zh (24) | 71 % | 75 % | **100 %** |
-| es (32) | 94 % | 94 % | 94 % |
-| pt (32) | 91 % | 84 % | **97 %** |
+| Para o inglês | Qwen, 1 linha (app na CPU) | Qwen, 8 linhas (app na placa) | Hy-MT3 1.8B Q8 | Hy-MT3 7B Q4 |
+|---|---|---|---|---|
+| ko (24) | 62 % | 67 % | 88 % | **100 %** |
+| ja (24) | 79 % | 71 % | 75 % | **92 %** |
+| zh (24) | 83 % | 71 % | 75 % | **100 %** |
+| es (32) | não medido | 94 % | 94 % | 94 % |
+| pt (32) | não medido | 91 % | 84 % | **97 %** |
+
+O pedido em português (114 tokens, contra 99) custa uns 0,6 s até a primeira linha só com CPU: de 5,8 a 6,8 s para 6,4 a 7,4 s no tipo mais lento de máquina do
+GitHub, e de 3,6 a 4,5 s para 4,1 a 5,2 s no mais rápido. O resto da letra leva o mesmo tempo.
+
+Com o pedido em português, o Qwen de 1 linha dá 36 % em ko, 46 % em ja, 59 % em zh e 61 % nas outras oito, para o português.
 
 - **1.8B**, 4 linhas por vez, com as anteriores na conversa. Cada mensagem: `Please translate the following text into {língua}. Note that the
   translation style must strictly conform to [natural, colloquial song lyrics]:`, uma linha em branco e os versos, um por linha. O Q4 dele dá de 3 a 12
@@ -291,20 +297,24 @@ e Qwen3.5-4B (sem GGUF oficial), Gemma 4 E4B (5,2 GB e de uso geral).
 | Só CPU: primeira resposta | 1 a 6 s | 3,3 s (4 linhas) | 13 s | 11 a 14 s |
 | Só CPU: memória do servidor | 3,2 GB | 2,2 GB | 4,5 GB | 5,7 GB |
 
-Não medidos: o Hy-MT3 no Mac e no Windows.
+**Não medidos:** o Hy-MT3 no Mac e no Windows; o 7B IQ2 para o inglês; it, fr, de, nl, pl, vi, el e ar para o inglês, em qualquer motor.
 
 ## Recomendação
 
-**Trocar o Qwen3 4B pelo Hy-MT3, no tamanho que a máquina aguenta**, pela regra que já escolhe entre placa e CPU: o **7B Q4** no Mac e onde há placa
-com memória de vídeo para ele, o **1.8B Q8** só com CPU. O 7B passa de 85 % em todas as línguas medidas a sério; o 1.8B é melhor que o Qwen
-em quase tudo, com menos download, menos memória e menos da metade do tempo.
+**Trocar o Qwen3 4B pelo Hy-MT3, no tamanho que a máquina aguenta:** o **7B Q4** onde há placa com uns 6 GB livres e no Mac, e o **1.8B Q8** só com CPU.
+A regra de hoje só pergunta se há placa; falta-lhe o limite de memória, que o `llama-server --list-devices` já diz.
 
-Duas coisas são do dono:
+- **7B Q4:** 86 a 100 % em ko, ja e zh, nos dois destinos. Em chinês para o português são 48 de 56 (86 %): no limite dos 85 %, e não acima dele com folga.
+- **1.8B Q8:** melhor que o Qwen por 20 pontos ou mais em ko, ja e zh para o português; para o inglês ganha em ko e fica igual ou 1 a 2 versos atrás em ja, zh, es
+  e pt. Com menos download, menos memória e cerca de metade do tempo só com CPU.
 
-- **O teto de 5 GB** para os dois servidores juntos (decisão 6 do plano). O 7B com o CrispASR passa dele num Mac, onde a memória é uma só: uns 6,2 GB.
-  O IQ2 fica perto do teto, mas ja e zh caem para 80 e 82 %.
-- **Coreano, japonês e chinês para o português só com CPU.** Nenhuma opção que acompanhe a música ali passa de 85 %: o 1.8B dá 73, 79 e 79 %. Com
-  o Qwen de hoje, nenhuma das três passa de 60 % em máquina nenhuma.
+É do dono:
+
+- **O teto de 5 GB** para os dois servidores juntos (decisão 6 do plano). Num Mac, onde a memória é uma só, a estimativa (soma do que se mediu no Linux e
+  no Mac do GitHub) é de 6,2 GB com o 7B Q4 e de 5,0 a 5,1 GB com o IQ2. Se o teto ficar, o Mac fica com o 1.8B Q8.
+- **Lançar as línguas que não chegam a 85 %.** Só com CPU, com o 1.8B: ko, ja e zh para o português (73, 79 e 79 %), ja e zh para o inglês (75 %) e, no
+  limite, pt para o inglês (84 %). O 7B ali leva 3 a 4 s por verso e 11 a 14 s até o primeiro: não acompanha a música.
+- **Se ficar o Qwen:** ko, ja e zh ficam abaixo de 85 % em toda máquina e nos dois destinos.
 
 # A escrita da língua da pessoa
 
@@ -316,6 +326,11 @@ O Qwen às vezes deixa uma palavra como estava: "At坐 na parada, o último ôni
   assim no original não é exceção: quem lê a tradução não lê aquela escrita.
 - **Na origem:** a gramática do pedido, feita da mesma tabela, só deixa o Qwen escrever aqueles caracteres. Custo: nenhum que se meça, nem na placa
   (6,1 s por letra com e sem) nem na CPU (40,0 e 41,5 s, uma volta depois da outra).
+- **O que a regra não vê:** uma resposta noutra língua de escrita latina, como a letra em chinês que voltou em inglês. O pedido em português evita-a nas
+  letras medidas; nada a detecta.
 - **Na chegada:** a mesma regra confere a linha, de qualquer motor. A que falha fica sem tradução, e não serve de exemplo para as seguintes. O
   motor escreveria o mesmo de novo, e por isso a letra é guardada sem ela.
-- **Depois:** com a gramática, 0 de 8.656 linhas na bancada desta página (Qwen e Hy-MT3, no Linux).
+- **Depois:** nenhuma, contando também as linhas vazias, onde a conferência esconderia uma falha da gramática. Pelo caminho do app: PC com placa, todas as línguas e
+  os dois destinos, 0 de 1.056; GitHub, GITHUB. As únicas vazias, antes e depois, são os dois versos que já estavam em inglês, com destino
+  inglês. As duas linhas que falhavam: "Sentado na parada, o último ônibus já partiu" e "That raincoat you left at my house". A escrita está certa; o sentido
+  da segunda, não (é guarda-chuva), e isso é da qualidade do modelo. Na bancada desta página, 0 de 8.656.
