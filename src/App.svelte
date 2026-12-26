@@ -125,8 +125,9 @@
   const onHome = !fixture || fixture.surface === "home" || fixture.withHome ? goHome : undefined;
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
-  /** The first opening, over Home, until the person goes on; then on its way out, over what is next. */
-  let onboarding = $state<"on" | "leaving" | null>(fixture?.onboarding ? "on" : null);
+  /** The first opening, over Home, until the person goes on; then while the song takes the window under it, and as it opens
+   *  onto that. */
+  let onboarding = $state<"on" | "leaving" | "opening" | null>(fixture?.onboarding ? "on" : null);
   /** The sheet of Google's sign-in, over Home and over nothing else. */
   let signIn = $state<SignIn>(fixture?.signIn ?? "closed");
   /** The window is on the browser's video, or on its way there or back (`strip`): Rust has it, and nothing here sizes it. */
@@ -485,35 +486,47 @@
     await leastHome();
   }
   /** The least the window may be there; the first opening is never drawn smaller than it is. */
+  const homeLeast = (): Size => (onboarding === "on" ? HOME_SIZE : HOME_MIN);
   function leastHome() {
-    const least = onboarding === "on" ? HOME_SIZE : HOME_MIN;
+    const least = homeLeast();
     return getCurrentWindow().setMinSize(new LogicalSize(least.width, least.height));
   }
 
   // --- The first opening (`onboarding/`): over Home, which is the window's screen all along ---
   let onboardingScene = $state<Scene>("mark");
-  /** Its last word: it is not seen again. */
-  const saidOnce = (sizes: Settings = settings) => saveSettings({ ...sizes, onboarded: true });
+  /** It is not seen again; and `form`, picked there, is how Linea opens from now on. */
+  function saidOnce(form: Form | null) {
+    const picked = form === null ? {} : form === "bar" ? { dockLocked: true } : { dockLocked: false, twoColumns: form === "two" };
+    saveSettings({ ...settings, ...picked, onboarded: true });
+  }
   /** On to Home, to pick a song. `form`: the one the person picked for the window, if any. */
   function onboardingHome(form: Form | null) {
     if (fixture || onboarding !== "on") return;
     if (homeFrom !== null && form !== null) homeFrom.form = form;
     [going, wentHome, onboarding] = [null, true, null];
-    saidOnce();
+    saidOnce(form);
     inWindow(async () => atHome && (await leastHome()));
   }
-  /** On to the song that plays. Who never had a form of their own sees it in two columns, in the window as it is. */
-  function onboardingSong(form: Form | null) {
-    if (fixture || onboarding !== "on" || homeFrom === null) return;
-    homeFrom.form = form ?? (untouched(settings) ? "two" : homeFrom.form);
-    if (homeFrom.form === "two" && settings.lastWideSize === null) away = { ...settings, lastWideSize: [size.width, size.height] };
-    saidOnce();
-    onboarding = "leaving";
-    going = { to: null, before: view.videoId };
+  /** On to the song that plays, or to `to` in Linea's player. Who never had a form of their own sees it in two columns, in
+   *  the window as it is. */
+  function onboardingSong(form: Form | null, to: string | null = null) {
+    if (fixture) return;
+    // In turn: a sheet just closed gives its height back first.
+    inWindow(async () => {
+      if (onboarding !== "on" || homeFrom === null) return;
+      const { width, height } = placeNow(await windowNow());
+      homeFrom.form = form ?? (untouched(settings) ? "two" : homeFrom.form);
+      if (homeFrom.form === "two" && settings.lastWideSize === null) away = { ...settings, lastWideSize: [width, height] };
+      saidOnce(form);
+      onboarding = "leaving";
+      going = { to, before: view.videoId };
+    });
   }
   function onboardingGone() {
     onboarding = null;
-    inWindow(async () => atHome && (await leastHome())); // the song ended before it had the window
+    if (!atHome) return;
+    going = null; // the song ended before it had the window
+    inWindow(async () => atHome && (await leastHome()));
   }
 
   /** On to a song's own screen, once the state has it: nothing playing is never seen on the way. */
@@ -530,13 +543,12 @@
     const { form, width } = homeFrom;
     const now = await windowNow();
     await unfix();
-    if (form === "bar") {
-      return change({ width, height: DOCK_DEFAULT_HEIGHT }, () => {
-        leftHome();
-        if (!settings.dockLocked) saveSettings({ ...settings, dockLocked: true }); // picked in the first opening
-      });
-    }
-    await take(form, two, now.room);
+    await (form === "bar" ? change({ width, height: DOCK_DEFAULT_HEIGHT }, leftHome) : take(form, two, now.room));
+    if (onboarding !== "leaving") return;
+    // It opens onto the window as it is from now on, the mini-player of a song without lyrics too.
+    const has = placeOf(await windowNow());
+    await pageIs(has);
+    [size, onboarding] = [has, "opening"];
   }
   function leftHome() {
     sheetWindow = null; // the window has another screen's size, never again Home's from before the sheet
@@ -797,7 +809,8 @@
       const asked = { width: least("width"), height: least("height") };
       if (asked.width !== before.width || asked.height !== before.height) await resize(asked);
       sheetWindow = { before, asked };
-      return setMinSize({ width: Math.min(asked.width, SHEET.window.width), height: Math.min(asked.height, SHEET.window.height) });
+      const under = homeLeast();
+      return setMinSize({ width: Math.min(asked.width, Math.max(SHEET.window.width, under.width)), height: Math.min(asked.height, Math.max(SHEET.window.height, under.height)) });
     }
     const { before: old, asked } = sheetWindow!;
     sheetWindow = null;
@@ -951,7 +964,8 @@
     // what was left paused elsewhere. Or another player began, and its lyrics are what the window is for.
     if (view.player?.shown) {
       const item = away && view.player.current !== null ? view.player.queue[view.player.current] : null;
-      if (item) goOn(item.videoId);
+      if (item && onboarding === "on") onboardingSong(null, item.videoId);
+      else if (item) goOn(item.videoId);
     } else if (silent && began && !wentHome) goOn(null);
     // A pending play/pause or seek belongs to the track it was asked on.
     if (trackKey(view) !== before) {
@@ -1183,7 +1197,7 @@
       covers={homeCovers}
       playing={!fixture && hasTrack && transportPlaying(view)}
       lyricsKnown={lyricsPhase === "found" || lyricsPhase === "none"}
-      revealed={onboarding === "leaving" && still && surface !== "home"}
+      revealed={onboarding === "opening"}
       given={fixture?.onboarding ?? null}
       {onSignIn}
       onExtension={openExtension}

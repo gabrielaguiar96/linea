@@ -131,7 +131,7 @@ export const MARKED_BOXES = `(() => {
       ...rect,
       color,
       // A modal sheet is over the bar, not under it, as is the field the Home puts in it.
-      inTopBar: (!!topBar && topBar.contains(el) && topBar !== el) || !!el.closest("[aria-modal], [data-in-bar]"),
+      inTopBar: (!!topBar && topBar.contains(el) && topBar !== el) || !!el.closest("[aria-modal]:not([data-onboarding]), [data-in-bar]"),
       // What is in the bar's middle has no room under the bar's own buttons.
       overBar: !!topBar && [el.closest("[data-in-bar]")].some((put) => put && getComputedStyle(put).visibility === "visible" && [...topBar.querySelectorAll("button")].some((button) => {
         const [a, b] = [put.getBoundingClientRect(), button.getBoundingClientRect()];

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { cubicInOut } from "svelte/easing";
   import { fade } from "svelte/transition";
   import type { Account, SignIn } from "../home/home";
@@ -12,7 +12,7 @@
   import Art from "./Art.svelte";
   import Hero from "./Hero.svelte";
   import Places from "./Places.svelte";
-  import { after, around, FORM_MS, LYRICS_WITHIN_MS, type Offer, type Scene, sceneAfter, type Shown, shownForms, STAGE, stageIn, VIDEO, waveIn, wavePath } from "./onboarding";
+  import { after, around, FORM_MS, LINE_MS, LYRICS_WITHIN_MS, type Offer, type Scene, sceneAfter, type Shown, shownForms, STAGE, stageIn, VIDEO, waveIn, wavePath } from "./onboarding";
 
   /**
    * The first opening, over the whole window with Home under it: the mark's line opens into a lyric, goes through the
@@ -89,13 +89,16 @@
   /** The clock of what moves by itself: the demonstration's song, and the line that waits. */
   let now = $state(0);
   let from = 0;
-  const ms = $derived(given?.ms ?? now);
+  /** With reduced motion, a line at a time. */
+  const ms = $derived(given?.ms ?? (straight ? (Math.floor(now / LINE_MS) + 0.9) * LINE_MS : now));
   const ticker = createTicker({
     request: (frame) => requestAnimationFrame(frame),
     cancel: (handle) => cancelAnimationFrame(handle as number),
     onFrame: () => (now = performance.now() - from),
   });
   $effect(() => ticker.setActive(!still && active && !covered && (scene === "lyric" || scene === "forms" || (scene === "play" && !straight))));
+
+  onDestroy(() => ticker.setActive(false));
 
   function go(to: Scene) {
     // The song starts once the line has opened, and goes on from there through the forms.
@@ -118,15 +121,19 @@
 
   // --- The song ---
   let going = $state(false);
+  /** On to a song: this one's, or one asked for elsewhere (the tray). */
+  const leaves = $derived(going || revealed);
   let heard = $state(false);
+  /** The line, higher as the song comes, and flat again to open. */
+  let lift = $state(1);
   $effect(() => {
-    if (still || !active || scene !== "play" || going || !playing) return;
+    if (still || !active || covered || scene !== "play" || going || !playing) return;
     const wait = setTimeout(() => (heard = true), straight ? 0 : SAID_MS);
     return () => clearTimeout(wait);
   });
   $effect(() => {
-    if (!heard || going) return;
-    if (!playing) return void (heard = false); // stopped meanwhile: it waits again
+    if (!heard || leaves || !active || covered) return;
+    if (!playing) return void ([heard, lift] = [false, 1]); // stopped meanwhile: it waits again
     const wait = setTimeout(
       () => {
         going = true;
@@ -136,21 +143,20 @@
     );
     return () => clearTimeout(wait);
   });
-  /** The line, higher as the song comes, and flat again to open. */
-  let lift = $state(1);
   $effect(() => {
     if (!heard || straight) return;
     const step = setInterval(() => (lift = going ? lift * 0.6 : Math.min(5, lift + 0.35)), 40);
     return () => clearInterval(step);
   });
 
+  let dialog: HTMLElement;
   let root: HTMLElement;
   /** The line in two, on the edges of what opens. */
   let above = $state<HTMLElement | null>(null);
   let below = $state<HTMLElement | null>(null);
   let opening = $state(false);
   $effect(() => {
-    if (!going) return;
+    if (!leaves) return;
     if (!revealed) {
       // The song was gone before the window was its own.
       const late = setTimeout(onGone, 3_000);
@@ -189,17 +195,21 @@
   });
 
   onMount(() => onScene?.(scene));
+  // The keyboard is here, and is back once Google's sheet closes.
+  $effect(() => {
+    if (!covered && !still) dialog.focus({ preventScroll: true });
+  });
 </script>
 
 <svelte:window
   onkeydown={(event) => {
     if (covered || event.defaultPrevented) return;
     if (event.key === "Escape") skip();
-    else if (event.key === "Enter" && !(event.target as HTMLElement).closest("button")) next();
+    else if (event.key === "Enter" && !(event.target instanceof Element && event.target.closest("button"))) next();
   }}
 />
 
-<div class="onboarding window-shape" class:straight role="dialog" aria-label={t("onboarding")} inert={covered || going} data-onboarding={scene} out:fade={{ duration: straight || opening ? 0 : 350, easing: cubicInOut }}>
+<div class="onboarding window-shape" class:straight role="dialog" aria-modal="true" tabindex="-1" bind:this={dialog} aria-label={t("onboarding")} inert={covered || leaves} data-onboarding={scene} out:fade={{ duration: straight || opening ? 0 : 350, easing: cubicInOut }}>
   <div class="all" bind:this={root} data-tauri-drag-region>
     <div class="light light--one" class:on={scene === "mark" || scene === "places" || scene === "play"} style:--light={scene === "places" ? "143, 43, 85" : "61, 87, 216"}></div>
     <div class="light light--two" class:on={scene === "mark" || scene === "places" || scene === "play"} style:--light={scene === "mark" ? "122, 63, 192" : scene === "places" ? "47, 85, 208" : "42, 143, 138"}></div>
@@ -223,18 +233,18 @@
         {#key shown}<h1 class="caption" data-contrast="current">{t(NAMES[shown])}.</h1>{/key}
       </div>
       <div class="words where" class:on={scene === "places"} aria-hidden={scene !== "places"}><h1 data-contrast="current">{t("places")}</h1></div>
-      <div class="words play" class:on={scene === "play" && !going} aria-hidden={scene !== "play"}><h1 data-contrast="current">{t("onboardingPlay")}</h1></div>
+      <div class="words play" class:on={scene === "play" && !leaves} aria-hidden={scene !== "play"}><h1 data-contrast="current">{t("onboardingPlay")}</h1></div>
 
       <Places seen={scene === "places"} {account} {signIn} {offer} {covers} {straight} {onSignIn} {onExtension} />
 
       {#if scene === "forms"}
         <div class="picker" role="group" aria-label={t("onboarding")}>
           {#each forms as one (one)}
-            <button type="button" class:lit={shown === one} aria-pressed={shown === one} aria-label={t(NAMES[one])} title={t(NAMES[one])} data-onboarding-form={one} onclick={() => pick(one)}><StrokeIcon name={ICONS[one]} contrast="control" /></button>
+            <button type="button" class:lit={shown === one} aria-pressed={picked === one} aria-label={t(NAMES[one])} title={t(NAMES[one])} data-onboarding-form={one} onclick={() => pick(one)}><StrokeIcon name={ICONS[one]} contrast="control" /></button>
           {/each}
         </div>
       {/if}
-      <div class="foot" class:aside={scene === "lyric"} class:gone={going}>
+      <div class="foot" class:aside={scene === "lyric"} class:gone={leaves}>
         {#if scene === "play"}
           <button class="quiet" type="button" data-action="onboardingHome" data-contrast="meta" onclick={() => onHome(form)}>{t("onboardingHome")}</button>
         {:else}
@@ -266,6 +276,7 @@
   /* Over the screens' own layers, and under Google's sheet (`App.svelte`). */
   .onboarding {
     z-index: 30;
+    outline: none;
   }
   .all {
     overflow: hidden;

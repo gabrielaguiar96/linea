@@ -40,7 +40,7 @@
     const urls = covers.slice(0, ART.length);
     let over = false;
     void Promise.all(urls.map((url) => artworkDataUrl(pictureAt(url, 70)).catch(() => null))).then((loaded) => {
-      if (!over && loaded.length === ART.length && loaded.every((one) => one !== null)) pictures = loaded;
+      if (!over) pictures = loaded.length === ART.length && loaded.every((one) => one !== null) ? loaded : [];
     });
     return () => {
       over = true;
