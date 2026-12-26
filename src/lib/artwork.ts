@@ -49,27 +49,65 @@ function keep(imageUrl: string, chars: number): void {
 
 const MAX_IN_FLIGHT = 6;
 let inFlight = 0;
-const waiting: (() => void)[] = [];
+/** What waits for its turn, by URL, the first to ask first: how it goes, how it gives up, and how many still want it. */
+const waiting = new Map<string, { go: () => void; drop: () => void; wanted: number }>();
 
-function acquire(): Promise<void> {
-  if (inFlight < MAX_IN_FLIGHT) {
+/** Its turn: at once for the song that plays (`now`), above the limit if need be; `false` if everybody gave up on it. */
+function turn(imageUrl: string, now: boolean): Promise<boolean> {
+  if (now || inFlight < MAX_IN_FLIGHT) {
     inFlight += 1;
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
-  return new Promise((resolve) => waiting.push(resolve));
+  return new Promise((resolve) => {
+    const leave = (goes: boolean) => () => {
+      waiting.delete(imageUrl);
+      if (goes) inFlight += 1;
+      resolve(goes);
+    };
+    waiting.set(imageUrl, { go: leave(true), drop: leave(false), wanted: 0 });
+  });
 }
 
 function release(): void {
-  const next = waiting.shift();
-  if (next) {
-    next();
-    return;
-  }
   inFlight -= 1;
+  if (inFlight < MAX_IN_FLIGHT) waiting.values().next().value?.go();
+}
+
+/**
+ * Gives `land` the picture at `imageUrl` (`null`: there is none, or it did not come), unless the function it returns is
+ * called before. One nobody waits for any more, as a list's that was left, is not downloaded. `now`: the picture of the
+ * song that plays, which waits for no other.
+ */
+export function artworkFor(imageUrl: string | null | undefined, land: (dataUrl: string | null) => void, now = false): () => void {
+  let wants = true;
+  const pending = ask(imageUrl, now);
+  const place = waiting.get(imageUrl ?? "");
+  if (place) place.wanted += 1;
+  void pending.then((dataUrl) => {
+    if (wants) land(dataUrl);
+  });
+  return () => {
+    if (!wants) return;
+    wants = false;
+    if (!place || waiting.get(imageUrl ?? "") !== place) return;
+    place.wanted -= 1;
+    if (place.wanted > 0) return;
+    // Forgotten at once: asked for again in the same breath, it is asked for anew.
+    forget(imageUrl!);
+    place.drop();
+  };
 }
 
 /** `null` quando não há capa ou o download falhou — nunca lança. */
 export function artworkDataUrl(imageUrl: string | null | undefined): Promise<string | null> {
+  const pending = ask(imageUrl, false);
+  const place = waiting.get(imageUrl ?? "");
+  // Whoever asks this way never gives up on it.
+  if (place) place.wanted += 1;
+  return pending;
+}
+
+function ask(imageUrl: string | null | undefined, now: boolean): Promise<string | null> {
   if (!imageUrl) return Promise.resolve(null);
   // Já é `data:` (fixture do rig): não há o que baixar.
   if (imageUrl.startsWith("data:")) return Promise.resolve(imageUrl);
@@ -78,13 +116,15 @@ export function artworkDataUrl(imageUrl: string | null | undefined): Promise<str
   if (imageUrl.startsWith(RIG_COVERS)) return Promise.resolve(imageUrl);
   const hit = cache.get(imageUrl);
   if (hit) {
+    if (now) waiting.get(imageUrl)?.go();
     cache.delete(imageUrl);
     cache.set(imageUrl, hit);
     return hit.pending;
   }
-  const pending = acquire()
-    .then(() => invoke<string | null>("artwork_data_url", { url: imageUrl }))
-    .then((dataUrl) => {
+  const pending = turn(imageUrl, now)
+    .then(async (goes) => {
+      if (!goes) return null;
+      const dataUrl = await invoke<string | null>("artwork_data_url", { url: imageUrl }).finally(release);
       // The command answers null on a failed download: forget it, so the next ask tries again.
       if (dataUrl) keep(imageUrl, dataUrl.length);
       else forget(imageUrl);
@@ -95,8 +135,7 @@ export function artworkDataUrl(imageUrl: string | null | undefined): Promise<str
       // a próxima abertura tenta de novo.
       forget(imageUrl);
       return null;
-    })
-    .finally(release);
+    });
   cache.set(imageUrl, { pending, chars: 0 });
   return pending;
 }
