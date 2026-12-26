@@ -107,7 +107,7 @@ a RAM que a placa reserva e a memória do processo. O arquivo mapeado (mmap) fic
 | Na placa | Download | Placa | RAM presa | **Preso** | Arquivo em cache, descartável | Primeiros versos | Letra inteira |
 |---|---|---|---|---|---|---|---|
 | Qwen3 4B Q4 (como no app) | 2,5 GB | 3,2 | 0,5 | **3,7 GB** | nada | 0,4 s | 18 s |
-| Hy-MT3 7B Q4, sem mmap | 5,1 GB | 5,9 | 0,8 | **6,7 GB** | nada | 2,2 s | 32 s |
+| Hy-MT3 7B Q4, sem mmap | 5,1 GB | 5,9 | 0,8 | **6,7 GB** | nada | 2,0 a 2,2 s | 28 a 32 s |
 | Hy-MT3 7B IQ3_M, sem mmap | 3,6 GB | 4,3 | 0,6 | **4,9 GB** | nada | 1,9 a 2,1 s | 24 a 28 s |
 | o mesmo, no mínimo que se conseguiu (com mmap) | 3,6 GB | 3,8 | 0,6 | **4,3 GB** | até o arquivo inteiro | 2,7 s | 25 s |
 | Gemma 4 E4B QAT, sem mmap | 5,2 GB | 3,1 | 3,8 | **6,9 GB** | nada | 1,0 s | 14 s |
@@ -131,7 +131,7 @@ Com mmap, o arquivo inteiro aparece na memória do processo quando a máquina te
 O limite conta a memória do processo e o cache do arquivo, mas não a RAM que a placa reserva (0,4 GB no E2B e 0,6 no E4B), que vai por cima. O que sai do cache é lido de novo do disco: num disco mais lento
 que o SSD do teste, o resultado pode ser outro.
 
-O formato limpo do pedido não muda a memória do Gemma. Os tempos maiores, e os do 7B em 4 bits, são de uma volta com o PC ocupado por outros trabalhos.
+O formato limpo do pedido não muda a memória do Gemma. Os tempos maiores são de uma volta com o PC ocupado por outros trabalhos.
 
 - **Por que o Gemma prende tão menos que o arquivo:** uma tabela de consulta (`per_layer_token_embd`), de 1,9 GB no E2B, 2,3 no E4B oficial e 1,6 no
   de 3 bits, só é lida nas linhas das palavras que aparecem. Com mmap ela fica em cache que o sistema pode descartar, em vez de presa. O app usa hoje `--load-mode none`, que a prende inteira: trocar
@@ -141,9 +141,9 @@ O formato limpo do pedido não muda a memória do Gemma. Os tempos maiores, e os
 - **Ao lado da sincronia** (0,64 GB, medida antes), a soma estimada é de 2,8 GB com o E2B, 4,0 com o E4B de 3 bits e 4,6 com o E4B oficial: abaixo do teto de 5 GB, sem precisar
   revezar. O 7B de 3 bits fica no limite mesmo no mínimo (4,9) e passa dele sem os ajustes (5,5); o de 4 bits passa sozinho.
 
-**Por quanto tempo ela fica ocupada.** Carregar leva de 2 a 5 s com o arquivo no cache do sistema e de 6 a 19 s do disco; houve cargas de até 29 s com o disco disputado por outros trabalhos. Carregar, traduzir a letra
-e descarregar dá, então, uns 10 a 25 s por música com o E2B, 17 a 30 s com o E4B e 26 a 33 s com o 7B de 3 bits, com o arquivo no cache. Do disco, o 7B ocupou a memória por 45 s em 3 bits e 48 s em 4. Hoje o motor espera 5 minutos parado antes de sair. Sair logo depois da
-letra custa só a carga na música seguinte, e a primeira linha dela em 3 a 8 s com o arquivo no cache.
+**Por quanto tempo ela fica ocupada.** Carregar leva de 2 a 5 s com o arquivo no cache do sistema e de 6 a 19 s do disco; houve cargas de até 29 s com o disco disputado por outros trabalhos. Nas voltas
+mais calmas da última rodada, carregar e traduzir os 88 versos ocupou a memória por 16 a 20 s com o E2B, 28 a 36 s com o E4B oficial e 38 a 43 s com o 7B em 4 bits. Hoje o motor espera 5 minutos parado antes de sair. Sair logo depois da
+letra custa só a carga na música seguinte, e a primeira linha dela em 3 a 8 s com o arquivo no cache, e em 6 a 9 s (E2B) ou 12 a 19 s (E4B) sem ele.
 
 **Só com CPU** (Ryzen 5 5600, 6 threads, 4 versos por vez, mmap e `--no-repack`, 18 versos). O PC tinha outros trabalhos: "calmo" é carga de até uns 11 nos 12 threads.
 
