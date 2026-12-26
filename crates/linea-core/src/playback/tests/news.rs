@@ -17,10 +17,15 @@ async fn lyrics_and_a_cover_are_told_of_as_they_land() {
     assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Found);
     assert!(!news_within(&hub, 5_000).await, "once");
 
-    let (hub, fake, _dir) = hub_with_art(0);
-    fake.set(Some(now_playing("zzqx linea sem letra", 0, 0, true)));
+    // The cover comes at the second ask, 2 s after the first: by then the lyrics have been told of.
+    let (hub, fake, _dir) = hub_with_art(1);
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
     hub.tick(0).await;
-    assert!(news_within(&hub, 20).await);
+    while news_within(&hub, 1_000).await {}
+    let state = hub.state(0);
+    assert_eq!((state.lyrics.status, state.artwork.status), (LyricsStatus::Found, ArtworkStatus::None));
+    assert!(news_within(&hub, 1_500).await);
+    assert_eq!(hub.state(0).artwork.status, ArtworkStatus::Found);
 }
 
 #[tokio::test(start_paused = true)]
