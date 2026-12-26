@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, watch};
 use crate::cache::{Lines, TranslationCache};
 use crate::prompt::runs_on;
 use crate::route::LANGUAGES;
+use crate::writing::in_writing_of;
 use crate::{route, Done, Engine, Target, Translator};
 
 /// Lines that one batch may see sung: 3 of a quick song, on a machine that takes 9 s for each.
@@ -75,17 +76,20 @@ async fn translate(request: TranslationRequest, playhead: Playhead, translator: 
         let done = asked.iter().filter(|asked| **asked).count();
         match batch_of(&*translator, engine, source, target, &texts[batch.clone()], &before).await {
             Some(answer) => {
-                let mut whole = true;
+                let mut example = true;
                 for (at, line) in batch.zip(&answer.said) {
-                    let good = line.as_deref().filter(|line| !runs_on(&texts[at], line));
-                    whole &= good.is_some() == line.is_some();
-                    said[at] = good.map(|line| ending_as(&texts[at], line)).filter(|line| !says_the_same(line, &texts[at]));
+                    let Some(line) = line.as_deref() else { continue };
+                    // It may stop the next time, with other lines before it. An engine that writes a word in another writing
+                    // does so every time: the line has no translation, and that is kept.
+                    let (ends, read) = (!runs_on(&texts[at], line), in_writing_of(target, line));
+                    lost |= !ends;
+                    example &= ends && read;
+                    said[at] = Some(ending_as(&texts[at], line)).filter(|line| ends && read && !says_the_same(line, &texts[at]));
                 }
-                // One that went on and on is no example for the next ones.
-                if whole {
+                // The next ones would be translated as it was.
+                if example {
                     before.push(answer);
                 }
-                lost |= !whole;
                 let _ = events.send(TranslationEvent::Lines(shown(&said))).await;
             }
             None => lost = true,

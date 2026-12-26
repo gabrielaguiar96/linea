@@ -13,6 +13,7 @@ use crate::prompt::{parse_answer, qwen_request, runs_on, CONTEXT};
 use crate::provision::{ensure_llama, ensure_model, llama_asset, model_asset, Asset, Pins};
 use crate::route::{batch_size, LANGUAGES};
 use crate::session::{self, ending_as, TranslationEvent, TranslationRequest, TranslationStatus};
+use crate::writing::{grammar_class, in_writing_of};
 use crate::{route, Done, Engine, Local, Progress, Target, TranslateError, Translator};
 
 fn texts(lines: &[&str]) -> Vec<String> {
@@ -55,12 +56,15 @@ fn batch_size_follows_engine_and_backend() {
 // --- what Qwen is asked ---
 
 #[test]
-fn the_schema_asks_for_exactly_n_lines() {
+fn the_grammar_asks_for_exactly_n_lines() {
     for n in [1, 8, 16] {
         let lines: Vec<String> = (0..n).map(|i| format!("line {i}")).collect();
         let request = qwen_request("ko", Target::Pt, &lines, &[]);
-        let schema = &request["response_format"]["json_schema"]["schema"];
-        assert_eq!((&schema["minItems"], &schema["maxItems"]), (&json!(n), &json!(n)));
+        let grammar: Vec<&str> = request["grammar"].as_str().unwrap().lines().collect();
+        assert_eq!(grammar[0], format!(r#"root ::= "[" {} "]""#, vec!["line"; n].join(r#" ", " "#)));
+        assert_eq!(grammar[1], r#"line ::= "\"" char* "\"""#);
+        assert_eq!(grammar[2], format!(r#"char ::= {} | "\\" ["\\/n]"#, grammar_class(Target::Pt, &['"', '\\'])));
+        assert_eq!(grammar.len(), 3);
         assert_eq!((&request["temperature"], &request["seed"]), (&json!(0), &json!(1)));
         let messages = request["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 2);
@@ -165,6 +169,30 @@ fn a_line_that_goes_on_and_on_is_told_from_a_long_one() {
         assert!(!runs_on(line, said), "{line}");
         assert!(runs_on(line, &format!("{said} ").repeat(12)), "{line}");
     }
+}
+
+// --- the writing of the person's language ---
+
+#[test]
+fn a_word_in_another_writing_is_told_from_names_numbers_and_signs() {
+    for said in ["At坐 na parada, o último ônibus partiu", "The rain伞 you left at my house", "Eu te amo, 사랑해", "ラララ", "um ー longo", "Привет", "أهلا"] {
+        assert!(!in_writing_of(Target::Pt, said) && !in_writing_of(Target::En, said), "{said}");
+    }
+    for said in ["Não é você? “Sim” – às 7h30, por R$ 5…", "Dvořák, Nguyễn e Łódź", "ação com acento solto: a\u{303}", "♪ la la ♥ 🎵 ❤️", "2ª vez, 100%", "「Tóquio」、2026。", ""] {
+        assert!(in_writing_of(Target::Pt, said) && in_writing_of(Target::En, said), "{said}");
+    }
+}
+
+/// The grammar writes nothing that is then thrown away.
+#[test]
+fn what_the_grammar_can_write_is_in_the_writing() {
+    let class = grammar_class(Target::Pt, &['"', '\\']);
+    let codes: Vec<u32> = class.split("\\U").skip(1).map(|code| u32::from_str_radix(&code[..8], 16).unwrap()).collect();
+    let can = |c: char| codes.chunks(2).any(|range| (range[0]..=range[1]).contains(&(c as u32)));
+    let written: String = ('\0'..=char::MAX).filter(|c| can(*c)).collect();
+    assert!(in_writing_of(Target::Pt, &written));
+    assert!("Ação, à toa! Señor Łódź – “7” 🎵".chars().all(can), "{class}");
+    assert!(!"\"\\\n坐伞사ラーП".chars().any(can), "{class}");
 }
 
 // --- what is downloaded ---
@@ -476,6 +504,8 @@ struct Fake {
     lost: Option<usize>,
     /// The line whose translation never ends.
     endless: Option<&'static str>,
+    /// The line whose translation has a word in the lyrics' own writing.
+    astray: Option<&'static str>,
     /// The batch (from 0) as which the person takes the song to a line.
     skips: Option<(usize, usize, watch::Sender<Option<usize>>)>,
     prepared: AtomicUsize,
@@ -508,6 +538,9 @@ impl Translator for Fake {
         }
         if let Some(endless) = self.endless.filter(|endless| lines[0] == *endless) {
             return Ok(lines.iter().map(|line| Some(if line == endless { "la ".repeat(200) } else { format!("[{line}]x") })).collect());
+        }
+        if let Some(astray) = self.astray.filter(|astray| lines.contains(&astray.to_string())) {
+            return Ok(lines.iter().map(|line| Some(if line == astray { "At坐 na parada".into() } else { format!("[{line}]x") })).collect());
         }
         Ok(lines.iter().map(|line| Some(if line.starts_with("same") { format!(" {}! ", line.to_uppercase()) } else { format!("[{line}]x") })).collect())
     }
@@ -746,6 +779,19 @@ async fn a_line_that_goes_on_and_on_is_left_out() {
     assert_eq!(before, [0, 1, 1]);
     let (translator, ..) = four();
     all(run(request(Some("ko"), 6, None), translator.clone(), cache)).await;
+    assert_eq!(translator.prepared.load(SeqCst), 1);
+}
+
+/// Neither shown nor an example for the lines after it, and it is not made again: the engine would write the same.
+#[tokio::test]
+async fn a_line_with_a_word_in_another_writing_has_no_translation() {
+    let (_, cache, _dir) = four();
+    let translator = Arc::new(Fake { size: 2, astray: Some("l2"), ..Fake::default() });
+    let shown = last_lines(&all(run(request(Some("ko"), 6, None), translator.clone(), cache.clone())).await);
+    assert!(!shown.contains_key("id2") && shown.len() == 5, "{shown:?}");
+    let before: Vec<usize> = translator.asked.lock().unwrap().iter().map(|(_, before)| *before).collect();
+    assert_eq!(before, [0, 1, 1]);
+    assert_eq!(all(run(request(Some("ko"), 6, None), translator.clone(), cache)).await, [TranslationEvent::Kept(shown)]);
     assert_eq!(translator.prepared.load(SeqCst), 1);
 }
 

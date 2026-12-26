@@ -2,7 +2,7 @@
 //! only translates lines that already exist: lyrics never come from a model (AGENTS.md rule 2).
 //!
 //! `route` says which engine translates what; `provision` downloads the engines, pinned; `llama` and `opus` run them,
-//! behind [`Local`]; `prompt` is what Qwen is asked; `session` translates one track, from the line being sung on, and
+//! behind [`Local`]; `prompt` is what Qwen is asked; `writing` says which characters a translation has; `session` translates one track, from the line being sung on, and
 //! `cache` keeps what it made.
 
 pub mod cache;
@@ -15,6 +15,7 @@ pub mod route;
 pub mod session;
 #[cfg(test)]
 mod tests;
+pub mod writing;
 
 use linea_runtime::RuntimeError;
 

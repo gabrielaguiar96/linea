@@ -1,12 +1,13 @@
 //! What Qwen is asked, and how its answer is read. The lines go as a JSON array of N strings, and the answer is held to
-//! another of N by the server's grammar: a line can come back empty, never out of its place.
+//! another of N, in the writing of the person's language, by a grammar: a line can come back empty, never out of its place.
 
 use serde_json::{json, Value};
 
+use crate::writing::grammar_class;
 use crate::{Done, Target};
 
 /// Part of the cache's key: another prompt, another translation.
-pub const PROMPT_VERSION: u32 = 2;
+pub const PROMPT_VERSION: u32 = 3;
 /// Tokens the server has for a request and its answer. The model's own context (256 K) would take GB.
 pub(crate) const CONTEXT: usize = 4_096;
 /// No line of lyrics needs as many; a model that never ends is cut here.
@@ -85,6 +86,14 @@ fn answered(done: &Done) -> String {
     array(done.said.iter().map(|said| said.as_deref().unwrap_or("")))
 }
 
+/// The grammar of the answer: a JSON array of exactly `n` strings, in the writing of the person's language. Without the
+/// writing, Qwen leaves a word as it was in one line of a thousand or so ("At坐 na parada"). JSON's `\u` escapes are left
+/// out: they could write any character.
+fn list_of(n: usize, target: Target) -> String {
+    let lines = vec!["line"; n].join(" \", \" ");
+    format!("root ::= \"[\" {lines} \"]\"\nline ::= \"\\\"\" char* \"\\\"\"\nchar ::= {} | \"\\\\\" [\"\\\\/n]\n", grammar_class(target, &['"', '\\']))
+}
+
 /// The body of `/v1/chat/completions` that translates `lines`. The batches before are the conversation so far: the model
 /// keeps its words for what comes back (a chorus, who speaks to whom), and the server has read most of it already.
 pub fn qwen_request(source: &str, target: Target, lines: &[String], before: &[Done]) -> Value {
@@ -103,14 +112,7 @@ pub fn qwen_request(source: &str, target: Target, lines: &[String], before: &[Do
         "temperature": 0,
         "seed": 1,
         "max_tokens": most_tokens,
-        "response_format": {
-            "type": "json_schema",
-            "json_schema": {
-                "name": "lines",
-                "strict": true,
-                "schema": { "type": "array", "items": { "type": "string" }, "minItems": lines.len(), "maxItems": lines.len() },
-            },
-        },
+        "grammar": list_of(lines.len(), target),
     })
 }
 
