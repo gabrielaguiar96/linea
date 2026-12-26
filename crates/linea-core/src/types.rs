@@ -174,10 +174,7 @@ pub fn doc_relevance_score(request_title: &str, request_artist: &str, doc: &Lyri
     // Use *song title only* (strip "Artist - " and video noise) so artist name and
     // "(Official Lyric Video)" tokens do not dilute the score or cause false low-relevance
     // discard for otherwise correct web results.
-    let cleaned = crate::track_normalization::clean_youtube_title(request_title);
-    let song_title = crate::track_normalization::split_artist_title_parts(&cleaned)
-        .map(|(_, t)| t.to_string())
-        .unwrap_or(cleaned);
+    let song_title = song_sung(request_title, &[request_artist, &doc.artist]);
     let req = if request_artist.trim().is_empty() {
         song_title.clone()
     } else {
@@ -249,13 +246,20 @@ pub(crate) fn strip_parenthetical_feature(title: &str) -> String {
     out.trim().to_string()
 }
 
+/// What a title says that the lyrics may too: the song's name, without its artist nor the recording it is. With no artist known,
+/// the dash alone parts it.
+fn song_sung(title: &str, artists: &[&str]) -> String {
+    use crate::track_normalization::{clean_youtube_title, song_of, split_artist_title_parts, without_recording};
+    let cleaned = clean_youtube_title(title);
+    let nobody = artists.iter().all(|artist| artist.trim().is_empty() || crate::lyrics::guards::artist_is_placeholder(artist));
+    let song = if nobody { split_artist_title_parts(&cleaned).map_or(cleaned.as_str(), |(_, song)| song.trim()) } else { song_of(&cleaned, artists) };
+    without_recording(song).unwrap_or(song).to_string()
+}
+
 /// How much of the *clean song title* is sung in the document's text ([`crate::text::recall`]): a wrong song's usually does
 /// not say it. 1 when the title has no letters ("10:35"): it cannot be judged, and is not refused for it.
-pub fn song_title_recall(request_title: &str, doc: &LyricDocument) -> f64 {
-    let cleaned = crate::track_normalization::clean_youtube_title(request_title);
-    let song_title = crate::track_normalization::split_artist_title_parts(&cleaned)
-        .map(|(_, t)| t.to_string())
-        .unwrap_or(cleaned);
+pub fn song_title_recall(request_title: &str, request_artist: &str, doc: &LyricDocument) -> f64 {
+    let song_title = song_sung(request_title, &[request_artist, &doc.artist]);
     // Without the guests' credit, which is never sung.
     crate::text::recall(&strip_parenthetical_feature(&song_title), &doc.text())
 }
@@ -489,7 +493,7 @@ mod tests {
             "I Hate Boston",
             &["How'd you make me hate Boston?", "I was just a tourist"],
         );
-        let recall = song_title_recall("Reneé Rapp - I Hate Boston (Official Lyric Video)", &doc);
+        let recall = song_title_recall("Reneé Rapp - I Hate Boston (Official Lyric Video)", "Reneé Rapp", &doc);
         assert!(
             recall >= 0.5,
             "correct doc should have high recall, got {recall}"
@@ -505,7 +509,7 @@ mod tests {
                 "nothing matching whatsoever",
             ],
         );
-        let recall = song_title_recall("Reneé Rapp - I Hate Boston (Official Lyric Video)", &doc);
+        let recall = song_title_recall("Reneé Rapp - I Hate Boston (Official Lyric Video)", "Reneé Rapp", &doc);
         assert!(
             recall < 0.5,
             "wrong-song doc should have low recall, got {recall}"
@@ -521,7 +525,7 @@ mod tests {
             "10:35",
             &["I don't wanna go home tonight", "stay a little longer"],
         );
-        let recall = song_title_recall("Tiësto - 10:35 (feat. Tate McRae)", &doc);
+        let recall = song_title_recall("Tiësto - 10:35 (feat. Tate McRae)", "Tiësto", &doc);
         assert!(
             recall >= 0.5,
             "numeric/feat title must not be discarded, got {recall}"
@@ -532,7 +536,7 @@ mod tests {
     fn song_title_recall_pure_numeric_title_is_trusted() {
         // An all-numeric title has no lyric-bearing words — defer to relevance, trust it.
         let doc = doc_with_lines("10:35", &["completely unrelated content here"]);
-        assert_eq!(song_title_recall("10:35", &doc), 1.0);
+        assert_eq!(song_title_recall("10:35", "", &doc), 1.0);
     }
 
     #[test]
@@ -546,7 +550,7 @@ mod tests {
                 "that's that me espresso yeah",
             ],
         );
-        let recall = song_title_recall("Sabrina Carpenter - Espresso (feat. Someone)", &doc);
+        let recall = song_title_recall("Sabrina Carpenter - Espresso (feat. Someone)", "Sabrina Carpenter", &doc);
         assert!(
             recall >= 0.5,
             "feat suffix must not dilute a real title match, got {recall}"
@@ -561,7 +565,7 @@ mod tests {
             "x",
             &["totally different words", "nothing matches at all here"],
         );
-        let recall = song_title_recall("Sabrina Carpenter - Espresso (feat. Someone)", &doc);
+        let recall = song_title_recall("Sabrina Carpenter - Espresso (feat. Someone)", "Sabrina Carpenter", &doc);
         assert!(
             recall < 0.5,
             "wrong doc must still be rejected, got {recall}"

@@ -1837,7 +1837,7 @@ impl LyricsProvider for ByVideo {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
         let document = LyricDocument { source: "lrclib".into(), track_title: track.title.clone(), artist: track.artist.clone(), ..synced_doc(&LRC) };
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -1932,7 +1932,7 @@ impl LyricsProvider for InTurn {
             Says::Plain => untimed(&mut document),
             Says::Timed => {}
         }
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -1952,7 +1952,7 @@ impl LyricsProvider for Ytm {
     async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         let mut document = LyricDocument { source: "ytm".into(), ..synced_doc(&LRC[..2]) };
         untimed(&mut document);
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -2218,5 +2218,13 @@ async fn a_line_on_the_screen_is_not_put_out_to_be_lit_again_at_once() {
         assert_eq!(ticked(&hub, 1_000).await.last().unwrap().active_line, Some(1));
         deliver(&sync.sessions()[0], SyncEvent::Times(vec![Some(57_000), Some(heard)])).await;
         assert_eq!(hub.state(0).active_line, Some(lit), "sung at {heard}");
+    }
+}
+
+#[test]
+fn two_songs_with_the_same_recording_in_their_names_are_two_tracks() {
+    for recording in ["Remastered 2011", "Live at the Hall", "Acoustic"] {
+        let (one, other) = (now_playing(&format!("the cure - {recording}"), 0, 0, true), now_playing(&format!("vampire - {recording}"), 0, 0, true));
+        assert_ne!(one.track_key(), other.track_key(), "{recording}");
     }
 }

@@ -4,12 +4,13 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use super::guards::{artist_verdict, is_another_artists, Verdict};
+use super::guards::{artist_verdict, evidence, is_another_artists, Verdict};
+use super::lrclib::likeliest_name;
 use super::provider::ProviderHit;
 use super::{parse_lrc_lines, LyricDocument, LyricLine, LyricsTrackRequest};
 use crate::http::{read_json, ReadError};
 use crate::text::{names_overlap, words};
-use crate::track_normalization::{clean_youtube_title, same_title, split_brackets, strip_all_parenthetical, strip_vevo_suffix};
+use crate::track_normalization::{clean_youtube_title, same_title, song_of, split_brackets, strip_all_parenthetical, without_recording};
 use crate::types::strip_parenthetical_feature;
 
 static NETEASE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -227,7 +228,12 @@ fn netease_result_matches_track(track: &LyricsTrackRequest, song_name: &str, art
     if is_another_artists(track, song_name, &names_of(artists), duration_ms) {
         return false;
     }
-    let base = |title: &str| strip_all_parenthetical(&clean_youtube_title(title));
+    // The song alone: "- Remastered 2011" is in the names of many.
+    let base = |title: &str| {
+        let cleaned = clean_youtube_title(title);
+        let song = song_of(&cleaned, &[&track.artist, &names_of(artists)]);
+        strip_all_parenthetical(without_recording(song).unwrap_or(song))
+    };
     // "live from rehearsal" vs "live from glastonbury" has no distinctive overlap → mismatch.
     names_overlap(&base(&track.title), &base(song_name)) && !parenthetical_qualifiers_mismatch(&track.title, song_name)
 }
@@ -236,9 +242,19 @@ fn names_of(artists: &[NetEaseArtist]) -> String {
     artists.iter().map(|artist| artist.name.as_str()).collect::<Vec<_>>().join(", ")
 }
 
-/// What it is searched for: the artist and not their channel, the song without its video's labels nor its guests' credit.
+/// What it is searched for: the artist and not their channel, the song without its video's labels, its guests nor its recording.
 fn search_text(track: &LyricsTrackRequest) -> String {
-    format!("{} {}", strip_vevo_suffix(&track.artist), strip_parenthetical_feature(&clean_youtube_title(&track.title))).trim().to_string()
+    let (artist, title) = likeliest_name(track);
+    let title = strip_parenthetical_feature(&title);
+    format!("{artist} {}", without_recording(&title).unwrap_or(&title)).trim().to_string()
+}
+
+/// How sure it is that a song found is the one asked for: 2 with its title and its artist alone, 1 with somebody else beside
+/// them, and 0 when the names only resemble.
+fn sureness(track: &LyricsTrackRequest, song: &NetEaseSong) -> u8 {
+    let artist = song.artists.as_deref().map_or_else(|| track.artist.clone(), names_of);
+    let exact = same_title(&track.title, &song.name, &[&track.artist, &artist]) && artist_verdict(&track.artist, &artist) != Verdict::Different;
+    evidence(track, &artist, exact)
 }
 
 pub async fn fetch_lyrics(
@@ -266,14 +282,9 @@ pub async fn fetch_lyrics(
         .result
         .and_then(|r| r.songs)
         .and_then(|songs| {
-            songs.into_iter().find(|s| {
-                netease_result_matches_track(
-                    track,
-                    &s.name,
-                    s.artists.as_deref().unwrap_or_default(),
-                    s.duration,
-                )
-            })
+            let own = songs.into_iter().filter(|s| netease_result_matches_track(track, &s.name, s.artists.as_deref().unwrap_or_default(), s.duration));
+            // Of those as sure, the first: it is NetEase's order.
+            own.min_by_key(|song| std::cmp::Reverse(sureness(track, song)))
         });
 
     let Some(song) = song else {
@@ -337,9 +348,10 @@ pub async fn fetch_lyrics(
 
     let artist = song.artists.as_deref().map_or_else(|| track.artist.clone(), names_of);
     Ok(Some(ProviderHit {
-        exact: same_title(&track.title, &song.name) && artist_verdict(&track.artist, &artist) != Verdict::Different,
+        exact: sureness(track, &song) > 0,
         duration_ms: song.duration,
         unanswered: false,
+        instrumental: false,
         document: LyricDocument {
             source: "netease".to_string(),
             track_title: song.name,
