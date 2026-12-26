@@ -667,9 +667,13 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await plays("lineaplay01");
       const song = Date.now() - askedAt;
       expect([await titles(), said("no Home came")]).toEqual([[], failed]);
-      const told = (await until("the Home says so", async () => said("no Home came") > failed, 15_000)) + song;
-      console.log(`MEASURE with no Home: a search answers in ${search} ms, its song plays ${song} ms after the page opened, and the Home says so after ${told} ms`);
-      expect(told).toBeLessThan(14_000); // 10 s, once the page is ready
+      await until("the Home says so", async () => said("no Home came") > failed, 30_000);
+      // By the app's own clock, from the page that is ready: how long it takes to open is the machine's.
+      const lastAt = (what: string) => Date.parse(log().split("\n").filter((line) => line.includes(what)).at(-1)!.match(/\d{4}-\d\d-\d\dT[\d:.]+Z/)![0]);
+      const told = lastAt("no Home came") - lastAt("the YouTube Music page is ready");
+      console.log(`MEASURE with no Home: a search answers in ${search} ms, its song plays ${song} ms after the page opened, and the Home says so ${told} ms after the page is ready`);
+      expect(told).toBeGreaterThan(9_000);
+      expect(told).toBeLessThan(11_500);
       expect((await state()).player?.status.status).toBe("playing");
     } finally {
       Object.assign(ytmusic.options, { drawsAtMs: 200, homeMs: [] });
