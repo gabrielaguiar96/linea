@@ -49,7 +49,7 @@ const BESIDE = [
   { what: "Qwen", target: "en", starts: false },
   { what: "Qwen as it starts", target: "en", starts: true },
 ];
-const SPOKEN = BESIDE.map(({ what }) => Array.from({ length: ROUNDS + 1 }, (_, round) => spoken(`${what} ${round}`)));
+const SPOKEN = BESIDE.map((_, at) => Array.from({ length: ROUNDS + 1 }, (_, round) => spoken(`${at} ${round}`)));
 const median = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)];
 const CORRECTED_WITHIN_MS = 60_000;
 /** What a translation may make the lyrics wait for their times. */

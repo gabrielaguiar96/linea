@@ -59,6 +59,18 @@ EN→PT e ES→PT saem em pt-BR.
 - **O CRT estático vale para o workspace inteiro no Windows** (`.cargo/config.toml`), porque um programa só aceita um.
 - Só com a parte de inferência do oneDNN, a compilação a frio no Windows cai para 10 min 45 s.
 
+Por tamanho de lote, no `translate_gate`, com 32 linhas (o maior lote / a letra inteira, em segundos):
+
+| Sistema | Letra | 4 | 8 | 16 |
+|---|---|---|---|---|
+| Linux | en | **1,1 / 7,1** | 1,4 / 5,4 | 2,5 / 4,8 |
+| Linux | es | **0,9 / 5,6** | 1,4 / 5,0 | 2,3 / 4,5 |
+| Windows | en | **0,5 / 2,5** | 0,5 / 2,0 | 1,0 / 1,8 |
+| Windows | es | **0,4 / 2,2** | 0,5 / 1,7 | 0,8 / 1,6 |
+
+- **Lote: 4 linhas.** O Opus-MT roda dentro do app e não pode ser suspenso, então um trecho da sincronia tem ao lado, no pior caso, um lote
+  inteiro: ~1 s com 4, 2,5 s com 16. As primeiras linhas também chegam antes; a letra inteira demora mais.
+
 ## Qwen3 4B no `llama-server`, só CPU
 
 Linux e Windows do GitHub, 4 CPUs virtuais. O tempo é do pedido até o primeiro lote e até a letra inteira (32 linhas), com o servidor já
@@ -97,8 +109,8 @@ mas a memória e o funcionamento sim.
 
 | Letra (32 linhas, para o português) | Partida | Primeiras linhas | Letra inteira |
 |---|---|---|---|
-| en (Opus-MT) | 0,3 s | 1,3 s | 2,4 s |
-| es (Opus-MT) | 0,4 s | 1,3 s | 2,6 s |
+| en (Opus-MT, lotes de 16) | 0,3 s | 1,3 s | 2,4 s |
+| es (Opus-MT, lotes de 16) | 0,4 s | 1,3 s | 2,6 s |
 | ko (Qwen, lotes de 8) | não separada do download | 32 a 54 s | 159 a 177 s |
 | ja (Qwen, lotes de 8) | | 32 a 40 s | 131 a 152 s |
 
