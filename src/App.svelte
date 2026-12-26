@@ -12,7 +12,7 @@
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
-  import { artworkDataUrl } from "./lib/artwork";
+  import { artworkFor } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
@@ -880,13 +880,7 @@
   $effect(() => {
     const url = coverUrl;
     if (url === null) return;
-    let cancelled = false;
-    void artworkDataUrl(url).then((dataUrl) => {
-      if (!cancelled) coverLoad = { key: url, value: dataUrl };
-    });
-    return () => {
-      cancelled = true;
-    };
+    return artworkFor(url, (dataUrl) => (coverLoad = { key: url, value: dataUrl }), true);
   });
 
   function onState(next: WireState) {
