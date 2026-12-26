@@ -36,7 +36,7 @@ use crate::ytmusic::home::Home;
 use crate::ytmusic::{Engine, Site, Storage};
 
 pub const STATE_EVENT: &str = "linea://state";
-/// How often the state reaches the UI. Mirrored by `STATE_TICK_MS` in `src/lib/autoCompact.ts`, whose
+/// How often the state reaches the UI, at least: what is new reaches it at once (`PlaybackHub::news`). Mirrored by `STATE_TICK_MS` in `src/lib/autoCompact.ts`, whose
 /// mini-player debounce is two ticks plus a margin.
 const TICK: Duration = Duration::from_millis(250);
 
@@ -383,8 +383,8 @@ fn sync_event(update: SyncUpdate) -> SyncEvent {
 /// The wall clock the hub's positions are read with (`linea_core::playback::now_ms`).
 pub use linea_core::playback::now_ms;
 
-/// 4 Hz: tell the player what the OS did to the window, detect track changes, resolve lyrics, and
-/// push the state to the UI.
+/// 4 Hz, and at once when there is something new to show: tell the player what the OS did to the window, detect track
+/// changes, resolve lyrics, and push the state to the UI.
 pub fn start_ticker(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -394,7 +394,7 @@ pub fn start_ticker(app: &AppHandle) {
             let state = hub.tick(now_ms()).await;
             crate::attached::refresh_with(&app, &state);
             let _ = app.emit_to("main", STATE_EVENT, &state);
-            tokio::time::sleep(TICK).await;
+            let _ = tokio::time::timeout(TICK, hub.news()).await;
         }
     });
 }

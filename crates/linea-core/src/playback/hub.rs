@@ -7,6 +7,7 @@ use tokio::sync::mpsc;
 
 use super::active_line::active_line_index;
 use super::auxiliary::{read, AuxPrefs, Reader, Reading};
+use super::bell::Bell;
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use crate::artwork::{song_art, ArtworkProvider};
@@ -404,6 +405,8 @@ struct Shared {
     player: Option<Arc<YouTubePlayer>>,
     browser: Option<BrowserCell>,
     reader: Reader,
+    /// Rung when a track's lyrics or cover land, and by Linea's player when its song changes.
+    bell: Bell,
     current: Mutex<Current>,
 }
 
@@ -428,7 +431,17 @@ impl PlaybackHub {
     pub(super) fn with_reader(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions, reader: Reader) -> Self {
         let HubOptions { artwork, sync, captions, player, browser } = options;
         let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None };
-        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, reader, current: Mutex::new(current) }) }
+        let bell = Bell::default();
+        if let Some(player) = &player {
+            player.rings(bell.clone());
+        }
+        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, reader, bell, current: Mutex::new(current) }) }
+    }
+
+    /// Returns when there is something new to show: a track's lyrics or cover landed, or Linea's player went to another song.
+    /// What the system's players do is only read at a tick: they often name a track in parts, and each part would be one.
+    pub async fn news(&self) {
+        self.shared.bell.rung().await;
     }
 
     /// Asks the player, so never under the hub's lock.
@@ -736,6 +749,7 @@ fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolut
     );
     let document = resolution.document.and_then(|_| current.shown());
     current.lyrics = LyricsState { status, origin: Some(resolution.origin), document, romanization: current.romanization(), ..LyricsState::idle() };
+    shared.bell.ring();
     retry
 }
 
@@ -789,6 +803,7 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
             }
             found.is_err()
         };
+        strong.bell.ring();
         drop(strong);
         if !retry {
             return;
