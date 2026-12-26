@@ -260,7 +260,8 @@ export const SHOTS: Shot[] = [
   // Linea's queue in the regular window (its ≡), over the column, side by side, no lyrics and nothing playing.
   { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: [...CURRENT_ROW, ...BLOCKED_ROW, ...UNTITLED_ROW] },
   ...[320, 360].map((width): Shot => ({ fixture: "playing-queue", width, height: 600, group: "column", tones: BOTH, check: true, name: `playing-queue-${width}`, optics: BAR_AND_BLOCK, dom: [...CURRENT_ROW, ...BLOCKED_ROW, ...UNTITLED_ROW] })),
-  // It stopped at one that does not play.
+  // It went past one that does not play, which is in "Played", dimmed; and it stopped at one.
+  { fixture: "playing-queue-skipped", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: BLOCKED_ROW },
   { fixture: "playing-queue-blocked", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: BLOCKED_ROW },
   // "Autoplay": the similar songs after the chosen ones, and the section with none.
   { fixture: "queue-automatic", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
