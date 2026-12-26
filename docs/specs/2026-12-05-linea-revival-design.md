@@ -30,7 +30,7 @@ A retomada acontece porque a revisão encontrou decisões antigas tomadas por re
 4. Línguas obrigatórias: **português (BR), inglês, espanhol, coreano/japonês/chinês**. [dono]
 5. Primeira impressão de repo popular: README com GIF, instalação sem atrito, app notarizado no Mac. [dono: conta Apple paga]
 6. **Player de YouTube dentro do Linea** com o player oficial embutido: busca, fila e letra ao lado. [dono]
-7. **Tradução e romanização da letra**, locais e sem servidor. [dono]
+7. **Tradução e romanização da letra.** A romanização é local; a tradução vem de um servidor do Linea, que só recebe qual é a letra (4.6). [dono, 2026-12-26; antes, as duas locais]
 
 O dono rejeitou explicitamente um beta "minúsculo e desinteressante". Como o objetivo é ganhar estrelas, o beta precisa ter efeito "uau", e não só o núcleo mínimo.
 
@@ -146,14 +146,17 @@ Faixa que não existe no YouTube fica com o tempo do LRCLIB no beta. A captura d
 ### 4.6 Tradução e romanização [dono]
 
 - **Romanização:** 100% local, determinística e igual nas três plataformas. Japonês→romaji (tokenizador tipo Lindera), chinês→pinyin, coreano→romanização revisada (regras fixas). Aparece como linha secundária sob a original.
-- **Tradução:** **híbrido por língua de origem** [dono, 2026-12-06, depois do spike], tudo local, baixado sob demanda como o ASR, sem servidor:
-  - **ES→PT e EN→PT:** Opus-MT em CTranslate2 int8 (`opus-mt-tc-big-itc-itc` e `opus-mt-tc-big-en-pt` com `>>pob<<`, ~220–240 MB cada), ~1 s por 16 linhas na CPU.
-  - **KO, JA e ZH→PT:** Qwen3 4B Instruct 2507 Q4_K_M (2,4 GB, Apache-2.0) via llama.cpp. Leva ~2–3 s por 16 linhas na GPU e 18–93 s só na CPU, então traduz à frente do ponto atual da música.
-  - A regra de escolha é determinística pela língua da letra (seção 7.3) e coberta por teste.
-  - Números e avaliação: `docs/spikes/sync-gate/results/translation.md`.
-  - O idioma de destino é o do sistema, com troca nas configurações. [proposta]
-  - A qualidade esperada é "boa para entender", não poética. Às cegas (2026-12-26), o Qwen3 4B não chega lá em KO, JA e ZH: 35 a 52 % dos versos certos. A troca pelo Hy-MT3, recomendada em `translation.md`, espera o dono.
-  - Só o modelo, sem misturar com traduções prontas das fontes, para não abrir um segundo caminho. [proposta]
+- **Tradução:** **pela internet, por um servidor do Linea que chama o Claude Haiku 5.5** [dono, 2026-12-26, no lugar dos modelos locais]. Condições do dono:
+  - o app nunca manda texto: só a fonte da letra (LRCLIB ou NetEase), o número dela lá e o idioma de destino;
+  - o servidor busca a letra ele mesmo, traduz e devolve só as traduções;
+  - a chave da IA fica só no servidor;
+  - limite por conexão e teto de US$ 10 por mês; estourado, nenhuma música nova é traduzida até virar o mês, e o resto segue;
+  - cada letra é traduzida uma vez e guardada para todos;
+  - nada do usuário é guardado nem registrado.
+  - Uma tabela só diz as línguas ligadas: as sete medidas (coreano, japonês, chinês, inglês, espanhol, francês e vietnamita), para o português.
+  - Sem internet ou com o teto estourado, a letra segue sem tradução, sem erro nem botão. Não vem de traduções prontas das fontes, para não abrir um segundo caminho.
+  - Por que mudou: em 324 versos de KO, JA e ZH, com dois avaliadores, o Haiku acerta 97 e 98 %; os modelos que cabem na máquina da pessoa, de 66 a 92 %, com gigabytes de download e de memória (`docs/spikes/sync-gate/results/translation.md`).
+  - Desenho, garantias e testes: `docs/plans/2026-12-14-fase1-traducao-romanizacao.md`.
 
 ### 4.7 Distribuição [proposta]
 
@@ -162,7 +165,7 @@ Faixa que não existe no YouTube fica com o tempo do LRCLIB no beta. A captura d
 - **Windows:** sem Authenticode no início; o README explica o SmartScreen.
 - **Linux:** AppImage e .deb.
 - **CI:** GitHub Actions hospedado, gratuito para repo público. Dispensa runners self-hosted para este projeto.
-- **Diagnóstico:** só local, sem upload, coerente com "No account, no server" da landing.
+- **Diagnóstico:** só local, sem upload, coerente com "No account" da landing. O único servidor do Linea é o da tradução (4.6), que não registra nada de quem pede; a landing não pode mais dizer "no server" quando a tradução sair.
 - **Modelos de ASR:** **até ~1 GB por modelo, baixado por língua** [dono], na primeira música daquela língua que precisar de sincronia. Exemplo: quem só ouve PT/EN/ES baixa só o modelo europeu. O progresso é visível, e o app funciona com o tempo do LRCLIB enquanto baixa. Modelo acima de ~1 GB não é aprovado pelo spike (os 3,6 GB do F32 atual no Windows/Linux estão fora).
 
 ## 5. Fase 0: spike de sincronia (aprovado ou reprovado da retomada)
@@ -330,7 +333,7 @@ O dono quer que o app seja testado sem tocar no áudio dele e sem mostrar nada n
 3. Conjunto de faixas do spike e os cuidados com o gabarito (legenda automática fora, calibração por legenda desligada na medição).
 4. Licença MIT.
 5. Diagnóstico só local, sem upload.
-6. Tradução e romanização fora do beta.
+6. Tradução e romanização fora do beta. **Superado** [dono]: a romanização está na 0.1.0; a tradução vem na versão seguinte.
 7. Windows sem assinatura Authenticode no início.
 8. Pagar a conta da Chrome Web Store (US$ 5).
 9. Casar a faixa equivalente por duração ±2 s e preferir uploads "Topic".
@@ -341,7 +344,7 @@ O dono quer que o app seja testado sem tocar no áudio dele e sem mostrar nada n
 14. Identidade do repo novo: nome e marca Linea, conta `gabrielaguiar96`, mesmo bundle id, `landing/` vai junto.
 15. Busca do player pela InnerTube, com chave própria da API oficial como opção.
 16. Player sem login no YouTube no beta; fila local.
-17. Tradução: idioma de destino = idioma do sistema; só o modelo local, sem traduções prontas das fontes.
+17. Tradução: sem traduções prontas das fontes. O destino é o português, até os outros serem medidos (4.6).
 18. Teste com player real de Mac e Windows nas máquinas do GitHub Actions (seção 7.4), dependente de spike.
 
 ## 9. Deixado para quem construir

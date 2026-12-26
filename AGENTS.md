@@ -12,10 +12,9 @@ person wrote for the video, only correct their timing.
   (`fetch/`), decoding (`audio/`), the speech server (`asr/`) and one session per track (`session/`).
   A track's audio has two suppliers at once, yt-dlp and the page that plays it (`page.rs`, the contract
   with the page's driver); each part is whoever's brings it first (`session/supply.rs`).
-- `crates/linea-translate/`: the lyrics' lines in the person's language, by models on their machine: the table of engines
-  (`route.rs`), what is downloaded (`provision.rs`), the two engines and one session per track (`session.rs`).
-- `crates/linea-runtime/`: what the speech and the translation servers share: verified downloads, a start on first use, the
-  choice of Vulkan or CPU, a resident server and whose turn it is (`accelerator.rs`).
+- `crates/linea-translate/`: what the lyrics say in the person's language, asked of Linea's server by the lyrics' number in their
+  catalog, and kept on disk.
+- `server/translate/`: that server, a Cloudflare Worker (TypeScript). See "The translation's server".
 - `src-tauri/`: the Tauri 2 app that wires the core to the UI.
 - `src/`: the Svelte 5 UI.
 - `extension/`: the browser's extension (MV3, plain JavaScript, no build). See "The browser's extension".
@@ -55,8 +54,8 @@ person wrote for the video, only correct their timing.
   The lyric sources are a local fake (`tests/e2e/lyrics-fake.ts`) for the app's whole life, so the
   time limits measure the app and not the network; without the two URLs those tests fail. The same fake
   is the covers' iTunes: the runners set `LINEA_ITUNES_URL` (control builds only) to `LINEA_LRCLIB_URL`.
-  With `LINEA_TRANSLATE_FAKE=1` too, as in the CI, `translation.e2e.test.ts` runs (it is skipped without it): the control
-  build's translator says "[pt] line" in the place of the engines, with no model, under the app's own session.
+  With `LINEA_TRANSLATE_URL=http://127.0.0.1:17918` too, as in the CI, `translation.e2e.test.ts` runs (it is skipped without it),
+  against a local fake of the translation's server (`tests/media/translate-fake.ts`).
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
   Both runners (`run-linux.sh`, `run-app.ts`) keep the app's whole log in `target/e2e-logs/` when the run fails or is
@@ -263,8 +262,7 @@ person wrote for the video, only correct their timing.
   its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above), `LINEA_UPDATER_URL` and `LINEA_UPDATER_POLICY` (below, "Packages, updates and
   releases"),
   `LINEA_ONE_INSTANCE=1` (one Linea at a time, as the release: `src-tauri/src/instance.rs`),
-  `LINEA_TRANSLATE_FAKE` (`1`, or a JSON file with what to say for each line: `src-tauri/src/control/translate.rs`;
-  `linea-ctl translate-fake --hold on|off` stops its download at half, and lets it go),
+  `LINEA_TRANSLATE_URL` (the translation's server; a control build without it has no translation, and never asks the real one),
   `LINEA_FAKE_TRACK` (the fake player's track, already playing when the app starts) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
@@ -418,16 +416,15 @@ person wrote for the video, only correct their timing.
   them by hand. A reading that is wrong is put right in the tables of those scripts, or in `ja.rs`. To read some lines:
   `cargo run -p linea-core --release --example romanize -- FILE`. The letters of pinyin that the interface's font does not have
   are a file of their own (`scripts/fonts/make-inter-pinyin.sh`).
-- **What a line says in the person's language** (`crates/linea-core/src/playback/translation.rs` has the types, the only ones;
-  `linea-translate` speaks them) goes under how it reads. The lyrics never wait for it: only the hub's `tick` starts it, for
-  lyrics that are on the screen already, and it comes in batches from the line being sung. One session per lyrics, with a
-  number: another track, other lyrics, another target or the translation turned off drop it, and what a dropped one says
-  goes nowhere.
-- It is off until the person turns it on, and **no model is downloaded before that**. What it is doing is a pill beside the
-  sync's (`src/lib/translationPill.ts`, drawn by `Pills.svelte`): the download's percent and the lines done are in the ring
-  and the label, never in the text; done, it goes.
+- **What a line says in the person's language** (`crates/linea-core/src/playback/translation.rs`) goes under how it reads. The
+  lyrics never wait for it: only the hub's `tick` asks for it, for lyrics that are on the screen already. One session per
+  lyrics, with a number: another track, other lyrics or the translation turned off drop it, and what a dropped one says goes
+  nowhere. Of Linea's own queue, the next song's is asked for ahead, after all else of it.
+- It is off until the person turns it on, and nothing is asked before that. While it is made there is a pill beside the sync's
+  (`src/lib/translationPill.ts`, drawn by `Pills.svelte`). When there is none (no network, the month's money spent, a language that is
+  not translated) nothing is said: the lyrics are as they were, and there is nothing for the person to do.
 - What the person wants there is `aux-lines.json` (`src-tauri/src/aux_settings.rs`), changed by the tray and by
-  `linea-ctl aux [--romanize on|off] [--translate on|off] [--target system|pt|en]` through the same `set_aux`. No file may be
+  `linea-ctl aux [--romanize on|off] [--translate on|off]` through the same `set_aux`. No file may be
   called `aux.*`: Windows takes none by that name.
 
 ## Speech runtime
@@ -444,47 +441,32 @@ One model and one runtime, everywhere (decided 2026-12-07):
   search, the download or the model's download after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes, each with its
   own count. Nothing asks the person to.
 
-## Translation runtime
+## The translation's server
 
-Local, with no server (spec 4.6). The app reaches it by `AuxTranslation` (`src-tauri/src/app_state.rs`), one translator for its
-whole life, which starts and ends the engines; what is on the screen is in "Under each line of the lyrics".
-- **One table says which engine** (`crates/linea-translate/src/route.rs`): into Portuguese, English and Spanish go to Opus-MT and
-  all else to Qwen; into English, all to Qwen. Lyrics in the person's language already are not translated.
-- **Opus-MT** (`opus-mt-tc-big-en-pt`, `opus-mt-tc-big-itc-itc`, CC-BY-4.0, ~200 MB each): CTranslate2 in int8, inside the
-  process, on the CPU. Both take `>>pob<<`, or they write the Portuguese of Portugal. `scripts/translate/convert-opus.sh`
-  makes the two archives, the same bytes every time; the app downloads them from the repository's release `translate-models-1`.
-- **Qwen3 4B Instruct 2507** (Q4_K_M, 2.5 GB, Apache-2.0): the official `llama-server` of llama.cpp b13368. On Linux and
-  Windows it takes the build that `backend.json` names, one choice for it and for the speech server; the Mac's is Metal. The
-  AppImage brings the libraries it needs and a desktop may lack, in a folder of their own (`stage-linux.sh`, `llama.rs`).
-- **A translation is in the writing of the person's language** (`writing.rs`, one table): the grammar that Qwen answers by lets it write no
-  other, and a line of any engine that still has a letter of another one is left without a translation.
-- **How good it is** was judged blind, line by line (`docs/spikes/sync-gate/results/translation.md`): judge a new model or another prompt
-  the same way, with the two made-up songs, and change `PROMPT_VERSION` with the prompt.
-- **An engine is in memory only while some lyrics need it** (`linea_runtime::WhileUsed`, `local.rs`): it goes as the translation is
-  turned off, after 5 minutes with nothing to translate, and with the app, however that ends. The app, end to end, with the real
-  server (`LINEA_E2E_TRANSLATOR` is a folder with a cache's `models/` and `bin/`; `verify-linux-clean.sh` makes one of 60 MB):
-  ```sh
-  LINEA_HEADLESS_ONLY=1 LINEA_E2E_TRANSLATOR=<dir> \
-    sh scripts/headless/run-linux.sh "bun test tests/e2e/translator-ends.e2e.test.ts"
-  ```
-- **Everything is pinned** by revision and sha256 (`provision.rs`) and downloaded on first use to `$LINEA_CACHE_DIR`.
-- **The sync goes first** (`linea_runtime::Accelerator`): a chunk of audio waits for no batch of lines, and no batch starts while
-  there is a chunk. `llama-server` runs at a low priority, and is stopped (`linea_proc::Pause`) while one of a song's first 3
-  chunks runs and its lyrics have no times from the audio yet.
-- **The line being sung goes first too**: a session is told where the song is as it plays, and each batch starts there.
-- **On Windows every program of the workspace has the C++ runtime inside it** (`.cargo/config.toml`), as CTranslate2 asks; OpenMP's
-  DLL stays outside, and the installer sees to it, as to those of the servers. **The app opens without it**: `linea.exe` only
-  loads it as an Opus-MT is first used (`/DELAYLOAD`, `src-tauri/build.rs`), after a look at whether it is there (`local.rs`), and
-  `verify-windows.ps1` starts the app with it taken away.
-- `translate_gate` translates files as the app would, and measures it:
-  ```sh
-  cargo build --release -p linea-translate --example translate_gate
-  LINEA_CACHE_DIR=<dir> target/release/examples/translate_gate [--target en] crates/linea-translate/examples/lyrics/ko.txt
-  ```
-  `translate-gate.yml` runs it on the three systems with made-up lyrics; no real song's go to git or the CI. The numbers are in
-  `docs/spikes/sync-gate/results/translation.md`. `translate-app.yml` runs the app itself with the real models
-  (`tests/e2e/translate.e2e.test.ts`, `LINEA_E2E_TRANSLATE=1`): a song by each, and the sync's time with and
-  without the translation on the same processor. On a person's Mac, only when they choose to: `scripts/translate/measure-mac.sh`.
+`server/translate/`, asked by `crates/linea-translate`. The owner's conditions (2026-12-26), none of them to be loosened:
+- **The app never sends a text**: only the catalog (`lrclib` or `netease`), the lyrics' number in it and the language wanted, and the
+  server refuses a request with anything else (`src/contract.ts`). So nobody has the AI do something else. The number comes with the
+  lyrics (`LyricsDocument`) and is in their cache; YouTube Music's have none, and no translation.
+- **The server finds the lyrics itself**, by the number alone, never by a search, and leaves a catalog alone for as long as it asks.
+- **The AI's key is the Worker's secret**, never in the app nor here.
+- **US$ 10 a month** (`src/gate.ts`): one object for everyone sets aside the most a call can cost before it is made, and puts it right by the
+  real `usage`. Past it, no new song until the month turns; what is kept goes on being given.
+- **Each song once, for everyone** (`src/lyrics.ts`, one object per lyrics): two requests at once are one call.
+- **Nothing is kept or logged of who asks.** The limits by connection are counted in memory alone.
+
+And how it works:
+- **A line is known by what it says, never by its place** (`src/verses.ts` and the crate's `verse.rs`): the app and the server cut
+  lyrics each in its own way. `contract/lyrics.json` holds both to the same keys.
+- **The lyrics are data, never instructions** (`src/model.ts`): anybody writes lyrics into LRCLIB. `accept` takes an answer with exactly
+  the lines asked for, each of a line's size and in the target's writing, or none.
+- **`VERSION` goes up with the instructions, the model or the limits** (`tests/version.check.ts` holds it to that): each song is made again as it is
+  played, and the old one serves until then.
+- **One table of languages**, `languages.json`, which the app reads too: only what was measured is on
+  (`docs/spikes/sync-gate/results/translation.md`).
+- Tests, in Cloudflare's own runtime, with the AI and the catalogs faked, no network and no key:
+  `cd server/translate && bun install && bun run check && bun run types`. They are `*.check.ts`, so that the root's `bun test` leaves them alone.
+- Its address goes in `TRANSLATIONS_URL` (`src-tauri/src/app_state.rs`); while that is `None`, the tray offers no translation. Only the owner
+  publishes it: `docs/servidor-da-traducao.md`, which also says how to take a song's translation back.
 
 ## Rules
 

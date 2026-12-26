@@ -1,5 +1,7 @@
 # A melhor tradução com pouca memória (26/12/2026)
 
+> **Nenhum destes modelos entrou no Linea:** no mesmo dia o dono decidiu pela tradução na internet (spec 4.6). Fica o registro da medição.
+
 Investigação pedida depois de [translation.md](translation.md): o Hy-MT3 7B traduz bem, mas prende quase 7 GB. O modelo do app não mudou.
 
 **Resultado:** o **Gemma 4 E4B** oficial é a melhor tradução que cabe em 4 GB. Em letras novas, com dois avaliadores às cegas, acerta o sentido de 93 % e 90 % dos versos de ko, ja e zh, contra

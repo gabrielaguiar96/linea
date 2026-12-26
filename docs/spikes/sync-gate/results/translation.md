@@ -1,5 +1,7 @@
 # Task 10: tradução local para pt-BR
 
+> **Nenhum destes motores está no Linea.** Em 2026-12-26 o dono decidiu pela tradução na internet (spec 4.6). Em 324 versos de coreano, japonês e chinês, com dois avaliadores às cegas, a fração de versos certos foi: Claude Haiku 5.5, 97 e 98 %; Gemma E4B, 89 e 92 %; E2B, 82 e 83 %; Qwen, 69 e 72 %; modelo do macOS, 66 e 66 %. O que segue é o registro do que foi medido até ali; os programas e scripts citados estão no histórico do git.
+
 Data: 2026-12-06. Scripts: `translate-sample.py` (Opus-MT em CTranslate2 int8), `translate-llm.py` e `run-translate-llm.sh` (LLM via llama.cpp), em `spikes/sync-gate/` no repo privado arquivado `lyric-overlay-plus`.
 Amostra: 16 linhas de cada uma de 5 letras (KO, JA, ZH, EN, ES). As letras e as traduções ficam fora do git, numa pasta local, porque são protegidas por direito autoral.
 Medido num desktop Linux: Ryzen 5 5600 com 6 threads, carregado por outras tarefas, e RX 6750 XT pelo Vulkan.

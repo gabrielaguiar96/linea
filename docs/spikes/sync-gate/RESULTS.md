@@ -120,7 +120,7 @@ A retomada se sustenta. A letra sincronizada para qualquer música, em qualquer 
 
 ## Próximos passos
 
-- **Tradução, decidido pelo dono (2026-12-06):** híbrido por língua. Opus-MT para ES/EN→PT e Qwen3 4B para KO/JA/ZH→PT (spec 4.6).
+- **Tradução, decidido pelo dono (2026-12-26):** pela internet, por um servidor do Linea com o Claude Haiku 5.5 (spec 4.6). Antes (2026-12-06), híbrido local: Opus-MT para ES/EN→PT e Qwen3 4B para KO/JA/ZH→PT.
 - **Player oficial no WKWebView (Mac) e no WebView2 (Windows):** precisa de uma máquina que o YouTube não bloqueie, porque a máquina Windows de testes foi apagada.
 - **Lacunas:**
   - uma faixa PT-BR com LRCLIB errado;
