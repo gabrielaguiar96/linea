@@ -12,7 +12,8 @@
    * One row of Linea's local queue, loose on the window's background: no card, no glass, no pill. A
    * song's picture is its square art and a video's a 16:9 still, both whole (`thumb.ts`), and pressing the row
    * plays the item. Play stays on for an item marked unplayable: playing it on
-   * purpose clears the mark and tries again.
+   * purpose clears the mark and tries again. Such a row, the current one too, has one button, "Remove", in words, as wide
+   * as the three it takes the place of: where it is in the queue changes nothing.
    *
    * The title is one line, cut with "…" by graphemes (`fitText`, which keeps the whole title as the node's
    * name and `title`); the row's play button is named with it too.
@@ -39,7 +40,7 @@
     onRemove,
   }: {
     title: string;
-    /** The channel (or, for an item with no title, its id): it gives way to the length in a narrow row. */
+    /** The channel, or "": it gives way to the length in a narrow row. */
     detail: string;
     /** "3:47", kept whole beside the detail. */
     length: string | null;
@@ -145,8 +146,12 @@
   </button>
 
   <div class="row__controls" style:--control="{ROW.controlSize}px">
+    {#if unplayable}
+      <button class="row__remove" type="button" onclick={onRemove} data-action="queueRemove">
+        <span data-contrast={role(isPlayed ? "inactive" : "control")}>{t("remove")}</span>
+      </button>
     <!-- The current row: the equalizer alone, in a control's box, so it sits where the other rows' ✕ does. -->
-    {#if isCurrent}
+    {:else if isCurrent}
       <span class="row__now" role="img" aria-label={t("nowPlayingItem")} title={t("nowPlayingItem")}>
         <Icon name="equalizer" size={ROW.nowIcon} contrast={role("meta")} />
       </span>
@@ -273,6 +278,22 @@
   .row__controls button:disabled {
     cursor: default;
   }
+  .row__controls .row__remove {
+    width: auto;
+    min-width: calc(3 * var(--control));
+    padding: 0 10px;
+    border-radius: 999px;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.14);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .row__controls .row__remove:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
+  }
   /* A narrow panel (beside the video, under 302 px): ↑ ↓ ✕, or the current row's equalizer, go under the text,
      so the title and the detail keep the whole column next to the picture instead of giving it up to them.
      The two lines and the controls are together as tall as the square, so the row keeps its height. */
@@ -284,6 +305,13 @@
       position: absolute;
       bottom: var(--row-pad-y);
       left: calc(var(--row-text-x) - 6px);
+    }
+    /* "Remove" has an edge of its own: on the text's, and off the line above it. */
+    .row.is-unplayable .row__text {
+      padding-bottom: 30px;
+    }
+    .row.is-unplayable .row__controls {
+      left: var(--row-text-x);
     }
   }
 </style>

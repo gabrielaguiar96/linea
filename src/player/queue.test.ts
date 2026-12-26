@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import type { QueueItem } from "../lib/state";
 import { BELOW_PANEL_MIN, playerLayout } from "./layout";
-import { QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, queueLead, queueSections, radioNote, upNextCount } from "./queue";
+import { QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, queueLead, queueSections, radioNote, shownText, upNextCount } from "./queue";
 
 const item = (videoId: string): QueueItem => ({ videoId, title: videoId, from: "innertube" });
 const queue = [item("aaaaaaaaaaa"), item("bbbbbbbbbbb"), item("ccccccccccc")];
@@ -23,6 +23,14 @@ describe("up next", () => {
     // The old `upcomingItems` showed everything when the current id matched nothing: the same here.
     expect(upNextCount(queue, 7)).toBe(3);
     expect(upNextCount(queue, -1)).toBe(3);
+  });
+});
+
+describe("what of an item is shown", () => {
+  test("a_title_or_a_channel_is_never_the_videos_id", () => {
+    const video = { videoId: "dQw4w9WgXcQ" };
+    expect(shownText(video, "Gravity")).toBe("Gravity");
+    for (const nothing of [null, undefined, "", "  ", "dQw4w9WgXcQ", " dQw4w9WgXcQ "]) expect(shownText(video, nothing)).toBeNull();
   });
 });
 

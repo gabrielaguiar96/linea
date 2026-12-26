@@ -639,8 +639,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     }
     // The bar once it is there: the size it takes at its way's end is its own.
     expect(await screenIs("bar", 600, 70)).toBe(true);
-    // A line longer than the bar's place is cut at its own end, on the left for Arabic: its first word is there.
-    const inBar = async () => JSON.parse(await evaluate(`JSON.stringify((() => { const bar = document.querySelector('.bar-line'); const text = [...bar.childNodes].find((node) => node.nodeType === 3 && node.data.trim() !== ''); const from = text.data.search(/\\S/); const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + 1); const [first, box] = [range.getBoundingClientRect(), bar.getBoundingClientRect()]; return { text: text.data.trim().slice(0, 5), cut: bar.scrollWidth > bar.clientWidth, first: [first.left - box.left, box.right - first.right], box: box.width }; })())`)) as { text: string; cut: boolean; first: [number, number]; box: number };
+    // A line longer than the bar's place ends in the row under it, both from the right for Arabic: its first word is there.
+    const inBar = async () => JSON.parse(await evaluate(`JSON.stringify((() => { const bar = document.querySelector('.bar-line'); const text = [...bar.childNodes].find((node) => node.nodeType === 3 && node.data.trim() !== ''); const from = text.data.search(/\\S/); const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + 1); const [first, box] = [range.getBoundingClientRect(), bar.getBoundingClientRect()]; const end = document.querySelector('[data-bar-row=end]'); return { text: text.data.trim().slice(0, 5), cut: bar.scrollWidth > bar.clientWidth, whole: end === null ? null : bar.textContent.trim() + ' ' + end.textContent.trim(), first: [first.left - box.left, box.right - first.right], box: box.width }; })())`)) as { text: string; cut: boolean; whole: string | null; first: [number, number]; box: number };
     const arabic = ROWS_SONG.lrc.split("\n").findIndex((line) => /[\u0600-\u06ff]/.test(line));
     const atMs = (([, m, s]) => (Number(m) * 60 + Number(s)) * 1000)(/\[(\d+):([\d.]+)\]/.exec(ROWS_SONG.lrc.split("\n")[arabic])!);
     await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", String(atMs + 300), "--paused");
@@ -655,9 +655,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const long = await inBar();
     console.log(`MEASURE arabic in the bar ${process.platform}: ${JSON.stringify(long)}`);
     await shot("bar-arabic");
-    expect(long.cut).toBe(true);
+    expect(long.cut).toBe(false);
+    expect(long.whole).toBe(ROWS_SONG.lrc.split("\n")[arabic].replace(/^\[[^\]]*\]\s*/, "").trim());
     expect(long.first[1]).toBeGreaterThanOrEqual(-0.5);
-    expect(long.first[1]).toBeLessThan(2);
+    expect(long.first[0]).toBeGreaterThan(0);
     await ctlOk("window", "--size", "600x70");
     await ctlOk("click", "[data-action=expand]");
     expect(await screenIs("column", 600, 600)).toBe(true);

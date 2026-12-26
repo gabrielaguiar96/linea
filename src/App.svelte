@@ -119,8 +119,8 @@
   const two = $derived<TwoColumns>(recording === "video" ? "clip" : "cover");
   /** What they show now: `two`, once its turn comes (`settleTwo`). */
   let twoShown = $state<TwoColumns>("cover");
-  /** The way Home, in the top bar; in the rig, only over the Home itself. */
-  const onHome = !fixture || fixture.surface === "home" ? goHome : undefined;
+  /** The way Home, in the top bar; in the rig, only over the Home itself and where it is asked for. */
+  const onHome = !fixture || fixture.surface === "home" || fixture.withHome ? goHome : undefined;
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
   /** The sheet of Google's sign-in, over Home and over nothing else. */
@@ -185,7 +185,8 @@
   const coverComes = $derived(view.artwork.status === "loading" || (coverUrl !== null && coverLoad?.key !== coverUrl));
 
   const shown = $derived({
-    title: fixture?.title ?? view.title ?? "",
+    // Linea's player gives a video with no title yet by its id: it is a track, and the id is no title to read.
+    title: fixture?.title ?? (view.videoId !== null && view.title === view.videoId ? t("youtubeVideo") : (view.title ?? "")),
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
   });
