@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { artworkDataUrl } from "../lib/artwork";
+  import { artworkFor } from "../lib/artwork";
   import { t } from "../lib/i18n";
   import { EMPTY_COVER } from "../lib/look";
   import { nearView } from "../lib/nearView";
@@ -23,17 +23,12 @@
   const picture = $derived(pictureAt(item.thumbnailUrl, side));
   $effect(() => {
     if (!near) return;
-    let cancelled = false;
     const asked = performance.now();
-    void artworkDataUrl(picture).then((dataUrl) => {
-      if (cancelled) return;
+    return artworkFor(picture, (dataUrl) => {
       // A sharper one, for a window made bigger, takes the place of the one that is there.
       comes = !cover && performance.now() - asked > AT_ONCE_MS;
       cover = dataUrl;
     });
-    return () => {
-      cancelled = true;
-    };
   });
   const label = $derived(t(item.detail ? "playCardBy" : "playCard").replace("{title}", item.title).replace("{detail}", item.detail));
 </script>
