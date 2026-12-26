@@ -63,7 +63,7 @@ const CURRENT_ROW: DomFact[] = [
   { selector: ".row.is-current .row__now", count: 1, attrs: { role: "img" } },
   { selector: ".row.is-current [data-action=queueUp], .row.is-current [data-action=queueDown], .row.is-current [data-action=queueRemove]", count: 0 },
 ];
-/** The pill of a sync preparing the model at 42%: "Sincronizando", the step whole in its name and title, the ring at 42. */
+/** The pill of a sync preparing the model at 42%: the first time's download, the step whole in its name and title, the ring at 42. */
 const PILL_AT_42 = "Sincronizando pelo áudio · preparando o modelo 42%";
 /** The retry running (spec 5.2, item 6): its state on one row, `NO_LYRICS.statusRow` high, over the pill, still `NO_LYRICS.retry`. */
 const RETRYING_ROW: DomFact[] = [
@@ -73,7 +73,7 @@ const RETRYING_ROW: DomFact[] = [
 
 const PILL_PERCENT: DomFact[] = [
   { selector: "[data-sync-status]", count: 1, attrs: { role: "status", "aria-label": PILL_AT_42, title: PILL_AT_42 } },
-  { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
+  { selector: "[data-sync-status] .pill__text", count: 1, text: "Primeira vez: baixando 500 MB" },
   { selector: "[data-sync-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
 ];
 
@@ -291,7 +291,10 @@ export const SHOTS: Shot[] = [
   // Pictures only: the window's edge cuts the second shelf's words as the list scrolls (the gate is on the other sizes).
   { fixture: "home", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-820", optics: BAR },
   { fixture: "home-grid", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-account-820", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
-  { fixture: "home", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-360-470", optics: BAR, dom: [{ selector: "[data-action=account]", count: 0 }] },
+  { fixture: "home", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-360-470", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
+  { fixture: "home-welcome", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR, dom: [{ selector: "[data-home-welcome]", count: 1 }] },
+  { fixture: "home-welcome", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-welcome-360", optics: BAR },
+  { fixture: "home-welcome-loading", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-grid", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-account-360", optics: BAR },
   { fixture: "home-song-account", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-song-account-360", optics: BAR },
   { fixture: "home", width: 1280, height: 800, group: "home", tones: ["dark"], check: true, name: "home-1280", optics: BAR },

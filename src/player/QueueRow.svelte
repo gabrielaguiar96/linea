@@ -1,7 +1,7 @@
 <!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueRow.svelte (miniatura de 48 → 56, quadrada na música e 16:9 no vídeo; a linha toca o item; ↑ ↓ ✕ ficam nas outras linhas, e a atual só tem o realce e o equalizador, como no desenho; o título numa linha só; o motivo de um item que não toca numa terceira linha; sem cartão, vidro nem pílula: a linha é solta sobre o fundo) -->
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
-  import { artworkDataUrl } from "../lib/artwork";
+  import { artworkFor } from "../lib/artwork";
   import { t } from "../lib/i18n";
   import { LIST, type LitRole, REASON_COLOR, disabledInk as disabledInkIn } from "../lib/look";
   import { nearView } from "../lib/nearView";
@@ -83,14 +83,8 @@
   $effect(() => {
     if (!near) return;
     const url = pictureAt(thumbnailUrl, THUMB_COLUMN);
-    let cancelled = false;
     thumb = null;
-    void artworkDataUrl(url).then((dataUrl) => {
-      if (!cancelled) thumb = dataUrl;
-    });
-    return () => {
-      cancelled = true;
-    };
+    return artworkFor(url, (dataUrl) => (thumb = dataUrl));
   });
 </script>
 

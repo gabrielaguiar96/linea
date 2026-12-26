@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AccountButton } from "../home/home";
   import type { Snippet } from "svelte";
   import { TOP_BAR } from "../lib/look";
   import type { FormButtons } from "../lib/forms";
@@ -35,7 +36,7 @@
     radio,
     onQueue,
     onAutoplay,
-    onSignOut,
+    account,
     content,
   }: {
     panels: Panels;
@@ -61,8 +62,8 @@
     /** A queue row's play, move or remove (App's one `player_queue`). */
     onQueue: (op: QueueOp) => void;
     onAutoplay: (on: boolean) => void;
-    /** Home's, with somebody signed in (`PlayerChrome`). */
-    onSignOut?: () => void;
+    /** Home's (`PlayerChrome`). */
+    account?: AccountButton;
     /** The window's surface, given the panel to show in the lyrics' place (`undefined`: the lyrics). */
     content: Snippet<[Snippet | undefined]>;
   } = $props();
@@ -77,7 +78,7 @@
 {/if}
 <!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
 <div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
-  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} {onSignOut} />
+  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} {account} />
 </div>
 
 {#snippet body()}

@@ -31,13 +31,15 @@ pub struct Settings {
     pub last_wide_size: Option<[u32; 2]>,
     /// Two columns with the clip.
     pub last_player_size: Option<[u32; 2]>,
+    /// How Linea is used was said, or seen: another player's song came (`Welcome.svelte`).
+    pub welcomed: bool,
     /// New versions are looked for. The tray's, never the page's ([`set_settings`]).
     pub check_updates: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { dock_locked: false, two_columns: false, player_view: PlayerView::default(), last_column_size: None, last_wide_size: None, last_player_size: None, check_updates: true }
+        Self { dock_locked: false, two_columns: false, player_view: PlayerView::default(), last_column_size: None, last_wide_size: None, last_player_size: None, welcomed: false, check_updates: true }
     }
 }
 
@@ -115,7 +117,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("settings.json");
         assert_eq!(load(&path), Settings::default(), "no file yet: defaults");
-        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]), check_updates: false };
+        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]), welcomed: true, check_updates: false };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path), settings);
     }

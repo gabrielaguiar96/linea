@@ -1,7 +1,7 @@
 <!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchResultRow.svelte (miniatura de 48 → 56, quadrada na música e 16:9 no vídeo; o cartão toca e um ＋ ao lado põe na fila, nas duas janelas; o tipo diz "Música" ou "Vídeo" na linha de detalhe, como no YouTube Music, sem pílula; a linha é solta sobre o fundo, sem cartão; sem álbum, spinner de navegação nem seleção por teclado) -->
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
-  import { artworkDataUrl } from "../lib/artwork";
+  import { artworkFor } from "../lib/artwork";
   import { formatTime } from "../lib/design";
   import { t } from "../lib/i18n";
   import { LIST, SEARCH } from "../lib/look";
@@ -57,14 +57,8 @@
   $effect(() => {
     if (!near) return;
     const url = pictureAt(result.thumbnailUrl, THUMB_COLUMN);
-    let cancelled = false;
     thumb = null;
-    void artworkDataUrl(url).then((dataUrl) => {
-      if (!cancelled) thumb = dataUrl;
-    });
-    return () => {
-      cancelled = true;
-    };
+    return artworkFor(url, (dataUrl) => (thumb = dataUrl));
   });
 
   // The row unmounted: ✓ is never shown nor reverted on it again, even by an add still in flight.
