@@ -12,8 +12,8 @@ icon = defines["icon"]  # noqa: F821
 # With background@2x.png beside it, for the finer screens.
 background = defines["background"]  # noqa: F821
 default_view = "icon-view"
-# 420 points of drawing, and the title bar's 28.
-window_rect = ((240, 180), (660, 448))
+# 420 points of drawing, and the title bar's 32.
+window_rect = ((240, 180), (660, 452))
 show_status_bar = False
 show_tab_view = False
 show_toolbar = False
