@@ -31,13 +31,13 @@ pub struct Guarded {
 /// that, this does nothing.
 #[derive(Clone)]
 pub struct Pause {
-    /// What keeps the child alive: the watchdog's stdin (Unix) or the job handle (Windows). `None` once the guard is gone:
+    /// What keeps the child alive: the watchdog's stdin (Unix) or the job (Windows). `None` once the guard is gone:
     /// only the guard's own drop lets go of it.
     tie: Arc<Mutex<Option<platform::Tie>>>,
 }
 
 impl Pause {
-    /// Unix: `SIGSTOP` and `SIGCONT`. Windows: a job that is given next to nothing of the processor, and all of it again.
+    /// Unix: `SIGSTOP` and `SIGCONT`. Windows: the process suspended, and resumed.
     pub fn set(&self, paused: bool) -> io::Result<()> {
         self.tie.lock().unwrap_or_else(PoisonError::into_inner).as_mut().map_or(Ok(()), |tie| platform::pause(tie, paused))
     }

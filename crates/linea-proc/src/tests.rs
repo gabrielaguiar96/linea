@@ -114,7 +114,7 @@ fn a_low_child_gives_way_and_dies_with_its_guard_too() {
     {
         use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
         assert_eq!(class(pid), BELOW_NORMAL_PRIORITY_CLASS);
-        assert_ne!(class(other), BELOW_NORMAL_PRIORITY_CLASS);
+        assert_eq!(class(other), class(std::process::id())); // a CI machine runs its jobs below normal
     }
     drop((guard, normal));
     assert!(wait_until(|| !alive(pid), Duration::from_secs(2)));
@@ -150,11 +150,11 @@ fn a_paused_child_does_nothing_until_it_goes_on() {
     assert!(wait_until(|| said() > 1000, Duration::from_secs(30)), "it talks");
     let pause = guard.pause();
     pause.set(true).unwrap();
-    std::thread::sleep(Duration::from_secs(1)); // what it had said already is read, and Windows counts by the interval
+    std::thread::sleep(Duration::from_secs(1)); // what it had said already is read
     let before = said();
     std::thread::sleep(Duration::from_secs(2));
     let meanwhile = said() - before;
-    assert!(meanwhile < 100, "it said {meanwhile} lines while paused");
+    assert_eq!(meanwhile, 0, "lines while paused");
     pause.set(false).unwrap();
     let before = said();
     assert!(wait_until(|| said() > before + 1000, Duration::from_secs(30)), "it goes on");
