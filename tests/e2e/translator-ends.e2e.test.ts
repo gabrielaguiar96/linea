@@ -98,7 +98,7 @@ describe.if(given !== "")("the translator's server", () => {
       },
     };
     const ctl = okWith((...argv: string[]) => run(argv, { port }));
-    const state = async () => (await ctl("state")) as { control: { pid: number }; lyrics: { translation: { status: object } | null } };
+    const state = async () => (await ctl("state")) as { control: { pid: number }; lyrics: { translation: { status: { status: string } } | null } };
     const { pid } = (await until("the app answers", () => state().catch(() => false as const), 60_000, log)).control;
     await ctl("aux", "--translate", "on", "--target", "pt");
     await ctl("fake", "--title", SONG.title, "--artist", SONG.artist, "--duration", String(SONG.durationMs), "--position", "0", "--paused");
@@ -107,7 +107,11 @@ describe.if(given !== "")("the translator's server", () => {
       "the server answers",
       async () => {
         const found = named(cache).find(({ words }) => words[0].endsWith("/llama-server"));
-        if (!found) return false;
+        if (!found) {
+          const { translation } = (await state()).lyrics;
+          if (translation?.status.status === "unavailable") throw new Error(`the server never starts: ${JSON.stringify(translation)}\n${log()}`);
+          return false;
+        }
         const { pid, words } = found;
         return fetch(`http://127.0.0.1:${words[words.indexOf("--port") + 1]}/health`).then((answer) => answer.ok && pid, () => false as const);
       },

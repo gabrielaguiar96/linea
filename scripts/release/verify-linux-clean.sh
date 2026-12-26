@@ -47,6 +47,8 @@ mv "$OUT/translator/bin/llama-b13368" "$OUT/translator/bin/$LLAMA"
 # Of ggml's own tests, made from karpathy/tinyllamas (MIT).
 fetch https://huggingface.co/ggml-org/tiny-llamas/resolve/99dd1a73db5a37100bd4ae633f4cfce6560e1567/stories260K.gguf \
   047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b "$OUT/translator/models/$qwen"
+# The app asks the Vulkan build for the graphics cards, once, and this container has neither: the choice is made already.
+echo '{"backend":"cpu"}' > "$OUT/translator/models/backend.json"
 chmod 755 "$OUT" "$OUT"/*
 
 docker build -q -t linea-clean - < "$ROOT/scripts/release/linux-clean.Dockerfile" >/dev/null
