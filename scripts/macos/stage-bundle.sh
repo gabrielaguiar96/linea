@@ -1,10 +1,10 @@
 #!/bin/sh
 # Everything the macOS bundle carries besides the app: the mediaremote-adapter and CrispASR, built at their pinned
 # commits, and the config that puts them inside. Prints that config's path:
-#   bunx tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$(sh scripts/macos/stage-bundle.sh OUT)" \
+#   bunx tauri build --target aarch64-apple-darwin --bundles app --config "$(sh scripts/macos/stage-bundle.sh OUT)" \
 #     --config '{"bundle":{"createUpdaterArtifacts":false}}'
 # (that last one, or by scripts/release/signed.sh: a package to install by itself is signed with a key.)
-# (with CI=true, or the .dmg is laid out by the Finder, on the screen).
+# (scripts/release/make-dmg.sh makes the .dmg from the app.)
 # Usage: sh scripts/macos/stage-bundle.sh OUT [--crispasr PATH]
 #   --crispasr PATH: a binary scripts/macos/build-crispasr.sh already built (the CI's cache), instead of building it.
 # Env: LINEA_MAC_SIGNING: adhoc (the default) or developer-id, which signs as APPLE_SIGNING_IDENTITY.

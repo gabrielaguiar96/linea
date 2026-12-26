@@ -68,6 +68,10 @@ if [ -n "$DMG" ]; then
   hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" || { MOUNT=; fail "the .dmg does not mount"; }
   look "$MOUNT/$(basename "$APP")"
   [ "$(sealed "$APP")" = "$(sealed "$MOUNT/$(basename "$APP")")" ] || fail "the .dmg holds another app"
+  [ "$(readlink "$MOUNT/Applications")" = /Applications ] || fail "no Applications to drag it to, in the .dmg"
+  # The window it opens in: laid out, over the drawing in both its sizes.
+  [ -s "$MOUNT/.DS_Store" ] || fail "the .dmg's window is laid out by nobody"
+  [ "$(tiffutil -info "$MOUNT/.background.tiff" 2>/dev/null | grep -c 'Image Width')" = 2 ] || fail "no drawing under the .dmg's icons, or not in two sizes"
 fi
 # What the installed app takes to replace itself (made when the build is given a key).
 if [ -f "$APP.tar.gz" ]; then
