@@ -4,6 +4,7 @@
 
 mod crisp;
 pub(crate) mod provision;
+mod rest;
 mod system;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crisp::CrispServer;
 pub use provision::{ensure_crispasr, ensure_model};
+pub use rest::InUse;
 pub(crate) use system::check_windows_runtime;
 
 use crate::align::Word;
@@ -66,6 +68,11 @@ pub trait Transcriber: Send + Sync {
     /// or nothing to start: `Ok`.
     async fn warm(&self) -> Result<(), AsrError> {
         Ok(())
+    }
+
+    /// Held by a session for as long as it lasts: what it transcribes with does not go meanwhile. `None`: it never goes.
+    fn in_use(&self) -> Option<InUse> {
+        None
     }
 }
 
@@ -148,18 +155,21 @@ pub async fn start_for_machine(cache: &Path, model: PathBuf, mac_binary: Option<
     CrispServer::start(ensure_crispasr(cache, backend, None).await?, model).await
 }
 
-/// The speech server the app keeps for its whole life, started by the first sync session (`warm`,
+/// The app's one speech server, which rests while nobody needs it ([`OnDemandServer::rest`]), started by the first sync session (`warm`,
 /// when the session starts) or the first chunk it is asked to transcribe, never with the app: the
 /// model is downloaded first when missing, then [`start_for_machine`] starts the server. A failed start (`WindowsRuntimeMissing`, ...) is that call's error and leaves
 /// the server unstarted; a session ends on that error, so each session tries at most one start and
 /// the next session tries again.
-pub struct OnDemandServer(OnDemand<CrispServer, AsrError>);
+pub struct OnDemandServer {
+    server: OnDemand<CrispServer, AsrError>,
+    uses: rest::Uses,
+}
 
 impl OnDemandServer {
     /// Starts nothing: `cache` is where the model and the server binary live (`<cache>/models`, `<cache>/bin`);
     /// `mac_binary` is the Mac's Metal build, which no cache holds.
     pub fn new(cache: PathBuf, mac_binary: Option<PathBuf>) -> Self {
-        Self(OnDemand::new(move || {
+        let server = OnDemand::new(move || {
             let (cache, mac_binary) = (cache.clone(), mac_binary.clone());
             Box::pin(async move {
                 let started = std::time::Instant::now();
@@ -169,24 +179,43 @@ impl OnDemandServer {
                 tracing::info!(at_ms = crate::timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "speech server ready");
                 Ok(server)
             })
-        }))
+        });
+        Self { server, uses: rest::Uses::default() }
+    }
+
+    /// Stops the server when it is due ([`rest::is_due`]). `left`: how long until the track that plays ends, `None` with none
+    /// playing. The app calls it over and over.
+    pub fn rest(&self, now: std::time::Instant, left: Option<std::time::Duration>) {
+        let Some(server) = self.server.there() else { return };
+        if server.rest(|| self.uses.idle_at(now).is_some_and(|idle| rest::is_due(idle, left))) {
+            tracing::info!("speech server rests: not needed for a while");
+        }
+    }
+
+    /// Whether a session holds it now ([`Transcriber::in_use`]).
+    pub fn is_in_use(&self) -> bool {
+        self.uses.idle_at(std::time::Instant::now()).is_none()
     }
 
     /// When the server became ready and how long its start took (the model check, the backend
     /// choice and the model load); `None` until it started.
     pub fn started(&self) -> Option<(std::time::Instant, std::time::Duration)> {
-        self.0.started()
+        self.server.started()
     }
 }
 
 #[async_trait::async_trait]
 impl Transcriber for OnDemandServer {
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
-        self.0.get().await?.transcribe(wav, language).await
+        self.server.get().await?.transcribe(wav, language).await
     }
 
     /// Starts the server now (the model download included, when it is missing).
     async fn warm(&self) -> Result<(), AsrError> {
-        self.0.get().await.map(drop)
+        self.server.get().await?.warm().await
+    }
+
+    fn in_use(&self) -> Option<InUse> {
+        Some(self.uses.begin())
     }
 }

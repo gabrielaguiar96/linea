@@ -949,6 +949,45 @@ async fn crispasr_restarts_after_a_crash() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_server_that_rests_is_gone_and_comes_back_for_the_next_session_or_chunk() {
+    let (dir, server) = start_fake(&[]).await;
+    assert!(!server.rest(|| false), "not due");
+    server.warm().await.unwrap();
+    assert_eq!(launches(dir.path()), 1, "there already");
+    for launched in [1, 2] {
+        assert!(server.rest(|| true));
+        assert!(!server.rest(|| panic!("nothing is there to stop")));
+        let pid = server_pids(dir.path())[launched - 1];
+        assert!(eventually(|| reaped(pid)).await, "server {pid} left behind");
+        // A session warms it; a chunk with no session before it does as well.
+        if launched == 1 {
+            server.warm().await.unwrap();
+            assert_eq!(launches(dir.path()), 2);
+        }
+        assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3);
+        assert_eq!((launches(dir.path()), server.crashes()), (launched + 1, 0), "no failure, and no wait for one");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_at_work_does_not_rest() {
+    let (_dir, server) = start_fake(&[]).await;
+    let chunk = server.transcribe(WAV.to_vec(), "en");
+    tokio::pin!(chunk);
+    // Once: far enough to be on its way.
+    tokio::select! {
+        biased;
+        _ = &mut chunk => panic!("answered before it was asked"),
+        () = std::future::ready(()) => {}
+    }
+    assert!(!server.rest(|| true));
+    assert_eq!(chunk.await.unwrap().len(), 3);
+    assert!(server.rest(|| true));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_server_that_died_is_restarted_before_the_next_chunk() {
     let (dir, server) = start_fake(&[(FAKE_EXIT_ENV, "1")]).await;
     assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3);

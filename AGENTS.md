@@ -417,7 +417,8 @@ One model and one runtime, everywhere (decided 2026-12-07):
 - **Model:** Cohere Transcribe 2 Nano, GGUF Q8 (`cohere-transcribe-2-nano-q8_0.gguf`, 504 MB, Apache-2.0),
   revision and sha256 pinned in `crates/linea-sync/src/asr/provision.rs`. Downloaded on first use to
   `$LINEA_CACHE_DIR/models`, never shipped in the installer.
-- **Runtime:** CrispASR v0.8.57 (MIT), a resident local server. Linux and Windows use the pinned release
+- **Runtime:** CrispASR v0.8.57 (MIT), a local server, started by the first session that needs it. It rests after 5 min
+  with no session, unless the track that plays is in its last minute (`asr/rest.rs`), and the next session starts it again. Linux and Windows use the pinned release
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
 
