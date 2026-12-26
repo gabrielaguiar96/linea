@@ -1046,6 +1046,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("player", "play", "0");
     // The window is as narrow from the start, with nothing playing: the screen may still be as wide as where it was going.
     expect(await screenIs("nolyrics", 320, 488)).toBe(true);
+    // The window's size is there a moment before the page is laid out for it.
+    await until(async () => (await outOfReach()).length === 0, 2_000);
     expect([await halves(), await outOfReach()]).toEqual(["[true,true]", []]);
   }, TEST_LIMIT);
 
