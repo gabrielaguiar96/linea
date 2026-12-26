@@ -74,8 +74,6 @@ jobs:
         if: steps.crispasr.outputs.cache-hit != 'true'
         run: sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
       - name: The helpers, and the config that puts them in the bundle
-        env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           config="$(sh scripts/macos/stage-bundle.sh "$RUNNER_TEMP/stage" --crispasr "$GITHUB_WORKSPACE/crispasr-build/crispasr")"
           echo "BUNDLE_CONFIG=$config" >> "$GITHUB_ENV"
@@ -93,6 +91,8 @@ jobs:
       - name: The .dmg
         run: |
           bundle=target/aarch64-apple-darwin/release/bundle
+          # The bundler says nothing if it could not put Apple's word in the app, which the .dmg and the updates would lack.
+          if [ "${LINEA_MAC_SIGNING:-}" = developer-id ]; then xcrun stapler validate "$bundle/macos/Linea.app"; fi
           version="$(plutil -extract CFBundleShortVersionString raw "$bundle/macos/Linea.app/Contents/Info.plist")"
           sh scripts/release/make-dmg.sh "$bundle/macos/Linea.app" "$bundle/dmg/Linea_${version}_aarch64.dmg"
       - name: Apple's word on the .dmg

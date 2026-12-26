@@ -215,14 +215,14 @@ describe("release workflow", () => {
     const { jobs } = workflow("packages");
     const steps = Object.values(jobs).flatMap((job) => job.steps ?? []) as { run?: string; env?: Record<string, string> }[];
     const given = steps.filter(({ env }) => Object.keys(env ?? {}).some((name) => name.startsWith("APPLE_")));
-    // The check of the mode; the config, which has the certificate's name; the app; its .dmg.
-    expect(given.map(({ run }) => /mac-signing\.sh|stage-bundle\.sh|with-apple\.sh bash scripts\/release\/signed\.sh|with-apple\.sh sh scripts\/release\/notarize-dmg\.sh/.exec(run ?? "")?.[0])).toEqual([
+    // The check of the mode; the app; its .dmg.
+    expect(given.map(({ run }) => /mac-signing\.sh|with-apple\.sh bash scripts\/release\/signed\.sh|with-apple\.sh sh scripts\/release\/notarize-dmg\.sh/.exec(run ?? "")?.[0])).toEqual([
       "mac-signing.sh",
-      "stage-bundle.sh",
       "with-apple.sh bash scripts/release/signed.sh",
       "with-apple.sh sh scripts/release/notarize-dmg.sh",
     ]);
-    expect(Object.keys(given[1].env!)).toEqual(["APPLE_SIGNING_IDENTITY"]);
+    // What every other build is signed with: none of them has the certificate.
+    expect(json("src-tauri/tauri.bundle-macos.conf.json.in").bundle.macOS.signingIdentity).toBe("-");
   });
 });
 

@@ -7,7 +7,7 @@
 # (scripts/release/make-dmg.sh makes the .dmg from the app.)
 # Usage: sh scripts/macos/stage-bundle.sh OUT [--crispasr PATH]
 #   --crispasr PATH: a binary scripts/macos/build-crispasr.sh already built (the CI's cache), instead of building it.
-# Env: LINEA_MAC_SIGNING: adhoc (the default) or developer-id, which signs as APPLE_SIGNING_IDENTITY.
+# The config signs ad hoc. The bundler takes APPLE_SIGNING_IDENTITY over it, which only scripts/release/with-apple.sh gives.
 set -eu
 usage() { echo "usage: sh scripts/macos/stage-bundle.sh OUT [--crispasr PATH]" >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,11 +22,6 @@ case $# in
   2) [ "$1" = --crispasr ] || usage; CRISPASR="$2" ;;
   *) usage ;;
 esac
-case "${LINEA_MAC_SIGNING:-adhoc}" in
-  adhoc) IDENTITY=- ;;
-  developer-id) IDENTITY="${APPLE_SIGNING_IDENTITY:?LINEA_MAC_SIGNING=developer-id needs APPLE_SIGNING_IDENTITY}" ;;
-  *) echo "stage-bundle: LINEA_MAC_SIGNING must be adhoc or developer-id" >&2; exit 2 ;;
-esac
 ADAPTER="$(sh "$HERE/build-mediaremote-adapter.sh" "$OUT/adapter")"
 [ -n "$CRISPASR" ] || CRISPASR="$(sh "$HERE/build-crispasr.sh" "$OUT/crispasr")"
 [ -s "$CRISPASR" ] || { echo "stage-bundle: no CrispASR at $CRISPASR" >&2; exit 1; }
@@ -34,5 +29,5 @@ ADAPTER="$(sh "$HERE/build-mediaremote-adapter.sh" "$OUT/adapter")"
 mkdir -p "$ROOT/src-tauri/binaries"
 install -m 755 "$CRISPASR" "$ROOT/src-tauri/binaries/crispasr-aarch64-apple-darwin"
 CONFIG="$OUT/tauri.bundle-macos.conf.json"
-sed -e "s|@ADAPTER@|$ADAPTER|g" -e "s|@IDENTITY@|$IDENTITY|g" "$ROOT/src-tauri/tauri.bundle-macos.conf.json.in" > "$CONFIG"
+sed -e "s|@ADAPTER@|$ADAPTER|g" "$ROOT/src-tauri/tauri.bundle-macos.conf.json.in" > "$CONFIG"
 echo "$CONFIG"

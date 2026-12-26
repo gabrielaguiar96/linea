@@ -31,9 +31,10 @@ case "${1:-}" in
     [ $# -eq 5 ] || usage
     cer="$2" p8="$3" id="$4" issuer="$5"
     [ -s "$key" ] || fail "no key in $dir: request first"
-    grep -q "BEGIN PRIVATE KEY" "$p8" || fail "$p8 is not the key App Store Connect gives (.p8)"
+    # (An elliptic curve's: the certificate's own key, in the same folder, is not.)
+    openssl pkey -in "$p8" -noout -text 2>/dev/null | grep -q "ASN1 OID: prime256v1" || fail "$p8 is not the key App Store Connect gives (.p8)"
     [[ "$id" =~ ^[A-Z0-9]{10}$ ]] || fail "$id is not a key's id"
-    [[ "$issuer" =~ ^[0-9a-f-]{36}$ ]] || fail "$issuer is not an issuer's id"
+    [[ "$issuer" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || fail "$issuer is not an issuer's id"
     work="$(mktemp -d)"
     trap 'find "$work" -delete' EXIT
     openssl x509 -inform DER -in "$cer" -out "$work/certificate.pem" 2>/dev/null || fail "$cer is not a certificate"
@@ -43,11 +44,17 @@ case "${1:-}" in
     # With the one it hangs from, which a CI machine may not have.
     curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$work/apple.cer" || fail "Apple's own certificate did not come"
     openssl x509 -inform DER -in "$work/apple.cer" -out "$work/apple.pem"
+    openssl verify -partial_chain -CAfile "$work/apple.pem" "$work/certificate.pem" >/dev/null 2>&1 || fail "$cer is not given by Apple's Developer ID authority (G2)"
+    # Asked now, and not at the first release: Apple takes the key, and the repository takes the secrets.
+    xcrun notarytool history --key "$p8" --key-id "$id" --issuer "$issuer" >/dev/null || fail "Apple does not take that key (above): is it a team's key, and are its two ids right?"
+    gh secret list -R "$REPO" >/dev/null || fail "gh has no access to the secrets of $REPO; nothing was changed"
     openssl rand -hex 24 | tr -d '\n' > "$work/password"
     # (The system's: a newer OpenSSL's file is one `security` cannot read.)
     /usr/bin/openssl pkcs12 -export -inkey "$key" -in "$work/certificate.pem" -certfile "$work/apple.pem" -out "$work/certificate.p12" -passout "file:$work/password"
 
-    base64 -i "$work/certificate.p12" | gh secret set APPLE_CERTIFICATE -R "$REPO"
+    halfway() { echo "owner-apple: stopped halfway, and $REPO makes no release of the Mac's until this is run again" >&2; }
+    trap halfway ERR
+    /usr/bin/base64 < "$work/certificate.p12" | gh secret set APPLE_CERTIFICATE -R "$REPO"
     gh secret set APPLE_CERTIFICATE_PASSWORD -R "$REPO" < "$work/password"
     printf '%s' "$identity" | gh secret set APPLE_SIGNING_IDENTITY -R "$REPO"
     printf '%s' "$issuer" | gh secret set APPLE_API_ISSUER -R "$REPO"

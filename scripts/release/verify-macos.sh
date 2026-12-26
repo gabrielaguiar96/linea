@@ -15,8 +15,9 @@ sealed() { codesign -dvvv "$1" 2>&1 | grep '^CDHash=' || fail "no hash in the si
 opens() {
   kind="$1" thing="$2"
   shift 2
-  xcrun stapler validate -q "$thing" || fail "Apple's word is not in $thing"
-  spctl -a -vv -t "$kind" "$@" "$thing" 2>&1 | grep -x 'source=Notarized Developer ID' || fail "the Gatekeeper does not take $thing"
+  xcrun stapler validate "$thing" >&2 || fail "Apple's word is not in $thing"
+  said="$(spctl -a -vv -t "$kind" "$@" "$thing" 2>&1)" || fail "the Gatekeeper does not take $thing: $said"
+  echo "$said" | grep -qx 'source=Notarized Developer ID' || fail "the Gatekeeper takes $thing, but not by Apple's word: $said"
 }
 leave() { [ -z "$MOUNT" ] || hdiutil detach -quiet "$MOUNT" || true; }
 trap leave EXIT
@@ -82,10 +83,10 @@ look() {
 
 look "$APP"
 if [ -n "$DMG" ]; then
+  [ "${LINEA_MAC_SIGNING:-adhoc}" != developer-id ] || opens open "$DMG" --context context:primary-signature
   MOUNT="$(mktemp -d)"
   hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" || { MOUNT=; fail "the .dmg does not mount"; }
   look "$MOUNT/$(basename "$APP")"
-  [ "${LINEA_MAC_SIGNING:-adhoc}" != developer-id ] || opens open "$DMG" --context context:primary-signature
   [ "$(sealed "$APP")" = "$(sealed "$MOUNT/$(basename "$APP")")" ] || fail "the .dmg holds another app"
   [ "$(readlink "$MOUNT/Applications")" = /Applications ] || fail "no Applications to drag it to, in the .dmg"
   # The window it opens in: laid out, over the drawing in both its sizes.
