@@ -284,15 +284,17 @@ fn song_sung(title: &str, artists: &[&str]) -> String {
 /// How much of the *clean song title* is sung in the document's text ([`crate::text::recall`]): a wrong song's usually does
 /// not say it. 1 when the title has no letters ("10:35"): it cannot be judged, and is not refused for it.
 pub fn song_title_recall(request_title: &str, request_artist: &str, doc: &LyricDocument) -> f64 {
-    let song_title = song_sung(request_title, &[request_artist, &doc.artist]);
-    // Without the guests' credit, which is never sung.
-    crate::text::recall(&strip_parenthetical_feature(&song_title), &doc.text())
+    crate::text::recall(&title_sung(request_title, request_artist, doc), &doc.text())
 }
 
 /// Whether the lyrics sing the song's title, as far as that proves anything: a title with no letters proves nothing.
 pub(crate) fn sings_its_title(request_title: &str, request_artist: &str, doc: &LyricDocument) -> bool {
-    let has_letters = song_sung(request_title, &[request_artist, &doc.artist]).chars().any(char::is_alphabetic);
-    has_letters && song_title_recall(request_title, request_artist, doc) >= 0.5
+    title_sung(request_title, request_artist, doc).chars().any(char::is_alphabetic) && song_title_recall(request_title, request_artist, doc) >= 0.5
+}
+
+/// [`song_sung`] without the guests' credit, which is never sung.
+fn title_sung(title: &str, artist: &str, doc: &LyricDocument) -> String {
+    strip_parenthetical_feature(&crate::track_normalization::strip_feature_suffix(&song_sung(title, &[artist, &doc.artist])))
 }
 
 #[cfg(test)]
@@ -532,6 +534,16 @@ mod tests {
             recall >= 0.5,
             "correct doc should have high recall, got {recall}"
         );
+    }
+
+    /// The guest's name is no word of the song's.
+    #[test]
+    fn a_title_with_no_letters_but_its_guests_is_not_sung() {
+        let doc = doc_with_lines("10:35", &["somebody wrote this"]);
+        for title in ["10:35", "10:35 (feat. Ana Luz)", "10:35 [ft. Ana Luz]", "10:35 feat. Ana Luz", "Artist - 10:35 (feat. Ana Luz)"] {
+            assert!(!sings_its_title(title, "Artist", &doc), "{title}");
+        }
+        assert!(sings_its_title("Somebody (feat. Ana Luz)", "Artist", &doc));
     }
 
     #[test]

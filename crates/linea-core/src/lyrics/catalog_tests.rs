@@ -504,7 +504,7 @@ async fn lyrics_whose_times_are_not_told_yet_are_shown_and_asked_for_again() {
 #[tokio::test]
 async fn a_title_that_says_instrumental_never_gets_the_words() {
     let songs = [song("Glass Bee", "Mara Vale", 200, "walking down the road"), song("Glass Bee", "Ana Luz", 200, "another's")];
-    for title in ["Glass Bee - Instrumental", "Glass Bee (Instrumental)", "Glass Bee (Official Instrumental)", "Glass Bee (Inst.)", "Mara Vale - Glass Bee [Instrumental Version]"] {
+    for title in ["Glass Bee - Instrumental", "Glass Bee (Instrumental)", "Glass Bee (Official Instrumental)", "Glass Bee (Inst.)", "Glass Bee - Instrumental - YouTube", "Glass Bee (Official Inst. Ver.)", "Mara Vale - Glass Bee [Instrumental Version]"] {
         assert_eq!(found(playing(title, "Mara Vale", 200), &songs).await, None, "{title}");
         let (netease, _) = netease_with("Glass Bee", "Mara Vale", 200_000, "walking down the road").await;
         let dir = tempfile::tempdir().unwrap();
@@ -650,4 +650,17 @@ async fn a_search_that_never_answers_does_not_silence_the_others() {
         assert_eq!((first_line(&out), out.origin), (Some(sung), ResolutionOrigin::Lrclib));
     }
     assert!(asked.lock().unwrap().iter().any(|path| path.starts_with("/api/search?track_name")));
+}
+
+#[tokio::test]
+async fn a_duet_is_the_seconds_song_too() {
+    for (duet, second) in [("Ana Luz & Coldwater", "Coldwater"), ("Ana Luz & The Glasses", "The Glasses"), ("Ana Luz e ROSÁ", "ROSÁ")] {
+        assert_eq!(found(playing("Glass Bee", second, 200), &[song("Glass Bee", duet, 200, "walking")]).await.as_deref(), Some("walking"), "{second}");
+        assert_eq!(found(playing("Glass Bee", duet, 200), &[song("Glass Bee", second, 200, "walking")]).await.as_deref(), Some("walking"), "{duet}");
+    }
+}
+
+#[tokio::test]
+async fn two_channels_are_not_one_artist() {
+    assert_eq!(found(playing("Glass Bee", "嵐 LIVE", 200), &[song("Glass Bee", "米津玄師 LIVE", 200, "walking")]).await, None);
 }

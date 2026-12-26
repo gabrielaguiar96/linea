@@ -91,8 +91,9 @@ A de outra música na primeira passada (307) era a própria música, em letras l
 - Títulos que não têm o nome da música como ela está nos catálogos: 214 (o nome do show, e a música só em inglês entre parênteses), 215
   ("MAYDAY [ Suddenly Missing You So Bad ]") e 229 (uma versão feita por fã); 336 ("Música - Artista", com palavras de descrição soltas),
   341 (o título é uma frase sobre a música) e 345 ("ao vivo" seguido do lugar, sem traço: "Live in Time" também é nome). Na dúvida, nenhuma.
-- **O nome sozinho não separa** "Roxy" de "Roxy Music" sem aceitar também "Eminem Music", nem um cantor escrito em outro alfabeto de
-  outro cantor com a mesma música e a mesma duração.
+- **O nome sozinho não separa** "Roxy" de "Roxy Music" sem recusar também "Eminem Music", nem um cantor escrito em outro alfabeto de
+  outro cantor com a mesma música e a mesma duração. Dois nomes juntos são dois artistas, menos os de uma lista (`guests::ONE_NAME`): um nome
+  composto fora dela ("X & Y") também casa com "X" ou "Y" que tenha uma música de mesmo título.
 - **A marca de instrumental do LRCLIB é posta por pessoas**, e está em músicas cantadas. Vale, a não ser que o NetEase tenha a mesma
   música, do mesmo artista, com a mesma duração e o título cantado nela.
 - **Uma apresentação ao vivo que dura o mesmo que a letra guardada** segue destacada com os tempos dela, sejam ou não os seus (072, sem medida

@@ -2326,37 +2326,54 @@ async fn a_lit_line_is_not_put_out_by_the_times_of_another_recording() {
 
 #[test]
 fn a_failure_that_passes_is_tried_again_a_few_times() {
-    use super::sync::try_again_after;
-    let seconds = |reason| (0..).map_while(|tries| try_again_after(reason, tries)).map(|wait| wait.as_secs()).collect::<Vec<_>>();
+    use super::sync::Tries;
+    let waits = |reasons: &[&str]| {
+        let mut tries = Tries::default();
+        reasons.iter().map(|reason| tries.again(reason).map(|wait| wait.as_secs())).collect::<Vec<_>>()
+    };
     for reason in ["search", "download", "model"] {
-        assert_eq!(seconds(reason), [15, 60, 180], "{reason}");
+        assert_eq!(waits(&[reason; 5]), [Some(15), Some(60), Some(180), None, None], "{reason}");
     }
-    assert_eq!(seconds("robot"), [1805], "after the pause of the downloads");
-    for reason in ["language", "too-long", "no-equivalent", "no-match", "windows-runtime", "decode", "asr", "no-duration"] {
-        assert!(seconds(reason).is_empty(), "{reason}");
+    assert_eq!(waits(&["robot"; 3]), [Some(1805), None, None], "after the pause of the downloads");
+    for reason in ["language", "too-long", "no-equivalent", "no-match", "windows-runtime", "install", "decode", "asr", "no-duration"] {
+        assert_eq!(waits(&[reason; 2]), [None, None], "{reason}");
     }
+    // Each has its own count, and one never gives the other more.
+    assert_eq!(waits(&["download", "robot", "robot"]), [Some(15), Some(1805), None]);
+    assert_eq!(waits(&["search", "robot", "download", "robot", "model", "robot", "search", "download"]), [Some(15), Some(1805), Some(60), None, Some(180), None, None, None]);
+}
+
+fn failed_by(reason: &str) -> SyncStatus {
+    SyncStatus::Unavailable { reason: reason.into() }
+}
+
+/// The session `index` says it looks for the audio, and then why it has none.
+async fn fails(hub: &PlaybackHub, sync: &FakeSync, index: usize, reason: &str) {
+    let before = hub.state(0).lyrics.sync;
+    deliver(&sync.sessions()[index], SyncEvent::Status(SyncStatus::FindingAudio)).await;
+    let told = if index == 0 { Some(SyncStatus::FindingAudio) } else { before };
+    assert_eq!(hub.state(0).lyrics.sync, told, "started again, it is not told step by step");
+    deliver(&sync.sessions()[index], SyncEvent::Status(failed_by(reason))).await;
+    sync.end(index);
+}
+
+fn cure(playing: bool) -> Option<NowPlaying> {
+    Some(NowPlaying { duration_ms: Some(217_000), ..now_playing("the cure", 63_000, 0, playing) })
 }
 
 /// The network fails and comes back: the lyrics are synced by themselves, and nothing flickers meanwhile.
 #[tokio::test(start_paused = true)]
 async fn a_sync_that_failed_by_the_network_starts_again_by_itself() {
-    let failed = || SyncEvent::Status(SyncStatus::Unavailable { reason: "download".into() });
     let (hub, fake, _, sync, _dir) = of_198_s(Some(217_000)).await;
-    let over = |sync: Arc<FakeSync>, index: usize| async move {
-        for event in [SyncEvent::Status(SyncStatus::FindingAudio), failed()] {
-            deliver(&sync.sessions()[index], event).await;
-        }
-        sync.end(index);
-    };
-    over(sync.clone(), 0).await;
+    fake.set(cure(true));
+    fails(&hub, &sync, 0, "download").await;
     let says = |state: &AppState| state.lyrics.sync.clone();
-    let unavailable = Some(SyncStatus::Unavailable { reason: "download".into() });
+    let unavailable = Some(failed_by("download"));
     let seen = ticked(&hub, 14_000).await;
     assert!(seen.iter().all(|state| says(state) == unavailable) && sync.sessions().len() == 1);
     ticked(&hub, 2_000).await;
     assert_eq!(sync.sessions().len(), 2);
-    over(sync.clone(), 1).await;
-    assert_eq!(says(&hub.state(0)), unavailable, "not told step by step");
+    fails(&hub, &sync, 1, "download").await;
     ticked(&hub, 61_000).await;
     let again = sync.sessions()[2].clone();
     assert_eq!(says(&hub.state(0)), unavailable);
@@ -2365,16 +2382,56 @@ async fn a_sync_that_failed_by_the_network_starts_again_by_itself() {
     assert_eq!((lit(&hub.state(0)).0, says(&hub.state(0))), (true, Some(SyncStatus::Corrected)));
     drop(again);
     sync.end(2);
-    ticked(&hub, 600_000).await;
+    seconds(&hub, 600).await;
     assert_eq!(sync.sessions().len(), 3);
 
     // Another track: what was to be tried again is not.
     let (hub, other, _, sync, _dir) = of_198_s(Some(217_000)).await;
-    drop(fake);
-    over(sync.clone(), 0).await;
+    other.set(cure(true));
+    fails(&hub, &sync, 0, "download").await;
     other.set(None);
     ticked(&hub, 60_000).await;
     assert_eq!(sync.sessions().len(), 1);
+}
+
+/// A long while, one tick a second.
+async fn seconds(hub: &PlaybackHub, seconds: u64) {
+    for _ in 0..seconds {
+        hub.tick(0).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Nobody hears it: the audio is not looked for again until it plays.
+#[tokio::test(start_paused = true)]
+async fn a_paused_track_waits_to_play_for_its_sync_to_start_again() {
+    let (hub, fake, _, sync, _dir) = of_198_s(Some(217_000)).await;
+    fake.set(cure(true));
+    fails(&hub, &sync, 0, "download").await;
+    ticked(&hub, 5_000).await;
+    fake.set(cure(false));
+    seconds(&hub, 600).await;
+    assert_eq!(sync.sessions().len(), 1, "paused");
+    fake.set(cure(true));
+    ticked(&hub, 100).await;
+    assert_eq!(sync.sessions().len(), 2, "it plays again");
+}
+
+/// The network's failures do not take the robot's turn, and no order of the two goes on for ever.
+#[tokio::test(start_paused = true)]
+async fn the_robots_turn_is_its_own() {
+    let (hub, fake, _, sync, _dir) = of_198_s(Some(217_000)).await;
+    fake.set(cure(true));
+    for (index, (reason, wait_s)) in [("download", 15), ("robot", 1_805), ("search", 60), ("model", 180)].into_iter().enumerate() {
+        fails(&hub, &sync, index, reason).await;
+        seconds(&hub, wait_s - 1).await;
+        assert_eq!(sync.sessions().len(), index + 1, "{reason}: not yet");
+        seconds(&hub, 3).await;
+        assert_eq!(sync.sessions().len(), index + 2, "{reason}");
+    }
+    fails(&hub, &sync, 4, "robot").await;
+    seconds(&hub, 4_000).await;
+    assert_eq!(sync.sessions().len(), 5);
 }
 
 /// The song's own length is not known, and the times are of a recording that says its own.

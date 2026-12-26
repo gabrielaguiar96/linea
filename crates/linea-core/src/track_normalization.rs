@@ -312,16 +312,28 @@ fn is_tempo(label: &str) -> bool {
     words.iter().any(|word| TEMPO.contains(&word.as_str())) && words.iter().all(|word| TEMPO.contains(&word.as_str()) || WITH.contains(&word.as_str()))
 }
 
-/// Whether the title says that nothing is sung in this recording: "Song - Instrumental", "Song (Official Instrumental)", "Song
-/// (Inst.)", "Song instrumental". A song may be called "Instrumental".
+/// Whether the title says that nothing is sung in this recording: "Song - Instrumental", "Song (Official Inst. Ver.)", "Song
+/// instrumental". A song may be called "Instrumental", or "Instrumental Love": the word ends the title or its label, or has only what
+/// describes a recording after it, or who plays it.
 pub(crate) fn says_instrumental(title: &str, artist: &str) -> bool {
-    let song = song_of(title.trim(), &[artist]);
+    const WITH_IT: [&str; 6] = ["track", "karaoke", "beat", "cover", "piano", "guitar"];
+    const WHO_PLAYS: [&str; 5] = ["by", "with", "feat", "ft", "from"];
+    let title = strip_youtube_suffix(title);
+    let song = song_of(&title, &[artist]);
     let (outside, mut labels) = split_brackets(song);
     labels.retain(|_| !outside.is_empty());
-    labels.extend(DASHES.iter().filter_map(|dash| song.rsplit_once(dash)).map(|(_, label)| label.to_string()));
-    let is = |word: Option<&String>, short: bool| word.is_some_and(|word| ["instrumental", "instrumentals"].contains(&word.as_str()) || short && word == "inst");
-    let words = crate::text::words(song);
-    words.len() > 1 && is(words.last(), false) || labels.iter().map(|label| crate::text::words(label)).any(|label| is(label.first(), true) || is(label.last(), true))
+    let parted = LAST.iter().fold(song.to_string(), |song, dash| song.replace(dash, "\n"));
+    labels.extend(parted.split('\n').skip(1).map(str::to_string));
+    let describes = |word: &String| RECORDINGS.contains(&word.as_str()) || WITH_IT.contains(&word.as_str()) || is_upload_word(word) || word.bytes().all(|b| b.is_ascii_digit());
+    // Where the word is, with nothing but that after it.
+    let says = |words: &[String], short: bool| {
+        words.iter().enumerate().any(|(at, word)| {
+            let after = &words[at + 1..];
+            (["instrumental", "instrumentals"].contains(&word.as_str()) || short && word == "inst") && (after.iter().all(describes) || after.first().is_some_and(|next| WHO_PLAYS.contains(&next.as_str())))
+        })
+    };
+    let words = crate::text::words(&strip_all_parenthetical(parted.split('\n').next().unwrap_or_default()));
+    words.len() > 1 && says(&words[1..], false) || labels.iter().any(|label| says(&crate::text::words(label), true))
 }
 
 /// A title without what only says how fast it is played ("(Sped Up)", "[slowed + reverb]", "| slowed down + lyrics"): its words are
@@ -389,14 +401,19 @@ pub(crate) fn normalize_noise_label(label: &str) -> String {
 /// Whether a title's part in brackets says only what the upload is ("Official Music Video", "Lyric-Video", "Áudio Oficial"),
 /// for the lyrics and the covers alike: every word of it is one an upload is described with, and one of them is enough alone.
 pub(crate) fn is_upload_label(label: &str) -> bool {
-    const ENOUGH: [&str; 20] = [
-        "official", "oficial", "video", "audio", "visualizer", "visualiser", "visualizador", "videoclip", "videoclipe", "lyrics", "lyricvideo",
-        "lyricsvideo", "mv", "youtube", "歌詞", "歌词", "歌詞付き", "歌詞版", "歌词版", "가사",
-    ];
-    const WITH_THEM: [&str; 15] = ["music", "musical", "lyric", "letra", "clip", "clipe", "com", "con", "with", "hd", "hq", "4k", "uhd", "full", "original"];
     let words = crate::text::words(label);
-    let of = |list: &[&str], word: &String| list.contains(&word.as_str());
-    words.iter().any(|word| of(&ENOUGH, word)) && words.iter().all(|word| of(&ENOUGH, word) || of(&WITH_THEM, word))
+    words.iter().any(|word| ENOUGH.contains(&word.as_str())) && words.iter().all(|word| is_upload_word(word))
+}
+
+const ENOUGH: [&str; 20] = [
+    "official", "oficial", "video", "audio", "visualizer", "visualiser", "visualizador", "videoclip", "videoclipe", "lyrics", "lyricvideo",
+    "lyricsvideo", "mv", "youtube", "歌詞", "歌词", "歌詞付き", "歌詞版", "歌词版", "가사",
+];
+
+/// A word an upload is described with.
+fn is_upload_word(word: &str) -> bool {
+    const WITH_THEM: [&str; 15] = ["music", "musical", "lyric", "letra", "clip", "clipe", "com", "con", "with", "hd", "hq", "4k", "uhd", "full", "original"];
+    ENOUGH.contains(&word) || WITH_THEM.contains(&word)
 }
 
 pub(crate) fn is_video_noise_label(label: &str) -> bool {
@@ -916,5 +933,21 @@ mod tests {
             clean_youtube_title("Madonna - Live to Tell"),
             "Madonna - Live to Tell"
         );
+    }
+
+    #[test]
+    fn a_title_that_says_nothing_is_sung() {
+        for title in [
+            "Song - Instrumental", "Song (Inst.)", "Song instrumental", "Song - Instrumental - YouTube", "Song (Official Instrumental Version)", "Song (Official Inst. Ver.)", "Song [Original Instrumental Audio]",
+            "Song - Instrumental - Remastered 2011", "Song | Official Instrumental", "Song Instrumental Version", "Song (Instrumental by Somebody)", "Song (Piano Instrumental)", "Artist - Song (Official Instrumental Video) [HD]",
+        ] {
+            assert!(says_instrumental(title, "Artist"), "{title}");
+        }
+        for title in [
+            "Instrumental", "Artist - Instrumental", "Song", "Song (My Instrumental Heart)", "Song (Instrumental Love)", "Label - Instrumental Love", "Instrumental Love - Remastered 2011", "The Inst", "Song (Institute Live)",
+            "Instrumental Love (Official Video)", "Song | Instrumental Heroes Channel", "Instrumental - YouTube", "An Instrumental Love Song",
+        ] {
+            assert!(!says_instrumental(title, "Artist"), "{title}");
+        }
     }
 }

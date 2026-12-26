@@ -336,6 +336,8 @@ struct Rig {
     duration_ms: u64,
     fail_decode: bool,
     fail_model: bool,
+    /// The model came, and is not kept: the disk, its hash or its archive.
+    fail_install: Option<fn() -> AsrError>,
     /// The machine lacks the speech server's runtime (Windows without the Visual C++ runtime).
     fail_runtime: bool,
     /// How many times the model was provisioned.
@@ -376,6 +378,7 @@ impl Rig {
             duration_ms: 200_000,
             fail_decode: false,
             fail_model: false,
+            fail_install: None,
             fail_runtime: false,
             prepared: Arc::new(AtomicUsize::new(0)),
             video_id: None,
@@ -391,6 +394,7 @@ impl Rig {
 
     fn start_in(&self, cache: &Path, lines: Vec<LyricLine>) -> mpsc::Receiver<SyncUpdate> {
         let (silent, fail_decode, fail_model, fail_runtime) = (self.silent, self.fail_decode, self.fail_model, self.fail_runtime);
+        let fail_install = self.fail_install;
         let sound = self.sound;
         let decoded = Arc::new(Notify::new());
         let on_decoded = decoded.clone();
@@ -440,7 +444,10 @@ impl Rig {
                     }
                 }
                 if fail_model {
-                    return Err(AsrError::Start("the model download failed".into()));
+                    return Err(AsrError::Download("the network is gone".into()));
+                }
+                if let Some(error) = fail_install {
+                    return Err(error());
                 }
                 Ok(())
             })
@@ -1299,6 +1306,25 @@ async fn a_speech_failure_ends_the_session_without_waiting_for_the_audio() {
     let all = collect(rig.start(synced_lines())).await;
     assert_eq!(statuses(&all).last(), Some(&unavailable("model")));
     assert_eq!(rig.asr.warms.load(Ordering::SeqCst), 0, "no server without its model");
+}
+
+/// Its download is worth trying again. What is wrong once it came would be again, after another 504 MB.
+#[tokio::test(start_paused = true)]
+async fn a_model_that_came_and_is_not_kept_is_no_failed_download() {
+    let errors: [fn() -> AsrError; 5] = [
+        || AsrError::Io(std::io::Error::other("the disk is full")),
+        || AsrError::Checksum { name: "model.gguf".into(), expected: "a".into(), actual: "b".into() },
+        || AsrError::Archive("crispasr.tar.gz".into()),
+        || AsrError::NoMacBinary(None),
+        || AsrError::Unsupported("this machine".into()),
+    ];
+    for error in errors {
+        let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), hang: Some(Hold::default()), ..Default::default() });
+        let mut rig = Rig::new(fetcher);
+        rig.fail_install = Some(error);
+        let all = collect(rig.start(synced_lines())).await;
+        assert_eq!(statuses(&all).last(), Some(&unavailable("install")), "{}", error());
+    }
 }
 
 #[test]
