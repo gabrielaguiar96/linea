@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wrongUpdater } from "./check-version";
 
 const ROOT = join(import.meta.dir, "../..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
@@ -65,13 +66,22 @@ describe("updater", () => {
   /** What the test builds are given, until the owner's key is in `tauri.conf.json`. */
   const given = json("src-tauri/tauri.updater-test.conf.json.in");
 
+  /** The public half of the owner's key (`scripts/release/owner-key.sh`), the same here and in `tauri.conf.json`; `null` until
+   *  there is one. Another one in its place would leave every installed Linea without a new version. */
+  const OWNER_KEY: string | null = null;
+
   // An app with no key to trust looks for no version (src-tauri/src/update/mod.rs).
   test("the_updater_trusts_only_the_owner_key", () => {
-    for (const config of CONFIGS) {
+    expect(given.plugins.updater.pubkey).toBe("@PUBKEY@");
+    for (const config of CONFIGS.filter((config) => OWNER_KEY === null || config !== "tauri.conf.json")) {
       expect(json(`src-tauri/${config}`).plugins ?? {}).not.toHaveProperty("updater");
       expect(json(`src-tauri/${config}`).bundle ?? {}).not.toHaveProperty("createUpdaterArtifacts");
     }
-    expect(given.plugins.updater.pubkey).toBe("@PUBKEY@");
+    if (OWNER_KEY === null) return;
+    // All else is what the test builds have, which update-e2e.yml proves.
+    expect(conf.plugins.updater).toEqual({ ...given.plugins.updater, pubkey: OWNER_KEY });
+    expect(wrongUpdater(conf)).toBeNull();
+    expect(atob(OWNER_KEY)).toMatch(/^untrusted comment: minisign public key: [0-9A-F]+\nRW[\w+/]{54}\n?$/);
   });
 
   test("the_updater_is_told_to_doubt", () => {
