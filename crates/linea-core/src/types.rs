@@ -81,7 +81,8 @@ const SAME_RECORDING_MS: u64 = 3_000;
 impl LyricDocument {
     /// Whether it has times, and they may be of a recording of `duration_ms`. A length nobody knows says nothing against them.
     pub fn times_are_of(&self, duration_ms: Option<u64>) -> bool {
-        let known = self.length_ms.zip(duration_ms).filter(|_| self.timing_quality == LyricTimingQuality::Provider);
+        let said = |length: Option<u64>| length.filter(|length| *length > 0);
+        let known = said(self.length_ms).zip(said(duration_ms)).filter(|_| self.timing_quality == LyricTimingQuality::Provider);
         self.synced && known.is_none_or(|(own, playing)| own.abs_diff(playing) <= SAME_RECORDING_MS)
     }
 
@@ -630,7 +631,7 @@ mod timing_quality_tests {
     #[test]
     fn times_are_of_a_recording_as_long_as_their_own() {
         let of = |length_ms| LyricDocument { synced: true, length_ms, ..Default::default() };
-        for (own, playing, theirs) in [(Some(198_000), Some(201_000), true), (Some(198_000), Some(216_480), false), (Some(244_000), Some(220_000), false), (None, Some(1), true), (Some(1), None, true)] {
+        for (own, playing, theirs) in [(Some(198_000), Some(201_000), true), (Some(198_000), Some(216_480), false), (Some(244_000), Some(220_000), false), (None, Some(1), true), (Some(1), None, true), (Some(198_000), Some(0), true), (Some(0), Some(198_000), true)] {
             assert_eq!(of(own).times_are_of(playing), theirs, "{own:?} {playing:?}");
         }
         assert!(LyricDocument { timing_quality: LyricTimingQuality::Calibrated, ..of(Some(198_000)) }.times_are_of(Some(216_480)), "times of the video itself");

@@ -3,6 +3,7 @@
 //! these types mirror its request and updates so that the core does not depend on it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -45,6 +46,19 @@ pub enum SyncStatus {
     Transcribing,
     Corrected,
     Unavailable { reason: String },
+}
+
+/// How long after a session ended by `reason` another one is worth starting while the same recording plays, `tries` having been
+/// started again before; `None`, never: what it said would be said again. The network comes back in a while, and each try costs
+/// a search and a download, so they are few and further and further apart. A robot's pause is of 30 minutes
+/// (`linea_sync::fetch`), and nothing is asked of YouTube before it ends.
+pub(crate) fn try_again_after(reason: &str, tries: u32) -> Option<Duration> {
+    let seconds: &[u64] = match reason {
+        "search" | "download" | "model" => &[15, 60, 180],
+        "robot" => &[30 * 60 + 5],
+        _ => &[],
+    };
+    seconds.get(tries as usize).copied().map(Duration::from_secs)
 }
 
 /// `linea_sync::session::SyncUpdate`.

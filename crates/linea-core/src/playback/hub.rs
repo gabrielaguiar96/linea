@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use super::active_line::active_line_index;
 use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
-use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use super::sync::{filled, timed, try_again_after, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use crate::artwork::{song_art, ArtworkProvider};
 use crate::browser::{BrowserCell, BrowserState};
 use crate::lang::romanize::{romanize_lines, Romanization};
@@ -203,6 +203,8 @@ struct Current {
     aux: AuxPrefs,
     /// The audio sync of this track; replacing it stops a running session.
     sync: TrackSync,
+    /// How many times the sync of a recording was started again after a failure that passes.
+    sync_tries: (u64, u32),
 }
 
 /// The recording that plays, in `heard`, while its video is not known.
@@ -250,7 +252,7 @@ impl Current {
         let open = match self.lyrics.status {
             LyricsStatus::Loading | LyricsStatus::Retrying => true,
             LyricsStatus::NotFound => self.asking_again,
-            LyricsStatus::Found => return self.epoch == lookup.epoch && self.may_get_better() && resolution.document.as_ref().is_some_and(|document| document.synced),
+            LyricsStatus::Found => return self.epoch == lookup.epoch && self.may_get_better() && resolution.document.as_ref().is_some_and(|document| self.is_better(document)),
             LyricsStatus::Idle => false,
         };
         self.epoch == lookup.epoch && open && (found || self.lookup == lookup.number)
@@ -261,6 +263,13 @@ impl Current {
         self.stand_in && self.heard.is_empty()
     }
 
+    /// Whether `document` has times the lyrics shown have not. Where a line is lit already, by the video's captions, only times
+    /// said to be of what plays take their place: others would put it out.
+    fn is_better(&self, document: &LyricDocument) -> bool {
+        let lit = self.lyrics.document.as_ref().is_some_and(|shown| shown.synced);
+        document.synced && (!lit || document.length_ms.is_some() && self.playing_ms.is_some() && document.times_are_of(self.playing_ms))
+    }
+
     /// Which recording the times of the lyrics as found are of. They were asked for one of the two (`request`), and may have
     /// come with the times of the other, or of a third one: their length says it.
     fn times_of(&self) -> TimesOf {
@@ -268,7 +277,8 @@ impl Current {
         let mapped = self.pair.as_ref().filter(|pair| !pair.segments.is_empty());
         let asked = self.request.as_ref().filter(|request| request.video_id.is_some() && request.video_id.as_ref() == mapped.map(|pair| &pair.video_id));
         let other_ms = mapped.and_then(|pair| pair.duration_ms).or_else(|| asked?.duration_ms);
-        let of_other = original.times_are_of(other_ms);
+        // Times of a known length are of the other one only when its own is known too.
+        let of_other = original.times_are_of(other_ms) && (other_ms.is_some() || original.length_ms.is_none());
         match () {
             _ if asked.is_some() && of_other => TimesOf::Other,
             _ if original.times_are_of(self.playing_ms) => TimesOf::Playing,
@@ -344,6 +354,11 @@ impl Current {
     /// How the lyrics shown read, if the person wants it.
     fn romanization(&self) -> Option<Romanization> {
         self.reading.lines().filter(|_| self.aux.romanize).cloned()
+    }
+
+    /// How many times the sync of this recording was started again.
+    fn tries(&self) -> u32 {
+        if self.sync_tries.0 == self.recording { self.sync_tries.1 } else { 0 }
     }
 
     /// What the sync says before its session does.
@@ -476,7 +491,7 @@ impl PlaybackHub {
 
     pub(super) fn with_reader(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions, reader: Reader) -> Self {
         let HubOptions { artwork, sync, captions, player, browser } = options;
-        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, playing_ms: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None };
+        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, playing_ms: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None, sync_tries: (0, 0) };
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, reader, current: Mutex::new(current) }) }
     }
 
@@ -890,7 +905,9 @@ fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&N
     };
     tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), duration_ms, video_id = ?request.video_id, "sync session started");
     // The session's statuses replace a "no-duration" said while it waited.
-    current.lyrics.sync = current.known_sync();
+    if current.tries() == 0 {
+        current.lyrics.sync = current.known_sync();
+    }
     let updates = provider.start(request, playhead(Arc::downgrade(shared)));
     let task = SyncTask(tokio::spawn(follow_sync(Arc::downgrade(shared), current.recording, updates)).abort_handle());
     current.sync = TrackSync::Running { _task: task };
@@ -1003,7 +1020,8 @@ fn tell_lines(shared: &Shared) {
 }
 
 /// Applies the session's updates while its recording is current. The hub aborts this task on a track
-/// change and on a turn, which drops `updates` and so stops the session.
+/// change and on a turn, which drops `updates` and so stops the session. One that ended by a failure that passes
+/// ([`try_again_after`]) is started again after a while, for as long as its recording plays: nobody has to ask for it.
 async fn follow_sync(shared: Weak<Shared>, recording: u64, mut updates: mpsc::Receiver<SyncEvent>) {
     while let Some(event) = updates.recv().await {
         let Some(strong) = shared.upgrade() else { return };
@@ -1011,12 +1029,37 @@ async fn follow_sync(shared: Weak<Shared>, recording: u64, mut updates: mpsc::Re
             return;
         }
     }
+    let again = {
+        let Some(strong) = shared.upgrade() else { return };
+        let mut current = strong.current();
+        if current.recording != recording {
+            return;
+        }
+        let tries = current.tries();
+        let again = match &current.lyrics.sync {
+            Some(SyncStatus::Unavailable { reason }) => try_again_after(reason, tries),
+            _ => None,
+        };
+        match again {
+            Some(wait) => {
+                current.sync_tries = (recording, tries + 1);
+                tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), tries, wait_s = wait.as_secs(), "the sync is tried again");
+                wait
+            }
+            None => {
+                if let Some(id) = current.video_id.clone() {
+                    current.done.insert(id);
+                }
+                return;
+            }
+        }
+    };
+    tokio::time::sleep(again).await;
     let Some(strong) = shared.upgrade() else { return };
     let mut current = strong.current();
     if current.recording == recording {
-        if let Some(id) = current.video_id.clone() {
-            current.done.insert(id);
-        }
+        // The next tick starts it.
+        current.sync = current.sync_to_start();
     }
 }
 
@@ -1031,6 +1074,8 @@ fn land_sync(shared: &Shared, recording: u64, event: SyncEvent) -> bool {
             return false;
         }
         match event {
+            // Started again, it is not told step by step: what was said stays until it is corrected, or fails.
+            SyncEvent::Status(status) if current.tries() > 0 && !matches!(status, SyncStatus::Corrected | SyncStatus::Unavailable { .. }) => {}
             SyncEvent::Status(status) => current.lyrics.sync = current.known_sync().or(Some(status)),
             SyncEvent::Times(times) => {
                 if current.original.as_ref().and_then(|original| timed(original, &times)).is_none() {

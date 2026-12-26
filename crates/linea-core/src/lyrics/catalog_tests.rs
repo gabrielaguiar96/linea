@@ -279,10 +279,11 @@ async fn lyrics_found_where_a_better_question_got_no_answer_are_shown_and_not_ke
         let first = resolver.resolve(&duet).await;
         *busy.lock().unwrap() = false;
         let again = resolver.resolve(&duet).await;
-        // A question of less worth than the one answered takes nothing from its answer.
-        let (shown, origin) = if both_refused { ("for one voice", ResolutionOrigin::Lrclib) } else { ("for two voices", ResolutionOrigin::Cache) };
+        // A question of less worth than the one answered takes nothing from its lyrics, but could have said whose their times are.
+        let shown = if both_refused { "for one voice" } else { "for two voices" };
         assert_eq!((first_line(&first), first.origin), (Some(shown), ResolutionOrigin::Lrclib));
-        assert_eq!((first_line(&again), again.origin), (Some("for two voices"), origin));
+        assert_eq!((first_line(&again), again.origin), (Some("for two voices"), ResolutionOrigin::Lrclib));
+        assert_eq!(resolver.resolve(&duet).await.origin, ResolutionOrigin::Cache);
     }
 }
 
@@ -455,4 +456,98 @@ async fn lyrics_whose_times_are_not_told_yet_are_shown_and_asked_for_again() {
         failing.store(false, std::sync::atomic::Ordering::SeqCst);
     }
     assert_eq!(told, [(ResolutionOrigin::Lrclib, 217_000), (ResolutionOrigin::Lrclib, 198_000), (ResolutionOrigin::Cache, 198_000)]);
+}
+
+/// What a title says of the recording is no name, but this one says that nothing is sung.
+#[tokio::test]
+async fn a_title_that_says_instrumental_never_gets_the_words() {
+    let songs = [song("Glass Bee", "Mara Vale", 200, "walking down the road"), song("Glass Bee", "Ana Luz", 200, "another's")];
+    for title in ["Glass Bee - Instrumental", "Glass Bee (Instrumental)", "Glass Bee (Official Instrumental)", "Glass Bee (Inst.)", "Mara Vale - Glass Bee [Instrumental Version]"] {
+        assert_eq!(found(playing(title, "Mara Vale", 200), &songs).await, None, "{title}");
+        let (netease, _) = netease_with("Glass Bee", "Mara Vale", 200_000, "walking down the road").await;
+        let dir = tempfile::tempdir().unwrap();
+        let resolver = Resolver::new(Arc::new(Empty), Arc::new(NetEaseProvider::with_base_url(netease)), LyricsCache::open(dir.path().to_path_buf()));
+        let out = resolver.resolve(&playing(title, "Mara Vale", 200)).await;
+        assert_eq!((out.document, out.provider_failed), (None, false), "{title}");
+    }
+    // A song may be called so.
+    assert_eq!(found(playing("Instrumental", "Mara Vale", 200), &[song("Instrumental", "Mara Vale", 200, "la")]).await.as_deref(), Some("la"));
+}
+
+#[tokio::test]
+async fn a_song_named_as_a_recording_or_a_year_is_not_any_song_of_that_recording() {
+    for name in ["Acoustic", "Live", "Intro", "Demo", "1999"] {
+        let other: &'static str = Box::leak(format!("Glass Bee ({name})").into_boxed_str());
+        assert_eq!(found(playing(name, "Mara Vale", 200), &[song(other, "Mara Vale", 200, "walking down the road")]).await, None, "{name}");
+        assert_eq!(found(playing(other, "Mara Vale", 200), &[song(name, "Mara Vale", 200, "somebody else")]).await, None, "{other}");
+    }
+}
+
+#[tokio::test]
+async fn one_translation_does_not_win_over_what_most_people_sent() {
+    let english = |id: usize| song(["Blue Sea (a)", "Blue Sea (b)", "Blue Sea (c)", "Blue Sea (d)", "Blue Sea (e)"][id], "Mara Vale", 200, "the blue sea at night");
+    for translated in ["Blue Sea (藍色的海)", "Blue Sea (中文翻译)"] {
+        let songs = [song(translated, "Mara Vale", 200, "我走在藍色的海邊"), english(0), english(1), english(2), english(3), english(4)];
+        assert_eq!(found(playing("Blue Sea", "Mara Vale", 200), &songs).await.as_deref(), Some("the blue sea at night"), "{translated}");
+    }
+}
+
+/// The artist and the title as the player gave them are the song's before any part of the title is.
+#[tokio::test]
+async fn a_name_that_reads_as_an_artist_and_a_song_is_the_players_first() {
+    for (title, artist, song_there) in [
+        ("Meu Bem-Querer", "Meu Bem", "Querer"),
+        ("The Star-Spangled Banner", "The Star", "Spangled Banner"),
+        ("Your Ex-Lover Is Dead", "Your Ex", "Lover Is Dead"),
+        ("Glass Bee - From \"Winter\"", "Glass Bee", "From \"Winter\""),
+        ("Glass Bee - From the Film", "Glass Bee", "From the Film"),
+        ("Glass Bee - Part 2", "Glass Bee", "Part 2"),
+        ("911 / Mr. Glass", "911", "Mr. Glass"),
+        ("She Said 'No'", "She Said", "No"),
+        ("Re: Paper Boat", "Re", "Paper Boat"),
+    ] {
+        let (mine, decoys) = (song(title, "Mara Vale", 200, "mine"), [song(song_there, artist, 200, "another's"), song(artist, song_there, 200, "another's")]);
+        assert_eq!(found(playing(title, "Mara Vale", 200), &[decoys[0], decoys[1], mine]).await.as_deref(), Some("mine"), "{title}");
+    }
+    // What says only the recording, or where the song is from, is left out of it.
+    for title in ["Glass Bee - Slowed + Reverb", "Glass Bee - Slowed Down", "Glass Bee - From \"Winter\"", "Glass Bee【歌詞付き】"] {
+        let songs = [song("Slowed Down", "Glass Bee", 200, "another's"), song("Slowed + Reverb", "Glass Bee", 200, "another's"), song("Glass Bee", "Mara Vale", 200, "mine")];
+        assert_eq!(found(playing(title, "Mara Vale", 200), &songs).await.as_deref(), Some("mine"), "{title}");
+    }
+}
+
+/// However a name reads, `/api/get` is asked for it as it came.
+#[tokio::test]
+async fn an_artist_is_always_asked_for_as_the_player_gives_it() {
+    for artist in ["Miyagi & Эндшпиль", "RADWIMPS & 十明", "BTS / 방탄소년단", "青井Band", "三代目 J SOUL BROTHERS", "(G)I-DLE", "GEM鄧紫棋"] {
+        let artist: &'static str = artist;
+        let (url, asked) = serve(lrclib_of(vec![])).await;
+        let _ = LrclibProvider::with_base_url(url).fetch(&playing("Glass Bee", artist, 200)).await;
+        let asked = asked.lock().unwrap().clone();
+        let as_it_came = |asked: &String| asked.starts_with("/api/get") && asked.contains(&format!("artist_name={artist}&")) || asked.ends_with(&format!("artist_name={artist}"));
+        assert!(asked.iter().any(as_it_came), "{artist}: {asked:?}");
+        assert_eq!(found(playing("Glass Bee", artist, 200), &[song("Glass Bee", artist, 200, "mine")]).await.as_deref(), Some("mine"), "{artist}");
+    }
+}
+
+#[tokio::test]
+async fn a_player_that_says_a_length_of_nothing_says_none() {
+    let songs = [song("Glass Bee", "Mara Vale", 200, "walking down the road")];
+    assert_eq!(playing("Glass Bee", "Mara Vale", 0).duration_ms, None);
+    let (url, asked) = serve(lrclib_of(songs.to_vec())).await;
+    let track = LyricsTrackRequest { duration_ms: Some(0), ..playing("Glass Bee", "Mara Vale", 200) };
+    assert!(LrclibProvider::with_base_url(url).fetch(&track).await.unwrap().is_some());
+    assert!(asked.lock().unwrap().iter().all(|asked| !asked.contains("duration=")), "LRCLIB refuses it");
+    let (netease, _) = netease_with("Glass Bee", "Mara Vale", 0, "walking").await;
+    let hit = NetEaseProvider::with_base_url(netease).fetch(&playing("Glass Bee", "Mara Vale", 200)).await.unwrap().unwrap();
+    assert_eq!((hit.document.length_ms, hit.duration_ms), (None, None));
+}
+
+/// A search has other artists' songs too, and one with the same times by chance says nothing of this one's.
+#[tokio::test]
+async fn the_times_of_another_artists_song_say_nothing_of_this_ones() {
+    let own = song("Glass Bee (Deluxe)", "Mara Vale", 217, "walking down the road");
+    let other = song("Glass Bee (Deluxe)", "Ana Luz", 198, "a glass bee");
+    assert_eq!(length_of_the_times(playing("Glass Bee", "Mara Vale", 217), &[own, other]).await, Some(217_000));
+    assert_eq!(length_of_the_times(playing("Glass Bee", "Mara Vale", 217), &[own, Song { seconds: 198, ..own }]).await, Some(198_000));
 }
