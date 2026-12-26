@@ -1,7 +1,8 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte e src/lib/DockBar.svelte (a tela "tocando", a barra e o modo YouTube numa árvore só, desde 2026-12-24) -->
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { flushSync, onDestroy, tick, untrack } from "svelte";
+  import { flushSync, onDestroy, type Snippet, tick, untrack } from "svelte";
+  import { fade } from "svelte/transition";
   import type { QueueOp, SearchResult, WirePlayer } from "./state";
   import type { Panels } from "../player/panels.svelte";
   import PlayerChrome from "../player/PlayerChrome.svelte";
@@ -102,6 +103,7 @@
     onHide,
     onMinimize,
     onHome,
+    tour = null,
   }: {
     surface: PlayingSurface;
     /** The window's size, or the one it is on its way to: this fills it. */
@@ -167,6 +169,8 @@
     onMinimize: () => void;
     /** To Linea's Home; none where there is none. */
     onHome?: () => void;
+    /** The first opening (`onboarding/`): its way past the song, and what it has in the lyrics' place after that. */
+    tour?: { onSkip?: () => void; instead?: Snippet } | null;
   } = $props();
 
   const queue = $derived(player?.queue ?? []);
@@ -230,7 +234,7 @@
   /** What of the bar's line has no room in its row. */
   const barTail = $derived(cut === null || cut.at === null ? null : barText.slice(cut.at));
 
-  const panelOpen = $derived(panels.panel !== "lyrics");
+  const panelOpen = $derived(panels.panel !== "lyrics" || tour?.instead !== undefined);
   const placed = $derived(
     placesOf({
       surface,
@@ -242,7 +246,7 @@
       band: lines.length > 0,
       line: center === "line" || currentLine?.isInstrumental === true,
       next: hasTrack && (barTail !== null || barNext !== null),
-      panel: panelOpen,
+      panel: panels.panel !== "lyrics",
       ad: page.ad,
     }),
   );
@@ -472,6 +476,8 @@
   });
   const pillShown = $derived(pill !== null && lines.length > 0 && !panelOpen && listShown);
   const expandLabel = $derived(expandTo === "twoColumn" ? t("expandWide") : t("expandColumn"));
+  /** The lyrics leave for what the first opening has in their place. */
+  const TOUR_FADE_MS = 350;
   const progressLook = $derived(shown === "column" ? COLUMN_BLOCK.progress : PROGRESS);
 </script>
 
@@ -554,7 +560,9 @@
       role={clip ? "tabpanel" : undefined}
       data-tauri-drag-region={clip || panelOpen ? undefined : ""}
     >
-      {#if panelOpen}
+      {#if tour?.instead}
+        {@render tour.instead()}
+      {:else if panelOpen}
         <div class="lyrics__panel ptc__panel">
           {#if panels.panel === "queue"}
             <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
@@ -565,7 +573,7 @@
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
+        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
@@ -725,7 +733,7 @@
   {#if shown !== "bar" || chromeShown > 0.001}
     <!-- Across the window, above the lyrics, whose rectangle starts under it, and never over the video. -->
     <div class="chrome" class:yt__top={clip} style="width:{at.w}px;height:{TOP_BAR.height}px" style:opacity={chromeShown < 1 ? chromeShown : undefined} style:pointer-events={shown === "bar" ? "none" : undefined} data-regular-chrome={clip ? undefined : ""}>
-      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} {onHome} forms={chromeForms} />
+      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} {onHome} forms={chromeForms} panels={tour === null} onSkip={tour?.onSkip} />
     </div>
   {/if}
 </div>

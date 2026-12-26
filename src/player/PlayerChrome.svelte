@@ -39,6 +39,8 @@
     forms = null,
     searches = true,
     account,
+    onSkip = undefined,
+    panels = true,
   }: {
     panel: PlayerPanel;
     onPanel: (panel: PlayerPanel) => void;
@@ -52,6 +54,10 @@
     searches?: boolean;
     /** Whose Home shows, and the way in or out; none elsewhere. */
     account?: AccountButton;
+    /** Past the first opening's song. */
+    onSkip?: () => void;
+    /** The panels' tabs: none in the first opening. */
+    panels?: boolean;
   } = $props();
 
   const TABS: Record<Exclude<PlayerPanel, "lyrics">, { icon: "queue" | "search"; label: () => string }> = {
@@ -100,6 +106,7 @@
     <div class="spacer" data-tauri-drag-region></div>
 
     <div class="group">
+      {#if onSkip}<button class="skip" type="button" data-action="onboardingSkip" data-contrast="control" onclick={onSkip}>{t("onboardingSkip")}</button>{/if}
       {#if forms?.view}
         <div class="views" role="group" aria-label={t("playerView")}>
           {#each VIEWS as view (view.id)}
@@ -128,7 +135,7 @@
           {/each}
         </div>
       {/if}
-      {#each GROUPS.filter(([tab]) => searches || tab !== "search") as group (group[0])}
+      {#each GROUPS.filter(([tab]) => panels && (searches || tab !== "search")) as group (group[0])}
         <div class="group" role="tablist">
           {#each group.map((id) => ({ id, icon: TABS[id].icon, label: TABS[id].label() })) as tab (tab.id)}
             <button
@@ -206,6 +213,27 @@
     background: var(--btn-lit-fill);
   }
   .btn:focus-visible {
+    outline: 1px solid rgba(255, 255, 255, 0.85);
+    outline-offset: 1px;
+  }
+
+  .skip {
+    height: var(--btn);
+    margin-inline-end: 6px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--btn-radius);
+    color: var(--btn-color);
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 550;
+    cursor: pointer;
+  }
+  .skip:hover {
+    color: var(--btn-lit-color);
+  }
+  .skip:focus-visible {
     outline: 1px solid rgba(255, 255, 255, 0.85);
     outline-offset: 1px;
   }
