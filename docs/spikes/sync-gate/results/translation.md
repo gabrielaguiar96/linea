@@ -332,6 +332,6 @@ O Qwen às vezes deixa uma palavra como estava: "At坐 na parada, o último ôni
 - **Na chegada:** a mesma regra confere a linha, de qualquer motor. A que falha fica sem tradução, e não serve de exemplo para as seguintes. O
   motor escreveria o mesmo de novo, e por isso a letra é guardada sem ela.
 - **Depois:** nenhuma, contando também as linhas vazias, onde a conferência esconderia uma falha da gramática. Pelo caminho do app: PC com placa, todas as línguas e
-  os dois destinos, 0 de 1.056; GitHub (rodada 51888433772), 0 de 1.376 no Linux e no Windows, com os dois motores. No Mac do GitHub, 12 de 1.024: 8 são os dois versos já em inglês, e 4 são um lote que passou dos 180 s do pedido (a VM fazia 3 tokens por segundo), não a escrita. As únicas vazias, antes e depois, são os dois versos que já estavam em inglês, com destino
-  inglês. As duas linhas que falhavam: "Sentado na parada, o último ônibus já partiu" e "That raincoat you left at my house". A escrita está certa; o sentido
+  os dois destinos, 0 de 1.056; GitHub (rodada 51888433772), 0 de 1.376 no Linux e no Windows, com os dois motores. No Mac do GitHub, 12 de 1.024: 8 são os dois versos já em inglês, e 4 são um lote que passou dos 180 s do pedido (a VM fazia 3 tokens por segundo), não a escrita. No PC, no Linux e no Windows,
+  as únicas vazias, antes e depois, são os dois versos que já estavam em inglês, com destino inglês. As duas linhas que falhavam: "Sentado na parada, o último ônibus já partiu" e "That raincoat you left at my house". A escrita está certa; o sentido
   da segunda, não (é guarda-chuva), e isso é da qualidade do modelo. Na bancada desta página, 0 de 8.656.
