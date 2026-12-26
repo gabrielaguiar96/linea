@@ -85,6 +85,9 @@ person wrote for the video, only correct their timing.
   LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:17911 \
     LINEA_NETEASE_URL=http://127.0.0.1:17911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
   ```
+- The first opening (`src/onboarding/`) is over Home until `onboarded` is in `settings.json`. Every runner seeds
+  `{"onboarded":true}` in the config it makes, so the suites start on the app's own screens; the tests of the opening
+  start apps that never had it. An app with an empty config shows it.
 - Linea's Home (`src/home/`, `src-tauri/src/ytmusic/home.rs`), which the app opens on with nothing playing: its shelves are
   YouTube Music's, asked for by the page. Its own app instance; the runners give a run that names no page an address
   where nothing answers, so that no test fills it from the real one. `LINEA_E2E_HOME=1` selects its suite:

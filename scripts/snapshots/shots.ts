@@ -281,7 +281,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-queue-empty", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-queue", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   // Nothing playing (screen 5) and no lyrics (screen 6), the mini-player at its content's height
-  // (`COMPACT_SIZES`: 300, 488, and 528 with a panel open or with "Try again"): measured, the gate of Task 6.
+  // (`COMPACT_SIZES`: 252, 488, and 528 with a panel open or with "Try again"): measured, the gate of Task 6.
   // The search over both is measured too (Task 8).
   // Linea's Home, at the size it opens and at each number of covers in a row.
   { fixture: "home", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
@@ -292,9 +292,6 @@ export const SHOTS: Shot[] = [
   { fixture: "home", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-820", optics: BAR },
   { fixture: "home-grid", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-account-820", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
   { fixture: "home", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-360-470", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
-  { fixture: "home-welcome", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR, dom: [{ selector: "[data-home-welcome]", count: 1 }] },
-  { fixture: "home-welcome", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-welcome-360", optics: BAR },
-  { fixture: "home-welcome-loading", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-grid", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-account-360", optics: BAR },
   { fixture: "home-song-account", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-song-account-360", optics: BAR },
   { fixture: "home", width: 1280, height: 800, group: "home", tones: ["dark"], check: true, name: "home-1280", optics: BAR },
@@ -317,8 +314,17 @@ export const SHOTS: Shot[] = [
   { fixture: "home-sheet", width: 712, height: 538, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet-failed", width: 440, height: 560, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-loading", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
-  { fixture: "idle", width: 320, height: 300, group: "idle", tones: BOTH, check: true, optics: BAR },
-  { fixture: "idle-extension", width: 320, height: 300, group: "idle", tones: BOTH, check: true, optics: BAR },
+  { fixture: "onboarding-mark", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "onboarding-lyric", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "onboarding-one", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "onboarding-two", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "onboarding-bar", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "onboarding-strip", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "onboarding-places", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "onboarding-places-store", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "onboarding-play", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "idle", width: 320, height: 252, group: "idle", tones: BOTH, check: true, optics: BAR },
+  { fixture: "idle-extension", width: 320, height: 252, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-search", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-queue", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "nolyrics", width: 320, height: 488, group: "nolyrics", tones: ALL, check: true, optics: BAR_AND_BLOCK },

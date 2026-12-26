@@ -310,7 +310,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("hold", "--after");
     await ctlOk("click", "[data-action=oneColumn]");
     await until("the window is asked", async () => ((await ctlOk("hold")) as { resizeHeld: boolean }).resizeHeld);
-    expect(await sized()).toBe("320x300");
+    expect(await sized()).toBe("320x252");
     await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
     await ctlOk("player", "play", "0");
     await plays("lineaplay01");

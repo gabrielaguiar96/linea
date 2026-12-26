@@ -64,6 +64,8 @@ if [ -n "${LINEA_LRCLIB_URL:-}" ] && [ -z "${LINEA_ITUNES_URL:-}" ]; then
 fi
 LINEA_CACHE_DIR="$(mktemp -d)"
 LINEA_CONFIG_DIR="$(mktemp -d)"
+# The first opening was seen (`src/onboarding/`): every suite but its own starts on the app's own screens.
+echo '{"onboarded":true}' >"$LINEA_CONFIG_DIR/settings.json"
 export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE
 # The Xvfb's own place (its log and its display number), apart from the app's cache.
 XVFB_DIR="$(mktemp -d)"

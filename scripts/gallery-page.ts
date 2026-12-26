@@ -30,6 +30,7 @@ const WIDE_700 = { sheet: "lote3-outras-telas", x: 372, y: 507, width: 347, heig
 const IDLE = { sheet: "lote3-outras-telas", x: 8, y: 860, width: 304, height: 285 } as const;
 const ATTACHED = { none: "a faixa sobre o vídeo do navegador não está nas folhas" } as const;
 const HOME = { none: "o Início está no protótipo clicável, não nas folhas" } as const;
+const ONBOARDING = { none: "a primeira abertura está no protótipo animado, não nas folhas" } as const;
 const NO_LYRICS = { sheet: "lote3-outras-telas", x: 372, y: 860, width: 304, height: 463 } as const;
 /** The state line of its own and the 528 px window: lote 1's. */
 const NO_LYRICS_LINE = { sheet: "lote1", x: 295, y: 1213, width: 272, height: 449 } as const;
@@ -161,9 +162,15 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "home-sheet": HOME,
   "home-sheet-failed": HOME,
   "home-loading": HOME,
-  "home-welcome": HOME,
-  "home-welcome-360": HOME,
-  "home-welcome-loading": HOME,
+  "onboarding-mark": ONBOARDING,
+  "onboarding-lyric": ONBOARDING,
+  "onboarding-one": ONBOARDING,
+  "onboarding-two": ONBOARDING,
+  "onboarding-bar": ONBOARDING,
+  "onboarding-strip": ONBOARDING,
+  "onboarding-places": ONBOARDING,
+  "onboarding-places-store": ONBOARDING,
+  "onboarding-play": ONBOARDING,
   idle: IDLE,
   "idle-extension": IDLE,
   "idle-search": SEARCH,

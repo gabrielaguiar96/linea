@@ -177,6 +177,8 @@ if (!unseen()) {
 const port = process.env.LINEA_CONTROL_PORT ?? "17900";
 const cache = mkdtempSync(join(tmpdir(), "linea-cache-"));
 const config = mkdtempSync(join(tmpdir(), "linea-config-"));
+// The first opening was seen (`src/onboarding/`): every suite but its own starts on the app's own screens.
+writeFileSync(join(config, "settings.json"), JSON.stringify({ onboarded: true }));
 /** The runtime dir's models/ and bin/ in the fresh cache: links (junctions on Windows, which need no
  *  privilege), removed as links before the cache goes, so the runtime dir is never descended into. */
 const links = runtime === null ? [] : ["models", "bin"].map((name) => join(cache, name));

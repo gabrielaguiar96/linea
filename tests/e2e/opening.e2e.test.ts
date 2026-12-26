@@ -8,7 +8,7 @@
 // On macOS and Windows, `bun scripts/run-app.ts bun test tests/e2e/opening.e2e.test.ts` (CI only: windows).
 // Lines starting with `MEASURE` say how long each took from its start to the screen.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
@@ -48,12 +48,13 @@ let ports = FIRST_PORT;
 const apps: { stop: () => Promise<void> }[] = [];
 
 /** Starts an app that opens with `playing` (or, `paused`, left there with nobody at it), over the saved `settings`, YouTube `queue` and last `home`. */
-function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: object; queue?: object; home?: object; port?: number } = {}) {
+function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: object | null; queue?: object; home?: object; port?: number } = {}) {
   const port = options.port ?? ports++;
   const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, `../../target/debug/linea${process.platform === "win32" ? ".exe" : ""}`);
   const config = mkdtempSync(join(tmpdir(), "linea-opening-config-"));
   const cache = mkdtempSync(join(tmpdir(), "linea-opening-cache-"));
-  if (options.settings) writeFileSync(join(config, "settings.json"), JSON.stringify(options.settings));
+  // Its first opening was seen, unless the test says it was not; `null`, Linea never ran there.
+  if (options.settings !== null) writeFileSync(join(config, "settings.json"), JSON.stringify({ onboarded: true, ...options.settings }));
   if (options.queue) writeFileSync(join(config, "queue.json"), JSON.stringify(options.queue));
   if (options.home) writeFileSync(join(cache, "home.json"), JSON.stringify(options.home));
   const lyrics = `http://127.0.0.1:${LYRICS_PORT}`;
@@ -168,7 +169,11 @@ describe.skipIf(!chosen)("the opening", () => {
   test("nothing_playing_opens_at_home_and_lyrics_take_the_window_back", async () => {
     const app = start();
     await opensAt(app, "nothing playing", HOME_SIZE);
-    expect(await surface(app)).toBe("home");
+    expect([await surface(app), await onboarding(app)]).toEqual(["home", "over"]);
+    // The page is told the size the window really has, though it was given while hidden.
+    expect((await app.ctl("eval", "(window.__TAURI_INTERNALS__.invoke('window_now').then((now) => (window.__now = now)), 'asked')")).code).toBe(0);
+    const told = async () => ((await app.ctl("eval", "JSON.stringify([window.__now?.size, window.__now?.coming])")).output as { value: string }).value;
+    expect(await until(async () => (await told()) === JSON.stringify([HOME_SIZE, null]), 5_000)).toBe(true);
     // The size to go back to is the one before Home, never its own.
     await plays(app, THE_CURE);
     expect(await sizeIs(app, TALL)).toBe(true);
@@ -304,6 +309,62 @@ describe.skipIf(!chosen)("the opening", () => {
     expect((await titlesOf(watched))[0]).toBe("Kept");
   }, 2 * HANG);
 
+  /** What the first opening shows (`src/onboarding/`), or nothing once it is over. */
+  const onboarding = async (app: ReturnType<typeof start>) => ((await app.ctl("eval", "document.querySelector('[data-onboarding]')?.dataset.onboarding ?? 'over'")).output as { value: string } | null)?.value;
+  const settingsOf = (app: ReturnType<typeof start>) => JSON.parse(readFileSync(join(app.config, "settings.json"), "utf8")) as { onboarded: boolean; dockLocked: boolean };
+
+  test("the_first_time_a_song_that_plays_waits_for_the_first_opening_and_then_has_the_window", async () => {
+    const app = start({ settings: null });
+    await opensAt(app, "the first time", HOME_SIZE);
+    expect([await surface(app), await onboarding(app)]).toEqual(["home", "mark"]);
+    await plays(app, THE_CURE);
+    await Bun.sleep(1_500);
+    expect([await surface(app), await onboarding(app)]).toEqual(["home", "mark"]);
+    expect(existsSync(join(app.config, "settings.json"))).toBe(false);
+    expect((await app.ctl("click", "[data-action=onboardingSkip]")).code).toBe(0);
+    expect(await onboarding(app)).toBe("play");
+    // In two columns, in the window as it is, for who never had a form of their own.
+    expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
+    const page = (await app.ctl("eval", "`${innerWidth}x${innerHeight}, ${document.querySelector('[data-action=twoColumns]')?.getAttribute('aria-pressed')}`")).output as { value: string };
+    console.log(`MEASURE the first song ${process.platform}: sizes ${JSON.stringify((await app.look())?.seenSizes)}, the page ${page.value}, ${JSON.stringify(settingsOf(app))}`);
+    expect(await surface(app)).toBe("wide");
+    expect(await sizeIs(app, HOME_SIZE)).toBe(true);
+    expect(steps(((await app.look())?.seenSizes ?? []).map(([, width, height]) => ({ width, height })))).toEqual([HOME_SIZE]);
+    expect(settingsOf(app).onboarded).toBe(true);
+  }, 2 * HANG);
+
+  test("the_first_opening_ends_on_the_mini_player_of_a_song_without_lyrics", async () => {
+    const app = start({ settings: null });
+    await opensAt(app, "the first time, no lyrics", HOME_SIZE);
+    expect((await app.ctl("click", "[data-action=onboardingSkip]")).code).toBe(0);
+    await plays(app, SLOW_NO_LYRICS);
+    expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
+    expect(await surface(app)).toBe("nolyrics");
+    expect(await sizeIs(app, COMPACT_SIZES.nolyrics)).toBe(true);
+  }, 2 * HANG);
+
+  test("the_first_opening_goes_scene_by_scene_to_home_with_the_form_picked", async () => {
+    const app = start({ settings: { onboarded: false }, playing: THE_CURE, paused: true });
+    await opensAt(app, "the first time, a paused tab", HOME_SIZE);
+    for (const scene of ["mark", "lyric", "forms", "places"]) {
+      expect(await onboarding(app)).toBe(scene);
+      if (scene === "forms") expect((await app.ctl("click", "[data-onboarding-form=bar]")).code).toBe(0);
+      expect((await app.ctl("click", "[data-action=onboardingNext]")).code).toBe(0);
+    }
+    // What was left paused is no song to go on to.
+    await Bun.sleep(2_000);
+    expect(await onboarding(app)).toBe("play");
+    expect((await app.ctl("click", "[data-action=onboardingHome]")).code).toBe(0);
+    expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
+    expect(await surface(app)).toBe("home");
+    expect(settingsOf(app)).toMatchObject({ onboarded: true, dockLocked: true });
+    await plays(app, THE_CURE);
+    expect(await until(async () => (await app.ctl("click", "[data-action=backToSong]")).code === 0)).toBe(true);
+    expect(await sizeIs(app, { width: TALL.width, height: DOCK_DEFAULT_HEIGHT })).toBe(true);
+    expect(await surface(app)).toBe("bar");
+    expect(settingsOf(app).dockLocked).toBe(true);
+  }, 2 * HANG);
+
   test("closed_as_a_bar_nothing_playing_opens_at_home_and_a_song_leads_to_the_bar", async () => {
     const app = start({ settings: { dockLocked: true } });
     await opensAt(app, "bar, nothing playing", HOME_SIZE);
@@ -311,34 +372,6 @@ describe.skipIf(!chosen)("the opening", () => {
     await plays(app, THE_CURE);
     expect(await sizeIs(app, { width: TALL.width, height: DOCK_DEFAULT_HEIGHT })).toBe(true);
     expect(await surface(app)).toBe("bar");
-  }, 2 * HANG);
-
-  const welcomes = async (app: ReturnType<typeof start>) => ((await app.ctl("eval", "String(document.querySelector('[data-home-welcome]') !== null)")).output as { value: string } | null)?.value;
-  const welcomed = (app: ReturnType<typeof start>) => {
-    try {
-      return (JSON.parse(readFileSync(join(app.config, "settings.json"), "utf8")) as { welcomed?: boolean }).welcomed === true;
-    } catch {
-      return false; // none yet
-    }
-  };
-
-  test("the_first_home_says_how_linea_is_used_until_it_is_closed", async () => {
-    const app = start();
-    await opensAt(app, "the first time", HOME_SIZE);
-    expect([await surface(app), await welcomes(app), welcomed(app)]).toEqual(["home", "true", false]);
-    expect((await app.ctl("click", "[data-action=closeWelcome]")).code).toBe(0);
-    expect(await until(async () => (await welcomes(app)) === "false" && welcomed(app))).toBe(true);
-    const again = start({ settings: { welcomed: true } });
-    await opensAt(again, "the second time", HOME_SIZE);
-    expect([await surface(again), await welcomes(again)]).toEqual(["home", "false"]);
-  }, 2 * HANG);
-
-  test("a_song_of_another_player_leaves_nothing_to_say_at_home", async () => {
-    const app = start();
-    await opensAt(app, "the first time, then a song", HOME_SIZE);
-    expect([await welcomes(app), welcomed(app)]).toEqual(["true", false]);
-    await plays(app, THE_CURE);
-    expect(await until(async () => (await surface(app)) === "column" && welcomed(app))).toBe(true);
   }, 2 * HANG);
 
   test("a_track_with_lyrics_opens_at_the_tall_size", async () => {
