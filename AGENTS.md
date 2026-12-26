@@ -38,6 +38,8 @@ person wrote for the video, only correct their timing.
   10 GB GitHub keeps; and a pull request's release builds go without LTO, which `main` and a release have.
 - A workflow installs Ubuntu's packages by `bash scripts/ci/apt.sh PACKAGE...` alone: it leaves out Azure's mirror where that one is slow.
 - Core: `cargo test -p linea-core`
+- Core: how many tracks of a sample get their own lyrics, `docs/spikes/lyrics-gate/README.md`: run it before and after a change to how the
+  lyrics are looked up or judged.
 - Web and scripts: `bun test`
 - App, in the background (Linux, invisible and silent):
   ```sh
