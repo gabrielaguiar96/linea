@@ -74,6 +74,8 @@ jobs:
         if: steps.crispasr.outputs.cache-hit != 'true'
         run: sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
       - name: The helpers, and the config that puts them in the bundle
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           config="$(sh scripts/macos/stage-bundle.sh "$RUNNER_TEMP/stage" --crispasr "$GITHUB_WORKSPACE/crispasr-build/crispasr")"
           echo "BUNDLE_CONFIG=$config" >> "$GITHUB_ENV"
@@ -81,12 +83,28 @@ jobs:
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --target aarch64-apple-darwin --bundles app --config "$BUNDLE_CONFIG"
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: sh scripts/release/with-apple.sh bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --target aarch64-apple-darwin --bundles app --config "$BUNDLE_CONFIG"
       - name: The .dmg
         run: |
           bundle=target/aarch64-apple-darwin/release/bundle
           version="$(plutil -extract CFBundleShortVersionString raw "$bundle/macos/Linea.app/Contents/Info.plist")"
           sh scripts/release/make-dmg.sh "$bundle/macos/Linea.app" "$bundle/dmg/Linea_${version}_aarch64.dmg"
+      - name: Apple's word on the .dmg
+        if: env.LINEA_MAC_SIGNING == 'developer-id'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: sh scripts/release/with-apple.sh sh scripts/release/notarize-dmg.sh target/aarch64-apple-darwin/release/bundle/dmg/Linea_*.dmg
       - name: What the package must be
         run: |
           bundle=target/aarch64-apple-darwin/release/bundle
