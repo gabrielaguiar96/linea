@@ -326,7 +326,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
     // The field is the only search there, and there is no cover to change for the clip; the forms and the queue stay.
     const buttons = await evaluate("JSON.stringify([...document.querySelectorAll('[data-regular-chrome] button')].map((b) => b.dataset.action ?? b.dataset.playerTab ?? b.dataset.view))");
-    expect(JSON.parse(buttons)).toEqual(["hideWindow", "minimize", "oneColumn", "twoColumns", "dock", "queue"]);
+    expect(JSON.parse(buttons)).toEqual(["hideWindow", "minimize", "oneColumn", "twoColumns", "dock", "queue", "account"]);
     const query = (text: string) =>
       evaluate(`(() => { const field = document.querySelector('[data-home-search]'); field.value = ${JSON.stringify(text)}; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()`);
     const scrolled = () => evaluate("(() => { const home = document.querySelector('[data-home]'); return JSON.stringify([getComputedStyle(home).visibility, home.scrollTop]); })()");
@@ -358,8 +358,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   const shares = process.platform !== "darwin" || process.env.LINEA_YTMUSIC_STORED === "1";
   const signIn = () => evaluate("document.querySelector('[data-sign-in]')?.dataset.signIn ?? 'closed'");
   const sheet = async () => (await ctlOk("player", "sheet", "document.querySelector('h1')?.textContent ?? ''")) as { value: string; at: { x: number; y: number; width: number; height: number } };
-  /** The invitation, and Google's page in its place in the sheet. */
+  /** The way in from the window's bar, and Google's page in its place in the sheet. */
   async function sheetOpens() {
+    await until("nobody is in, as YouTube Music says", async () => (await evaluate("String(document.querySelector('[data-action=account] path') !== null)")) === "true");
+    await ctlOk("click", "[data-action=account]");
+    await until("the way in", async () => (await evaluate("String(document.querySelector('[data-action=signIn]:enabled') !== null)")) === "true");
     await ctlOk("click", "[data-action=signIn]");
     await until("Google's page", async () => (await signIn()) === "open");
     await until("in its place", async () => (await sheet()).at.x > 0);
@@ -427,7 +430,6 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect((await titles())[0]).toBe(GRID_TITLE);
     expect(JSON.stringify(made)).not.toMatch(/Ouça|Linea|lineaplay|PLlinea|RDlinea/i);
     console.log(`MEASURE signed in after ${ms} ms, the person's Home ${shelves} ms later`);
-    expect(await evaluate("String(document.querySelector('[data-home-invite]'))")).toBe("null");
     // The way out is the last of the window's bar.
     expect(await evaluate("[...document.querySelectorAll('[data-optic=top-bar] button')].at(-1)?.dataset.action ?? ''")).toBe("account");
     // The page leaves its first asks with no answer: the clips of the queue's songs are asked for again soon.
@@ -587,9 +589,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("silence", async () => ytmusic.sounds().every((sound) => sound.toMs !== null) && (await state()).player?.status.status === "paused");
     await until("signed out", async () => log().includes("signed out of YouTube Music"));
     const calls = ytmusic.calls().length; // the page before may have asked until it closed
-    const ms = await until("the invitation", async () => (await evaluate("String(document.querySelector('[data-home-invite]') !== null)")) === "true");
+    const ms = await until("a Home of nobody's", async () => (await titles()).includes("Músicas para começar"));
     console.log(`MEASURE signed out, a Home of nobody's ${ms} ms later`);
-    expect(await titles()).toContain("Músicas para começar");
     expect(await titles()).not.toContain("Ouça de novo");
     expect(kept()).not.toContain("Ouça de novo");
     // The song waits where it was, and plays with no account.
