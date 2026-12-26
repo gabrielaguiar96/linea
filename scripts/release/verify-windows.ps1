@@ -1,5 +1,5 @@
 # What the Windows installer must do, on a machine that has the Visual C++ runtime (a CI machine: it installs and removes
-# Linea for the current user). Installs in silence, looks at what is there, starts it twice, installs over it, uninstalls.
+# Linea for the current user). Installs in silence, looks at what is there, updates it with no OpenMP, starts it twice, installs over it, uninstalls.
 param([Parameter(Mandatory = $true)][string]$Installer)
 $ErrorActionPreference = "Stop"
 function Fail($why) { throw "verify-windows: $why" }
@@ -45,6 +45,13 @@ $Omp = Join-Path $env:SystemRoot "System32\VCOMP140.dll"
 & icacls $Omp /grant "*S-1-5-32-544:F" | Out-Null
 Rename-Item $Omp "VCOMP140.away"
 if (Test-Path $Omp) { Fail "VCOMP140.dll is still there" }
+
+# Nor does a new version that comes by itself bring them: it does not ask for the administrator (hooks.nsh). As the updater runs it.
+$update = Start-Process $Installer -ArgumentList "/P", "/UPDATE" -PassThru
+if (-not $update.WaitForExit(120000)) { Fail "the update waits for a hand" }
+if ($update.ExitCode -ne 0) { Fail "the update ended with $($update.ExitCode)" }
+if (Test-Path $Omp) { Fail "the update installed the Visual C++ runtime" }
+if (Test-Path (Join-Path $Dir "vc_redist.x64.exe")) { Fail "the update left vc_redist.x64.exe behind" }
 
 # A second start shows the first one and ends. Neither reaches YouTube: the workflow closes its names in the hosts file.
 $log = Join-Path $env:TEMP "linea-first.txt"
