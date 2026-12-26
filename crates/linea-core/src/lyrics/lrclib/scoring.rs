@@ -174,13 +174,17 @@ const OTHER_SCRIPT_PENALTY: i32 = -260;
 
 /// The script most of the song's lyrics are in, among the candidates that say its title. A song named in English may be sung
 /// in Japanese ("Lemon") or have a Chinese translation in the catalog ("Back to You", owner 2026-07-19): its title does not
-/// tell which, and what most people sent does. One named in another alphabet is not sung in the Latin one while there is
+/// tell which, and what most people sent does. One the player names in another alphabet is not sung in the Latin one while there is
 /// another: that is how it reads ("怪獣の花唄", which most people sent in romaji). `None` when no script has more than half of them.
 fn script_of_the_song(track: &LyricsTrackRequest, responses: &[LrcLibLyricsResponse]) -> Option<u32> {
     let named: Vec<_> = responses.iter().filter(|response| title_score(track, response) >= SAME_TITLE).collect();
     let mut scripts: Vec<u32> = named.iter().copied().filter_map(body_script).collect();
     let latin = main_script("a");
-    if named.iter().any(|response| has_other_letters(&response.track_name)) && scripts.iter().any(|script| Some(*script) != latin) {
+    // Read without the artist each says it has, on whichever side of the title and in whatever letters it is there ("BTS (방탄소년단)
+    // 'Dynamite'", "怪獣の花唄 - Vaundy").
+    let in_other_letters = |response: &&&LrcLibLyricsResponse| titles_by(track, &response.artist_name).first().is_some_and(|song| has_other_letters(song));
+    let named_in_other_letters = named.iter().filter(in_other_letters).count() * 2 > named.len();
+    if named_in_other_letters && scripts.iter().any(|script| Some(*script) != latin) {
         scripts.retain(|script| Some(*script) != latin);
     }
     let most = scripts.iter().copied().max_by_key(|script| scripts.iter().filter(|other| *other == script).count())?;

@@ -12,8 +12,8 @@ use super::cache::LyricsCache;
 use super::guards::*;
 use super::provider::{LyricsProvider, ProviderHit};
 use crate::disk;
-use crate::track_normalization::{clean_youtube_title, split_artist_title_parts};
-use crate::types::{doc_relevance_score, song_title_recall, LyricDocument, LyricsTrackRequest};
+use crate::track_normalization::{clean_youtube_title, same_title, says_instrumental, split_artist_title_parts};
+use crate::types::{doc_relevance_score, sings_its_title, song_title_recall, LyricDocument, LyricsTrackRequest};
 
 /// Per-provider budget: lyrics must reach the screen in < 3 s (spec goal 1).
 pub const PROVIDER_BUDGET: Duration = Duration::from_millis(2800);
@@ -78,6 +78,10 @@ impl Resolver {
         if track.title.trim().is_empty() || track.artist.trim().is_empty() {
             return done(None, ResolutionOrigin::NotFound);
         }
+        // Nothing is sung in it, and every source has the words of its sung version.
+        if says_instrumental(&track.title, &track.artist) {
+            return done(None, ResolutionOrigin::NotFound);
+        }
 
         let cached = {
             let (cache, track) = (self.cache.clone(), track.clone());
@@ -126,6 +130,8 @@ impl Resolver {
             let evidence = evidence(track, &document.artist, exact);
             Some((document, evidence))
         };
+        // What LRCLIB said: whether nothing is sung in the track. YouTube Music's lyrics are promised only after that.
+        let (says, mut said) = tokio::sync::watch::channel(None);
         let lrclib = async {
             let (hit, failed) = fetch(&self.lrclib).await;
             let unanswered = hit.as_ref().is_some_and(|hit| hit.unanswered);
@@ -136,6 +142,7 @@ impl Resolver {
             if standing.is_some() {
                 foreseen();
             }
+            says.send_replace(Some(instrumental));
             (standing, failed, unanswered, instrumental)
         };
         // By the video's own id, so there is no wrong song to guard against. Asked from the start, within the same budget, but
@@ -143,7 +150,13 @@ impl Resolver {
         let ytm = async {
             let provider = self.ytm.as_ref().filter(|_| track.video_id.is_some())?;
             let (hit, _) = fetch(provider).await; // its failure is no reason to try again: it is the last layer
-            hit.is_some().then(&foreseen);
+            if hit.is_some() {
+                let instrumental = said.wait_for(Option::is_some).await.is_ok_and(|said| *said == Some(true));
+                if instrumental {
+                    return None;
+                }
+                foreseen();
+            }
             hit.map(|hit| hit.document)
         };
         let others = async { tokio::join!(lrclib, fetch(&self.netease)) };
@@ -157,14 +170,21 @@ impl Resolver {
             }
         };
 
-        let selected = match (netease_hit.filter(|_| !instrumental).and_then(stands), lrclib_doc) {
+        // People mark sung songs as instrumental in LRCLIB too. NetEase says otherwise only with the very song: its names, its
+        // length, and words that sing its title. The artist may be the one the track's title names, on a label's channel.
+        let sings = |(document, sure): &(LyricDocument, u8)| {
+            let same_length = document.length_ms.is_some() && track.duration_ms.is_some() && document.times_are_of(track.duration_ms);
+            let named = same_title(&track.title, &document.track_title, &[&track.artist, &document.artist]) && request_title_vouches_for_doc_artist(&track.title, &document.artist);
+            (*sure == 2 || evidence(track, &document.artist, named) == 2) && same_length && sings_its_title(&track.title, &track.artist, document)
+        };
+        let selected = match (netease_hit.and_then(stands).filter(|standing| !instrumental || sings(standing)), lrclib_doc) {
             (Some((netease, netease_sure)), Some((lrclib, lrclib_sure))) => {
                 let alike = lyrics_text_overlap_score(&netease, &lrclib);
                 // Two texts: the surer one, and between two as sure the more complete.
                 let better_text = alike < 0.3 && (netease_sure, netease.lines.len()) > (lrclib_sure, lrclib.lines.len());
                 // One text, as sure: the one with the times of the recording that plays. The length chooses between two clocks,
-                // never between two songs. Otherwise LRCLIB's times are the better ones.
-                let better_times = alike >= SAME_TEXT && netease_sure >= lrclib_sure && netease.times_are_of(track.duration_ms) && !lrclib.times_are_of(track.duration_ms);
+                // never between two songs, and only when NetEase says its own. Otherwise LRCLIB's times are the better ones.
+                let better_times = alike >= SAME_TEXT && netease_sure >= lrclib_sure && netease.length_ms.is_some() && netease.times_are_of(track.duration_ms) && !lrclib.times_are_of(track.duration_ms);
                 Some(if better_text || better_times { netease } else { lrclib })
             }
             (netease, lrclib) => lrclib.or(netease).map(|(document, _)| document),

@@ -81,7 +81,8 @@ const SAME_RECORDING_MS: u64 = 3_000;
 impl LyricDocument {
     /// Whether it has times, and they may be of a recording of `duration_ms`. A length nobody knows says nothing against them.
     pub fn times_are_of(&self, duration_ms: Option<u64>) -> bool {
-        let known = self.length_ms.zip(duration_ms).filter(|_| self.timing_quality == LyricTimingQuality::Provider);
+        let said = |length: Option<u64>| length.filter(|length| *length > 0);
+        let known = said(self.length_ms).zip(said(duration_ms)).filter(|_| self.timing_quality == LyricTimingQuality::Provider);
         self.synced && known.is_none_or(|(own, playing)| own.abs_diff(playing) <= SAME_RECORDING_MS)
     }
 
@@ -283,9 +284,17 @@ fn song_sung(title: &str, artists: &[&str]) -> String {
 /// How much of the *clean song title* is sung in the document's text ([`crate::text::recall`]): a wrong song's usually does
 /// not say it. 1 when the title has no letters ("10:35"): it cannot be judged, and is not refused for it.
 pub fn song_title_recall(request_title: &str, request_artist: &str, doc: &LyricDocument) -> f64 {
-    let song_title = song_sung(request_title, &[request_artist, &doc.artist]);
-    // Without the guests' credit, which is never sung.
-    crate::text::recall(&strip_parenthetical_feature(&song_title), &doc.text())
+    crate::text::recall(&title_sung(request_title, request_artist, doc), &doc.text())
+}
+
+/// Whether the lyrics sing the song's title, as far as that proves anything: a title with no letters proves nothing.
+pub(crate) fn sings_its_title(request_title: &str, request_artist: &str, doc: &LyricDocument) -> bool {
+    title_sung(request_title, request_artist, doc).chars().any(char::is_alphabetic) && song_title_recall(request_title, request_artist, doc) >= 0.5
+}
+
+/// [`song_sung`] without the guests' credit, which is never sung.
+fn title_sung(title: &str, artist: &str, doc: &LyricDocument) -> String {
+    strip_parenthetical_feature(&crate::track_normalization::strip_feature_suffix(&song_sung(title, &[artist, &doc.artist])))
 }
 
 #[cfg(test)]
@@ -527,6 +536,16 @@ mod tests {
         );
     }
 
+    /// The guest's name is no word of the song's.
+    #[test]
+    fn a_title_with_no_letters_but_its_guests_is_not_sung() {
+        let doc = doc_with_lines("10:35", &["somebody wrote this"]);
+        for title in ["10:35", "10:35 (feat. Ana Luz)", "10:35 [ft. Ana Luz]", "10:35 feat. Ana Luz", "Artist - 10:35 (feat. Ana Luz)"] {
+            assert!(!sings_its_title(title, "Artist", &doc), "{title}");
+        }
+        assert!(sings_its_title("Somebody (feat. Ana Luz)", "Artist", &doc));
+    }
+
     #[test]
     fn song_title_recall_low_for_wrong_song() {
         let doc = doc_with_lines(
@@ -630,7 +649,7 @@ mod timing_quality_tests {
     #[test]
     fn times_are_of_a_recording_as_long_as_their_own() {
         let of = |length_ms| LyricDocument { synced: true, length_ms, ..Default::default() };
-        for (own, playing, theirs) in [(Some(198_000), Some(201_000), true), (Some(198_000), Some(216_480), false), (Some(244_000), Some(220_000), false), (None, Some(1), true), (Some(1), None, true)] {
+        for (own, playing, theirs) in [(Some(198_000), Some(201_000), true), (Some(198_000), Some(216_480), false), (Some(244_000), Some(220_000), false), (None, Some(1), true), (Some(1), None, true), (Some(198_000), Some(0), true), (Some(0), Some(198_000), true)] {
             assert_eq!(of(own).times_are_of(playing), theirs, "{own:?} {playing:?}");
         }
         assert!(LyricDocument { timing_quality: LyricTimingQuality::Calibrated, ..of(Some(198_000)) }.times_are_of(Some(216_480)), "times of the video itself");
