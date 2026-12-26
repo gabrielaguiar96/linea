@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TOP_BAR } from "../lib/look";
-import { adBox, arrowTo, begins, coverSide, coversIn, fieldAt, HOME, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
+import { accountOf, adBox, arrowTo, begins, coverSide, coversIn, fieldAt, HOME, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
@@ -68,21 +68,26 @@ test("what_there_was_stays_whatever_failed", () => {
   ]);
 });
 
-test("the_pill_says_one_thing_the_new_version_first", () => {
+test("the_pill_says_only_the_new_version", () => {
   const home = (more: Partial<HomeState>): HomeState => ({ shelves: [], parts: [], signedIn: true, fresh: true, more: false, error: null, stillIn: false, outdated: false, ...more });
   const update = { kind: "ready", version: "0.2.0" } as const;
   expect(invitation(home({}), null, false)).toBeNull();
   expect(invitation(home({}), update, false)).toBe("ready");
   expect(invitation(home({}), { kind: "available", version: "0.2.0" }, false)).toBe("available");
-  expect(invitation(home({ signedIn: false }), null, false)).toBe("signIn");
+  expect(invitation(home({ signedIn: false }), null, false)).toBeNull();
   expect(invitation(home({ signedIn: false }), update, false)).toBe("ready");
   expect(invitation(home({ signedIn: false }), { kind: "available", version: "0.2.0" }, false)).toBe("available");
-  // With YouTube Music out of reach nobody is invited, and the version is still said.
-  expect(invitation(home({ signedIn: false, fresh: false }), null, false)).toBeNull();
+  // With YouTube Music out of reach the version is still said.
   expect(invitation(home({ signedIn: false, fresh: false }), update, false)).toBe("ready");
   expect(invitation(null, update, false)).toBe("ready");
   expect(invitation(home({ stillIn: true }), update, false)).toBeNull(); // the account that did not go is said there
   for (const signedIn of [true, false]) expect(invitation(home({ signedIn }), update, true)).toBeNull();
+});
+
+test("the_way_in_is_offered_once_youtube_music_says_nobody_is_in_or_does_not_open", () => {
+  const home = (signedIn: boolean, fresh: boolean): HomeState => ({ shelves: [], parts: [], signedIn, fresh, more: false, error: null, stillIn: false, outdated: false });
+  expect([home(false, false), home(false, true), home(true, false), home(true, true)].map(accountOf)).toEqual(["unknown", "out", "in", "in"]);
+  expect([home(false, false), home(true, false)].map((of) => accountOf({ ...of, error: "changed" }))).toEqual(["out", "in"]);
 });
 
 test("a_home_that_does_not_come_is_asked_for_less_and_less_often", () => {

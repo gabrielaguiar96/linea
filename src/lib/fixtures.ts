@@ -221,6 +221,8 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home" | "attached";
   /** O Início, sem rede. */
   home?: HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice };
+  /** O Início ainda diz como se usa o Linea (primeira abertura). */
+  welcome?: boolean;
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -563,6 +565,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** Nada tocando (tela 5, 320×528): a capa vazia, os dois textos e o botão do YouTube. */
   /** O Início: as prateleiras, com uma música tocando, entrando, falhou e ainda sem nada. */
   home: { ...HOME_BASE, name: "home" },
+  "home-welcome": { ...HOME_BASE, name: "home-welcome", welcome: true },
+  "home-welcome-loading": { ...HOME_BASE, name: "home-welcome-loading", welcome: true, home: { ...HOME_SHELVES, shelves: [], fresh: false } },
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
   "home-song-account": { ...HOME_BASE, name: "home-song-account", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true } },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },

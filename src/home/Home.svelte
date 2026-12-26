@@ -19,7 +19,8 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, type UpdateNotice } from "./home";
+  import Welcome from "./Welcome.svelte";
+  import { type Account, accountOf, adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, type UpdateNotice } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
@@ -40,8 +41,9 @@
     song,
     onPlayed,
     onSong,
-    onSignIn,
     onAccount,
+    welcome = false,
+    onWelcomed,
     onSignOut,
     onPlayPause,
     onPrevious,
@@ -64,9 +66,11 @@
     onPlayed: (videoId: string | null) => void;
     /** Back to the song's own screen. */
     onSong: () => void;
-    onSignIn: () => void;
-    /** Whether somebody is signed in, whenever that changes: the way out is in the window's bar. */
-    onAccount: (signedIn: boolean) => void;
+    /** Whose Home it is, whenever that changes: the way in or out is in the window's bar. */
+    onAccount: (account: Account) => void;
+    /** How Linea is used is still to be said. */
+    welcome?: boolean;
+    onWelcomed: () => void;
     onSignOut: () => void;
     onPlayPause: () => void;
     onPrevious: () => void;
@@ -218,7 +222,7 @@
   const invites = $derived(invitation(home, update, failed !== null || page.ad || searched || panel !== undefined));
 
   $effect(() => {
-    if (home) onAccount(home.signedIn);
+    if (home) onAccount(accountOf(home));
   });
 
   function onKey(event: KeyboardEvent) {
@@ -264,8 +268,9 @@
   data-home={shows}
   data-tauri-drag-region
 >
+  {#if welcome && !song && shows !== "failed"}<Welcome onClose={onWelcomed} />{/if}
   {#if shows === "failed"}
-    <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
+    <div class="failed"><StateMessage title={t("homeFailed")} detail={song ? null : t("playSomething")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
   {:else if shows === "loading"}
     <div class="wait" role="status" aria-label={t("homeLoading")}>
       {#each [0, 1] as shelf (shelf)}
@@ -305,9 +310,7 @@
   {/if}
 </div>
 
-{#if invites === "signIn"}
-  <Invite bottom={above} name="signIn" text={t("signInInvite")} button={t("signIn")} action="signIn" onPress={onSignIn} />
-{:else if invites === "available"}
+{#if invites === "available"}
   <Invite bottom={above} name="update" text={t("updateAvailable").replace("{version}", update!.version)} button={t("updateNews")} action="updateNews" onPress={() => void (offline || invoke("update_open_release"))} />
 {:else if invites === "ready"}
   <Invite bottom={above} name="update" text={t("updateReady").replace("{version}", update!.version)} button={t("updateRestart")} action="updateRestart" onPress={() => void (offline || invoke("update_restart"))} />

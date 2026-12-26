@@ -19,7 +19,8 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
  * (`Playing`), in the owner's words
  * (decision of 2026-12-17): a running sync says only "Syncing" ("Sincronizando"), a done one only
  * "Synced" ("Sincronizada"); the step and the source are in the pill's label (`syncPillLabel`) and the
- * percent in its ring (`syncPillPercent`), never in the text.
+ * percent in its ring (`syncPillPercent`), never in the text. Once, it says more (2026-12-26): while the model
+ * downloads, which takes minutes on a slow network, "First time: downloading 500 MB";
  * - no lines: no pill;
  * - a sync running (finding the video, downloading, preparing the model, listening), over lyrics with or
  *   without timing: "Syncing";
@@ -34,6 +35,7 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
  */
 export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
   if (!hasLines || sync === null) return null;
+  if (sync.status === "preparing") return t("syncingFirst", loc);
   if (syncStep(sync, loc) !== null) return t("syncing", loc);
   if (!synced) return t("unsynced", loc);
   return t(sync.status === "corrected" ? "syncCorrected" : "syncUnavailable", loc);
