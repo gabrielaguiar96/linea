@@ -165,8 +165,10 @@ fn beside<'a>(title: &'a str, artists: &[&str]) -> Option<Beside<'a>> {
     let found = match before {
         Some((artist, song)) => Beside { artist, song, last: false },
         None => {
-            // The last of them all: "Artist - Song / Channel".
-            let (song, artist) = LAST.iter().filter_map(|dash| title.rsplit_once(dash)).max_by_key(|(song, _)| song.len()).filter(|(_, last)| is_artist(last))?;
+            // The last of them all: "Artist - Song / Channel". In brackets it is no artist beside the song ("Maneater (Live Aid 1985)"),
+            // but for who sings a cover.
+            let is_last = |last: &str| is_artist(&strip_all_parenthetical(last)) || is_artist(last) && crate::text::words(last).iter().any(|word| word == "cover");
+            let (song, artist) = LAST.iter().filter_map(|dash| title.rsplit_once(dash)).max_by_key(|(song, _)| song.len()).filter(|(_, last)| is_last(last))?;
             Beside { artist, song, last: true }
         }
     };
@@ -248,11 +250,26 @@ fn quoted(title: &str) -> Option<(&str, &str)> {
     })
 }
 
-/// A title without the recording it says it is after a dash, as Spotify writes it ("Song - Remastered 2011", "Song - Live at
-/// the Hall"): `None` when it says none.
+/// A title without the recording it says it is, after a dash as Spotify writes it ("Song - Remastered 2011", "Song - Live at the
+/// Hall") or with none ("Song 1999 Live Video"): `None` when it says none.
 pub(crate) fn without_recording(title: &str) -> Option<&str> {
-    let (song, recording) = DASHES.iter().filter_map(|dash| title.rsplit_once(dash)).max_by_key(|(song, _)| song.len())?;
-    (!song.trim().is_empty() && says_a_recording(recording)).then(|| song.trim())
+    let after_a_dash = DASHES.iter().filter_map(|dash| title.rsplit_once(dash)).max_by_key(|(song, _)| song.len());
+    let song = match after_a_dash.filter(|(_, recording)| says_a_recording(recording)) {
+        Some((song, _)) => song,
+        None => title.match_indices(' ').map(|(at, _)| title.split_at(at)).find(|(_, rest)| is_a_live_label(rest))?.0,
+    };
+    Some(song.trim()).filter(|song| !song.is_empty())
+}
+
+/// Whether the end of a title, with nothing to part it from the song, says only that it is live, or remastered, and the year: two
+/// words or more ("1999 Live Video", "Remastered 2011"). "Long Live" is a song, and so may be anything with a place ("We Live in Time").
+fn is_a_live_label(end: &str) -> bool {
+    let words = crate::text::words(end);
+    let is_a_year = |word: &str| word.len() == 4 && (word.starts_with("19") || word.starts_with("20")) && word.bytes().all(|b| b.is_ascii_digit());
+    !end.contains(|c| BRACKETS.iter().any(|(open, _)| *open == c))
+        && words.len() > 1
+        && words.iter().all(|word| RECORDINGS.contains(&word.as_str()) || ["ao", "en", "video"].contains(&word.as_str()) || is_a_year(word))
+        && words.iter().any(|word| ["live", "vivo", "remaster", "remastered"].contains(&word.as_str()))
 }
 
 /// Whether what comes after a title's dash says which recording of the song it is, and maybe whose ("Skrillex Remix"), or where
@@ -372,9 +389,9 @@ pub(crate) fn normalize_noise_label(label: &str) -> String {
 /// Whether a title's part in brackets says only what the upload is ("Official Music Video", "Lyric-Video", "Áudio Oficial"),
 /// for the lyrics and the covers alike: every word of it is one an upload is described with, and one of them is enough alone.
 pub(crate) fn is_upload_label(label: &str) -> bool {
-    const ENOUGH: [&str; 14] = [
+    const ENOUGH: [&str; 20] = [
         "official", "oficial", "video", "audio", "visualizer", "visualiser", "visualizador", "videoclip", "videoclipe", "lyrics", "lyricvideo",
-        "lyricsvideo", "mv", "youtube",
+        "lyricsvideo", "mv", "youtube", "歌詞", "歌词", "歌詞付き", "歌詞版", "歌词版", "가사",
     ];
     const WITH_THEM: [&str; 15] = ["music", "musical", "lyric", "letra", "clip", "clipe", "com", "con", "with", "hd", "hq", "4k", "uhd", "full", "original"];
     let words = crate::text::words(label);
@@ -445,9 +462,10 @@ pub(crate) fn strip_video_event_suffix(title: &str) -> String {
     title.to_string()
 }
 
-const DASHES: [&str; 3] = [" - ", " – ", " — "];
+/// The underscore is how a big Korean channel writes it ("[MV] IU(아이유) _ Blueming(블루밍)").
+const DASHES: [&str; 4] = [" - ", " – ", " — ", " _ "];
 /// What parts a song from an artist, or a channel, that comes after it.
-const LAST: [&str; 7] = [" - ", " – ", " — ", " / ", "／", " | ", "｜"];
+const LAST: [&str; 8] = [" - ", " – ", " — ", " _ ", " / ", "／", " | ", "｜"];
 
 /// The artist and the song of a title that has both, by its dash or colon alone: for a track that came with no artist.
 /// [`read_title`] is for the others. What says only the recording is no song ("Song - Remastered 2011").
@@ -632,6 +650,9 @@ mod tests {
             ("Artist (예술가) 'Song' MV", "Label", either("Artist (예술가)", "Song", true)),
             ("Artist: Song", "Label", either("Artist", "Song", false)),
             ("Song | Artist", "Label", either("Song", "Artist", true)),
+            ("IU(아이유) _ Song(노래)", "Label", either("IU(아이유)", "Song(노래)", true)),
+            ("Song - Somebody (Artist feat. Guest acoustic cover)", "Artist", song("Song", Some("Somebody (Artist feat. Guest acoustic cover)"))),
+            ("Artist - Song (Big Label 1985)", "Big Label", either("Artist", "Song (Big Label 1985)", true)),
             ("Artist LIVE \"Song\" | one man live tour", "Artist", song("Song", Some("Artist LIVE"))),
             // Names with a dash, a colon or a quote.
             ("Song - Remastered 2011", "Artist", song("Song - Remastered 2011", None)),
@@ -684,6 +705,13 @@ mod tests {
         for title in ["Song - Live to Tell", "Song - Part Two", "Song (Live)", "Remastered"] {
             assert_eq!(without_recording(title), None, "{title}");
         }
+        for title in ["Song 1999 Live Video", "Song Live 2019", "Song Remastered 2011", "Song Ao Vivo"] {
+            assert_eq!(without_recording(title), Some("Song"), "{title}");
+        }
+        for title in ["Long Live", "Live 2019", "We Live in Time", "Live and Let Die", "Summer Mix 2020", "Song 1999", "Summer of 69 Live", "Stand Up Live"] {
+            assert_eq!(without_recording(title), None, "{title}");
+        }
+        assert_eq!(without_recording("Two Words Ao Vivo"), Some("Two Words"));
         assert_eq!(without_tempo("Song (Sped Up) (Twin Version)").as_deref(), Some("Song (Twin Version)"));
         assert_eq!(without_tempo("Song (slowed + reverb)").as_deref(), Some("Song"));
         assert_eq!(without_tempo("Song | slowed down + reverb + lyrics").as_deref(), Some("Song"));
