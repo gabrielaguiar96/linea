@@ -551,3 +551,26 @@ async fn the_times_of_another_artists_song_say_nothing_of_this_ones() {
     assert_eq!(length_of_the_times(playing("Glass Bee", "Mara Vale", 217), &[own, other]).await, Some(217_000));
     assert_eq!(length_of_the_times(playing("Glass Bee", "Mara Vale", 217), &[own, Song { seconds: 198, ..own }]).await, Some(198_000));
 }
+
+/// No name a player may send stops the lookup: each of these beside each, as a title and as an artist.
+#[test]
+fn no_name_breaks_the_rules_of_names() {
+    let pieces = [
+        "İ", "ẞ", "ŉ", "ǅ", "\u{3000}", "\u{a0}", "'", "\"", "“", "「", "」", "《", "【", "】", "(", ")", "（", "[", "]", " - ", "-", ": ", " | ", "／", " / ", "&", " and ", " E ", " x ", ",", "#", "The", "a",
+        "VEVO", " - Topic", "feat. ", "(feat. ", "Live", "- Live at ", "Remastered 2011", "Instrumental", "(Inst.)", "from \"", "Mc ", "嵐", "비", "\u{301}", "\u{200f}", "🎵", "",
+    ];
+    for (i, one) in pieces.iter().enumerate() {
+        for (j, other) in pieces.iter().enumerate() {
+            let third = if (i + j) % 2 == 0 { "" } else { "嵐" };
+            let (name, reverse) = (format!("{one}{other}{third}"), format!("{third}{other} {one}"));
+            for (title, artist) in [(&name, &reverse), (&reverse, &name)] {
+                let track = playing(title, artist, 200);
+                let _ = super::lrclib::names_for_test(&track);
+                let _ = super::guards::evidence(&track, title, true);
+                let _ = super::guards::is_another_artists(&track, artist, title, Some(200_000));
+                let _ = crate::track_normalization::same_title(title, artist, &[artist, title]);
+                let _ = crate::track_normalization::says_instrumental(title, artist);
+            }
+        }
+    }
+}

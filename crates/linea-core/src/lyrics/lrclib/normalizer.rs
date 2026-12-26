@@ -229,3 +229,9 @@ pub(super) fn public_artist_candidates_for_test(track: &LyricsTrackRequest) -> V
 pub(super) fn searches_for_test(track: &LyricsTrackRequest) -> Vec<Search> {
     searches(track)
 }
+
+/// Every name asked for `track`, whatever it is asked with.
+#[cfg(test)]
+pub(in crate::lyrics) fn names_for_test(track: &LyricsTrackRequest) -> usize {
+    searches(track).len() + other_names(track).len() + as_it_came(track).iter().len() + titles_by(track, &track.artist).len()
+}
