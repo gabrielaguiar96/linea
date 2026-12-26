@@ -1,7 +1,7 @@
 //! Wires the core (now-playing source, resolver, playback hub, audio sync) into the Tauri app.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
 #[cfg(feature = "control")]
@@ -12,7 +12,7 @@ use linea_core::lyrics::{LrclibProvider, LyricsCache, LyricsProvider, NetEasePro
 use crate::control::local_audio::{audio_source, sync_fetcher, video_subtitles, AudioSlot, AudioSource, CaptionSlot};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
-use linea_core::playback::{HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
 use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
@@ -58,6 +58,8 @@ pub struct AppContext {
     pub youtube_music: YouTubeMusic,
     /// The covers and thumbnails the page asks for, and the next song's.
     pub pictures: Arc<Pictures>,
+    /// The sync's, which the ticker lets rest (`OnDemandServer::rest`).
+    speech: Arc<OnDemandServer>,
     /// What the person wants under the lyrics; changed by `aux_settings::set_aux` alone.
     pub aux: AuxStore,
     /// What the browser's extension says, and what it may ask (`crate::bridge`).
@@ -223,7 +225,8 @@ impl AppContext {
             Some(engine) => Arc::new(PlayersPage { player: player.clone(), engine: engine.clone() }),
             None => Arc::new(NoPage),
         };
-        let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, page, cache));
+        let speech = Arc::new(OnDemandServer::new(cache.clone(), crate::helpers::mac_crispasr()));
+        let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, page, speech.clone(), cache));
         #[cfg(feature = "control")]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::with_base_url(local_itunes().map_or(ITUNES_SEARCH_URL.to_string(), |url| format!("{url}/search"))));
         #[cfg(not(feature = "control"))]
@@ -238,6 +241,7 @@ impl AppContext {
         Self {
             hub,
             pictures,
+            speech,
             aux,
             router,
             player,
@@ -334,8 +338,8 @@ struct AudioSync {
 impl AudioSync {
     /// Starts nothing: the first session that needs the speech server starts it (the model is a
     /// first-use download, and the server holds GB of RAM), and the same holds for yt-dlp.
-    fn new(fetcher: Arc<dyn AudioFetcher>, page: Arc<dyn PageAudio>, cache: PathBuf) -> Self {
-        Self { fetcher, page, asr: Arc::new(OnDemandServer::new(cache.clone(), crate::helpers::mac_crispasr())), cache }
+    fn new(fetcher: Arc<dyn AudioFetcher>, page: Arc<dyn PageAudio>, asr: Arc<dyn Transcriber>, cache: PathBuf) -> Self {
+        Self { fetcher, page, asr, cache }
     }
 }
 
@@ -353,7 +357,9 @@ impl SyncProvider for AudioSync {
         };
         let mut updates = session::run(request, playhead, self.fetcher.clone(), self.page.clone(), self.asr.clone(), self.cache.clone());
         let (tx, rx) = mpsc::channel(16);
+        let in_use = self.asr.in_use();
         tokio::spawn(async move {
+            let _in_use = in_use; // for as long as the session goes on
             loop {
                 tokio::select! {
                     // The hub dropped the receiver: dropping `updates` stops the session.
@@ -398,10 +404,17 @@ pub fn start_ticker(app: &AppHandle) {
             crate::player::window::watch_main(&app);
             let state = hub.tick(now_ms()).await;
             crate::attached::refresh_with(&app, &state);
+            app.state::<AppContext>().speech.rest(Instant::now(), left_of(&state));
             let _ = app.emit_to("main", STATE_EVENT, &state);
             let _ = tokio::time::timeout(TICK, hub.news()).await;
         }
     });
+}
+
+/// How long until the track that plays ends, when that is known; `None` with none playing.
+fn left_of(state: &AppState) -> Option<Duration> {
+    let np = state.now_playing.as_ref().filter(|np| np.playing)?;
+    Some(Duration::from_millis(np.duration_ms?.saturating_sub(state.position_ms?)))
 }
 
 #[cfg(test)]
@@ -472,6 +485,35 @@ mod tests {
             video_id: None,
             detected_at: std::time::Instant::now(),
         }
+    }
+
+    /// A server that is in use as long as somebody holds it, and speech for nobody.
+    struct Counted(OnDemandServer);
+    #[async_trait::async_trait]
+    impl Transcriber for Counted {
+        async fn transcribe(&self, _: Vec<u8>, _: &str) -> Result<Vec<Word>, AsrError> {
+            unreachable!("nothing is downloaded")
+        }
+        fn in_use(&self) -> Option<linea_sync::asr::InUse> {
+            self.0.in_use()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_speech_server_is_in_use_from_the_start_of_a_session_to_its_end() {
+        let cache = tempfile::tempdir().unwrap();
+        let asr = Arc::new(Counted(OnDemandServer::new(cache.path().to_path_buf(), None)));
+        let sync = AudioSync::new(Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(None) }), Arc::new(NoPage), asr.clone(), cache.path().to_path_buf());
+        assert!(!asr.0.is_in_use());
+        let rx = sync.start(request(), Arc::new(|| Some(0)));
+        assert!(asr.0.is_in_use(), "before anything of it runs");
+        drop(rx);
+        let ends = async {
+            while asr.0.is_in_use() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), ends).await.expect("the session let it go in 5 s");
     }
 
     #[tokio::test]

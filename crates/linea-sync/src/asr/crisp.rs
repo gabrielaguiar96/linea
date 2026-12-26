@@ -187,6 +187,7 @@ impl Backoff {
 }
 
 struct State {
+    /// `None` after a failure, until its restart (`backoff`), and while the server rests ([`CrispServer::rest`]).
     running: Option<Running>,
     backoff: Backoff,
 }
@@ -216,6 +217,25 @@ impl CrispServer {
     /// Failed requests and failed restarts so far.
     pub fn crashes(&self) -> u32 {
         self.crashes.load(Ordering::SeqCst)
+    }
+
+    /// Stops the process, whose memory is then the machine's again; the next [`warm`](Transcriber::warm) or chunk starts it.
+    /// Its rest is no failure. `is_due` is asked under the server's lock: a session that begins after it says so waits here
+    /// for the server to stop, and starts it again. `false`: it is at work, not due, or not there.
+    pub(crate) fn rest(&self, is_due: impl FnOnce() -> bool) -> bool {
+        let Ok(mut state) = self.state.try_lock() else { return false };
+        state.running.is_some() && is_due() && state.running.take().is_some() // stops in the background
+    }
+
+    /// Starts the process that is not there, and gives its port. A failed start counts as any other failure.
+    async fn wake(&self, state: &mut State) -> Result<u16, AsrError> {
+        match launch(&self.bin, &self.model, &self.client).await {
+            Ok(running) => Ok(state.running.insert(running).port),
+            Err(error) => {
+                self.crashed(state, &error.to_string());
+                Err(error)
+            }
+        }
     }
 
     /// The last lines the running server wrote to stderr (its backend and devices, at startup).
@@ -249,13 +269,7 @@ impl Transcriber for CrispServer {
                 if let Some(at) = state.backoff.restart_at() {
                     tokio::time::sleep_until(at).await;
                 }
-                match launch(&self.bin, &self.model, &self.client).await {
-                    Ok(running) => state.running.insert(running).port,
-                    Err(error) => {
-                        self.crashed(&mut state, &error.to_string());
-                        return Err(AsrError::ChunkFailed(error.to_string()));
-                    }
-                }
+                self.wake(&mut state).await.map_err(|error| AsrError::ChunkFailed(error.to_string()))?
             }
         };
         match request(&self.client, port, wav, language).await {
@@ -269,6 +283,17 @@ impl Transcriber for CrispServer {
                 Err(AsrError::ChunkFailed(why))
             }
         }
+    }
+
+    /// Starts the server that rests. One that failed waits for its restart with the next chunk, as ever.
+    async fn warm(&self) -> Result<(), AsrError> {
+        let mut state = self.state.lock().await;
+        if state.running.is_none() && state.backoff.restart_at().is_none() {
+            let started = Instant::now();
+            self.wake(&mut state).await?;
+            tracing::info!(at_ms = crate::timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "speech server back from its rest");
+        }
+        Ok(())
     }
 }
 
