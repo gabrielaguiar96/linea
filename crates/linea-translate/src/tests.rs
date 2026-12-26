@@ -591,6 +591,19 @@ async fn after_a_skip_the_lines_there_come_next() {
     assert_eq!(last_lines(&events).len(), 20);
 }
 
+/// With the line being sung first, each one would come as the next is sung already, for as long as the machine is behind.
+#[tokio::test]
+async fn one_line_at_a_time_the_next_one_goes_before_the_one_being_sung() {
+    let (_, cache, _dir) = four();
+    let (playhead, sung) = watch::channel(Some(2));
+    let translator = Arc::new(Fake { size: 1, skips: Some((3, 6, playhead)), ..Fake::default() });
+    let (request, _) = request(Some("ko"), 8, None);
+    let events = all(run((request, sung), translator.clone(), cache)).await;
+    let asked: Vec<String> = translator.asked.lock().unwrap().iter().map(|(lines, _)| lines[0].clone()).collect();
+    assert_eq!(asked, ["l3", "l2", "l4", "l5", "l7", "l6", "l0", "l1"], "line 6 is sung from the fourth on");
+    assert_eq!(last_lines(&events).len(), 8);
+}
+
 #[tokio::test]
 async fn unsynced_lyrics_start_at_the_top() {
     for playhead in [None, Some(6)] {

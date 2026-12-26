@@ -119,10 +119,13 @@ fn percents(events: &Events) -> crate::Progress {
 }
 
 /// The lines that go next, `size` in a row at most: from the first one not `asked` yet of those from the line being sung to the
-/// end, or, with none left there, of those from the top. `None`: they all went.
+/// end, or, with none left there, of those from the top. One line at a time, on a machine that is slow, the line after the one
+/// being sung goes before all: the one being sung is over as its translation comes. `None`: they all went.
 fn next_batch(asked: &[bool], playhead: Option<usize>, size: usize) -> Option<Range<usize>> {
-    let from = playhead.filter(|line| *line < asked.len()).unwrap_or(0);
-    let first = (from..asked.len()).chain(0..from).find(|line| !asked[*line])?;
+    let sung = playhead.filter(|line| *line < asked.len());
+    let from = sung.unwrap_or(0);
+    let next = sung.filter(|_| size == 1).map(|line| line + 1).filter(|line| *line < asked.len());
+    let first = next.into_iter().chain(from..asked.len()).chain(0..from).find(|line| !asked[*line])?;
     let row = asked[first..].iter().take(size.max(1)).take_while(|asked| !**asked).count();
     Some(first..first + row)
 }

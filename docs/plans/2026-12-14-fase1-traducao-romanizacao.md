@@ -730,7 +730,8 @@ Feita antes da tradução, em um PR só dela: a Task 1 no Step 6, a Task 3, e da
   - **O Opus-MT**, dentro do processo, não tem como ser suspenso: vai de 4 em 4 linhas, e o trecho tem no máximo ~1 s de lote ao lado, em vez de 2,5 s com 16. As primeiras linhas também chegam antes; a letra inteira leva mais (de 4,8 para 7,1 s em inglês e de 4,5 para 5,6 s em espanhol, nas máquinas do GitHub).
 - **Windows sem o Visual C++:** o app abre e mostra as letras, como antes da tradução. O `linea.exe` só carrega a `VCOMP140.dll` quando um Opus-MT é usado (`/DELAYLOAD`), depois de conferir que ela existe; sem ela, a pílula diz `windows-runtime` antes de qualquer download. O `verify-windows.ps1` lê a tabela de imports e abre o app com a DLL retirada.
 - **Resposta que não vale:** cortada (`finish_reason` diferente de `stop`), sem JSON ou com outro número de linhas é erro do lote inteiro: nada dela aparece, entra na conversa ou vai para o cache, e a letra é traduzida de novo na próxima vez. Uma linha comprida demais para a original (repetição) perde só ela, também sem cache. A resposta tem lugar reservado no contexto de 4096 antes da conversa anterior.
-- **Pular a música:** a sessão sabe a cada lote qual é a linha cantada, e o próximo lote é o de lá. O original e a romanização aparecem na hora; a tradução, quando o lote de lá volta.
+- **Qual linha vai primeiro:** a sessão sabe a cada lote qual é a linha cantada, e o próximo lote começa nela. Com 1 linha por lote (o Qwen só na CPU), a seguinte vai antes: a cantada já teria passado quando a tradução dela chegasse, e a pessoa veria cada uma atrasada.
+- **Pular a música:** o próximo lote é o de lá. O original e a romanização aparecem na hora; a tradução, quando o lote de lá volta.
 
 ## Decisões do dono
 
