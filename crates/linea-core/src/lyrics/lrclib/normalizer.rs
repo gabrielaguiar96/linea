@@ -1,45 +1,56 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/lrclib/normalizer.rs
 use super::super::LyricsTrackRequest;
 use super::client::Search;
+use crate::artist::one_writing;
+use crate::text::{script_runs, words};
+use crate::types::strip_parenthetical_feature;
 use crate::track_normalization::{
-    clean_youtube_title, join_compound_surname, normalize_for_match, split_artist_title_parts,
-    split_youtube_artist_prefix, strip_all_parenthetical, strip_feature_suffix,
-    strip_terminal_punctuation, strip_vevo_suffix,
+    clean_youtube_title, is_channel_artist, join_compound_surname, normalize_for_match, read_title, song_of, split_artist_title_parts, strip_all_parenthetical,
+    strip_feature_suffix, strip_terminal_punctuation, strip_vevo_suffix, unquoted, without_recording, without_tempo, Reading,
 };
 
-/// Build the ordered list of artist-candidate strings to try when looking
-/// up a track on LRCLIB. The order matters: the first candidate is the
-/// most likely match, the rest are fallbacks (cleaned track-title
-/// inference, joined featured-artist strings, etc.).
+/// The artists to look a track up by, the likeliest first.
 pub(super) fn artist_candidates(track: &LyricsTrackRequest) -> Vec<String> {
     let mut candidates = Vec::new();
-    let inferred_artist = split_artist_title_parts(&clean_youtube_title(&track.title))
-        .map(|(artist, _)| strip_vevo_suffix(artist));
-    let featured_artists = cleaned_featured_artists(track);
-
-    if artist_metadata_looks_contaminated(&track.artist, &track.title) {
-        if let Some(artist) = inferred_artist.as_deref() {
-            push_unique_candidate(&mut candidates, artist);
-        }
+    let title = clean_youtube_title(&track.title);
+    // The title's own artist: the channel's may be another, or have more than the artist in it ("Label and Artist").
+    let (named, song, likely) = match read_title(&title, &track.artist) {
+        Reading::Either { artist, song, likely } => (Some(artist), song, likely),
+        Reading::Song { song, artist } => (artist, song, true),
+    };
+    let named = named.map(strip_feature_suffix);
+    // As it is written: "NewJeans" and "OneRepublic" are no channel's words run together.
+    let push = |candidates: &mut Vec<String>, artist: &str| {
+        let artist = if is_channel_artist(artist) { strip_vevo_suffix(artist) } else { artist.to_string() };
+        push_unique_candidate(candidates, &one_writing(&artist, song));
+        push_unique_candidate(candidates, &artist);
+        push_unique_candidate(candidates, &strip_vevo_suffix(&artist));
+    };
+    // Of two that are the same artist, the one with nothing else in it: "Queen" and not "Live Aid and Queen Official", "Vaundy" and
+    // not "Vaundy LIVE".
+    let less = |artist: &str| crate::artist::same_artist(artist, &track.artist) && words(&strip_vevo_suffix(&track.artist)).len() < words(artist).len();
+    if let Some(artist) = named.as_deref().filter(|artist| likely && !less(artist)) {
+        push(&mut candidates, artist);
     }
 
-    let vevo_stripped = strip_vevo_suffix(&track.artist);
-    push_unique_candidate(&mut candidates, &vevo_stripped);
-
-    if let Some(joined) = join_compound_surname(&vevo_stripped) {
+    let came = strip_vevo_suffix(&track.artist);
+    push(&mut candidates, &track.artist);
+    if let Some(joined) = join_compound_surname(&came) {
         push_unique_candidate(&mut candidates, &joined);
     }
-
     push_unique_candidate(&mut candidates, &track.artist);
-    push_featured_artist_candidates(&mut candidates, track, &featured_artists);
-
-    if !artist_metadata_looks_contaminated(&track.artist, &track.title) {
-        if let Some(artist) = inferred_artist.as_deref() {
-            push_unique_candidate(&mut candidates, artist);
-        }
+    push_featured_artist_candidates(&mut candidates, track, &cleaned_featured_artists(track));
+    if let Some(artist) = &named {
+        push(&mut candidates, artist);
     }
 
     candidates
+}
+
+/// The artist and the title the track is searched for in a catalog, as its title and its artist say them.
+pub(in crate::lyrics) fn likeliest_name(track: &LyricsTrackRequest) -> (String, String) {
+    let first = |candidates: Vec<String>| candidates.into_iter().next().unwrap_or_default();
+    (first(artist_candidates(track)), first(title_candidates(&track.title, &track.artist)))
 }
 
 pub(super) fn cleaned_featured_artists(track: &LyricsTrackRequest) -> Vec<String> {
@@ -82,93 +93,88 @@ fn push_featured_artist_candidates(
     );
 }
 
-fn artist_metadata_looks_contaminated(artist: &str, title: &str) -> bool {
-    let cleaned = clean_youtube_title(artist);
-    if cleaned != artist.trim() || split_artist_title_parts(&cleaned).is_some() {
-        return true;
-    }
-    // If the title has an "Artist - Song" structure and the inferred
-    // artist doesn't match the metadata, the metadata is likely a
-    // YouTube channel name (e.g., "Jimmy Kimmel Live" for an Olivia
-    // Rodrigo performance).
-    if let Some((inferred_artist, _)) = split_artist_title_parts(&clean_youtube_title(title)) {
-        if normalize_for_match(inferred_artist) != normalize_for_match(artist) {
-            return true;
-        }
-    }
-    false
+/// The other artists and titles the track may be kept under, asked for along with the likeliest: as they came where the title was
+/// read as "Artist - Song" (a song may have a dash in its name), as an "Artist: Song" where it was not, and without the recording
+/// its title says ("Song - Remastered 2011").
+pub(super) fn other_names(track: &LyricsTrackRequest) -> Vec<(String, String)> {
+    let title = clean_youtube_title(&track.title);
+    let as_written = |artist: &str| if is_channel_artist(artist) { strip_vevo_suffix(artist) } else { artist.to_string() };
+    let came = as_written(&track.artist);
+    let (artist, song, other) = match read_title(&title, &track.artist) {
+        Reading::Either { likely: true, .. } => (came.clone(), title.as_str(), Some((came, title.as_str()))),
+        Reading::Either { artist, song, .. } => (came, title.as_str(), Some((as_written(artist), song))),
+        Reading::Song { song, .. } => (artist_candidates(track).into_iter().next().unwrap_or_default(), song, None),
+    };
+    let studio = without_recording(song).map(|studio| (artist, studio));
+    let names = studio.into_iter().chain(other).filter(|(artist, _)| !artist.is_empty());
+    names.map(|(artist, song)| (artist, strip_feature_suffix(song))).collect()
 }
 
-/// What LRCLIB is searched for, all at once, two to four: the artist and the title, as read from what came; the title alone,
-/// which finds the song kept under the artist's name in another script; and, where the title was read as "Artist - Title" with
-/// another artist than the one that came, the two as they came: a song may have a dash in its name; and a title with marks its
-/// script may leave out, without them.
+/// What LRCLIB is searched for, all at once, two to five: the artist and the title, as read from what came; the title alone,
+/// which finds the song kept under the artist's name in another script; the other names it may have ([`other_names`]); and a title
+/// with marks its script may leave out, without them.
 pub(super) fn searches(track: &LyricsTrackRequest) -> Vec<Search> {
-    let titles = title_candidates(&track.title);
+    let titles = title_candidates(&track.title, &track.artist);
     let Some(title) = titles.first() else { return Vec::new() };
     let artists = artist_candidates(track);
     let named = |artist: &str, title: &str| format!("{artist} {title}").trim().to_string();
     let mut searches = vec![Search::Words(named(artists.first().map_or("", String::as_str), title)), Search::Title(title.clone())];
-    let artist = strip_vevo_suffix(&track.artist);
-    if artists.first().is_some_and(|first| !artist.is_empty() && !crate::text::names_overlap(first, &artist)) {
-        searches.push(Search::Words(named(&artist, &clean_youtube_title(&track.title))));
-    }
+    searches.extend(other_names(track).into_iter().map(|(artist, title)| Search::Words(named(&artist, &strip_parenthetical_feature(&title)))));
     searches.extend(crate::text::without_marks(title).map(Search::Title));
     searches
 }
 
-pub(super) fn title_candidates(title: &str) -> Vec<String> {
+/// The names the song may go by, the likeliest first.
+pub(super) fn title_candidates(title: &str, artist: &str) -> Vec<String> {
     let mut candidates = Vec::new();
     let cleaned = clean_youtube_title(title);
-    let stripped_all = strip_all_parenthetical(&cleaned);
-    let split_title = split_youtube_artist_prefix(&cleaned);
-    let split_title_again = split_title.as_deref().and_then(split_youtube_artist_prefix);
-    let without_features = strip_feature_suffix(&cleaned);
-    let split_without_features = split_youtube_artist_prefix(&without_features);
-    let split_without_features_again = split_without_features
-        .as_deref()
-        .and_then(split_youtube_artist_prefix);
-    let without_terminal_punctuation = strip_terminal_punctuation(&without_features);
-    let split_without_terminal_punctuation = split_without_features
-        .as_deref()
-        .map(strip_terminal_punctuation);
-    let split_without_terminal_punctuation_again = split_without_features_again
-        .as_deref()
-        .map(strip_terminal_punctuation);
-    let split_title_without_terminal_punctuation =
-        split_title.as_deref().map(strip_terminal_punctuation);
-    let split_title_without_terminal_punctuation_again =
-        split_title_again.as_deref().map(strip_terminal_punctuation);
-    let split_stripped_all = split_youtube_artist_prefix(&stripped_all);
-
-    for candidate in [
-        split_without_terminal_punctuation_again
-            .as_deref()
-            .unwrap_or_default(),
-        split_without_features_again.as_deref().unwrap_or_default(),
-        split_title_without_terminal_punctuation_again
-            .as_deref()
-            .unwrap_or_default(),
-        split_title_again.as_deref().unwrap_or_default(),
-        split_without_terminal_punctuation
-            .as_deref()
-            .unwrap_or_default(),
-        split_without_features.as_deref().unwrap_or_default(),
-        split_title_without_terminal_punctuation
-            .as_deref()
-            .unwrap_or_default(),
-        split_title.as_deref().unwrap_or_default(),
-        split_stripped_all.as_deref().unwrap_or_default(),
-        without_terminal_punctuation.as_str(),
-        without_features.as_str(),
-        stripped_all.as_str(),
-        cleaned.as_str(),
-        title,
-    ] {
-        push_unique_candidate(&mut candidates, candidate);
+    match read_title(&cleaned, artist) {
+        Reading::Song { song, .. } => push_names(&mut candidates, song),
+        Reading::Either { song, likely: true, .. } => {
+            push_names(&mut candidates, song);
+            if let Some((_, song)) = split_artist_title_parts(song).filter(|_| artist.trim().is_empty()) {
+                push_names(&mut candidates, song);
+            }
+        }
+        Reading::Either { song, .. } => {
+            push_names(&mut candidates, &cleaned);
+            push_names(&mut candidates, song);
+        }
     }
-
+    push_names(&mut candidates, &cleaned);
+    push_unique_candidate(&mut candidates, title);
     candidates
+}
+
+/// The names of the song for who is sure of the artist: a catalog's song by `artist` is compared with these.
+pub(super) fn titles_by(track: &LyricsTrackRequest, artist: &str) -> Vec<String> {
+    let mut candidates = Vec::new();
+    let cleaned = clean_youtube_title(&track.title);
+    push_names(&mut candidates, song_of(&cleaned, &[&track.artist, artist]));
+    push_names(&mut candidates, &cleaned);
+    candidates
+}
+
+/// `song` without how fast it is played: without its guests, without what ends its sentence, as it is, without what is in brackets,
+/// without the recording it says it is, and in each of its scripts.
+fn push_names(candidates: &mut Vec<String>, song: &str) {
+    let as_sung = without_tempo(song);
+    let song = as_sung.as_deref().unwrap_or(song);
+    if let Some(name) = unquoted(song) {
+        push_unique_candidate(candidates, name);
+    }
+    let without_features = strip_feature_suffix(song);
+    push_unique_candidate(candidates, &strip_terminal_punctuation(&without_features));
+    push_unique_candidate(candidates, &without_features);
+    push_unique_candidate(candidates, &strip_terminal_punctuation(song));
+    push_unique_candidate(candidates, song);
+    push_unique_candidate(candidates, &strip_all_parenthetical(song));
+    if let Some(studio) = without_recording(song) {
+        push_unique_candidate(candidates, studio);
+        push_unique_candidate(candidates, &strip_all_parenthetical(studio));
+    }
+    let runs = script_runs(&strip_all_parenthetical(song));
+    runs.iter().filter(|_| runs.len() > 1).for_each(|run| push_unique_candidate(candidates, run));
 }
 
 /// Add `candidate` to `candidates` if non-empty and not already present.
@@ -193,7 +199,7 @@ fn push_unique_candidate(candidates: &mut Vec<String>, candidate: &str) {
 
 #[cfg(test)]
 pub(super) fn public_title_candidates_for_test(title: &str) -> Vec<String> {
-    title_candidates(title)
+    title_candidates(title, "")
 }
 
 #[cfg(test)]

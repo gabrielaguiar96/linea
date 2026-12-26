@@ -28,6 +28,7 @@ mod tests;
 
 #[allow(unused_imports)]
 pub use conversion::*;
+pub(in crate::lyrics) use normalizer::likeliest_name;
 pub use fetch::{fetch_lyrics, LRCLIB_BASE_URL};
 #[allow(unused_imports)]
 pub use types::*;

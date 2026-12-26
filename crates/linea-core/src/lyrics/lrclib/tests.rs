@@ -837,9 +837,9 @@ fn title_candidates_snapshot_for_la_fama() {
         candidates,
         vec![
             "LA FAMA",
-            "LA FAMA  ft. The Weeknd",
+            "LA FAMA ft. The Weeknd",
             "ROSALÍA - LA FAMA",
-            "ROSALÍA - LA FAMA  ft. The Weeknd",
+            "ROSALÍA - LA FAMA ft. The Weeknd",
             "ROSALÍA - LA FAMA (Official Video) ft. The Weeknd",
         ]
     );
