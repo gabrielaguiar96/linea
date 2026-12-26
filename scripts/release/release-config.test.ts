@@ -187,7 +187,7 @@ describe("release workflow", () => {
       }
     }
     const { publish } = workflow("release").jobs;
-    expect(said(publish)).toContain('gh release create "$TAG" --draft --verify-tag');
+    expect(said(publish)).toMatch(/assemble\.sh packages release .*\n\s*bun scripts\/release\/trusted\.ts release "\$VERSION"\n\s*gh release create "\$TAG" --draft --verify-tag/);
     expect(publish.needs).toEqual(["check", "packages", "update"]);
   });
 

@@ -14,9 +14,9 @@ fail() { echo "owner-key: $1" >&2; exit 1; }
 secrets="$(gh secret list -R "$REPO")" || fail "gh has no access to the secrets of $REPO; nothing was changed"
 case "$secrets" in *TAURI_SIGNING_PRIVATE_KEY*) fail "$REPO has a key already; nothing was changed" ;; esac
 
-read -r -s -p "A password for the key (12 characters or more): " password; echo
+IFS= read -r -s -p "A password for the key (12 characters or more): " password; echo
 [ "${#password}" -ge 12 ] || fail "too short; nothing was changed"
-read -r -s -p "Again: " again; echo
+IFS= read -r -s -p "Again: " again; echo
 [ "$password" = "$again" ] || fail "they are not the same; nothing was changed"
 
 umask 077
