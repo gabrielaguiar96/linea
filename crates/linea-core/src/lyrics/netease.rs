@@ -360,6 +360,7 @@ pub async fn fetch_lyrics(
             synced: true,
             lines,
             length_ms: duration_ms,
+            catalog_id: Some(song.id),
             ..Default::default()
         },
     }))

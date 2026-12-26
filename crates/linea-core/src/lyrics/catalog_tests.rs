@@ -346,6 +346,39 @@ async fn netease_is_asked_for_the_song_and_judged_as_lrclib_is() {
     }
 }
 
+/// Each source says which of its lyrics these are, the very ones that were chosen, and the disk keeps it.
+#[tokio::test]
+async fn the_lyrics_bring_their_number_in_the_catalog_and_the_cache_keeps_it() {
+    let twice = |track: LyricsTrackRequest, lrclib: Arc<dyn LyricsProvider>, netease: Arc<dyn LyricsProvider>| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let resolver = Resolver::new(lrclib, netease, LyricsCache::open(dir.path().to_path_buf()));
+        let first = resolver.resolve(&track).await;
+        let again = resolver.resolve(&track).await;
+        [first, again].map(|out| (out.origin, out.document.unwrap().catalog_id))
+    };
+    // By its very names (`/api/get`), and by a search, which finds another artist's too.
+    let songs = [song("Glass Bee", "Ana Luz", 200, "another's"), song("Paper Boat", "Mara Vale", 200, "row"), song("Glass Bee", "Mara Vale", 200, "buzz")];
+    for (title, number) in [("Paper Boat", 1), ("Glass Bee (Official Video)", 2)] {
+        let (url, _) = serve(lrclib_of(songs.to_vec())).await;
+        let asked = twice(playing(title, "Mara Vale", 200), Arc::new(LrclibProvider::with_base_url(url)), Arc::new(Empty)).await;
+        assert_eq!(asked, [(ResolutionOrigin::Lrclib, Some(number)), (ResolutionOrigin::Cache, Some(number))], "{title}");
+    }
+    let (url, asked) = serve(Box::new(|target| {
+        let found = |id: u32, artist: &str| serde_json::json!({ "id": id, "name": "Glass Bee", "artists": [{ "name": artist }], "duration": 200_000 });
+        let lines: String = (1..8).map(|i| format!("[00:{i}0.00]walking {i}\n")).collect();
+        let body = if target.starts_with("/api/search") {
+            serde_json::json!({ "code": 200, "result": { "songs": [found(11, "Ana Luz"), found(1_901_371_647, "Mara Vale")] } })
+        } else {
+            serde_json::json!({ "code": 200, "lrc": { "lyric": lines } })
+        };
+        (200, body.to_string())
+    }))
+    .await;
+    let [first, _] = twice(playing("Glass Bee", "Mara Vale", 200), Arc::new(Empty), Arc::new(NetEaseProvider::with_base_url(url))).await;
+    assert_eq!(first, (ResolutionOrigin::NetEase, Some(1_901_371_647)));
+    assert!(asked.lock().unwrap()[1].contains("id=1901371647&"), "the lyrics are that song's");
+}
+
 #[tokio::test]
 async fn another_artists_song_of_the_same_name_is_never_the_tracks() {
     // Artists that share a word, as many do: "The …", "Lil …", "MC …".
