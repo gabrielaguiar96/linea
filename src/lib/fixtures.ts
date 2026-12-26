@@ -813,6 +813,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "nolyrics-all-buttons": { ...BASE, name: "nolyrics-all-buttons", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none", regular: WITH_CLIP, withHome: true },
   /** A fila que parou num item que não toca: "Remover" nele, no lugar do equalizador. */
   "playing-queue-blocked": { ...BASE, name: "playing-queue-blocked", title: "The Key", cover: COVERS.addressedToTheStars, coverIsImage: true, regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: 2 } } },
+  /** A fila que pulou um item que não toca: ele está entre os já tocados. */
+  "playing-queue-skipped": { ...BASE, name: "playing-queue-skipped", title: "Let It In", cover: COVERS.ashes, coverIsImage: true, regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: 3 } } },
   /** A fila sem nada nela. */
   "playing-queue-empty": { ...BASE, name: "playing-queue-empty", cover: COVERS.dark, coverIsImage: true, regular: { panel: "queue", queue: { items: [], current: null } } },
   /** A mesma fila no lado a lado: dona da coluna da direita. */
