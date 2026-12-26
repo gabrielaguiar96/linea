@@ -43,7 +43,8 @@ export interface Placed {
   ad: Rect | null;
   /** The clip's layout. */
   player: PlayerLayout | null;
-  /** The bar shows the line after the current one: a bar as low as 54 px has no room for it over the progress. */
+  /** The bar shows its second row, the end of the current line or the line after it: a bar as low as 54 px has no room for
+   *  it over the progress. */
   next: boolean;
 }
 
@@ -58,7 +59,7 @@ export interface Asked {
   alert: boolean;
   /** The pill's band is kept (there are lines). */
   band: boolean;
-  /** The bar shows the current line, not the title; and the one after it. */
+  /** The bar shows the current line, not the title; and has something for the row under it. */
   line: boolean;
   next: boolean;
   /** The search or the queue is open. */
@@ -310,16 +311,21 @@ function clipPlaces(asked: Asked): Placed {
 /** The bar's expand button, and what is before it. */
 const EXPAND = TRANSPORT.bar.skip + HIT;
 
+/** What the bar has on its right, before its padding: the transport, with a track, and the button that expands it. */
+const barControls = (hasTrack: boolean) => EXPAND + (hasTrack ? transportWidth(TRANSPORT.bar.play, TRANSPORT.bar.skip, TRANSPORT.bar.gap) + TRANSPORT.bar.gap - HIT : 0);
+const BAR_TEXT_X = DOCK.padX + DOCK.cover + DOCK.gap;
+
+/** The room the bar's text has in a window `width` wide: what the current line is cut by (`Playing.svelte`). */
+export const barTextWidth = (width: number, hasTrack: boolean): number => Math.max(0, width - DOCK.padX - barControls(hasTrack) - DOCK.gap - BAR_TEXT_X);
+
 function barPlaces(asked: Asked): Placed {
   const { width, height } = asked;
   const strip = dockBarHeight(height);
   const top = (height - strip) / 2;
   const { play, skip, gap } = TRANSPORT.bar;
-  const buttons = asked.hasTrack ? transportWidth(play, skip, gap) + gap - HIT : 0;
-  const controls = buttons + EXPAND;
-  const progress = dockProgressRect(width, strip, width - DOCK.padX - controls);
-  const x = DOCK.padX + DOCK.cover + DOCK.gap;
-  const text = Math.max(0, width - DOCK.padX - controls - DOCK.gap - x);
+  const progress = dockProgressRect(width, strip, width - DOCK.padX - barControls(asked.hasTrack));
+  const x = BAR_TEXT_X;
+  const text = barTextWidth(width, asked.hasTrack);
   const lineH = DOCK.linePx * BAR_LINE.line;
   const nextLine = BAR_LINE.gap + DOCK.nextPx * BAR_LINE.next;
   const next = asked.next && (strip + lineH + nextLine) / 2 <= progress.y;
