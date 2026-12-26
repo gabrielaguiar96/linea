@@ -32,6 +32,9 @@ const SHORTEST_MS: u64 = 1_000;
 /// How long lyrics that were found wait, at most, for the same song asked for without its length: the two were asked at once.
 const OTHER_WAIT: Duration = Duration::from_millis(500);
 
+/// Since the first question, the last moment for lyrics that were found to wait for anything: past [`PROVIDER_BUDGET`] they are lost.
+const LATEST: Duration = PROVIDER_BUDGET.saturating_sub(OTHER_WAIT);
+
 /// Two lines that start this near do so at the same time.
 const SAME_TIME_MS: u64 = 1_000;
 
@@ -94,7 +97,13 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
     let asked = searches(track);
     let mut answers = asked.iter().map(|asked| Box::pin(search(base_url, track, asked))).collect::<Vec<_>>();
     let mut found: Vec<LrcLibLyricsResponse> = Vec::new();
-    for answer in join_all(&mut answers).await {
+    // Lyrics already found are not lost to a slow search: they are shown in time, and asked for again the next time.
+    let in_time = match translated {
+        Some(_) => tokio::time::timeout_at(started + LATEST, join_all(&mut answers)).await.ok(),
+        None => Some(join_all(&mut answers).await),
+    };
+    let searched = in_time.is_some();
+    for answer in in_time.into_iter().flatten() {
         match answer {
             Ok(songs) => found.extend(songs.into_iter().filter(|song| !found.iter().any(|other| other.id == song.id)).collect::<Vec<_>>()),
             Err(error) => failure = Some(error),
@@ -112,7 +121,7 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
         hit(song, own_ms, exact, failure.is_some())
     });
     if let Some((found, own_ms, told)) = translated.filter(|(found, ..)| best.as_ref().is_none_or(|hit| !hit.exact || main_script(&hit.document.text()) == script_of(found))) {
-        return Ok(hit(found, own_ms, true, failure.is_some() || !told));
+        return Ok(hit(found, own_ms, true, failure.is_some() || !told || !searched));
     }
     // Under the very title and artist, it has no words: what else has some is another version, with who sings it.
     if instrumental && best.as_ref().is_none_or(|hit| !hit.exact || credits_another(&hit.document.artist, &track.title, &[&track.artist])) {
@@ -210,8 +219,7 @@ impl<'a> Round<'a> {
     }
 
     /// [`own_length`] of `found` against the same song asked for without its length, and whether that was answered: in
-    /// [`OTHER_WAIT`], or it is as `found` says, for now. Lyrics that came late do not wait: past [`PROVIDER_BUDGET`] since
-    /// `started` they would be lost.
+    /// [`OTHER_WAIT`], or it is as `found` says, for now. Lyrics that came late do not wait ([`LATEST`]).
     async fn own_length(&mut self, found: &LrcLibLyricsResponse, lengths: &[Option<u64>], started: Instant) -> (Option<u64>, bool) {
         if times_of(found).is_none() {
             return (found.duration_ms(), true);
@@ -222,7 +230,7 @@ impl<'a> Round<'a> {
             let shorter = |answer: &Option<Answer>| matches!(answer, Some(Ok(Some(song))) if song.duration_ms() < found.duration_ms() && own_length(found, [song].into_iter()) != found.duration_ms());
             of_any_length.clone().any(shorter) || of_any_length.all(|answer| matches!(answer, Some(Ok(_))))
         };
-        let by = (Instant::now() + OTHER_WAIT).min(started + PROVIDER_BUDGET - OTHER_WAIT);
+        let by = (Instant::now() + OTHER_WAIT).min(started + LATEST);
         let _ = tokio::time::timeout_at(by, self.until(told)).await;
         (own_length(found, self.songs()), told(&self.answers))
     }

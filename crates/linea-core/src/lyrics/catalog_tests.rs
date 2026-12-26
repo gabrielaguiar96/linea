@@ -22,8 +22,10 @@ const fn song(title: &'static str, artist: &'static str, seconds: u64, line: &'s
     Song { title, artist, seconds, line }
 }
 
-/// What [`serve`] says to a path: the status and the body.
+/// What [`serve`] says to a path: the status and the body. With [`SILENCE`], it never says anything.
 type Answer = Box<dyn Fn(&str) -> (u16, String) + Send>;
+
+const SILENCE: u16 = 0;
 
 /// A local server, and the paths it was asked, decoded.
 async fn serve(answer: Answer) -> (String, Arc<Mutex<Vec<String>>>) {
@@ -33,6 +35,7 @@ async fn serve(answer: Answer) -> (String, Arc<Mutex<Vec<String>>>) {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let log = asked.clone();
     tokio::spawn(async move {
+        let mut silent = Vec::new();
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut buf = [0u8; 8192];
             let n = socket.read(&mut buf).await.unwrap_or(0);
@@ -40,6 +43,10 @@ async fn serve(answer: Answer) -> (String, Arc<Mutex<Vec<String>>>) {
             let target = head.split_whitespace().nth(1).unwrap_or("/");
             let (status, body) = answer(target);
             log.lock().unwrap().push(urlencoding::decode(&target.replace('+', " ")).unwrap().into_owned());
+            if status == SILENCE {
+                silent.push(socket);
+                continue;
+            }
             let reply = format!("HTTP/1.1 {status} .\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             let _ = socket.write_all(reply.as_bytes()).await;
         }
@@ -596,5 +603,24 @@ fn no_name_breaks_the_rules_of_names() {
                 let _ = crate::track_normalization::says_instrumental(title, artist);
             }
         }
+    }
+}
+
+/// The search is asked which of two scripts is sung. One that never answers takes nothing away: the lyrics found are shown in time,
+/// and asked for again the next time.
+#[tokio::test]
+async fn lyrics_already_found_are_never_lost_to_a_slow_search() {
+    for (title, songs) in [
+        ("Glass Bee", vec![song("Glass Bee", "Mara Vale", 230, "海まで歩いた道"), song("Glass Bee", "Mara Vale", 200, "umi made aruita")]),
+        ("青い海", vec![song("青い海", "Mara Vale", 200, "umi made aruita")]),
+    ] {
+        let catalog = lrclib_of(songs);
+        let (url, _) = serve(Box::new(move |target| if target.starts_with("/api/search") { (SILENCE, String::new()) } else { catalog(target) })).await;
+        let dir = tempfile::tempdir().unwrap();
+        let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(url)), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+        let track = playing(title, "Mara Vale", 200);
+        let out = resolver.resolve(&track).await;
+        assert_eq!((first_line(&out), out.origin), (Some("umi made aruita"), ResolutionOrigin::Lrclib), "{title}");
+        assert_eq!(resolver.resolve(&track).await.origin, ResolutionOrigin::Lrclib, "{title}");
     }
 }
