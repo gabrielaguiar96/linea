@@ -540,6 +540,7 @@
     void anchorEdge;
     void synced;
     void lines;
+    void aux; // turned on or off, the lines above take another height
     void lyricsKey;
     const element = scroller;
     if (element === null) return;
@@ -596,6 +597,7 @@
     void viewWidth;
     void viewHeight;
     void edge;
+    void aux;
     let cancelled = false;
     void tick().then(() => {
       if (!cancelled) readEdges();

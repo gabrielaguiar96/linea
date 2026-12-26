@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use super::active_line::active_line_index;
+use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use crate::artwork::{song_art, ArtworkProvider};
 use crate::browser::{BrowserCell, BrowserState};
+use crate::lang::romanize::{romanize_lines, Romanization};
 use crate::lyrics::{Resolution, ResolutionOrigin, Resolver};
 use crate::player::{HeardLines, PlayerState, YouTubePlayer};
 use crate::types::{LyricDocument, LyricLine, LyricsTrackRequest};
@@ -39,6 +41,9 @@ pub struct LyricsState {
     pub document: Option<LyricDocument>,
     /// The audio sync of these lyrics; `None` while no session runs for this track.
     pub sync: Option<SyncStatus>,
+    /// How the lines read in Latin letters, by the line's id; `None` when none needs it or the person has it off. It comes
+    /// with the lyrics, in the same state.
+    pub romanization: Option<Romanization>,
     /// `Loading`, but the track has lyrics: a source has them, and not all answered yet (`Resolver::resolve_foreseen`).
     #[serde(skip)]
     foreseen: bool,
@@ -46,7 +51,7 @@ pub struct LyricsState {
 
 impl LyricsState {
     pub fn idle() -> Self {
-        Self { status: LyricsStatus::Idle, origin: None, document: None, sync: None, foreseen: false }
+        Self { status: LyricsStatus::Idle, origin: None, document: None, sync: None, romanization: None, foreseen: false }
     }
     fn loading() -> Self {
         Self { status: LyricsStatus::Loading, ..Self::idle() }
@@ -191,6 +196,9 @@ struct Current {
     artwork: ArtworkState,
     /// The lyrics as found, before any sync times: every `Times` is applied to these.
     original: Option<LyricDocument>,
+    /// How those read, whatever the person has on (`aux`).
+    reading: Reading,
+    aux: AuxPrefs,
     /// The audio sync of this track; replacing it stops a running session.
     sync: TrackSync,
 }
@@ -300,6 +308,11 @@ impl Current {
         self.lyrics.document = next;
     }
 
+    /// How the lyrics shown read, if the person wants it.
+    fn romanization(&self) -> Option<Romanization> {
+        self.reading.lines().filter(|_| self.aux.romanize).cloned()
+    }
+
     /// What the sync says before its session does.
     fn known_sync(&self) -> Option<SyncStatus> {
         self.video_id.as_ref().is_some_and(|id| self.heard.contains_key(id)).then_some(SyncStatus::Corrected)
@@ -390,6 +403,7 @@ struct Shared {
     captions: Option<Arc<dyn CaptionTimes>>,
     player: Option<Arc<YouTubePlayer>>,
     browser: Option<BrowserCell>,
+    reader: Reader,
     current: Mutex<Current>,
 }
 
@@ -408,9 +422,13 @@ pub struct PlaybackHub {
 
 impl PlaybackHub {
     pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
+        Self::with_reader(source, resolver, options, Arc::new(romanize_lines))
+    }
+
+    pub(super) fn with_reader(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions, reader: Reader) -> Self {
         let HubOptions { artwork, sync, captions, player, browser } = options;
-        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
-        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, current: Mutex::new(current) }) }
+        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None };
+        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, reader, current: Mutex::new(current) }) }
     }
 
     /// Asks the player, so never under the hub's lock.
@@ -491,6 +509,7 @@ impl PlaybackHub {
                 let again = np.as_ref().is_some_and(|np| adopt_id(&mut current, np)).then(|| self.start_over_with_the_id(&mut current)).flatten();
                 start_pending_sync(&self.shared, &mut current, np.as_ref(), Some(now_ms));
                 start_background_sync(&self.shared, &mut current, np.as_ref());
+                start_reading(&self.shared, &mut current);
                 // YouTube Music's own recording of a song has a picture for a video, and nobody writes captions for it. Its clip,
                 // which has the same cover, is told by the song it is of.
                 let is_clip = current.pair.as_ref().is_some_and(|pair| pair.kind == ResultKind::Song);
@@ -532,6 +551,7 @@ impl PlaybackHub {
                 (current.asking_again, current.stand_in) = (false, false);
                 current.artwork = self.pending_artwork(owner.as_ref());
                 current.original = None;
+                current.reading = Reading::Unread;
                 current.sync = TrackSync::None; // stops the previous track's session, or drops its pending one
                 request.map(|request| (current.epoch, current.next_lookup(), request))
             }
@@ -575,6 +595,14 @@ impl PlaybackHub {
         AppState { now_playing, position_ms, lyrics, active_line, artwork, player, browser }
     }
 
+    /// What the person wants under the lyrics, from now on. It holds at once for lyrics that were read; others are read at
+    /// the next tick. Never waits, on any thread.
+    pub fn set_aux_prefs(&self, prefs: AuxPrefs) {
+        let mut current = self.shared.current();
+        current.aux = prefs;
+        current.lyrics.romanization = current.romanization();
+    }
+
     /// "Try again": while the current track's lyrics wait for a retry (`Retrying`), resolve them once,
     /// now, with the track's own request, and land the result through the retry loop's path
     /// (`apply_resolution_to`). No second loop: the loop of that track goes on with its backoff, and ends
@@ -590,8 +618,9 @@ impl PlaybackHub {
         };
         tracing::info!(epoch = lookup.epoch, "lyrics retried now");
         let resolution = self.shared.resolver.resolve(&request).await;
+        let reading = read_with(&self.shared, lookup, &resolution).await;
         let live = self.shared.source.current();
-        apply_resolution_to(&self.shared, lookup, resolution, live.as_ref());
+        apply_resolution_to(&self.shared, lookup, resolution, reading, live.as_ref());
         let current = self.shared.current();
         current.epoch == lookup.epoch && current.lyrics.status == LyricsStatus::Found
     }
@@ -636,9 +665,10 @@ async fn resolve_with_retry(shared: Weak<Shared>, lookup: Lookup, request: Lyric
             }
         };
         let resolution = strong.resolver.resolve_foreseen(&request, foreseen).await;
+        let reading = read_with(&strong, lookup, &resolution).await;
         // The duration the sync needs is read now: players often report it after the title.
         let live = strong.source.current();
-        let retry = apply_resolution_to(&strong, lookup, resolution, live.as_ref());
+        let retry = apply_resolution_to(&strong, lookup, resolution, reading, live.as_ref());
         drop(strong);
         if !retry {
             return;
@@ -659,11 +689,11 @@ fn still_retrying(current: &Current, lookup: Lookup) -> bool {
 
 /// Lands one resolution of the lyrics of a track, the loop's and "Try again"'s alike: the
 /// lyrics are shown at once and their audio sync is started (or left pending) under the same lock.
-/// `live` is the source's track as read when the resolution came back. It lands only while the lyrics of
+/// `reading` is how they read ([`read_with`]). `live` is the source's track as read when the resolution came back. It lands only while the lyrics of
 /// that track are still unsettled ([`Current::takes`]), so a late result, the loop's or the button's,
 /// never turns found lyrics back into a retry. `true` while the lyrics are to be tried again (a source
 /// failed, and there are none or only YouTube Music's).
-fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolution, live: Option<&NowPlaying>) -> bool {
+fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolution, reading: Reading, live: Option<&NowPlaying>) -> bool {
     let mut current = shared.current();
     let retry = resolution.provider_failed;
     if !current.takes(lookup, &resolution) {
@@ -684,6 +714,7 @@ fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolut
     };
     if let Some(document) = &resolution.document {
         current.original = Some(document.clone());
+        current.reading = reading;
         current.captions.clear();
         current.text += 1;
         if let Some(np) = live {
@@ -704,8 +735,38 @@ fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolut
         "lyrics resolved"
     );
     let document = resolution.document.and_then(|_| current.shown());
-    current.lyrics = LyricsState { status, origin: Some(resolution.origin), document, ..LyricsState::idle() };
+    current.lyrics = LyricsState { status, origin: Some(resolution.origin), document, romanization: current.romanization(), ..LyricsState::idle() };
     retry
+}
+
+/// How the lyrics of `resolution`, of `lookup`, read, before they land: the two are shown at once. Only for who wants it and
+/// for lyrics that would land now ([`Current::takes`]). Never under the hub's lock.
+async fn read_with(shared: &Shared, lookup: Lookup, resolution: &Resolution) -> Reading {
+    let wanted = {
+        let current = shared.current();
+        current.aux.romanize && current.takes(lookup, resolution)
+    };
+    match &resolution.document {
+        Some(document) if wanted => Reading::Read(read(&shared.reader, &document.lines).await),
+        _ => Reading::Unread,
+    }
+}
+
+/// Reads lyrics that came while the person had the romanization off, now that it is on.
+fn start_reading(shared: &Arc<Shared>, current: &mut Current) {
+    let Some(original) = current.original.as_ref().filter(|_| current.aux.romanize && matches!(current.reading, Reading::Unread)) else { return };
+    let (reader, lines, text) = (shared.reader.clone(), original.lines.clone(), current.text);
+    current.reading = Reading::Asked;
+    let shared = Arc::downgrade(shared);
+    tokio::spawn(async move {
+        let lines = read(&reader, &lines).await;
+        let Some(shared) = shared.upgrade() else { return };
+        let mut current = shared.current();
+        if current.text == text {
+            current.reading = Reading::Read(lines);
+            current.lyrics.romanization = current.romanization();
+        }
+    });
 }
 
 /// Find the cover of the track at `epoch`, or `or` when the catalog has none; on a failed lookup, show the no-cover design
@@ -950,6 +1011,6 @@ impl PlaybackHub {
     /// Lands `resolution` as the newest lookup of the track at `epoch` would (the loop's and "Try again"'s path).
     pub(super) fn apply_resolution(&self, epoch: u64, resolution: Resolution, live: Option<&NowPlaying>) -> bool {
         let number = self.shared.current().lookup;
-        apply_resolution_to(&self.shared, Lookup { epoch, number }, resolution, live)
+        apply_resolution_to(&self.shared, Lookup { epoch, number }, resolution, Reading::Unread, live)
     }
 }

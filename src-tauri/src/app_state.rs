@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 
 use crate::attached::Strip;
+use crate::aux_settings::AuxStore;
 use crate::bridge::preference::PreferenceStore;
 use crate::bridge::server::Served;
 use crate::captions::VideoCaptions;
@@ -54,6 +55,8 @@ pub struct AppContext {
     pub home: Home,
     /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `linea_sync::fetch::SearchedAudio`).
     pub youtube_music: YouTubeMusic,
+    /// What the person wants under the lyrics; changed by `aux_settings::set_aux` alone.
+    pub aux: AuxStore,
     /// What the browser's extension says, and what it may ask (`crate::bridge`).
     pub bridge: Arc<Served>,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
@@ -226,8 +229,11 @@ impl AppContext {
         let options = HubOptions { artwork: Some(artwork), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), player: Some(player.clone()), browser: Some(browser.clone()) };
         // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
         let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
+        let (hub, aux) = (PlaybackHub::with_options(followed, Arc::new(resolver), options), AuxStore::open(config));
+        hub.set_aux_prefs(aux.get());
         Self {
-            hub: PlaybackHub::with_options(followed, Arc::new(resolver), options),
+            hub,
+            aux,
             router,
             player,
             engine,

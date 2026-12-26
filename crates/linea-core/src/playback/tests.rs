@@ -1,3 +1,5 @@
+mod romanization;
+
 use super::hub::ARTIST_WAIT;
 use super::*;
 use crate::lyrics::provider::{LyricsProvider, ProviderError, ProviderHit};

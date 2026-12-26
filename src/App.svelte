@@ -189,8 +189,8 @@
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
   });
-  /** The lines' auxiliary lines (the romanization and the translation, plan 6): only the gallery's for now. */
-  const aux = $derived(fixture?.aux ?? null);
+  /** The lines' auxiliary lines (the romanization, and the translation of plan 6). */
+  const aux = $derived(fixture ? (fixture.aux ?? null) : view.aux);
 
   /** The person's own jumps in this window: the lyrics go straight to where one lands. */
   let seeks = $state(0);

@@ -25,7 +25,6 @@ tracing = "0.1"
 flate2 = "1"
 tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
-whatlang = "0.16"
 tempfile = "3"
 
 [dev-dependencies]

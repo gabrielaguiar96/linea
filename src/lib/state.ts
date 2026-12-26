@@ -1,6 +1,7 @@
 // View model for the floating window, derived from the `linea://state` event (Rust `AppState`).
 // One source of truth: the old multi-event contract (session, lyrics document, prepared lines)
 // does not come back.
+import { type AuxLines, auxLines } from "./auxLines";
 import type { LyricLine } from "./instrumental";
 import type { PlayheadInput } from "./playhead";
 
@@ -126,8 +127,9 @@ export interface WirePlayer {
 export interface WireState {
   nowPlaying: WireNowPlaying | null;
   positionMs: number | null;
-  /** `sync` is absent or null while no sync session runs for this track. */
-  lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null; sync?: SyncStatus | null };
+  /** `sync` is absent or null while no sync session runs for this track; `romanization`, how each line reads by its id,
+   *  when no line needs it or the person has it off. */
+  lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null; sync?: SyncStatus | null; romanization?: Record<string, string> | null };
   activeLine: number | null;
   artwork?: { status: ArtworkStatus; url: string | null };
   /** Absent or null when the app has no player of its own. */
@@ -150,6 +152,8 @@ export interface ViewState {
   artist: string | null;
   album: string | null;
   lines: LyricLine[];
+  /** What goes under each line, by its id. */
+  aux: AuxLines | null;
   activeIndex: number | null;
   synced: boolean;
   calibrationOffsetMs: number;
@@ -168,6 +172,7 @@ export const initialView: ViewState = {
   artist: null,
   album: null,
   lines: [],
+  aux: null,
   activeIndex: null,
   synced: false,
   calibrationOffsetMs: 0,
@@ -209,6 +214,7 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     artist: next.nowPlaying?.artist ?? null,
     album: next.nowPlaying?.album ?? null,
     lines,
+    aux: auxLines(prev.aux, found ? next.lyrics.romanization : null),
     // Unsynced lyrics never have an active line, whatever the core sent.
     activeIndex: (document?.synced ?? false) && active !== null && active >= 0 && active < lines.length ? active : null,
     synced: document?.synced ?? false,
