@@ -651,6 +651,34 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the next Home", async () => (await titles()).length >= 2 && (await covers()) > 0);
   }, 120_000);
 
+  test("while_the_first_home_does_not_come_a_search_answers_and_a_song_plays_and_it_says_so_in_time", async () => {
+    await nobody();
+    await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
+    Object.assign(ytmusic.options, { drawsAtMs: 600_000, homeMs: Array(100).fill(600_000) });
+    const [openings, failed] = [ytmusic.openings(), said("no Home came")];
+    try {
+      await invokes("music_sign_out"); // a new page, with nothing kept
+      await until("the page", async () => ytmusic.openings() > openings);
+      const askedAt = Date.now();
+      await evaluate(`(() => { const field = document.querySelector('[data-home-search]'); field.value = "linea player one"; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()`);
+      await ctlOk("click", "[data-action=homeSearch]");
+      const search = await until("the result", async () => (await evaluate("String(document.querySelectorAll('[data-home-found] [data-result-index]').length)")) === "1", 5_000);
+      await ctlOk("click", "[data-home-found] [data-action=resultPlay]");
+      await plays("lineaplay01");
+      const song = Date.now() - askedAt;
+      expect([await titles(), said("no Home came")]).toEqual([[], failed]);
+      const told = (await until("the Home says so", async () => said("no Home came") > failed, 15_000)) + song;
+      console.log(`MEASURE with no Home: a search answers in ${search} ms, its song plays ${song} ms after the page opened, and the Home says so after ${told} ms`);
+      expect(told).toBeLessThan(14_000); // 10 s, once the page is ready
+      expect((await state()).player?.status.status).toBe("playing");
+    } finally {
+      Object.assign(ytmusic.options, { drawsAtMs: 200, homeMs: [] });
+    }
+    await ctlOk("click", "[data-action=home]");
+    await invokes("music_sign_out");
+    await until("the shelves", async () => (await titles()).length >= 2);
+  }, 120_000);
+
   test("a_page_whose_document_is_slow_to_come_is_waited_for", async () => {
     await nobody();
     ytmusic.options.documentMs = 15_000; // 26 s was the slowest opening measured
