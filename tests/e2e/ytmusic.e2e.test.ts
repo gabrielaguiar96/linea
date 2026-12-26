@@ -190,10 +190,15 @@ const goesOnFrom = (fromMs: number) =>
     const { player, positionMs } = await state();
     return player?.status.status === "playing" && (positionMs ?? 0) > fromMs - 1_500 && (positionMs ?? 0) < fromMs + 4_000;
   });
-/** The page's webview is gone, and none comes until something asks for it. */
-async function noPage() {
-  if ((await ctl("player", "page", "1")).code === 0) await ctlOk("player", "crash");
+/** The page dies as its song plays: the app opens another by itself. */
+async function pageDies() {
+  await ctlOk("player", "crash");
   expect(await until(async () => (await ctl("player", "page", "1")).code !== 0)).toBe(true);
+}
+/** With nothing playing: the page's webview is gone, and none comes until something asks for it. It is the crash that says so,
+ *  which only a webview can take: one that is still opening may answer no more than none does. */
+async function noPage() {
+  expect(await until(async () => (await ctl("player", "crash")).code !== 0)).toBe(true);
 }
 /** The picture the clip has in two columns as they first are, and in a window of 1280 x 780: by the pixels of the screen, which
  *  a Mac's own has twice of. */
@@ -219,6 +224,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     await play("lineaplay01");
     await showTheClip();
+    // Its screen is there before the page is: the first page of a slow machine is still opening, or is given up for another.
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
   }, TEST_LIMIT);
 
   // YouTube chooses the picture by the size the page has then.
@@ -249,7 +256,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("player", "play", "0");
     await loaded("lineaplong1");
     // In a page that comes anew too.
-    await noPage();
+    await pageDies();
     await ctlOk("player", "play", "1");
     await loaded("lineaplay01");
     await ctlOk("click", "[data-action=expand]");
@@ -294,7 +301,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await showTheClip();
     expect(await screenIs("youtube", 960, 530)).toBe(true);
     await Bun.sleep(1_200); // the size of the clip is the one it rests at
-    await noPage(); // one that opens at that size
+    await pageDies(); // one that opens at that size
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     expect(await until(inPlace)).toBe(true);
@@ -314,7 +321,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(sounds()).toHaveLength(soundsBefore);
     // The page dies with one asked for: the next one finds nothing.
     await page(`(localStorage.setItem("yt-player-quality", JSON.stringify({ data: JSON.stringify({ quality: 144 }) })), 1)`);
-    await noPage();
+    await pageDies();
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     expect(await picture()).toMatchObject({ quality: bigger.quality, kept: null });
@@ -1869,7 +1876,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await play("lineaplay01", "lineaplay02");
     expect(await until(async () => ((await state()).positionMs ?? 0) > 5_000)).toBe(true);
     await ctlOk("window", "--hide");
-    await noPage();
+    await pageDies();
     expect((await state()).nowPlaying).toBeNull();
     // Every text the mode shows, from its opening on.
     const nothing = JSON.stringify(Object.values(STRINGS).map((words) => words.nothingPlaying));
