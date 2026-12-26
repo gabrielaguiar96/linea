@@ -382,6 +382,8 @@ person wrote for the video, only correct their timing.
 - **Keys**: the public half of the owner's updater key goes in `tauri.conf.json` (not there yet: with none, no build looks for new
   versions, and `release.yml` refuses to run); the private one and its password are the
   repository's secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which only `release.yml` reads.
+  The owner makes them once, in their own terminal, with `bash scripts/release/owner-key.sh`; the public half it prints goes
+  in `tauri.conf.json`, with the rest of `plugins.updater`, and in `OWNER_KEY` (`release-config.test.ts`).
   Every other build signs with a key made for the run (`scripts/release/updater-key.sh`). Only the build itself is given
   one (`scripts/release/signed.sh`): no step after it finds it.
 - **A release**: the version is `src-tauri/Cargo.toml`'s (and `package.json`'s, the same), its notes are
