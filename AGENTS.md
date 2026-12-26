@@ -419,6 +419,8 @@ One model and one runtime, everywhere (decided 2026-12-07):
 - **Runtime:** CrispASR v0.8.57 (MIT), a resident local server. Linux and Windows use the pinned release
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
+- **The sync tries again by itself** while the track plays, when what failed may pass (`playback/sync.rs`, `try_again_after`): the search,
+  the download or the model after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes. Nothing asks the person to.
 
 ## Rules
 
