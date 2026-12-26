@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use super::active_line::active_line_index;
 use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
-use super::sync::{filled, timed, try_again_after, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, Tries};
 use crate::artwork::{song_art, ArtworkProvider};
 use crate::browser::{BrowserCell, BrowserState};
 use crate::lang::romanize::{romanize_lines, Romanization};
@@ -203,8 +203,8 @@ struct Current {
     aux: AuxPrefs,
     /// The audio sync of this track; replacing it stops a running session.
     sync: TrackSync,
-    /// How many times the sync of a recording was started again after a failure that passes.
-    sync_tries: (u64, u32),
+    /// The times the sync of a recording was started again, and which recording.
+    sync_tries: (u64, Tries),
 }
 
 /// The recording that plays, in `heard`, while its video is not known.
@@ -356,9 +356,9 @@ impl Current {
         self.reading.lines().filter(|_| self.aux.romanize).cloned()
     }
 
-    /// How many times the sync of this recording was started again.
-    fn tries(&self) -> u32 {
-        if self.sync_tries.0 == self.recording { self.sync_tries.1 } else { 0 }
+    /// Whether the sync of this recording was started again by itself.
+    fn tried_again(&self) -> bool {
+        self.sync_tries.0 == self.recording && self.sync_tries.1.any()
     }
 
     /// What the sync says before its session does.
@@ -491,7 +491,7 @@ impl PlaybackHub {
 
     pub(super) fn with_reader(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions, reader: Reader) -> Self {
         let HubOptions { artwork, sync, captions, player, browser } = options;
-        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, playing_ms: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None, sync_tries: (0, 0) };
+        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, playing_ms: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None, sync_tries: (0, Tries::default()) };
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, reader, current: Mutex::new(current) }) }
     }
 
@@ -880,7 +880,8 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
 /// the sync is unavailable, once; the lyrics keep waiting for a duration.
 fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&NowPlaying>, now_ms: Option<u64>) {
     let (Some(provider), Some(np)) = (shared.sync.as_ref(), np) else { return };
-    if !same_track(current, Some(np)) {
+    // Started again by itself, it is for who hears it: paused, it waits.
+    if !same_track(current, Some(np)) || current.tried_again() && !np.playing {
         return;
     }
     let TrackSync::Pending { lines, waiting_since } = &mut current.sync else { return };
@@ -905,7 +906,7 @@ fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&N
     };
     tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), duration_ms, video_id = ?request.video_id, "sync session started");
     // The session's statuses replace a "no-duration" said while it waited.
-    if current.tries() == 0 {
+    if !current.tried_again() {
         current.lyrics.sync = current.known_sync();
     }
     let updates = provider.start(request, playhead(Arc::downgrade(shared)));
@@ -1021,7 +1022,7 @@ fn tell_lines(shared: &Shared) {
 
 /// Applies the session's updates while its recording is current. The hub aborts this task on a track
 /// change and on a turn, which drops `updates` and so stops the session. One that ended by a failure that passes
-/// ([`try_again_after`]) is started again after a while, for as long as its recording plays: nobody has to ask for it.
+/// ([`Tries::again`]) is started again after a while, once its recording plays: nobody has to ask for it.
 async fn follow_sync(shared: Weak<Shared>, recording: u64, mut updates: mpsc::Receiver<SyncEvent>) {
     while let Some(event) = updates.recv().await {
         let Some(strong) = shared.upgrade() else { return };
@@ -1035,15 +1036,16 @@ async fn follow_sync(shared: Weak<Shared>, recording: u64, mut updates: mpsc::Re
         if current.recording != recording {
             return;
         }
-        let tries = current.tries();
-        let again = match &current.lyrics.sync {
-            Some(SyncStatus::Unavailable { reason }) => try_again_after(reason, tries),
-            _ => None,
+        if current.sync_tries.0 != recording {
+            current.sync_tries = (recording, Tries::default());
+        }
+        let ended_by = match &current.lyrics.sync {
+            Some(SyncStatus::Unavailable { reason }) => reason.clone(),
+            _ => String::new(),
         };
-        match again {
+        match current.sync_tries.1.again(&ended_by) {
             Some(wait) => {
-                current.sync_tries = (recording, tries + 1);
-                tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), tries, wait_s = wait.as_secs(), "the sync is tried again");
+                tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), reason = ended_by, tries = ?current.sync_tries.1, wait_s = wait.as_secs(), "the sync is tried again");
                 wait
             }
             None => {
@@ -1075,7 +1077,7 @@ fn land_sync(shared: &Shared, recording: u64, event: SyncEvent) -> bool {
         }
         match event {
             // Started again, it is not told step by step: what was said stays until it is corrected, or fails.
-            SyncEvent::Status(status) if current.tries() > 0 && !matches!(status, SyncStatus::Corrected | SyncStatus::Unavailable { .. }) => {}
+            SyncEvent::Status(status) if current.tried_again() && !matches!(status, SyncStatus::Corrected | SyncStatus::Unavailable { .. }) => {}
             SyncEvent::Status(status) => current.lyrics.sync = current.known_sync().or(Some(status)),
             SyncEvent::Times(times) => {
                 if current.original.as_ref().and_then(|original| timed(original, &times)).is_none() {

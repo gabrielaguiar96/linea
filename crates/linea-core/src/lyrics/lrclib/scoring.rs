@@ -3,7 +3,7 @@ use super::super::guards::is_another_artists;
 use super::super::{parse_lrc_lines, parse_plain_lines, LyricLine, LyricsTrackRequest};
 use crate::text::{has_name, has_other_letters, main_script, words};
 use super::normalizer::cleaned_featured_artists;
-use super::normalizer::{artist_candidates, titles_by};
+use super::normalizer::{artist_candidates, title_candidates, titles_by};
 use super::types::{LrcLibLyricsResponse, LrcLibSelectionDiagnostic};
 
 pub(super) fn text_similarity_score(expected: &str, actual: &str) -> i32 {
@@ -180,7 +180,8 @@ fn script_of_the_song(track: &LyricsTrackRequest, responses: &[LrcLibLyricsRespo
     let named: Vec<_> = responses.iter().filter(|response| title_score(track, response) >= SAME_TITLE).collect();
     let mut scripts: Vec<u32> = named.iter().copied().filter_map(body_script).collect();
     let latin = main_script("a");
-    let song = titles_by(track, "").into_iter().next().unwrap_or_default();
+    // Read without its artist, whose name may be in another ("BTS (방탄소년단) 'Dynamite'", on a label's channel).
+    let song = title_candidates(&track.title, &track.artist).into_iter().next().unwrap_or_default();
     if has_other_letters(&song) && scripts.iter().any(|script| Some(*script) != latin) {
         scripts.retain(|script| Some(*script) != latin);
     }

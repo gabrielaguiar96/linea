@@ -101,7 +101,8 @@ pub enum SyncStatus {
     ///   for 30 minutes the next sessions end with it before any download, unless the page gives audio;
     /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
     /// - the step that failed: `search` (also a request's video id the fetcher refuses), `download`,
-    ///   `decode`, `model`, `asr` (`asr` also when no line could be timed and some chunks were lost
+    ///   `decode`, `model` (its download, or the speech server's), `install` (they came, and cannot be kept or run here: the disk, the
+    ///   hash, the archive, the machine), `asr` (also when no line could be timed and some chunks were lost
     ///   to the speech server).
     Unavailable { reason: String },
 }
@@ -260,6 +261,7 @@ fn failed(step: &'static str, error: &dyn std::fmt::Display) -> String {
 fn asr_failed(step: &'static str, error: &AsrError) -> String {
     match error {
         AsrError::WindowsRuntimeMissing(_) => failed("windows-runtime", error),
+        AsrError::Download(_) => failed("model", error),
         _ => failed(step, error),
     }
 }
@@ -441,7 +443,7 @@ impl Session {
         let task = tokio::spawn(timeline::scope(self.request.detected_at, async move {
             tracing::info!(at_ms = timeline::at_ms(), "sync speech side started");
             let started = std::time::Instant::now();
-            prepare(progress).await.map_err(|e| asr_failed("model", &e))?;
+            prepare(progress).await.map_err(|e| asr_failed("install", &e))?;
             tracing::info!(at_ms = timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "sync model ready");
             let started = std::time::Instant::now();
             asr.warm().await.map_err(|e| asr_failed("asr", &e))?;
