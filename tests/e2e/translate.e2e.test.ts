@@ -178,6 +178,8 @@ describe.if(selected)("the real translators, in the background", () => {
       const seconds = late.map((ms, i) => (ms > 0 ? `line ${i + 1}: ${(ms / 1000).toFixed(1)}` : "")).filter((text) => text !== "");
       console.log(`MEASURE ko played with a line every ${every} s: ${late.filter((ms) => ms <= 0).length} of ${late.length} lines translated before they were sung; late, in seconds: ${seconds.join(", ") || "none"}`);
       expect(late.length).toBeGreaterThan(25);
+      // However slow the machine: a translation that chases the line being sung has all of them late.
+      expect(late.filter((ms) => ms <= 0).length).toBeGreaterThanOrEqual(8);
     }, 200_000);
   }
 
