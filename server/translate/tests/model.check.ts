@@ -53,7 +53,7 @@ describe("lyrics that give orders", () => {
     expect(taken(["a".repeat(301)], ["海".repeat(MOST_CHARACTERS)])).toEqual({ rejected: true });
   });
 
-  // Of the 540 lines measured, by language, the ones nearest to the limit; and of the 30 songs, all of them. Only how long
+  // Of the 540 lines measured, by language, the ones nearest to the limit; and of the 30 songs, all of them, 18 lines each. Only how long
   // they are: characters of Chinese, Japanese or Korean, the others, and those of the translation.
   test.each([[8, 0, 62], [11, 0, 65], [4, 0, 31], [0, 44, 73]])("a line of %i and %i characters may be said in %i", (dense, other, said) => {
     const line = "a".repeat(said);
@@ -67,12 +67,16 @@ describe("lyrics that give orders", () => {
       [203, 19, 607], [227, 15, 726], [206, 11, 575], [194, 2, 645], [217, 12, 668], [208, 82, 768], [166, 104, 614], [178, 57, 712], [198, 66, 645], [189, 55, 605],
       [195, 59, 638], [0, 532, 738], [0, 538, 759], [0, 581, 819], [146, 3, 825], [166, 6, 799], [173, 2, 771], [152, 2, 608], [162, 6, 761], [170, 6, 669],
     ] as const;
-    const LINES = 18;
-    /** `length` characters in so many lines. */
-    const cut = (text: string) => Array.from({ length: LINES }, (_, at) => text.slice(Math.floor((at * text.length) / LINES), Math.floor(((at + 1) * text.length) / LINES)));
-    for (const [dense, other, said] of songs) {
-      const [verses, lines] = [cut("海".repeat(dense) + "b".repeat(other)), cut("a".repeat(said))];
-      expect(taken(lines, verses), `${dense} ${other} ${said}`).toEqual({ lines });
+    // As they were measured, and as long as a whole song.
+    for (const times of [1, 4]) {
+      const count = 18 * times;
+      const cut = (text: string) => Array.from({ length: count }, (_, at) => text.slice(Math.floor((at * text.length) / count), Math.floor(((at + 1) * text.length) / count)));
+      for (const [dense, other, said] of songs) {
+        const [verses, lines] = [cut("海".repeat(dense * times) + "b".repeat(other * times)), cut("a".repeat(said * times))];
+        expect(taken(lines, verses), `${dense} ${other} ${said}, ${times} times`).toEqual({ lines });
+        // With a fifth more it still is one.
+        expect((said * times * 1.2) <= 200 + 7 * dense * times + 2 * other * times, `${dense} ${other} ${said}, ${times} times`).toBe(true);
+      }
     }
   });
 

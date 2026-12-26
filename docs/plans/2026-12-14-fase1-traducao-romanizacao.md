@@ -244,9 +244,9 @@ Feita antes da tradução, em um PR só dela. O texto acima foi corrigido onde o
 
 **O tamanho da tradução** saiu de 30 trechos de música de 18 versos (540 versos nas sete línguas), traduzidos pelo Haiku 5.5. A soma da tradução ficou entre 0,93 e 1,14 vez o original em inglês, espanhol e francês, até 1,41 em vietnamita, 3,3 em coreano e japonês e 5,5 em chinês; o verso mais longo teve 73 caracteres. Os limites:
 - **por verso:** 45 caracteres, mais 4 por caractere chinês, japonês ou coreano e 2 por qualquer outro, até 300;
-- **pela soma da letra:** 200, mais 6 e 2, até 10.000.
+- **pela soma da letra:** 200, mais 7 e 2, até 10.000.
 
-Nenhum dos 540 versos nem dos 30 trechos é recusado, e o mais apertado ainda tem 24 % de folga no verso e 31 % na soma. Antes, uma letra falsa do tamanho máximo podia render 63 mil caracteres.
+Nenhum dos 540 versos nem dos 30 trechos é recusado, e o verso mais apertado ainda tem 24 % de folga. A soma não depende dos 200 fixos, que pesam menos numa letra inteira do que num trecho de 18 versos: sem eles, a folga do trecho mais apertado ainda é de 24 %. Antes, uma letra falsa do tamanho máximo podia render 63 mil caracteres.
 
 **O corte dos versos é o do app:** os créditos não são versos (a lista é uma só, `crates/linea-core/src/lyrics/credits.json`), a letra com tempo que só tem créditos cai para a simples, e a segunda linha no mesmo tempo em outra escrita é descartada. `contract/lyrics.json` prende os dois lados aos mesmos versos, nem a mais nem a menos.
 
@@ -264,7 +264,7 @@ Nenhum dos 540 versos nem dos 30 trechos é recusado, e o mais apertado ainda te
 
 **O que falta medir, e só dá com a chave:** quanto uma letra demora na primeira vez, o custo real, quantas respostas a regra acima recusa, a qualidade deste pedido (os 97 e 98 % são do modelo, medidos com outro) e as línguas que ainda estão desligadas.
 
-**Limites conhecidos:** o limite por conexão protege pouco. Ele se perde quando a Cloudflare recicla o objeto, e 40 letras comuns por dia são uns US$ 1 por mês; com letras do tamanho máximo, uma conexão só esgota o mês em duas a três semanas. Quem segura o dinheiro é o teto. E uma letra maliciosa a que a IA obedeça sem fugir do número, do tamanho e da escrita dos versos passa pela conferência e fica guardada: o estrago são versos errados sob aquela letra, no máximo do tamanho de uma tradução dela, até ela ser apagada.
+**Limites conhecidos:** uma letra enorme de verdade (mais de uns 1.800 caracteres chineses em versos distintos) pode passar dos 10.000 na tradução: é paga, recusada e fica sem ela. A primeira tentativa sai mesmo com a música pausada; só as seguintes esperam que ela toque. Numa faixa de mais de dez minutos sem internet, a tradução só volta a ser pedida na próxima vez que ela tocar. O limite por conexão protege pouco. Ele se perde quando a Cloudflare recicla o objeto, e 40 letras comuns por dia são uns US$ 1 por mês; com letras do tamanho máximo, uma conexão só esgota o mês em duas a três semanas. Quem segura o dinheiro é o teto. E uma letra maliciosa a que a IA obedeça sem fugir do número, do tamanho e da escrita dos versos passa pela conferência e fica guardada: o estrago são versos errados sob aquela letra, no máximo do tamanho de uma tradução dela, até ela ser apagada.
 
 ## Decisões do dono
 

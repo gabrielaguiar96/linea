@@ -60,10 +60,11 @@ interface Size {
   other: number;
   most: number;
 }
-/** Measured on 30 songs, 540 lines, translated by this model (`docs/plans/2026-12-14-fase1-traducao-romanizacao.md`): by these
- *  factors no line needed more than 30 of its own, and no song any. The longest line had 73 characters. */
+/** Measured on 540 lines, 18 of each of 30 songs, translated by this model (`docs/plans/2026-12-14-fase1-traducao-romanizacao.md`):
+ *  by these factors no line needed more than 30 of its own, and no song any, so that a whole one has room too. The longest line
+ *  had 73 characters. */
 const LINE: Size = { own: 45, dense: 4, other: 2, most: 300 };
-const SONG: Size = { own: 200, dense: 6, other: 2, most: 10_000 };
+const SONG: Size = { own: 200, dense: 7, other: 2, most: 10_000 };
 
 function mostOf(texts: string[], { own, dense, other, most }: Size): number {
   const all = [...texts.join("")];
