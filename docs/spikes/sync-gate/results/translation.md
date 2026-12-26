@@ -63,13 +63,13 @@ Por tamanho de lote, no `translate_gate`, com 32 linhas (o maior lote / a letra 
 
 | Sistema | Letra | 4 | 8 | 16 |
 |---|---|---|---|---|
-| Linux | en | **1,1 / 7,1** | 1,4 / 5,4 | 2,5 / 4,8 |
-| Linux | es | **0,9 / 5,6** | 1,4 / 5,0 | 2,3 / 4,5 |
-| Windows | en | **0,5 / 2,5** | 0,5 / 2,0 | 1,0 / 1,8 |
-| Windows | es | **0,4 / 2,2** | 0,5 / 1,7 | 0,8 / 1,6 |
+| Linux | en | 1,1 / 7,1 | 1,4 / 5,4 | **2,5 / 4,8** |
+| Linux | es | 0,9 / 5,6 | 1,4 / 5,0 | **2,3 / 4,5** |
+| Windows | en | 0,5 / 2,5 | 0,5 / 2,0 | **1,0 / 1,8** |
+| Windows | es | 0,4 / 2,2 | 0,5 / 1,7 | **0,8 / 1,6** |
 
-- **Lote: 4 linhas.** O Opus-MT roda dentro do app e não pode ser suspenso, então um trecho da sincronia tem ao lado, no pior caso, um lote
-  inteiro: ~1 s com 4, 2,5 s com 16. As primeiras linhas também chegam antes; a letra inteira demora mais.
+- **Lote: 16 linhas.** Com 4 as primeiras linhas chegam antes, mas ao lado da sincronia cada lote espera a vez dele, e a letra inteira
+  demora três vezes mais (ver "A sincronia ao lado da tradução").
 
 ## Qwen3 4B no `llama-server`, só CPU
 
@@ -120,22 +120,67 @@ mas a memória e o funcionamento sim.
   chegou a 0,62 GB.
 - **Não medido no Mac:** a tradução para o inglês. O GitHub não deu máquina para esse trabalho.
 
+## Uma placa de vídeo de verdade, com Vulkan
+
+Um PC com Linux e uma Radeon da série RX 6700 (12 GB), pelo caminho do app. O GitHub não tem máquina com placa.
+
+- **Letra em coreano** (32 linhas, lotes de 8, servidor de pé): primeiras linhas em 1,2 s, letra inteira em 4,5 s.
+- **No app, com a primeira carga do modelo lida do disco:** primeiras linhas em 14,9 s, letra inteira em 24,2 s.
+- **A sincronia:** 0,46 s sozinha, 0,55 s com o Qwen traduzindo (duas das cinco voltas em 1,3 e 1,7 s) e 0,44 s com ele partindo.
+- **Enquanto toca**, uma linha a cada 3 s e a sincronia ouvindo a música inteira: 31 de 32 linhas prontas antes da vez delas.
+- **Memória comum:** `llama-server` 0,2 GiB e CrispASR 0,7 GiB; os pesos ficam na placa.
+
 ## No app, com os modelos reais
 
 `translate-app.yml`, Linux do GitHub, só CPU; o app de verdade sob o Xvfb, com os modelos já baixados (`tests/e2e/translate.e2e.test.ts`).
-Duas rodadas, uma de cada jeito de o `llama-server` abrir o arquivo do modelo: mapeado (o padrão dele) e lido (`--load-mode none`, o que
-ficou no Linux e no Windows).
+As máquinas do GitHub variam até o dobro entre rodadas: cada número abaixo é a faixa de várias, e as comparações são de uma mesma rodada.
 
-| Letra (32 linhas, para o português) | Letra na tela | Primeiras linhas, depois da letra (mapeado / lido) | Letra inteira (mapeado / lido) |
+| Letra (32 linhas, para o português) | Letra na tela | Primeiras linhas, depois da letra | Letra inteira |
 |---|---|---|---|
-| en (Opus-MT) | 0,3 s | 2,0 / 1,8 s | 4,8 / 3,2 s |
-| es (Opus-MT) | 0,2 a 0,3 s | 2,8 / 1,7 s | 4,4 / 2,7 s |
-| ko (Qwen, com a partida do servidor) | 0,1 a 0,2 s | 5,5 / 9,9 s | 54,9 / 58,9 s |
+| en (Opus-MT) | 0,2 a 0,3 s | 1,8 a 3,6 s | 3,2 a 6,8 s |
+| es (Opus-MT) | 0,2 a 0,3 s | 1,7 a 3,9 s | 2,7 a 7,4 s |
+| ko (Qwen, com a partida do servidor) | 0,1 a 0,3 s | 5,1 a 13,9 s | 50 a 105 s |
 
-- **Memória residente dos dois servidores:** mapeado, 4746 + 580 MiB = 5,2 GiB, acima do teto de 5 GB, porque a CPU guarda os pesos na
-  ordem dela e as páginas do arquivo ficam em dobro. Lido, 3077 + 635 MiB = 3,6 GiB. No Windows e no Mac, não medida.
-- **O preço de ler:** cerca de 4 s a mais nas primeiras linhas da primeira letra que usa o Qwen; nas seguintes o servidor já está de pé.
-  O Opus-MT não usa esse servidor, e a diferença dele é da máquina.
-- **A sincronia** da letra falada em espanhol acerta os tempos 1,4 a 1,6 s depois da letra sem tradução, e 3,5 a 4,0 s com o Qwen
-  traduzindo a mesma faixa para o inglês, que terminou aos 14 s. O modelo já estava carregado: a sincronia durante a primeira carga do
-  Qwen não foi medida.
+- **Ouvida de novo:** a tradução vem do disco, 0,5 s depois da música.
+- **Memória residente dos dois servidores:** 3,6 a 4,0 GiB, com o modelo lido (`--load-mode none`). Mapeado, o padrão do `llama-server`, eram
+  5,2 GiB, acima do teto de 5 GB: a CPU guarda os pesos na ordem dela, e as páginas do arquivo ficam em dobro. No Windows, não medida.
+- **O preço de ler:** cerca de 4 s a mais nas primeiras linhas da primeira letra que usa o Qwen.
+- **O servidor some** 0,2 a 0,3 s depois de a tradução ser desligada ou de o app cair, e 0,2 a 2,2 s depois de a pessoa sair.
+- **Trocar de faixa no meio de um lote:** o servidor ainda trabalha 1,0 a 1,1 s (mediana de 5; 1,3 s no pior caso) no que já não serve. Fica
+  assim: a sincronia não espera por ele, e nos primeiros trechos da faixa nova ele está suspenso.
+- **Pular para o fim da música:** a linha de lá vem 2,6 a 4,9 s depois.
+
+### A sincronia ao lado da tradução
+
+Da letra na tela à correção dos tempos, na letra falada em espanhol; mediana de 5 voltas, antes (ee349fc) e depois, na mesma máquina:
+
+| Ao lado de | Antes | Depois |
+|---|---|---|
+| nada | 1,28 s | 1,31 s |
+| Opus-MT, de 16 em 16 linhas | 1,24 s | igual ao de antes |
+| Qwen já carregado | 1,33 s | 1,33 s |
+| Qwen partindo | **10,0 s** (uma volta: antes ele só partia uma vez) | **1,29 s** |
+
+- **O que atrasava era a partida do Qwen**, que lê 2,4 GB e os arruma na memória. Suspendê-lo enquanto o trecho corre resolve, e a letra
+  inteira não termina depois (19 s, contra 26 s na volta de antes).
+- **Os 3,5 a 4,0 s medidos antes** com o Qwen já carregado não se repetem: aquele teste não esperava que os servidores acabassem o que
+  tinham da faixa anterior, e agora espera.
+- **Opus-MT de 4 em 4 linhas**, testado e recusado: a sincronia fica igual (1,23 s), e a tradução da faixa vai de 2,0 para 6,6 a 8,4 s.
+
+### A letra enquanto toca
+
+A letra em coreano, com a música andando e a sincronia ouvindo a faixa inteira ao lado (adiantada: 136 s de áudio em 17 a 32 s, no começo).
+Linhas com a tradução pronta antes da vez delas, de 32; cada número é uma volta, e as máquinas não são as mesmas:
+
+| Qual linha vai primeiro | Uma linha a cada 4 s | Uma linha a cada 3 s |
+|---|---|---|
+| A cantada (antes) | 24 e 25 | 0 e 23 |
+| A seguinte à cantada | 21 | 0 |
+| **A que dá tempo de chegar na hora (o que ficou)** | **25** | **26** |
+| Placa de vídeo (Vulkan, 8 linhas por lote) | não medido | 31 |
+
+- **Só na CPU, nem toda linha chega a tempo.** Na volta do que ficou, as atrasadas são todas do começo (até a 7ª linha), enquanto a
+  sincronia ouve a faixa e o servidor parte. As que a música já passou vêm depois das outras, até 78 s atrasadas.
+- **Numa máquina lenta**, mirar a linha cantada entrega todas atrasadas: foi o 0 de 32. Refeita a conta com os tempos medidos em três
+  máquinas, a regra nova leva de 0 para 14, de 4 para 23 e de 22 para 27 linhas a tempo. É conta, não medida.
+- **Sem a sincronia ao lado** (a faixa ouvida antes, ou sem áudio): de 21 a 32 de 32, com a regra de antes.
