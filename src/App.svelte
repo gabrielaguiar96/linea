@@ -719,6 +719,9 @@
 
   /** Whose Home is on the screen, once it says. */
   let account = $state<Account | null>(null);
+  $effect(() => {
+    if (surface !== "home") account = null; // it may change meanwhile, from the tray
+  });
   const onSignIn = () => void (fixture || invoke("music_sign_in"));
   const signOut = () => void (fixture || invoke("music_sign_out"));
   const sheetShown = $derived(signIn !== "closed" && surface === "home");

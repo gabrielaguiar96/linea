@@ -360,9 +360,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   const sheet = async () => (await ctlOk("player", "sheet", "document.querySelector('h1')?.textContent ?? ''")) as { value: string; at: { x: number; y: number; width: number; height: number } };
   /** The way in from the window's bar, and Google's page in its place in the sheet. */
   async function sheetOpens() {
-    await until("nobody is in, as YouTube Music says", async () => (await evaluate("String(document.querySelector('[data-action=account] path') !== null)")) === "true");
+    await until("nobody is in, as YouTube Music says", async () => (await evaluate("document.querySelector('[data-account]')?.dataset.account ?? ''")) === "out");
     await ctlOk("click", "[data-action=account]");
-    await until("the way in", async () => (await evaluate("String(document.querySelector('[data-action=signIn]:enabled') !== null)")) === "true");
     await ctlOk("click", "[data-action=signIn]");
     await until("Google's page", async () => (await signIn()) === "open");
     await until("in its place", async () => (await sheet()).at.x > 0);
@@ -590,6 +589,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("signed out", async () => log().includes("signed out of YouTube Music"));
     const calls = ytmusic.calls().length; // the page before may have asked until it closed
     const ms = await until("a Home of nobody's", async () => (await titles()).includes("Músicas para começar"));
+    expect(await evaluate("document.querySelector('[data-account]')?.dataset.account ?? ''")).toBe("out");
     console.log(`MEASURE signed out, a Home of nobody's ${ms} ms later`);
     expect(await titles()).not.toContain("Ouça de novo");
     expect(kept()).not.toContain("Ouça de novo");

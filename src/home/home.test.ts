@@ -84,9 +84,10 @@ test("the_pill_says_only_the_new_version", () => {
   for (const signedIn of [true, false]) expect(invitation(home({ signedIn }), update, true)).toBeNull();
 });
 
-test("the_way_in_is_offered_once_youtube_music_says_nobody_is_in", () => {
+test("the_way_in_is_offered_once_youtube_music_says_nobody_is_in_or_does_not_open", () => {
   const home = (signedIn: boolean, fresh: boolean): HomeState => ({ shelves: [], parts: [], signedIn, fresh, more: false, error: null, stillIn: false, outdated: false });
   expect([home(false, false), home(false, true), home(true, false), home(true, true)].map(accountOf)).toEqual(["unknown", "out", "in", "in"]);
+  expect([home(false, false), home(true, false)].map((of) => accountOf({ ...of, error: "changed" }))).toEqual(["out", "in"]);
 });
 
 test("a_home_that_does_not_come_is_asked_for_less_and_less_often", () => {
