@@ -63,21 +63,20 @@ describe("bundle config", () => {
 
 describe("updater", () => {
   const every = readdirSync(join(ROOT, "src-tauri")).filter((file) => /^tauri.*\.json(\.in)?$/.test(file));
-  /** What the test builds are given, until the owner's key is in `tauri.conf.json`. */
+  /** What the test builds are given, with a key of their own. */
   const given = json("src-tauri/tauri.updater-test.conf.json.in");
 
-  /** The public half of the owner's key (`scripts/release/owner-key.sh`), the same here and in `tauri.conf.json`; `null` until
-   *  there is one. Another one in its place would leave every installed Linea without a new version. */
-  const OWNER_KEY: string | null = null;
+  /** The public half of the owner's key (`scripts/release/owner-key.sh`), the same here and in `tauri.conf.json`. Another one
+   *  in its place would leave every installed Linea without a new version. */
+  const OWNER_KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFGQTdCNzFEMERENEQwQkIKUldTNzBOUU5IYmVuci9iVEE2Si9lN2R1TEhrdVIzdTQyUHpORDRPbnJxamxVdTlRLzF0SjViSUsK";
 
   // An app with no key to trust looks for no version (src-tauri/src/update/mod.rs).
   test("the_updater_trusts_only_the_owner_key", () => {
     expect(given.plugins.updater.pubkey).toBe("@PUBKEY@");
-    for (const config of CONFIGS.filter((config) => OWNER_KEY === null || config !== "tauri.conf.json")) {
+    for (const config of CONFIGS.filter((config) => config !== "tauri.conf.json")) {
       expect(json(`src-tauri/${config}`).plugins ?? {}).not.toHaveProperty("updater");
       expect(json(`src-tauri/${config}`).bundle ?? {}).not.toHaveProperty("createUpdaterArtifacts");
     }
-    if (OWNER_KEY === null) return;
     // All else is what the test builds have, which update-e2e.yml proves.
     expect(conf.plugins.updater).toEqual({ ...given.plugins.updater, pubkey: OWNER_KEY });
     expect(wrongUpdater(conf)).toBeNull();
