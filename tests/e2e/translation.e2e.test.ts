@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AUX } from "../../src/lib/look";
 import { startTranslateFake } from "../media/translate-fake";
 import { FORMS, HANG, ctl, ctlOk, evaluate, kept, lit, lyricsNow, play, settled, stopOnce, until, windowAt } from "./aux-lines";
-import { CHINESE_SONG, E2E_TRACKS, JAPANESE_SONG, KOREAN_SONG, PLAIN_SONG, PORTUGUESE_SONG, startLyricsFake, WRAP_SONG } from "./lyrics-fake";
+import { CHINESE_SONG, E2E_TRACKS, JAPANESE_SONG, KOREAN_PLAIN_SONG, KOREAN_SONG, PORTUGUESE_SONG, startLyricsFake, WRAP_SONG } from "./lyrics-fake";
 
 const JA = "君の声が聞こえるまで";
 const JA_READ = "kimi no koe ga kikoeru made";
@@ -107,7 +107,7 @@ describe.if(process.env.LINEA_E2E === "1" && Boolean(process.env.LINEA_TRANSLATE
       server.hold();
       await windowAt("column", 420, 640);
       // Lyrics with no times, and no audio to give them any: the sync's pill stays, and says so.
-      await play(PLAIN_SONG);
+      await play(KOREAN_PLAIN_SONG);
       expect(await until(async () => (await pills()).texts.length === 2)).toBe(true);
       await ctlOk("action", "pause");
       for (const [surface, width, height] of [["column", 420, 640], ["column", 320, 528], ["wide", 820, 480]] as const) {

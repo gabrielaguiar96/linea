@@ -186,8 +186,11 @@ export const CAPTURE_TRACKS: FakeLyrics[] = [
   KOREAN_SONG,
 ];
 
+/** With no times: what the sync says of them stays on the screen, beside what the translation says. */
+export const KOREAN_PLAIN_SONG: FakeLyrics = { ...KOREAN_SONG, title: "a letter with no clock", plain: true };
+
 /** The songs of the base and ui e2e. The translation's fake finds each by its place here, as this one numbers them. */
-export const E2E_TRACKS: FakeLyrics[] = [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG, INTERLUDE_SONG, JAPANESE_SONG, CHINESE_SONG, KOREAN_SONG, PORTUGUESE_SONG];
+export const E2E_TRACKS: FakeLyrics[] = [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG, INTERLUDE_SONG, JAPANESE_SONG, CHINESE_SONG, KOREAN_SONG, PORTUGUESE_SONG, KOREAN_PLAIN_SONG];
 
 /** Starts the fake where the app reads its lyrics; throws when the app was not pointed at one. */
 export function startLyricsFake(): { hits: () => number; release: (title: string) => void; stop: () => void } {
