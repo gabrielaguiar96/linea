@@ -634,7 +634,11 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
         await openPanel(browser!);
       } else {
         // The page came back from behind the consent's tab, and the browser told it then where the pointer is: a new one knows nothing.
+        // It is waited for: the app can say already of the page that goes that no place is known, and the pointer would move over that one.
+        await page.evaluate("(window.goes = true)");
         await page.send("Page.reload");
+        const deadline = Date.now() + 10_000;
+        while (!(await page.evaluate<boolean>("!window.goes && document.readyState === 'complete' && document.querySelector('video')?.paused === false").catch(() => false)) && Date.now() < deadline) await Bun.sleep(50);
       }
       await until("no place is known", (s) => s.browser?.attached === false && s.browser.attachBlocked === "place", 5_000);
       await is_back(home);
