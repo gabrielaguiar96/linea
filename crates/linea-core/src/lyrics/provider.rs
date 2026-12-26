@@ -14,6 +14,8 @@ pub struct ProviderHit {
     pub duration_ms: Option<u64>,
     /// Something asked got no answer, and this is what the rest gave: a better one may exist.
     pub unanswered: bool,
+    /// The catalog has the song, and it has no words: `document` is empty.
+    pub instrumental: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

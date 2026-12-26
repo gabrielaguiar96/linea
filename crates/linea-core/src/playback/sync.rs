@@ -3,6 +3,7 @@
 //! these types mirror its request and updates so that the core does not depend on it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -45,6 +46,37 @@ pub enum SyncStatus {
     Transcribing,
     Corrected,
     Unavailable { reason: String },
+}
+
+/// How many times the sync of a recording was started again by itself, after a failure that passes.
+#[derive(Debug, Default)]
+pub(crate) struct Tries {
+    /// After the network's.
+    network: usize,
+    /// After YouTube took this network for a robot's.
+    robot: usize,
+}
+
+impl Tries {
+    /// How long after a session ended by `reason` another one is worth starting while the same recording plays, and counts it;
+    /// `None`, never: what it said would be said again. The network comes back in a while, and each try costs a search and a
+    /// download, so they are few and further and further apart. A robot's pause is of 30 minutes (`linea_sync::fetch`), and
+    /// nothing is asked of YouTube before it ends. Each of the two has its own count, whatever the order they come in: they
+    /// are four in all.
+    pub(crate) fn again(&mut self, reason: &str) -> Option<Duration> {
+        let (tries, seconds): (_, &[u64]) = match reason {
+            "search" | "download" | "model" => (&mut self.network, &[15, 60, 180]),
+            "robot" => (&mut self.robot, &[30 * 60 + 5]),
+            _ => return None,
+        };
+        let wait = seconds.get(*tries)?;
+        *tries += 1;
+        Some(Duration::from_secs(*wait))
+    }
+
+    pub(crate) fn any(&self) -> bool {
+        self.network + self.robot > 0
+    }
 }
 
 /// `linea_sync::session::SyncUpdate`.

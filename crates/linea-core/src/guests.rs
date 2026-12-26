@@ -20,7 +20,17 @@ const AND: [&str; 20] = [
 /// capital ("Música (Com Amor)").
 const COMMON_WORDS: [&str; 7] = ["com ", "con ", "avec ", "mit ", "met ", "med ", "cu "];
 /// The artists with a comma in their name, small letters: it parts no two guests.
-const WITH_A_COMMA: [&str; 3] = ["tyler, the creator", "earth, wind & fire", "crosby, stills & nash"];
+pub(crate) const WITH_A_COMMA: [&str; 3] = ["tyler, the creator", "earth, wind & fire", "crosby, stills & nash"];
+/// The artists whose name is two that "and", or a comma, joins, and neither half of which is an artist of its own. Any other two
+/// joined so are two artists ("Eminem & Rihanna"), or one and who plays with him ("Bob Marley & The Wailers").
+pub(crate) const ONE_NAME: [&str; 40] = [
+    "tyler, the creator", "earth, wind & fire", "crosby, stills & nash", "crosby, stills, nash & young", "emerson, lake & palmer", "peter, paul & mary",
+    "peter, bjorn & john", "blood, sweat & tears", "simon & garfunkel", "belle & sebastian", "florence & the machine", "mumford & sons", "iron & wine",
+    "of monsters & men", "echo & the bunnymen", "kool & the gang", "kc & the sunshine band", "hootie & the blowfish", "derek & the dominos", "hall & oates",
+    "daryl hall & john oates", "brooks & dunn", "dan & shay", "she & him", "tegan & sara", "coheed & cambria", "above & beyond", "chase & status", "years & years",
+    "zion & lennox", "chitãozinho & xororó", "zezé di camargo & luciano", "jorge & mateus", "henrique & juliano", "maiara & maraisa", "simone & simaria",
+    "bruno & marrone", "victor & leo", "matheus & kauan", "zé neto & cristiano",
+];
 /// The openings the song's own title may have in English: there a lone "a" or "i" is a name's, unless it ends a list.
 const ENGLISH: usize = 5;
 
