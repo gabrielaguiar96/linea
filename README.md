@@ -72,7 +72,8 @@ speech model, about 500 MB, once. The lyrics stay on screen meanwhile, with the 
 Linea has no telemetry, no analytics and no server of its own. It does not use the microphone or record your computer's sound.
 
 **On your computer:** the speech recognition, the timing and the romanization. Lyrics, covers and the words heard in each
-song are kept in a local cache. The audio downloaded to time a song is deleted once it is decoded.
+song are kept in a local cache, and so are your queue, Home's last shelves and, if you sign in, YouTube Music's session. The
+audio downloaded to time a song is deleted once it is decoded.
 
 **Over the network:**
 
@@ -80,18 +81,19 @@ song are kept in a local cache. The audio downloaded to time a song is deleted o
 |---|---|---|
 | Lyrics | [LRCLIB](https://lrclib.net), NetEase Cloud Music; YouTube Music when the song is a YouTube video they do not have | The title and artist, the length, or the video's id |
 | Covers | Apple's iTunes Search; YouTube's pictures for what comes from there | The title and artist |
-| The audio that times the lyrics | YouTube: Linea searches it for the same recording and downloads it, or the captions written for it, with [yt-dlp](https://github.com/yt-dlp/yt-dlp) | The title and artist, or the video's id |
-| Home, search and playing | YouTube Music's own page, opened inside Linea when you use them; Home is also what opens when nothing is playing | What you do there. Google's terms and privacy policy apply |
+| The audio that times the lyrics | YouTube: Linea searches it for the same recording and downloads it, or the captions written for it, with [yt-dlp](https://github.com/yt-dlp/yt-dlp). For a song Linea itself plays, the audio may come from its own YouTube Music page | The title and artist, or the video's id |
+| Home, search and playing | YouTube Music: its search, and its own page, opened inside Linea; Home is also what opens when nothing is playing | What you search for and do there. Google's terms and privacy policy apply |
 | The speech model and the programs that use it | Hugging Face and GitHub, once; yt-dlp also updates itself | Nothing about you or your music |
 | New versions of Linea | GitHub, 30 seconds after it opens and every 6 hours | Nothing about you or your music |
 
-You sign in to YouTube Music on Google's own page. Linea does not read your password or your cookies.
+You sign in to YouTube Music on Google's own page: Linea never sees your password. Signing out deletes from your computer what
+Google's and YouTube's sites left in Linea.
 
 ## Limits
 
 - **Lyrics come in any language; timing them by the audio works in 14:** Arabic, Chinese, Dutch, English, French, German,
   Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. In other languages the lyrics keep the timing
-  they came with.
+  they came with, if any.
 - **Tracks over 20 minutes** are not timed by the audio either.
 - The same recording has to be on YouTube, and YouTube has to let it be downloaded. When it does not, the lyrics also keep the
   timing they came with, or show with none.
@@ -103,6 +105,8 @@ You sign in to YouTube Music on Google's own page. Linea does not read your pass
 
 `AGENTS.md` has the layout and how to test. What Linea is built with, and under which licenses, is in
 [`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+## Credits
 
 The pictures here show ["Gravity"](https://www.joshwoodward.com/song/Gravity), from *Dirty Wings*, by Josh Woodward: words and
 cover under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), the cover cropped and resized. In the two columns the
