@@ -43,7 +43,7 @@
   import { currentWordIndex } from "./lib/wordHighlight";
   import { near } from "./player/fit";
   import { playerMinSize } from "./player/layout";
-  import { PAGE_FAILURES, UNPLAYABLE_REASONS } from "./player/queue";
+  import { PAGE_FAILURES, shownText, UNPLAYABLE_REASONS } from "./player/queue";
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import { Panels } from "./player/panels.svelte";
   import Home from "./home/Home.svelte";
@@ -186,7 +186,7 @@
 
   const shown = $derived({
     // Linea's player gives a video with no title yet by its id: it is a track, and the id is no title to read.
-    title: fixture?.title ?? (view.videoId !== null && view.title === view.videoId ? t("youtubeVideo") : (view.title ?? "")),
+    title: fixture?.title ?? (view.videoId !== null && view.title !== null ? (shownText({ videoId: view.videoId }, view.title) ?? t("youtubeVideo")) : (view.title ?? "")),
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
   });
