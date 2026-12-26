@@ -144,6 +144,9 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "home-sheet": HOME,
   "home-sheet-failed": HOME,
   "home-loading": HOME,
+  "home-welcome": HOME,
+  "home-welcome-360": HOME,
+  "home-welcome-loading": HOME,
   idle: IDLE,
   "idle-extension": IDLE,
   "idle-search": SEARCH,
@@ -266,7 +269,7 @@ export const DRIFT_NOTES: DriftNotes = {
       shot: { name: "playing-column", tone: "dark" },
     },
     {
-      text: "O selo diz só \"Sincronizando\", com o anel girando (ou cheio até a porcentagem, quando a sincronia sabe), e \"✓ Sincronizada\" quando termina; a frase inteira, com a etapa, fica na dica e no nome acessível do selo.",
+      text: "O selo diz só \"Sincronizando\", com o anel girando (ou cheio até a porcentagem, quando a sincronia sabe; só na primeira vez, enquanto o modelo baixa, \"Primeira vez: baixando 500 MB\"), e \"✓ Sincronizada\" quando termina; a frase inteira, com a etapa, fica na dica e no nome acessível do selo.",
       shot: { name: "youtube-lyrics-syncing", tone: "dark" },
     },
     {

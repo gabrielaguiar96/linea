@@ -12,7 +12,7 @@
   import { PagePlace } from "../player/pagePlace.svelte";
   import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
-  import { artworkDataUrl } from "./artwork";
+  import { artworkFor } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
   import { HEIGHT_DOCK } from "./design";
   import { DOCK, DOCK_RESIZE_EDGE, dockCenter } from "./dock";
@@ -389,13 +389,7 @@
   $effect(() => {
     const url = thumbnailUrl;
     if (url === null) return;
-    let cancelled = false;
-    void artworkDataUrl(url).then((dataUrl) => {
-      if (!cancelled && dataUrl !== null) thumbnailLoad = { key: url, value: dataUrl };
-    });
-    return () => {
-      cancelled = true;
-    };
+    return artworkFor(url, (dataUrl) => dataUrl !== null && (thumbnailLoad = { key: url, value: dataUrl }), true);
   });
   /** One picture behind everything in every form, so it never changes with the form: the song's cover, or the video's. */
   const behind = $derived(cover ?? thumbnail);

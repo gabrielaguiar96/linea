@@ -80,13 +80,22 @@ export function fieldAt(width: number, room: { left: number; right: number }): {
 export type UpdateNotice = { kind: "available" | "ready"; version: string };
 
 /**
- * What the pill at the bottom says, and one at a time: a new version, which is rare and gone once taken, and only without
- * one that the person's own music can be here, which stays for who never signs in. `busy`: something else has the place, or the eyes (an ad, the search, what failed).
+ * What the pill at the bottom says: a new version, which is rare and gone once taken. `busy`: something else has the
+ * place, or the eyes (an ad, the search, what failed).
  */
-export function invitation(home: HomeState | null, update: UpdateNotice | null, busy: boolean): "signIn" | UpdateNotice["kind"] | null {
-  if (busy || home?.stillIn) return null;
-  if (update) return update.kind;
-  return home?.fresh && !home.signedIn ? "signIn" : null;
+export function invitation(home: HomeState | null, update: UpdateNotice | null, busy: boolean): UpdateNotice["kind"] | null {
+  return busy || home?.stillIn ? null : (update?.kind ?? null);
+}
+
+/** Whose Home it is, for the account's button in the window's bar: `unknown` is nobody's as far as is kept, until
+ *  YouTube Music says so, or does not open: signing in may be what it wants. */
+export type Account = "in" | "out" | "unknown";
+export const accountOf = (home: HomeState): Account => (home.signedIn ? "in" : home.fresh || home.error ? "out" : "unknown");
+/** That button: nothing in its place until the Home says whose it is. */
+export interface AccountButton {
+  account: Account | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
 }
 
 /** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
