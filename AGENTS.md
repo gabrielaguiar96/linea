@@ -443,6 +443,10 @@ whole life, which starts and ends the engines; what is on the screen is in "Unde
 - **Qwen3 4B Instruct 2507** (Q4_K_M, 2.5 GB, Apache-2.0): the official `llama-server` of llama.cpp b13368. On Linux and
   Windows it takes the build that `backend.json` names, one choice for it and for the speech server; the Mac's is Metal. The
   AppImage brings the libraries it needs and a desktop may lack, in a folder of their own (`stage-linux.sh`, `llama.rs`).
+- **A translation is in the writing of the person's language** (`writing.rs`, one table): the grammar that Qwen answers by lets it write no
+  other, and a line of any engine that still has a letter of another one is left without a translation.
+- **How good it is** was judged blind, line by line (`docs/spikes/sync-gate/results/translation.md`): judge a new model or another prompt
+  the same way, with the two made-up songs, and change `PROMPT_VERSION` with the prompt.
 - **An engine is in memory only while some lyrics need it** (`linea_runtime::WhileUsed`, `local.rs`): it goes as the translation is
   turned off, after 5 minutes with nothing to translate, and with the app, however that ends. The app, end to end, with the real
   server (`LINEA_E2E_TRANSLATOR` is a folder with a cache's `models/` and `bin/`; `verify-linux-clean.sh` makes one of 60 MB):

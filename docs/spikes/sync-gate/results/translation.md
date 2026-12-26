@@ -8,6 +8,9 @@ Medido num desktop Linux: Ryzen 5 5600 com 6 threads, carregado por outras taref
 
 Quem avaliou foi o agente, que lê as cinco línguas. O critério é o sentido certo, o português natural e o tom, linha a linha. A porcentagem é a fração de linhas aceitáveis.
 
+**Estes números valem só para esta amostra** (16 linhas por língua, avaliadas sabendo qual era o motor). Refeita às cegas em 2026-12-26, com
+outras letras, a nota do Qwen3 4B em coreano, japonês e chinês é de 35 a 52 %, e não de 85 a 90 %: ver "A qualidade, às cegas".
+
 | Língua | Opus-MT | Qwen3 1.7B Q4 | Qwen3 4B Instruct Q4 |
 |---|---|---|---|
 | Coreano | ~65% (base ko-en; o tc-big ko-en sai em branco ou com lixo) | ~60% | **~90%**, natural |
@@ -198,3 +201,121 @@ Linhas com a tradução pronta antes da vez delas, de 32; cada número é uma vo
 - **Numa máquina lenta**, mirar a linha cantada entrega todas atrasadas: foi o 0 de 32. Refeita a conta com os tempos medidos em três
   máquinas, a regra nova leva de 0 para 14, de 4 para 23 e de 22 para 27 linhas a tempo. É conta, não medida.
 - **Sem a sincronia ao lado** (a faixa ouvida antes, ou sem áudio): de 21 a 32 de 32, com a regra de antes.
+
+# A qualidade, às cegas
+
+Data: 2026-12-26. Duas letras inventadas: a de `crates/linea-translate/examples/lyrics` (32 versos) e uma segunda, de outro assunto e mais
+coloquial, em `examples/lyrics/second` (24 versos; ko, ja e zh). As outras oito línguas têm só 8 versos cada uma: por língua, o número delas é
+indício, não medida.
+
+**Como foi avaliado.** Para cada verso, as respostas distintas de todas as condições, embaralhadas e sem dizer de onde vinham; cada uma é
+certa ou errada (sentido certo **e** português ou inglês natural; gênero errado, sobra de texto e verso trocado são erro). Entre as novas voltavam
+respostas já avaliadas: 454 de 460 tiveram a mesma nota. Quem avaliou foi um só, o agente. Com 56 versos por língua, uma diferença de menos de
+uns 10 pontos não diz nada. As condições foram escolhidas na primeira letra; a segunda foi escrita depois e serve de confirmação.
+
+Tudo com temperatura 0, a mesma semente e a gramática da escrita (abaixo), na mesma placa de vídeo (Vulkan).
+
+## O que muda no Qwen3 4B
+
+Para o português, versos certos em ko, ja e zh (letra 1, 96 versos; as que passaram à letra 2, 168 no total):
+
+| Pedido | Letra 1 | As duas |
+|---|---|---|
+| 1 linha, com o que já foi traduzido (**o do app só com CPU**) | 40 % | 35 % |
+| 1 linha, sem o que já foi traduzido | 33 % | |
+| 1 linha, com a letra inteira à vista | 35 % | |
+| 1 linha, com as duas coisas | 46 % | |
+| 1 linha, temperatura 0,7 | 40 % | |
+| **1 linha, pedido em português** | 48 % | **47 %** |
+| 4 linhas | 52 % | 52 % |
+| 8 linhas (**o do app com placa**) | 51 % | 52 % |
+| 8 linhas, pedido em português | 49 % | 48 % |
+| 8 linhas, com a letra inteira à vista | 50 % | |
+| A letra inteira de uma vez | 52 % | 52 % |
+| A letra inteira, temperatura 0,7 | 51 % | |
+
+- **Nenhum pedido passa de 52 %.** O limite é o modelo, não o pedido.
+- **Tirar o que já foi traduzido piora.** O refrão errado se repete igual, mas o resto perde o fio.
+- **Uma linha por vez, pedida em inglês, a segunda letra em chinês voltou inteira em inglês**: a primeira resposta saiu em inglês e as outras 23
+  a seguiram. A regra da escrita não vê isso, porque o inglês também é latino. Pedida em português, não aconteceu, e a nota sobe: é como
+  o app pede agora. Com 8 linhas o pedido em português não ajuda, e numa letra trocou versos de lugar: esse continua em inglês.
+
+## Modelos mais novos
+
+**Hy-MT3** (Tencent, 2026-11-24), em GGUF do próprio autor. Apache-2.0; o `LICENSE.txt` diz que não há restrição além da licença, e portanto vale
+na União Europeia, no Reino Unido e na Coreia do Sul, que a licença do HY-MT1.5 excluía. Traduz entre 102 línguas, com as 14 daqui.
+
+| Arquivo | Revisão | sha256 |
+|---|---|---|
+| `Hy-MT3-1.8B-Q8_0.gguf` (1,9 GB) | `02969629feae5b30a9c084179517a5de188f8862` | `03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8` |
+| `Hy-MT3-1.8B-Q4_K_M.gguf` (1,3 GB) | a mesma | `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942` |
+| `Hy-MT3-7B-Q4_K_M.gguf` (5,1 GB) | `4447cb3fa166b0a9b7219fe942a7fa979ac46423` | `e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9` |
+| `Hy-MT3-7B-IQ2.gguf` (3,9 GB) | a mesma | `78a1aea29301d7aab917ce9fe29ed22f37713ea4c2a61bd0459d307930977e50` |
+
+Ficaram fora: TranslateGemma 4B (termos próprios, e o download pede conta), PLaMo 3 Translate e VoxNexus-MT (licença própria), Index-Translate-2B
+e Qwen3.5-4B (sem GGUF oficial), Gemma 4 E4B (5,2 GB e de uso geral).
+
+**Versos certos.** O pedido de cada um é o melhor dos que o app pode fazer, a partir da linha cantada:
+
+| Para o português | Qwen, 1 linha (era o do app na CPU) | Qwen, 8 linhas (app na placa) | Hy-MT3 1.8B Q8 | Hy-MT3 7B IQ2 | Hy-MT3 7B Q4 |
+|---|---|---|---|---|---|
+| ko (56) | 25 % | 46 % | 73 % | 89 % | **96 %** |
+| ja (56) | 54 % | 54 % | 79 % | 80 % | **89 %** |
+| zh (56) | 25 % | 55 % | 79 % | 82 % | **86 %** |
+| it, fr, de, nl, pl, vi, el, ar (8 cada) | 55 % | 69 % | 81 % | 89 % | **94 %** |
+
+| Para o inglês | Qwen, 8 linhas | Hy-MT3 1.8B Q8 | Hy-MT3 7B Q4 |
+|---|---|---|---|
+| ko (24) | 67 % | 88 % | **100 %** |
+| ja (24) | 71 % | 75 % | **92 %** |
+| zh (24) | 71 % | 75 % | **100 %** |
+| es (32) | 94 % | 94 % | 94 % |
+| pt (32) | 91 % | 84 % | **97 %** |
+
+- **1.8B**, 4 linhas por vez, com as anteriores na conversa. Cada mensagem: `Please translate the following text into {língua}. Note that the
+  translation style must strictly conform to [natural, colloquial song lyrics]:`, uma linha em branco e os versos, um por linha. O Q4 dele dá de 3 a 12
+  pontos a menos que o Q8.
+- **7B**, 1 linha por vez, sem conversa, com a letra inteira como fundo: `[Background Information]`, a letra, `Please translate the following
+  text into {língua}, taking the provided background information into consideration.`, `[Source Text]` e o verso. Nenhum verso depende da
+  tradução de outro, e um erro não se propaga. Com mais de uma linha e o fundo, ele devolve a letra toda.
+- **O 1.8B com a letra de fundo** às vezes despeja a letra inteira no primeiro verso; com o 7B não aconteceu.
+
+**Custo**, num desktop com Ryzen 5 5600 (6 threads) e uma Radeon da série RX 6700, com outros trabalhos na máquina (os tempos na CPU variam até o dobro):
+
+| | Qwen3 4B | Hy-MT3 1.8B Q8 | Hy-MT3 7B IQ2 | Hy-MT3 7B Q4 |
+|---|---|---|---|---|
+| Download | 2,5 GB | 1,9 GB | 3,9 GB | 5,1 GB |
+| Placa: por verso | 0,14 s | 0,13 s | 0,27 s | 0,28 s |
+| Placa: memória de vídeo | 3,1 GB | 2,2 GB | 4,4 GB | 5,6 GB |
+| Só CPU: por verso | 1,7 a 3,3 s | 0,8 s | 4,2 s | 3,3 a 4,4 s |
+| Só CPU: primeira resposta | 1 a 6 s | 3,3 s (4 linhas) | 13 s | 11 a 14 s |
+| Só CPU: memória do servidor | 3,2 GB | 2,2 GB | 4,5 GB | 5,7 GB |
+
+Não medidos: o Hy-MT3 no Mac e no Windows.
+
+## Recomendação
+
+**Trocar o Qwen3 4B pelo Hy-MT3, no tamanho que a máquina aguenta**, pela regra que já escolhe entre placa e CPU: o **7B Q4** no Mac e onde há placa
+com memória de vídeo para ele, o **1.8B Q8** só com CPU. O 7B passa de 85 % em todas as línguas medidas a sério; o 1.8B é melhor que o Qwen
+em quase tudo, com menos download, menos memória e menos da metade do tempo.
+
+Duas coisas são do dono:
+
+- **O teto de 5 GB** para os dois servidores juntos (decisão 6 do plano). O 7B com o CrispASR passa dele num Mac, onde a memória é uma só: uns 6,2 GB.
+  O IQ2 fica perto do teto, mas ja e zh caem para 80 e 82 %.
+- **Coreano, japonês e chinês para o português só com CPU.** Nenhuma opção que acompanhe a música ali passa de 85 %: o 1.8B dá 73, 79 e 79 %. Com
+  o Qwen de hoje, nenhuma das três passa de 60 % em máquina nenhuma.
+
+# A escrita da língua da pessoa
+
+O Qwen às vezes deixa uma palavra como estava: "At坐 na parada, o último ônibus partiu", "The rain伞 you left at my house".
+
+- **Antes:** nas rodadas do `translate-gate` com as linhas no log (Linux, Windows e Mac), 4 de 2.730 linhas, as mesmas 2 em duas rodadas; todas do
+  Qwen (4 de 2.090), nenhuma do Opus-MT (0 de 640).
+- **A regra** é uma tabela (`crates/linea-translate/src/writing.rs`): toda letra é latina; números, pontuação, símbolos e emoji passam. Uma palavra que já estava
+  assim no original não é exceção: quem lê a tradução não lê aquela escrita.
+- **Na origem:** a gramática do pedido, feita da mesma tabela, só deixa o Qwen escrever aqueles caracteres. Custo: nenhum que se meça, nem na placa
+  (6,1 s por letra com e sem) nem na CPU (40,0 e 41,5 s, uma volta depois da outra).
+- **Na chegada:** a mesma regra confere a linha, de qualquer motor. A que falha fica sem tradução, e não serve de exemplo para as seguintes. O
+  motor escreveria o mesmo de novo, e por isso a letra é guardada sem ela.
+- **Depois:** com a gramática, 0 de 8.656 linhas na bancada desta página (Qwen e Hy-MT3, no Linux).

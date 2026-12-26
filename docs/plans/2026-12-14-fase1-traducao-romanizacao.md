@@ -49,7 +49,7 @@
 
 **Números do spike:** `docs/spikes/sync-gate/results/translation.md` e `docs/spikes/sync-gate/RESULTS.md`, item 11 e "Próximos passos".
 - O Opus-MT só presta para ES→PT e, com ressalvas, EN→PT.
-- O Qwen3 4B dá ~85–90 % de linhas aceitáveis em KO, JA e ZH, com 2382 MB, 1,8–3,3 s por 16 linhas na GPU (Vulkan) e 18–93 s só na CPU.
+- O Qwen3 4B dava ~85–90 % de linhas aceitáveis em KO, JA e ZH, com 2382 MB, 1,8–3,3 s por 16 linhas na GPU (Vulkan) e 18–93 s só na CPU. **Só naquela amostra:** às cegas, em 2026-12-26, são 35 a 52 % (`translation.md`, "A qualidade, às cegas").
 - **Não medidos** (`translation.md`, "Achados"): a romanização e o Qwen3 4B no Metal do Mac.
 
 **Pesquisa anterior** (repo arquivado `lyric-overlay-plus`; lida, não refeita):
@@ -140,7 +140,7 @@
     - Um modelo CTranslate2 é uma pasta (`model.bin`, `config.json`, `source.spm`, `target.spm`, vocabulário), então vai como **um arquivo `.tar.gz` por modelo**, com uma pasta de mesmo nome dentro, pelo `install_archive` (a convenção de `provision.rs:283-305`: a pasta interna tem o nome do asset sem a extensão).
   - **Qwen:**
     - `llama-server` de uma release fixada do llama.cpp, com `--parallel 1`, contexto fixo `-c 4096` (o nativo do Qwen3-4B-2507 é 256K, e sem `-c` o KV cache pode tomar GBs), temperatura 0 e semente fixa;
-    - a resposta é forçada por `json_schema`: um array de exatamente N strings para N linhas;
+    - a resposta é forçada por uma gramática (revisto em 2026-12-26; era `json_schema`): um array de exatamente N strings para N linhas, só com a escrita da língua da pessoa;
     - linha sem resposta fica sem tradução, e não há nova tentativa.
   - **Lotes e ordem:**
     - **ordem:** da linha atual até o fim, depois do começo até a linha atual. Letra sem linha atual (sem tempo) vai do começo;
@@ -208,7 +208,7 @@
    - Teste `a_chunk_waits_for_no_batch_and_the_next_batch_waits_for_every_chunk` (Task 2).
    - A espera de um pedido do ASR atrás de um lote do Qwen, os dois residentes no Vulkan, é medida no portão (Task 1, Step 4).
    - No e2e real (Task 8), `sync_is_not_delayed_by_translation` põe o Qwen e o CrispASR na mesma faixa: um fixture falado em espanhol com destino `En`, que a `route` manda ao Qwen. O fixture inglês da sincronia não serve para isso: com destino `Pt` ele vai ao Opus-MT, na CPU, e com destino `En` não há o que traduzir.
-5. **O modelo devolve um número errado de linhas, ou lixo.** O `json_schema` força N strings. Uma string vazia ou igual à original deixa a linha sem tradução. Nunca há troca de índice nem nova tentativa.
+5. **O modelo devolve um número errado de linhas, ou lixo.** A gramática força N strings. Uma string vazia ou igual à original deixa a linha sem tradução. Nunca há troca de índice nem nova tentativa.
    - Testes `the_schema_asks_for_exactly_n_lines`, `an_empty_answer_leaves_the_line_untranslated` e `a_short_answer_never_shifts_lines` (Task 5).
 6. **Ligar ou desligar no meio da música.** Ligar a tradução começa já pela linha atual. Desligar para a sessão e limpa o campo na hora. Desligar a romanização limpa o campo.
    - Testes `turning_translation_on_mid_track_starts_at_the_current_line`, `turning_it_off_clears_and_stops` e `set_aux_prefs_from_a_plain_thread_never_panics` (Task 4).
