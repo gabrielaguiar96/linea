@@ -26,6 +26,8 @@ export function rowShare(centre: number, bar: number, fromRight: boolean): numbe
   return fromRight ? (1 - bar) * (1 - centre / 2) : centre / 2;
 }
 
+/** Nothing to see of it: spaces, and the marks that only say how to read (right to left, as Arabic and Hebrew lyrics have), which have no box. */
+const UNSEEN = /^[\s\p{Cf}]*$/u;
 const LETTERS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** Where `nodes`, one text, wraps as it is laid out now: the places in it where a row begins, but the first. By whole letters,
@@ -36,7 +38,7 @@ export function breaksOf(nodes: readonly Text[]): number[] {
   let before = 0;
   let row: DOMRect | null = null;
   for (const node of nodes) {
-    const letters = Array.from(LETTERS.segment(node.data)).filter(({ segment }) => segment.trim() !== "");
+    const letters = Array.from(LETTERS.segment(node.data)).filter(({ segment }) => !UNSEEN.test(segment));
     const boxOf = ({ index, segment }: { index: number; segment: string }): DOMRect | null => {
       range.setStart(node, index);
       range.setEnd(node, index + segment.length);

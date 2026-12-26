@@ -1409,9 +1409,9 @@ async fn another_track_while_one_is_missing_changes_at_once() {
 
 // --- a song in its two recordings ---
 
-/// Lyrics for any song, which take 10 ms, and what each was asked with.
+/// Lyrics for any song, which take 10 ms, and what each was asked with; and the length of the recording their times are of.
 #[derive(Default)]
-struct Asked(std::sync::Mutex<Vec<LyricsTrackRequest>>);
+struct Asked(std::sync::Mutex<Vec<LyricsTrackRequest>>, Option<u64>);
 
 #[async_trait]
 impl LyricsProvider for Asked {
@@ -1420,7 +1420,8 @@ impl LyricsProvider for Asked {
     }
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         self.0.lock().unwrap().push(track.clone());
-        LyricsAt { times: LRC.to_vec(), synced: true }.fetch(track).await
+        let hit = LyricsAt { times: LRC.to_vec(), synced: true }.fetch(track).await?;
+        Ok(hit.map(|hit| ProviderHit { document: LyricDocument { length_ms: self.1, ..hit.document }, ..hit }))
     }
 }
 
@@ -1448,6 +1449,11 @@ impl Duet {
     }
 
     fn with_captions(title: &str, map: bool, clip_ms: u64, captions: Option<Arc<dyn CaptionTimes>>) -> Self {
+        Self::with_times_of(title, map, clip_ms, captions, None)
+    }
+
+    /// The times found are of a recording of `length_ms`.
+    fn with_times_of(title: &str, map: bool, clip_ms: u64, captions: Option<Arc<dyn CaptionTimes>>, length_ms: Option<u64>) -> Self {
         use crate::player::{ItemSource, Queue, QueueItem, QueueOp, YouTubePlayer};
         use crate::youtube::{Pair, ResultKind, Segment};
         let segments = if map { vec![Segment { own_ms: 0, pair_ms: OPENING, length_ms: 167_000 }] } else { vec![] };
@@ -1467,7 +1473,7 @@ impl Duet {
         player.queue(QueueOp::Play { index: 0 });
         player.frame_ready(player.state().session);
         let dir = tempfile::tempdir().unwrap();
-        let (sync, asked) = (Arc::new(FakeSync::default()), Arc::new(Asked::default()));
+        let (sync, asked) = (Arc::new(FakeSync::default()), Arc::new(Asked(Default::default(), length_ms)));
         let resolver = Resolver::new(asked.clone(), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
         let options = HubOptions { sync: Some(sync.clone()), captions, player: Some(player.clone()), artwork: Some(Arc::new(FakeArtwork { failures: 0, calls: Default::default() })), ..HubOptions::default() };
         let duet = Self { hub: PlaybackHub::with_options(player.clone(), Arc::new(resolver), options), player, sync, asked, _dir: dir };
@@ -1839,7 +1845,7 @@ impl LyricsProvider for ByVideo {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
         let document = LyricDocument { source: "lrclib".into(), track_title: track.title.clone(), artist: track.artist.clone(), ..synced_doc(&LRC) };
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -1934,7 +1940,7 @@ impl LyricsProvider for InTurn {
             Says::Plain => untimed(&mut document),
             Says::Timed => {}
         }
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -1954,7 +1960,7 @@ impl LyricsProvider for Ytm {
     async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         let mut document = LyricDocument { source: "ytm".into(), ..synced_doc(&LRC[..2]) };
         untimed(&mut document);
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -2220,5 +2226,86 @@ async fn a_line_on_the_screen_is_not_put_out_to_be_lit_again_at_once() {
         assert_eq!(ticked(&hub, 1_000).await.last().unwrap().active_line, Some(1));
         deliver(&sync.sessions()[0], SyncEvent::Times(vec![Some(57_000), Some(heard)])).await;
         assert_eq!(hub.state(0).active_line, Some(lit), "sung at {heard}");
+    }
+}
+
+#[test]
+fn two_songs_with_the_same_recording_in_their_names_are_two_tracks() {
+    for recording in ["Remastered 2011", "Live at the Hall", "Acoustic"] {
+        let (one, other) = (now_playing(&format!("the cure - {recording}"), 0, 0, true), now_playing(&format!("vampire - {recording}"), 0, 0, true));
+        assert_ne!(one.track_key(), other.track_key(), "{recording}");
+    }
+}
+
+// Times of another recording: the lyrics are shown, and no line is lit until the video's own times are known.
+
+/// `the cure`, in a browser, for `length_ms`; the lyrics found have the times of a recording of 198 s.
+async fn of_198_s(length_ms: Option<u64>) -> (PlaybackHub, Arc<FakeSource>, AppState, Arc<FakeSync>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(Asked(Default::default(), Some(198_000))), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let (fake, sync) = (Arc::new(FakeSource::default()), Arc::new(FakeSync::default()));
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { sync: Some(sync.clone()), ..HubOptions::default() });
+    fake.set(Some(NowPlaying { duration_ms: length_ms, ..now_playing("the cure", 63_000, 0, false) }));
+    let state = found(&hub).await;
+    (hub, fake, state, sync, dir)
+}
+
+/// Whether the lyrics are said to be synced, their times, and the line lit.
+fn lit(state: &AppState) -> (bool, Vec<Option<u64>>, Option<usize>) {
+    let document = state.lyrics.document.as_ref().expect("the lyrics never go");
+    (document.synced, times_of(document), state.active_line)
+}
+
+fn unlit() -> (bool, Vec<Option<u64>>, Option<usize>) {
+    (false, vec![None; 3], None)
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_line_is_lit_by_the_times_of_another_recording_until_the_audio_says_them() {
+    let (hub, _fake, state, sync, _dir) = of_198_s(Some(217_000)).await;
+    assert_eq!((state.lyrics.status, lit(&state)), (LyricsStatus::Found, unlit()), "there at once, to be read");
+    let session = sync.sessions()[0].clone();
+    assert_eq!(session.request.lines.iter().map(|line| line.timestamp_ms).collect::<Vec<_>>(), LRC.map(Some), "the audio starts from them");
+    deliver(&session, SyncEvent::Times(vec![Some(62_000), Some(70_000), Some(80_000)])).await;
+    assert_eq!(lit(&hub.state(0)), (true, vec![Some(62_000), Some(70_000), Some(80_000)], Some(0)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_line_is_lit_by_the_times_of_another_recording_when_the_audio_says_none() {
+    let (hub, _fake, _, sync, _dir) = of_198_s(Some(217_000)).await;
+    deliver(&sync.sessions()[0], SyncEvent::Status(SyncStatus::Unavailable { reason: "no-equivalent".into() })).await;
+    assert_eq!(lit(&hub.tick(0).await), unlit());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_length_that_comes_after_the_lyrics_says_whose_the_times_are() {
+    let as_found = (true, LRC.map(Some).to_vec(), Some(0));
+    let (hub, fake, state, _sync, _dir) = of_198_s(None).await;
+    assert_eq!(lit(&state), as_found, "nothing says otherwise yet");
+    let says = |length| NowPlaying { duration_ms: Some(length), ..now_playing("the cure", 63_000, 0, false) };
+    for (length, shown) in [(217_000, unlit()), (0, unlit()), (199_000, as_found.clone()), (217_000, unlit())] {
+        fake.set(Some(says(length)));
+        assert_eq!(lit(&hub.tick(0).await), shown, "{length}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn between_a_song_and_its_clip_the_length_says_whose_the_times_are() {
+    use crate::youtube::ResultKind::{Song, Video};
+    let as_found = LRC.map(Some).to_vec();
+    // The song is of 167 s and the clip of 185 s. The times are the song's, the clip's, and of neither.
+    for (length, map, song, clip) in [
+        (167_000, true, Some(as_found.clone()), Some(moved(FOUND, 18_000))),
+        (185_000, true, Some(moved(FOUND, -18_000)), Some(as_found.clone())),
+        (240_000, true, None, None),
+        (167_000, false, Some(as_found.clone()), None),
+        (185_000, false, None, Some(as_found.clone())),
+    ] {
+        let duet = Duet::with_times_of("the cure", map, 185_000, None, Some(length));
+        let state = found(&duet.hub).await;
+        for (state, times) in [(state, &song), (duet.turn(Video), &clip), (duet.turn(Song), &song)] {
+            let (synced, shown, _) = lit(&state);
+            assert_eq!((synced, &shown), (times.is_some(), times.as_ref().unwrap_or(&vec![None; 3])), "{length} {map}");
+        }
     }
 }

@@ -6,7 +6,11 @@ use crate::artwork::PictureAhead;
 use crate::player::{ItemSource, Queue, QueueItem, QueueOp, YouTubePlayer};
 use crate::youtube::{Pair, ResultKind};
 
-/// LRCLIB with lyrics for every title but "a miss", `takes` later: what it was asked for, and what it answered.
+const OF_ANOTHER: &str = "of another recording";
+const IN_PART: &str = "in part";
+
+/// LRCLIB with lyrics for every title but "a miss", `takes` later: what it was asked for, and what it answered. The times of
+/// [`OF_ANOTHER`] are of a longer recording, and [`IN_PART`] is what came with some of the questions unanswered.
 #[derive(Default)]
 struct Catalog {
     takes: Mutex<Duration>,
@@ -35,7 +39,8 @@ impl LyricsProvider for Catalog {
         }
         let mut document = synced_doc(&std::array::from_fn::<_, 12, _>(|i| 10_000 + 4_000 * i as u64));
         (document.source, document.track_title, document.artist) = ("lrclib".into(), track.title.clone(), track.artist.clone());
-        Ok(Some(ProviderHit { document, exact: true, ..Default::default() }))
+        document.length_ms = (track.title == OF_ANOTHER).then_some(198_000);
+        Ok(Some(ProviderHit { document, exact: true, unanswered: track.title == IN_PART, ..Default::default() }))
     }
 }
 
@@ -104,6 +109,18 @@ impl Playing {
         self.hub.tick(now_ms()).await
     }
 
+    /// The next song begins: as its lyrics come, looked at whenever there is news, and how long they took.
+    async fn next(&self) -> (AppState, Duration) {
+        self.player.act(PlaybackAction::Next, 0);
+        let from = tokio::time::Instant::now();
+        let mut state = self.hub.tick(now_ms()).await;
+        while state.lyrics.status == LyricsStatus::Loading {
+            self.hub.news().await;
+            state = self.hub.tick(now_ms()).await;
+        }
+        (state, from.elapsed())
+    }
+
     fn pictures(&self) -> Vec<String> {
         self.shelf.0.lock().unwrap().clone()
     }
@@ -115,14 +132,8 @@ async fn the_next_song_has_its_lyrics_and_its_cover_before_it_begins() {
     *app.catalog.takes.lock().unwrap() = Duration::from_millis(600);
     assert_eq!(app.ticks(5).await.lyrics.status, LyricsStatus::Found);
     assert_eq!((app.catalog.titles(), app.pictures()), (vec!["one".into(), "two".into()], vec![cover("two")]), "the next one alone, once");
-    app.player.act(PlaybackAction::Next, 0);
-    let from = tokio::time::Instant::now();
-    let mut state = app.hub.tick(now_ms()).await;
-    while state.lyrics.status == LyricsStatus::Loading {
-        app.hub.news().await;
-        state = app.hub.tick(now_ms()).await;
-    }
-    assert!(from.elapsed() < Duration::from_millis(100), "at once: {:?}", from.elapsed());
+    let (state, took) = app.next().await;
+    assert!(took < Duration::from_millis(100), "at once: {took:?}");
     assert_eq!((state.lyrics.status, state.lyrics.origin), (LyricsStatus::Found, Some(ResolutionOrigin::Cache)));
     assert_eq!(state.now_playing.unwrap().title, "two");
     app.ticks(5).await;
@@ -196,13 +207,42 @@ async fn it_is_looked_for_as_it_will_be_once_it_plays() {
     assert_eq!(app.catalog.titles(), ["one", "two", NOT_IN_THE_CATALOG], "found ready, whatever plays of it");
 }
 
+/// The rules of the song that plays are the next one's too.
+#[tokio::test(start_paused = true)]
+async fn ready_with_the_times_of_another_recording_it_is_read_with_no_line_lit() {
+    let app = Playing::first_of(vec![song("one"), song(OF_ANOTHER)]);
+    app.ticks(5).await;
+    let (state, _) = app.next().await;
+    assert_eq!((state.lyrics.status, state.lyrics.origin), (LyricsStatus::Found, Some(ResolutionOrigin::Cache)));
+    let document = state.lyrics.document.unwrap();
+    assert_eq!((document.synced, document.lines.len(), document.length_ms), (false, 12, Some(198_000)));
+    assert!(document.lines.iter().all(|line| line.timestamp_ms.is_none()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_in_part_is_not_kept_for_the_next_song() {
+    let app = Playing::first_of(vec![song("one"), song(IN_PART)]);
+    app.ticks(5).await;
+    assert_eq!(app.catalog.titles(), ["one", IN_PART]);
+    let (state, _) = app.next().await;
+    assert_eq!((state.lyrics.status, state.lyrics.origin), (LyricsStatus::Found, Some(ResolutionOrigin::Lrclib)));
+    assert_eq!(app.catalog.titles(), ["one", IN_PART, IN_PART], "a better one may be there by now");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_song_that_lacks_its_artist_or_its_length_is_not_looked_for() {
-    let app = Playing::first_of(vec![song("one"), QueueItem { channel: None, ..song("two") }]);
-    app.ticks(5).await;
-    let other = Playing::first_of(vec![song("one"), QueueItem { duration_ms: None, ..song("two") }]);
-    other.ticks(5).await;
-    assert_eq!((app.catalog.titles(), other.catalog.titles()), (vec!["one".to_string()], vec!["one".to_string()]));
+    let of_no_length = Pair { video_id: "its-song".into(), kind: ResultKind::Song, duration_ms: None, thumbnail_url: None, segments: vec![] };
+    for next in [
+        QueueItem { channel: None, ..song("two") },
+        QueueItem { duration_ms: None, ..song("two") },
+        QueueItem { duration_ms: Some(0), ..song("two") },
+        // A clip is looked for as its song, whose length is what counts.
+        QueueItem { pair: Some(of_no_length), ..song("two") },
+    ] {
+        let app = Playing::first_of(vec![song("one"), next]);
+        app.ticks(5).await;
+        assert_eq!(app.catalog.titles(), ["one"]);
+    }
 }
 
 #[tokio::test(start_paused = true)]

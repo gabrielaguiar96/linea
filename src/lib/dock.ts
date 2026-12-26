@@ -53,6 +53,8 @@ export const DOCK = {
    * (`inactive`, as the lyrics' next line), and the veil needs no more black for it.
    */
   nextAlpha: 0.5,
+  /** The end of a current line longer than its row, in the next line's row and size: white and heavier, as what is sung. */
+  endWeight: 650,
   progress: 2,
   /** The progress's bottom edge above the bar's (lote 1, frame 3: 6 drawing px, ~7 px). */
   progressInset: 7,

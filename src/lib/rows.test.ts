@@ -22,18 +22,19 @@ describe("a line cut where it wraps", () => {
 describe("where a line wraps", () => {
   const page = globalThis.document;
   afterEach(() => void (globalThis.document = page));
-  /** `rows` laid out one under the other in one text: half a letter (one unit of an emoji's two) has no box, as in WebKit. */
+  /** `rows` laid out one under the other in one text: half a letter (one unit of an emoji's two) has no box, as in WebKit, nor has a mark that only says how to read. */
   function laidOut(...rows: string[]): Text[] {
     const data = rows.join("");
     const starts = rows.map((_, row) => rows.slice(0, row).join("").length);
     const low = (at: number) => /[\udc00-\udfff]/.test(data[at] ?? "");
+    const mark = (from: number, to: number) => /^\p{Cf}+$/u.test(data.slice(from, to));
     globalThis.document = {
       createRange() {
         let [from, to] = [0, 0];
         return {
           setStart: (_: Text, at: number) => (from = at),
           setEnd: (_: Text, at: number) => (to = at),
-          getBoundingClientRect: () => ({ top: starts.filter((start) => start <= from).length * 20, height: low(from) || low(to) ? 0 : 20 }),
+          getBoundingClientRect: () => ({ top: starts.filter((start) => start <= from).length * 20, height: low(from) || low(to) || mark(from, to) ? 0 : 20 }),
         };
       },
     } as unknown as Document;
@@ -47,6 +48,9 @@ describe("where a line wraps", () => {
   });
   test("a_letter_of_several_units_is_never_cut_in_two", () => {
     for (const rows of [["\u{1F3B5}\u{1F3B5}\u{1F3B5} ", "\u{1F3B5}\u{1F3B5} ", "\u{1F3B5}"], ["\u{20BB7}\u{20BB7}\u{20BB7}", "\u{20BB7}\u{20BB7}"], ["a \u{1F469}\u200D\u{1F3A4} ", "\u{1F469}\u200D\u{1F3A4} b"]]) expect(cut(...rows)).toEqual(rows);
+  });
+  test("a_mark_with_nothing_to_see_hides_no_row", () => {
+    for (const rows of [["\u200Fone two ", "three\u200F"], ["\u200Bone ", "two"], ["one\u200E \u200Etwo ", "three\u200E\u200E\u200E four"]]) expect(cut(...rows)).toEqual(rows);
   });
 });
 

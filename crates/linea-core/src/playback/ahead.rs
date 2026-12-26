@@ -27,13 +27,15 @@ pub(super) struct Wanted {
 }
 
 impl Wanted {
-    /// `None` for a song that does not say yet all its lyrics are looked for with.
+    /// `None` for a song that does not say yet all its lyrics are looked for with: without its length, nothing says whether the
+    /// times found are its own, and what is kept is never asked for again.
     pub(super) fn of(next: NextUp) -> Option<Self> {
         let NextUp { track, pair, picture } = next;
-        if track.artist.trim().is_empty() || track.duration_ms.is_none() {
+        let request = request_of(&track, pair.as_ref());
+        if track.artist.trim().is_empty() || request.duration_ms.is_none_or(|length| length == 0) {
             return None;
         }
-        Some(Self { request: request_of(&track, pair.as_ref()), title: track.title, artist: track.artist, cover: CoverOwner::of(picture) })
+        Some(Self { request, title: track.title, artist: track.artist, cover: CoverOwner::of(picture) })
     }
 }
 
