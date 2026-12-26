@@ -389,7 +389,11 @@ person wrote for the video, only correct their timing.
 - **A release**: the version is `src-tauri/Cargo.toml`'s (and `package.json`'s, the same), its notes are
   `docs/releases/v<version>.md`, and the tag `v<version>`, with no suffix, makes a draft (`release.yml`). The owner alone
   tags and publishes. The repository's variable `LINEA_MAC_SIGNING` says how the Mac's is signed: `adhoc`, or
-  `developer-id`, refused until the notarization is written (the plan's Task 8).
+  `developer-id`: signed with the owner's certificate and notarized by Apple, the app and its `.dmg`. The owner gives the six
+  `APPLE_*` secrets once, with `bash scripts/release/owner-apple.sh`; only the build and `notarize-dmg.sh` get them
+  (`with-apple.sh`). To try it with no tag: `gh workflow run package-signed.yml`.
+- **The `.dmg`'s window** is `scripts/release/dmg/`: `background.html` drawn by `draw.sh`, and written into the image by
+  `make-dmg.sh`, with no Finder.
 
 ## Under each line of the lyrics
 

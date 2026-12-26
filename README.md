@@ -9,9 +9,7 @@ to YouTube Music is optional; it brings your library's shelves and playlists.
 
 From the [latest release](https://github.com/gabrielaguiar96/linea/releases/latest):
 
-- **macOS 15 or later, Apple Silicon:** open the `.dmg` and drag Linea to Applications. The release is not notarized by
-  Apple yet, so the first time macOS refuses it: open System Settings, Privacy & Security, and press "Open Anyway". Or,
-  in the Terminal, `xattr -d -r com.apple.quarantine /Applications/Linea.app`.
+- **macOS 15 or later, Apple Silicon:** open the `.dmg` and drag Linea to Applications.
 - **Windows 10 or 11, 64-bit:** run the `-setup.exe`. If "Windows protected your PC" shows, press "More info", then "Run
   anyway". It asks for the administrator only when the machine lacks Microsoft's Visual C++ runtime, which the audio
   sync needs. The "N" editions of Windows also need Microsoft's Media Feature Pack.

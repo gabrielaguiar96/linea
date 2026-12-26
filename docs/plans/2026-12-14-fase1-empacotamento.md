@@ -330,7 +330,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     10. com `DMG`: o `.dmg` monta (`hdiutil attach -nobrowse -readonly`) e tem o mesmo `.app`. As conferências de assinatura e notarização do `.dmg` são da Task 8.
 - [ ] **Step 4: Verificar no `macos-15`** (job novo `package-macos` em `.github/workflows/package.yml`; `workflow_dispatch` e PR com filtro de caminho em `scripts/macos/**`, `scripts/release/**`, `src-tauri/tauri*.json*`, `src-tauri/Cargo.toml`):
   - o CrispASR vem do cache (`actions/cache`, chave com o `COMMIT` do `build-crispasr.sh`) e entra por `--crispasr`;
-  - `bunx tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$(sh scripts/macos/stage-bundle.sh "$RUNNER_TEMP/stage" --crispasr …)"` (sem chave de updater até a Task 5 ligar `createUpdaterArtifacts`);
+  - `bunx tauri build --target aarch64-apple-darwin --bundles app --config "$(sh scripts/macos/stage-bundle.sh "$RUNNER_TEMP/stage" --crispasr …)"` (sem chave de updater até a Task 5 ligar `createUpdaterArtifacts`);
   - `verify-macos.sh APP DMG` passa;
   - registrar no PR o tamanho do `.app`, o do `crispasr` e o do `.dmg` (decisão 7);
   - **o `.app` de release acha os próprios ajudantes:**
@@ -342,7 +342,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - **O teste de partida do release não chega ao YouTube:** o release abre no Início, que carrega a página de verdade, e não tem seam para trocá-la. No CI, o passo aponta `music.youtube.com` e `accounts.google.com` para `127.0.0.1` no `/etc/hosts` da máquina descartável, antes de abrir o app; o mesmo nas partidas do release no Linux e no Windows;
   - o `ui.yml`, sem mudança no passo de build, continua verde;
   - o `release-guard` do Linux continua verde com as duas variáveis novas na lista.
-  - **No Mac de quem desenvolve** pode-se montar o mesmo pacote (`nice -n 10`, `CI=true`: sem ele o bundler abre o Finder para arrumar o `.dmg`), sem abrir o app: o `verify-macos.sh` não o abre. O CrispASR vem do CI, e só entra se o `minos` e o commit baterem.
+  - **No Mac de quem desenvolve** pode-se montar o mesmo pacote (`nice -n 10`), sem abrir o app; o `.dmg` sai do `scripts/release/make-dmg.sh`, que escreve a janela dele sem abrir o Finder: o `verify-macos.sh` não o abre. O CrispASR vem do CI, e só entra se o `minos` e o commit baterem.
 - [ ] **Step 5:** commit `feat(mac): adapter e CrispASR dentro do .app, caminho escolhido pelo tipo de build`.
 
 ### Task 3: Linux: `.deb` com os codecs e AppImage com o GStreamer, provados num contêiner limpo
@@ -680,7 +680,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 
 ### Task 8: Mac, caminho B: Developer ID e notarização (só depois da decisão 1)
 
-Esta task só começa quando o dono tiver a conta Apple Developer e os segredos estiverem no repo. Até lá, a release sai pelo caminho A, e o `README` diz isso.
+Emenda (2026-12-26): o dono viu o bloqueio do Gatekeeper no próprio Mac e decidiu que a 0.1.0 espera a conta Apple. O código desta task foi escrito antes da conta (`with-apple.sh`, `notarize-dmg.sh`, `owner-apple.sh`, o modo `developer-id` do `verify-macos.sh`); os Steps 2 a 4, que precisam dela, rodam pelo `package-signed.yml`. O `.dmg` é assinado pelo `notarize-dmg.sh`, porque não sai mais do bundler. A config assina sempre ad-hoc, e a identidade vem só do `APPLE_SIGNING_IDENTITY` que o `with-apple.sh` dá ao build da release: os outros builds do mesmo job não têm o certificado. O framework do adapter não leva o hardened runtime, que é só de executáveis.
 
 **Files:**
 - **Create:** `scripts/release/notarize-dmg.sh DMG`: `xcrun notarytool submit "$DMG" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait` (reprova se o estado não for `Accepted`, e imprime o log da Apple) e depois `xcrun stapler staple "$DMG"`.

@@ -223,10 +223,14 @@ describe.skipIf(!chosen)("the opening", () => {
   };
   const HOUR_MS = 3_600_000;
   type Drawn = { opacity: number; at: [string, number, number, number, number][] };
-  /** Everything the Home shows in the window at each frame, each state once in a row, from now on. */
+  /**
+   * Everything the Home shows in the window at each frame, each state once in a row, from now on. The cover under the
+   * machine's pointer, which is wherever it was left, does not grow meanwhile.
+   */
   const record = (app: ReturnType<typeof start>, first = "") =>
     until(async () => {
       const on = await app.ctl("eval", `(() => { const home = document.querySelector("[data-home=shelves]"); if (!home) return ""; ${first}
+        const still = new CSSStyleSheet(); still.replaceSync(".card__cover { transform: none !important }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
         const seen = window.__home = []; const look = () => { if (document.hidden || innerWidth < 300) return void requestAnimationFrame(look); const now = document.querySelector("[data-home]"); const end = now?.getBoundingClientRect().bottom ?? 0;
           const at = [...(now?.querySelectorAll("h2, .card__cover, .card__title, .card__detail") ?? [])].map((e) => { const r = e.getBoundingClientRect(); return [e.textContent.trim(), r.x, r.y, r.width, r.height]; }).filter(([, x, y]) => y < end && x < innerWidth);
           const state = { opacity: now ? Number(getComputedStyle(now).opacity) : 0, at }; if (JSON.stringify(seen.at(-1)) !== JSON.stringify(state)) seen.push(state); requestAnimationFrame(look); }; look(); return "on"; })()`);
@@ -246,6 +250,12 @@ describe.skipIf(!chosen)("the opening", () => {
     await Bun.sleep(500);
     const states = await drawn(app);
     console.log(`MEASURE the last Home ${process.platform}: ${states.length} state(s) of ${states[0].at.length} things in the window`);
+    // What moved, came or went from one state to the next.
+    for (const [i, { opacity, at }] of states.entries()) {
+      if (i === 0) continue;
+      const [was, is] = [states[i - 1].at, at].map((things) => things.map((thing) => JSON.stringify(thing)));
+      console.log(`MEASURE the last Home's state ${i}: opacity ${states[i - 1].opacity} -> ${opacity}; gone ${was.filter((thing) => !is.includes(thing)).slice(0, 6)}; came ${is.filter((thing) => !was.includes(thing)).slice(0, 6)}`);
+    }
     expect(states).toHaveLength(1);
     expect(states[0].at.filter(([text]) => text.startsWith("Kept, ")).length).toBeGreaterThanOrEqual(4);
     const titles = await titlesOf(app);
