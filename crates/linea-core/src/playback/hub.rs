@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use super::active_line::active_line_index;
+use super::ahead::{Ahead, Givers, Wanted};
 use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::bell::Bell;
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
-use crate::artwork::{song_art, ArtworkProvider};
+use crate::artwork::{song_art, ArtworkProvider, PictureAhead};
 use crate::browser::{BrowserCell, BrowserState};
 use crate::lang::romanize::{romanize_lines, Romanization};
 use crate::lyrics::{Resolution, ResolutionOrigin, Resolver};
@@ -97,11 +98,22 @@ impl ArtworkState {
 }
 
 /// Who gives a track its cover: one owner by its kind.
-enum CoverOwner {
+#[derive(Clone, PartialEq)]
+pub(super) enum CoverOwner {
     /// A song of Linea's own player: YouTube Music gives its album's art with it, and nobody is asked.
     Song(String),
     /// Any other track: the catalog. `or`: what a video of Linea's player shows when the catalog has none, its own picture.
     Catalog { or: Option<String> },
+}
+
+impl CoverOwner {
+    /// Of a track whose own picture, given by Linea's player alone, is `picture`.
+    pub(super) fn of(picture: Option<String>) -> Self {
+        match picture.as_deref().and_then(song_art) {
+            Some(art) => Self::Song(art),
+            None => Self::Catalog { or: picture },
+        }
+    }
 }
 
 /// Everything the UI and the control CLI need, read at one instant.
@@ -124,6 +136,8 @@ pub struct AppState {
 pub struct HubOptions {
     /// Finds the album cover of each track (`artwork` stays idle without it).
     pub artwork: Option<Arc<dyn ArtworkProvider>>,
+    /// Keeps the cover of the player's next song at hand for the screen.
+    pub pictures: Option<Arc<dyn PictureAhead>>,
     /// Syncs the found lyrics to the track's audio: one session per track, started when its lyrics
     /// are found, never awaited by them.
     pub sync: Option<Arc<dyn SyncProvider>>,
@@ -260,6 +274,11 @@ impl Current {
         self.stand_in && self.heard.is_empty()
     }
 
+    /// Nothing of this track is on its way, but for the sync, nor to be asked for again.
+    fn has_all_it_needs(&self) -> bool {
+        matches!(self.lyrics.status, LyricsStatus::Found | LyricsStatus::NotFound) && !self.may_get_better() && self.artwork.status != ArtworkStatus::Loading
+    }
+
     /// The lyrics as found, whose times are of the recording they were asked for (`request`), in the one that plays: by the
     /// map, when it is the other one and there is a map.
     fn base(&self) -> Option<LyricDocument> {
@@ -388,7 +407,13 @@ fn adopt_id(current: &mut Current, np: &NowPlaying) -> bool {
 
 /// The task that applies one session's updates, or a recording's captions. Dropping it (track change, hub gone) aborts the
 /// task, which drops the session's receiver, which stops the session, or what the captions are read with.
-struct SyncTask(tokio::task::AbortHandle);
+pub(super) struct SyncTask(tokio::task::AbortHandle);
+
+impl SyncTask {
+    pub(super) fn of(task: tokio::task::JoinHandle<()>) -> Self {
+        Self(task.abort_handle())
+    }
+}
 
 impl Drop for SyncTask {
     fn drop(&mut self) {
@@ -400,6 +425,7 @@ struct Shared {
     source: Arc<dyn NowPlayingSource>,
     resolver: Arc<Resolver>,
     artwork: Option<Arc<dyn ArtworkProvider>>,
+    pictures: Option<Arc<dyn PictureAhead>>,
     sync: Option<Arc<dyn SyncProvider>>,
     captions: Option<Arc<dyn CaptionTimes>>,
     player: Option<Arc<YouTubePlayer>>,
@@ -408,6 +434,8 @@ struct Shared {
     /// Rung when a track's lyrics or cover land, and by Linea's player when its song changes.
     bell: Bell,
     current: Mutex<Current>,
+    /// Never locked with `current`.
+    ahead: Mutex<Ahead>,
 }
 
 impl Shared {
@@ -429,13 +457,13 @@ impl PlaybackHub {
     }
 
     pub(super) fn with_reader(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions, reader: Reader) -> Self {
-        let HubOptions { artwork, sync, captions, player, browser } = options;
+        let HubOptions { artwork, pictures, sync, captions, player, browser } = options;
         let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None };
         let bell = Bell::default();
         if let Some(player) = &player {
             player.rings(bell.clone());
         }
-        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, reader, bell, current: Mutex::new(current) }) }
+        Self { shared: Arc::new(Shared { source, resolver, artwork, pictures, sync, captions, player, browser, reader, bell, current: Mutex::new(current), ahead: Mutex::default() }) }
     }
 
     /// Returns when there is something new to show: a track's lyrics or cover landed, or Linea's player went to another song.
@@ -447,11 +475,16 @@ impl PlaybackHub {
     /// Asks the player, so never under the hub's lock.
     fn cover_owner(&self, np: &NowPlaying) -> CoverOwner {
         let player = self.shared.player.as_ref().filter(|_| np.source == crate::player::SOURCE);
-        let picture = player.zip(np.video_id.as_deref()).and_then(|(player, id)| player.picture(id));
-        match picture.as_deref().and_then(song_art) {
-            Some(art) => CoverOwner::Song(art),
-            None => CoverOwner::Catalog { or: picture },
-        }
+        CoverOwner::of(player.zip(np.video_id.as_deref()).and_then(|(player, id)| player.picture(id)))
+    }
+
+    /// The next song of Linea's player gets ready while it is the one that plays and all that is on the screen came; at any
+    /// other time what was on its way for it stops, so that nothing is asked for beside what the song that plays needs.
+    fn look_ahead(&self, np: Option<&NowPlaying>) {
+        let player = self.shared.player.as_ref().filter(|_| np.is_some_and(|np| np.source == crate::player::SOURCE));
+        let next = player.filter(|_| self.shared.current().has_all_it_needs()).and_then(|player| player.next_up()).and_then(Wanted::of);
+        let givers = Givers { resolver: self.shared.resolver.clone(), artwork: self.shared.artwork.clone(), pictures: self.shared.pictures.clone() };
+        self.shared.ahead.lock().unwrap_or_else(|e| e.into_inner()).wants(next, &givers);
     }
 
     /// The song's other recording, when Linea's own player has it. Asks the player, so never under the hub's lock.
@@ -569,6 +602,7 @@ impl PlaybackHub {
                 request.map(|request| (current.epoch, current.next_lookup(), request))
             }
         };
+        self.look_ahead(np.as_ref());
         if let (Some((epoch, lookup, request)), Some(np)) = (changed, np) {
             tokio::spawn(resolve_with_retry(Arc::downgrade(&self.shared), lookup, request, artist_wait(&np)));
             if let (Some(provider), Some(CoverOwner::Catalog { or })) = (self.shared.artwork.clone(), owner) {
@@ -640,7 +674,7 @@ impl PlaybackHub {
 }
 
 /// What the lyrics of `np` are looked for with. A clip's are its song's: one song, one text, whichever plays.
-fn request_of(np: &NowPlaying, pair: Option<&Pair>) -> LyricsTrackRequest {
+pub(super) fn request_of(np: &NowPlaying, pair: Option<&Pair>) -> LyricsTrackRequest {
     let song = pair.filter(|pair| pair.kind == ResultKind::Song);
     let request = np.to_request();
     match song {
