@@ -30,6 +30,7 @@ pub fn response_to_document(response: LrcLibLyricsResponse, source: &str) -> Opt
                 lines,
                 calibration_offset_ms: 0,
                 length_ms: None,
+                catalog_id: Some(response.id),
             });
         }
     }
@@ -52,6 +53,7 @@ pub fn response_to_document(response: LrcLibLyricsResponse, source: &str) -> Opt
                 lines,
                 calibration_offset_ms: 0,
                 length_ms: None,
+                catalog_id: Some(response.id),
             });
         }
     }

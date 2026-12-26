@@ -15,8 +15,8 @@ pub fn normalize_cache_part(value: &str) -> String {
 /// v6 drops the lyrics of the version for one voice kept for a duet (`crate::guests`); v7 drops
 /// what was chosen before names were compared in every script (`crate::text`), and v8 before two artists with a word in common
 /// were told apart (`crate::artist`): a song may have another's; v10 drops the sung words kept for an instrumental, and the times
-/// kept as of the recording that plays when nobody had said so.
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 10;
+/// kept as of the recording that plays when nobody had said so; v11 has the lyrics' number in their catalog (`catalog_id`).
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 11;
 
 pub fn cache_key_for_track(track: &LyricsTrackRequest) -> String {
     let featured_artists = track
@@ -344,6 +344,33 @@ mod tests {
         let d = doc("lrclib", LyricTimingQuality::Provider);
         cache.put(&track(), &d).unwrap();
         assert_eq!(cache.get(&track()), Some(d));
+    }
+
+    #[test]
+    fn the_number_in_the_catalog_is_kept_through_a_calibration_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LyricsCache::open(dir.path().to_path_buf());
+        for quality in [LyricTimingQuality::Provider, LyricTimingQuality::Calibrated] {
+            cache.put(&track(), &LyricDocument { catalog_id: Some(3_396_226), ..doc("lrclib", quality) }).unwrap();
+            assert_eq!(cache.get(&track()).unwrap().catalog_id, Some(3_396_226), "{quality:?}");
+        }
+    }
+
+    /// One of before is asked for anew, never read as if its lyrics had no number; and one with no number is no error.
+    #[test]
+    fn a_cache_of_before_the_number_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LyricsCache::open(dir.path().to_path_buf());
+        let key = cache_key_for_track(&track());
+        let of_before = key.replacen(&format!("v{CACHE_SCHEMA_VERSION}::"), "v10::", 1);
+        assert_ne!(of_before, key);
+        let mut wire = serde_json::to_value(doc("lrclib", LyricTimingQuality::Provider)).unwrap();
+        assert!(wire.as_object_mut().unwrap().remove("catalogId").is_none(), "as a cache of before has it");
+        let bytes = serde_json::to_vec(&wire).unwrap();
+        std::fs::write(cache.path_for_key(&of_before), &bytes).unwrap();
+        assert_eq!(cache.get(&track()), None);
+        std::fs::write(cache.path_for_key(&key), &bytes).unwrap();
+        assert_eq!(cache.get(&track()), Some(doc("lrclib", LyricTimingQuality::Provider)));
     }
 
     #[test]
