@@ -10,6 +10,10 @@ parte do tempo, com áudio, é a de `docs/spikes/sync-gate/`.
   Uma em cada seis tem `holdout`.
 - `blind.json`: 40 faixas escolhidas depois dos consertos, por regra fixa: para a busca de número n, o resultado n módulo 3 do
   YouTube, sem os que não são a música (bastidores, show inteiro).
+- `blind-2.json`: 60 faixas novas, congeladas antes de rodar nelas o código que passou pela revisão de fora: artista em outro
+  alfabeto, instrumentais, ao vivo, remasterizadas, remixes, nomes com "&", vírgula e "The", de uma palavra, com traço e com ano. Metade vem do
+  catálogo da Apple, com os nomes como estão lá (nas de número ímpar, o sufixo escrito como no Spotify), e metade do YouTube, pela
+  mesma regra de antes. Nenhuma música das outras duas amostras nem dos exemplos da revisão.
 
 Só há metadados. `reference` é o número no LRCLIB da letra conferida à mão; `null`, a música não tem letra.
 
@@ -26,7 +30,7 @@ dentro), e o antes e o depois usam as mesmas.
 
 ```sh
 cargo build -p linea-core --example lyrics_gate
-bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do repo> <saída.jsonl> [--offline] [--blind]
+bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do repo> <saída.jsonl> [--offline] [--blind | --blind-2]
 ```
 
 ## Resultado (2026-12-26)

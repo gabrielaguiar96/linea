@@ -1,5 +1,5 @@
 // Measures how many tracks of the sample get their own lyrics (docs/spikes/lyrics-gate/README.md).
-//   bun scripts/lyrics-gate/run.ts <lyrics_gate binary> <dir of the kept answers> <out.jsonl> [--offline] [--blind]
+//   bun scripts/lyrics-gate/run.ts <lyrics_gate binary> <dir of the kept answers> <out.jsonl> [--offline] [--blind | --blind-2]
 // It runs until every question has its answer kept, so that no miss is the network's, and counts only the last run.
 import { readFileSync } from "node:fs";
 import { serveSources } from "./sources";
@@ -7,10 +7,11 @@ import { table, type Row } from "./table";
 
 const [binary, dir, out, ...flags] = process.argv.slice(2);
 if (!binary || !dir || !out) {
-  console.error("usage: bun scripts/lyrics-gate/run.ts <lyrics_gate> <kept answers> <out.jsonl> [--offline] [--blind]");
+  console.error("usage: bun scripts/lyrics-gate/run.ts <lyrics_gate> <kept answers> <out.jsonl> [--offline] [--blind | --blind-2]");
   process.exit(2);
 }
-const tracks = new URL(`../../docs/spikes/lyrics-gate/${flags.includes("--blind") ? "blind" : "tracks"}.json`, import.meta.url).pathname;
+const sample = flags.includes("--blind-2") ? "blind-2" : flags.includes("--blind") ? "blind" : "tracks";
+const tracks = new URL(`../../docs/spikes/lyrics-gate/${sample}.json`, import.meta.url).pathname;
 const sources = serveSources(dir, flags.includes("--offline"));
 for (let turn = 1; ; turn++) {
   sources.counts.asked = sources.counts.refused = 0;
