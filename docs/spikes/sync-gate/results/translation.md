@@ -145,10 +145,10 @@ As máquinas do GitHub variam até o dobro entre rodadas: cada número abaixo é
 - **Memória residente dos dois servidores:** 3,6 a 4,0 GiB, com o modelo lido (`--load-mode none`). Mapeado, o padrão do `llama-server`, eram
   5,2 GiB, acima do teto de 5 GB: a CPU guarda os pesos na ordem dela, e as páginas do arquivo ficam em dobro. No Windows, não medida.
 - **O preço de ler:** cerca de 4 s a mais nas primeiras linhas da primeira letra que usa o Qwen.
-- **O servidor some** 0,2 a 0,3 s depois de a tradução ser desligada ou de o app cair, e 0,2 a 2,2 s depois de a pessoa sair.
-- **Trocar de faixa no meio de um lote:** o servidor ainda trabalha 1,0 a 1,1 s (mediana de 5; 1,3 s no pior caso) no que já não serve. Fica
+- **O servidor some** 0,2 a 0,3 s depois de a tradução ser desligada, e 0,2 a 2,3 s depois de a pessoa sair ou de o app cair.
+- **Trocar de faixa no meio de um lote:** o servidor ainda trabalha 1,0 a 1,1 s (mediana de 5; 1,8 s no pior caso) no que já não serve. Fica
   assim: a sincronia não espera por ele, e nos primeiros trechos da faixa nova ele está suspenso.
-- **Pular para o fim da música:** a linha de lá vem 2,6 a 4,9 s depois.
+- **Pular para o fim da música:** a linha de lá vem 2,6 a 5,6 s depois.
 
 ### A sincronia ao lado da tradução
 
@@ -163,9 +163,22 @@ Da letra na tela à correção dos tempos, na letra falada em espanhol; mediana 
 
 - **O que atrasava era a partida do Qwen**, que lê 2,4 GB e os arruma na memória. Suspendê-lo enquanto o trecho corre resolve, e a letra
   inteira não termina depois (19 s, contra 26 s na volta de antes).
+- **Depois dos primeiros tempos** a sincronia e o Qwen dividem o processador: um trecho, que traz 13 s de música nova, passa de 1,0 a
+  1,7 s para até 4,6 s. Continua a ouvir mais depressa do que a música toca, e a letra já está no tempo dela.
 - **Os 3,5 a 4,0 s medidos antes** com o Qwen já carregado não se repetem: aquele teste não esperava que os servidores acabassem o que
   tinham da faixa anterior, e agora espera.
 - **Opus-MT de 4 em 4 linhas**, testado e recusado: a sincronia fica igual (1,23 s), e a tradução da faixa vai de 2,0 para 6,6 a 8,4 s.
+
+**Com o servidor de fala ainda por partir**, no PC com a Radeon: o app aberto de novo a cada volta, os modelos fora do cache do disco, voltas
+com e sem tradução alternadas. Mediana (menor e maior), da letra na tela à correção:
+
+| | CPU, sem tradução | CPU, com o Qwen | Vulkan, sem tradução | Vulkan, com o Qwen |
+|---|---|---|---|---|
+| Os dois partindo juntos (4 voltas) | 1,6 s (1,4 a 1,9) | 1,9 s (1,6 a 2,1) | 1,7 s (1,6 a 2,1) | 2,0 s (1,9 a 2,4) |
+| O Qwen no meio de outra letra (3 voltas) | 1,6 s (1,6 a 2,3) | 1,8 s (1,8 a 2,1) | 2,1 s (1,7 a 4,0) | 1,7 s (1,4 a 2,2) |
+
+Uma vez, fora destas voltas, o servidor de fala levou 13,6 s para partir nessa máquina, com o Qwen traduzindo. Não se repetiu em
+nenhuma das 28, e a causa não foi achada.
 
 ### A letra enquanto toca
 
@@ -176,11 +189,12 @@ Linhas com a tradução pronta antes da vez delas, de 32; cada número é uma vo
 |---|---|---|
 | A cantada (antes) | 24 e 25 | 0 e 23 |
 | A seguinte à cantada | 21 | 0 |
-| **A que dá tempo de chegar na hora (o que ficou)** | **25** | **26** |
+| **A que dá tempo de chegar na hora (o que ficou)** | **25 e 25** | **26 e 21** |
 | Placa de vídeo (Vulkan, 8 linhas por lote) | não medido | 31 |
 
-- **Só na CPU, nem toda linha chega a tempo.** Na volta do que ficou, as atrasadas são todas do começo (até a 7ª linha), enquanto a
-  sincronia ouve a faixa e o servidor parte. As que a música já passou vêm depois das outras, até 78 s atrasadas.
+- **Só na CPU, nem toda linha chega a tempo.** Com uma linha a cada 4 s, as atrasadas são as do começo (até a 7ª), enquanto a sincronia
+  ouve a faixa e o servidor parte. Com uma a cada 3 s, numa das voltas atrasaram também três do fim, de 0,6 a 2,2 s. As linhas que a
+  música já passou são traduzidas depois das outras, mais de um minuto atrasadas ou só depois de ela acabar.
 - **Numa máquina lenta**, mirar a linha cantada entrega todas atrasadas: foi o 0 de 32. Refeita a conta com os tempos medidos em três
   máquinas, a regra nova leva de 0 para 14, de 4 para 23 e de 22 para 27 linhas a tempo. É conta, não medida.
 - **Sem a sincronia ao lado** (a faixa ouvida antes, ou sem áudio): de 21 a 32 de 32, com a regra de antes.
