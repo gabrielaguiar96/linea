@@ -8,4 +8,7 @@ interface Env {
 }
 declare namespace Cloudflare {
   interface Env extends globalThis.Env {}
+  interface GlobalProps {
+    mainModule: typeof import("./index");
+  }
 }
