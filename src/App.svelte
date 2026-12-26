@@ -12,7 +12,7 @@
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
-  import { artworkDataUrl } from "./lib/artwork";
+  import { artworkFor } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
@@ -43,11 +43,11 @@
   import { currentWordIndex } from "./lib/wordHighlight";
   import { near } from "./player/fit";
   import { playerMinSize } from "./player/layout";
-  import { PAGE_FAILURES, UNPLAYABLE_REASONS } from "./player/queue";
+  import { PAGE_FAILURES, shownText, UNPLAYABLE_REASONS } from "./player/queue";
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import { Panels } from "./player/panels.svelte";
   import Home from "./home/Home.svelte";
-  import { begins, HOME_MIN, HOME_SIZE, SHEET, type SignIn } from "./home/home";
+  import { type Account, begins, HOME_MIN, HOME_SIZE, SHEET, type SignIn } from "./home/home";
   import SignInSheet from "./home/SignInSheet.svelte";
   import RegularWindow from "./player/RegularWindow.svelte";
   import { createSearchSession } from "./player/search";
@@ -119,8 +119,8 @@
   const two = $derived<TwoColumns>(recording === "video" ? "clip" : "cover");
   /** What they show now: `two`, once its turn comes (`settleTwo`). */
   let twoShown = $state<TwoColumns>("cover");
-  /** The way Home, in the top bar; in the rig, only over the Home itself. */
-  const onHome = !fixture || fixture.surface === "home" ? goHome : undefined;
+  /** The way Home, in the top bar; in the rig, only over the Home itself and where it is asked for. */
+  const onHome = !fixture || fixture.surface === "home" || fixture.withHome ? goHome : undefined;
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
   /** The sheet of Google's sign-in, over Home and over nothing else. */
@@ -185,7 +185,8 @@
   const coverComes = $derived(view.artwork.status === "loading" || (coverUrl !== null && coverLoad?.key !== coverUrl));
 
   const shown = $derived({
-    title: fixture?.title ?? view.title ?? "",
+    // Linea's player gives a video with no title yet by its id: it is a track, and the id is no title to read.
+    title: fixture?.title ?? (view.videoId !== null && view.title !== null ? (shownText({ videoId: view.videoId }, view.title) ?? t("youtubeVideo")) : (view.title ?? "")),
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
   });
@@ -372,6 +373,8 @@
     settings = next;
     void invoke("set_settings", { settings: next });
   }
+
+  const welcomed = () => void (fixture || settings.welcomed || saveSettings({ ...settings, welcomed: true }));
 
   /** The sizes to go back to from a mini-player or from Home, the window's own then among them, whoever gave it. Never
    *  saved: only a drag of the border chooses a size to remember (`look`). */
@@ -715,8 +718,12 @@
     if (!fixture && surface === "idle") void invoke<boolean>("extension_invited").then((is) => (invited = is), () => {});
   });
 
-  /** Somebody is signed in, as the Home on the screen says. */
-  let account = $state(false);
+  /** Whose Home is on the screen, once it says. */
+  let account = $state<Account | null>(null);
+  $effect(() => {
+    if (surface !== "home") account = null; // it may change meanwhile, from the tray
+  });
+  const onSignIn = () => void (fixture || invoke("music_sign_in"));
   const signOut = () => void (fixture || invoke("music_sign_out"));
   const sheetShown = $derived(signIn !== "closed" && surface === "home");
   $effect(() => {
@@ -880,13 +887,7 @@
   $effect(() => {
     const url = coverUrl;
     if (url === null) return;
-    let cancelled = false;
-    void artworkDataUrl(url).then((dataUrl) => {
-      if (!cancelled) coverLoad = { key: url, value: dataUrl };
-    });
-    return () => {
-      cancelled = true;
-    };
+    return artworkFor(url, (dataUrl) => (coverLoad = { key: url, value: dataUrl }), true);
   });
 
   function onState(next: WireState) {
@@ -896,6 +897,8 @@
     const [silent, away] = [!began, !view.player?.shown || view.player.current === null];
     view = applyState(view, next);
     began = begins(began, view);
+    // Another player's song: how Linea is used needs no saying any more.
+    if (began && view.title !== null && !view.player?.shown) welcomed();
     // Linea's player takes over, from a cover or the tray: on to its own song, which the state may not have yet, never to
     // what was left paused elsewhere. Or another player began, and its lyrics are what the window is for.
     if (view.player?.shown) {
@@ -1060,7 +1063,7 @@
         radio={queued}
         onQueue={queueOp}
         onAutoplay={setAutoplay}
-        onSignOut={surface === "home" && account ? signOut : undefined}
+        account={surface === "home" ? { account, onSignIn, onSignOut: signOut } : undefined}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
@@ -1076,8 +1079,9 @@
               song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
-              onSignIn={() => void (fixture || invoke("music_sign_in"))}
-              onAccount={(signedIn) => (account = signedIn)}
+              onAccount={(is) => (account = is)}
+              welcome={fixture ? fixture.welcome === true : settingsLoaded && !settings.welcomed}
+              onWelcomed={welcomed}
               onSignOut={signOut}
               onPlayPause={() => act({ kind: "playPause" })}
               onPrevious={() => act({ kind: "previous" })}

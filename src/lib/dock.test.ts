@@ -80,7 +80,7 @@ describe("dock travado", () => {
 
 describe("the bar", () => {
   test("the_bar_values", () => {
-    expect(DOCK).toEqual({ cover: 46, coverRadius: 8, linePx: 17, lineWeight: 750, nextPx: 13, nextAlpha: 0.5, progress: 2, progressInset: 7, padX: 11, gap: 12 });
+    expect(DOCK).toEqual({ cover: 46, coverRadius: 8, linePx: 17, lineWeight: 750, nextPx: 13, nextAlpha: 0.5, endWeight: 650, progress: 2, progressInset: 7, padX: 11, gap: 12 });
   });
 
   test("the_progress_runs_inside_the_bar", () => {

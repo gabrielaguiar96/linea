@@ -28,6 +28,8 @@ export interface WindowSettings {
   lastColumnSize: [number, number] | null;
   lastWideSize: [number, number] | null;
   lastPlayerSize: [number, number] | null;
+  /** How Linea is used was said at Home, or seen: another player's song came. */
+  welcomed: boolean;
 }
 
 export const FIRST_SETTINGS: WindowSettings = {
@@ -37,6 +39,7 @@ export const FIRST_SETTINGS: WindowSettings = {
   lastColumnSize: null,
   lastWideSize: null,
   lastPlayerSize: null,
+  welcomed: false,
 };
 
 /** The one column's first size: the window's own (`tauri.conf.json`). */
