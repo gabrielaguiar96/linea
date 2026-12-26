@@ -23,6 +23,13 @@ export const PAGE_FAILURES: Partial<Record<string, StringKey>> = {
   "unplayable-run": "ytmusicRefusedRun",
 };
 
+/** An item's title and channel to show: `null` where there is none, or only the video's id stands for it, which says
+ *  nothing to a person. */
+export function shownText(item: Pick<QueueItem, "videoId">, text: string | null | undefined): string | null {
+  const shown = text?.trim() ?? "";
+  return shown === "" || shown === item.videoId ? null : shown;
+}
+
 /** How many items come after the one playing, chosen or automatic. */
 export function upNextCount(queue: readonly QueueItem[], current: number | null): number {
   return queueSections(queue, current).next.length;

@@ -26,9 +26,9 @@
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
-  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, chromeAlpha, listAlpha, placesOf } from "./places";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, listAlpha, placesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
-  import { rowShare } from "./rows";
+  import { breaksOf, cutAt, piecesAt, rowShare } from "./rows";
   import { pictureAt } from "../player/thumb";
   import { type Stamp, stamped } from "./stamp";
   import StrokeIcon from "./StrokeIcon.svelte";
@@ -48,7 +48,8 @@
    *   square to 16:9 and the picture becomes the video's; the page that plays comes over it only once it stays (`still`).
    * - The lyrics are laid out at once as the form they go to draws them, and drawn, by a transform, where they were: what
    *   goes from one place to the other is the current line. Every form's text is as wide in em (`LYRICS.em`), so no line
-   *   wraps again. In the bar the list hands its current line to the bar's own, at the same place and size.
+   *   wraps again. In the bar the list hands its current line to the bar's own, at the same place and size. A line longer
+   *   than the bar's room ends in the row under it, where the next line is for one that fits (`barTail`).
    * - An ad is never hidden: in the clip's place, in the cover's, or, in one column, where the lyrics wait. The bar, which
    *   has no room for one, says there is one, as the artist's line does everywhere.
    * - Nothing sits over the video: no glass, scrim, drag area or control. The rectangles never overlap it.
@@ -198,7 +199,32 @@
   const center = $derived(dockCenter({ hasTrack, title, currentLine: barNote ?? currentLine?.text ?? null }));
   const barLine = $derived(barNote === null && center === "line" ? currentLine : null);
   const barNext = $derived(barNote === null ? nextLine : null);
-  const words = $derived(barLine?.words ?? []);
+  const pieces = $derived(wordPieces(barLine?.words ?? [], wordIndex, "current"));
+  const barText = $derived(barNote ?? (pieces.length > 0 ? pieces.map((piece) => piece.text).join("") : (barLine?.text ?? "")));
+
+  // Where the bar's line is cut: the text wrapped once by the page itself in the bar's room (`.bar-measure`), read before
+  // the frame is painted. It goes by the text and that room alone, so it stays the same for as long as the line is sung,
+  // and on the way to another form, whose room is not the bar's.
+  let barRoom = 0;
+  const barWidth = $derived(surface === "bar" ? (barRoom = barTextWidth(size.width, hasTrack)) : barRoom);
+  const barKey = $derived(`${barWidth} ${barText}`);
+  let barMeasure = $state<HTMLElement | null>(null);
+  let fontsLoaded = $state(0);
+  let barCut = $state.raw<Stamp<{ at: number | null; dir: "ltr" | "rtl" }>>(null);
+  $effect(() => {
+    const count = () => (fontsLoaded += 1);
+    document.fonts.addEventListener("loadingdone", count);
+    return () => document.fonts.removeEventListener("loadingdone", count);
+  });
+  $effect(() => {
+    void fontsLoaded;
+    const text = barMeasure?.firstChild;
+    if (!barMeasure || !(text instanceof Text)) return;
+    barCut = { key: barKey, value: { at: breaksOf([text])[0] ?? null, dir: getComputedStyle(barMeasure).direction === "rtl" ? "rtl" : "ltr" } };
+  });
+  const cut = $derived(stamped(barCut, barKey));
+  /** What of the bar's line has no room in its row. */
+  const barTail = $derived(cut === null || cut.at === null ? null : barText.slice(cut.at));
 
   const panelOpen = $derived(panels.panel !== "lyrics");
   const placed = $derived(
@@ -211,12 +237,15 @@
       alert: note?.alert ?? false,
       band: lines.length > 0,
       line: center === "line" || currentLine?.isInstrumental === true,
-      next: hasTrack && barNext !== null,
+      next: hasTrack && (barTail !== null || barNext !== null),
       panel: panelOpen,
       ad: page.ad,
     }),
   );
   const shown = $derived(placed.shown);
+  /** Where the bar's line is cut, in a bar with room for its end; `[]`: it is whole in its row, with "…" in one too low. */
+  const barBreaks = $derived(placed.next && cut !== null && cut.at !== null ? [cut.at] : []);
+  const barRows = $derived({ text: cutAt(barText, barBreaks), pieces: piecesAt(pieces, barBreaks) });
 
   // --- The way between two forms ---
   let flight = $state.raw<Flight | null>(null);
@@ -621,42 +650,59 @@
     </div>
   {/if}
 
+  {#if surface === "bar" || at.bar > 0}
+    <!-- Never seen: the bar's line in the bar's own room and type, to see where it wraps. A pixel less, for what a line in
+         pieces may take more. -->
+    <div class="bar-measure" dir="auto" style="width:{Math.max(0, barWidth - 1)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight}" aria-hidden="true" bind:this={barMeasure}>{barText}</div>
+  {/if}
+  {#snippet sung(row: number)}
+    {#each barRows.pieces[row] ?? [] as { index, piece, text } (index)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={wordMark("current", piece.tone)} data-tauri-drag-region>{text}</span>{/each}
+  {/snippet}
   {#if at.bar > 0}
-    <!-- The bar's own: its line and the one after it, and the button that expands it. -->
+    <!-- The bar's own: its line, that line's end or the one after it, and the button that expands it. -->
     {#if center === "line" || currentLine?.isInstrumental}
       {@const scale = at.textPx / DOCK.linePx}
       <div
         class="bar-line"
-        dir="auto"
+        dir={cut?.dir ?? "auto"}
         style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
         style:opacity={flight === null ? undefined : barLineAlpha(at.bar)}
-        data-contrast={words.length > 0 ? undefined : "current"}
+        data-contrast={pieces.length > 0 ? undefined : "current"}
         data-content
         data-tauri-drag-region
       >
         {#if barNote === null && barLine === null && currentLine?.isInstrumental}
           {@const own = dotsIn(scale)}
           <span class="bar-line__dots" style:padding-top="{own.down}px" data-tauri-drag-region><InstrumentalDots startMs={currentLine.timestampMs ?? 0} endsAtMs={lineEndsAtMs} positionMs={positionMs - offsetMs} size={own.size} gap={own.gap} /></span>
-        {:else if words.length > 0}
-          {#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={wordMark("current", piece.tone)} data-tauri-drag-region>{piece.text}</span>{/each}
+        {:else if pieces.length > 0}
+          {@render sung(0)}
         {:else}
-          {barNote ?? barLine?.text}
+          {barRows.text[0]}
         {/if}
       </div>
     {/if}
-    {#if hasTrack && barNext !== null && placed.next}
+    {#if placed.next && (barBreaks.length > 0 || barNext !== null)}
       {@const scale = at.textPx / DOCK.linePx}
-      <!-- The next lyric line: it recedes as every line off the current one does (`inactive`). -->
+      {@const ends = barBreaks.length > 0}
+      <!-- The current line's end, in its own ink; or the next lyric line, which recedes as every line off the current one
+           does (`inactive`). Both in the same row, so that nothing moves from one lyric line to the next. -->
       <div
         class="bar-line"
-        dir="auto"
-        style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};color:rgba(255,255,255,{DOCK.nextAlpha})"
+        dir={ends ? cut?.dir : "auto"}
+        style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};{ends ? `font-weight:${DOCK.endWeight}` : `color:rgba(255,255,255,${DOCK.nextAlpha})`}"
         style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
-        data-contrast="inactive"
+        data-contrast={!ends ? "inactive" : pieces.length > 0 ? undefined : "current"}
+        data-bar-row={ends ? "end" : "next"}
         data-content
         data-tauri-drag-region
       >
-        {barNext}
+        {#if !ends}
+          {barNext}
+        {:else if pieces.length > 0}
+          {@render sung(1)}
+        {:else}
+          {barRows.text[1]}
+        {/if}
       </div>
     {/if}
     <button
@@ -812,8 +858,17 @@
     border-radius: 50%;
     animation: text-spin 0.9s linear infinite;
   }
-  .bar-line {
+  .bar-line,
+  .bar-measure {
     letter-spacing: -0.01em;
+  }
+  .bar-measure {
+    position: absolute;
+    top: 0;
+    left: 0;
+    visibility: hidden;
+    overflow-wrap: anywhere;
+    pointer-events: none;
   }
   .bar-line__dots {
     display: block;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DOCK_DEFAULT_HEIGHT } from "./dock";
 import { LYRICS } from "./look";
-import { type Asked, type PlayingSurface, barLineAlpha, listAlpha, placesOf } from "./places";
+import { type Asked, type PlayingSurface, barLineAlpha, barTextWidth, listAlpha, placesOf } from "./places";
 
 const asked = (surface: PlayingSurface, width: number, height: number, more: Partial<Asked> = {}): Asked => ({
   surface,
@@ -122,6 +122,16 @@ describe("where the pieces are", () => {
       expect((at.lineY + bottom) / 2).toBeCloseTo(height / 2, 9);
     }
     expect([54, 57, 58, 70].map((height) => placesOf(asked("bar", 600, height)).next)).toEqual([false, false, true, true]);
+  });
+
+  test("the bar's line is cut by the room it is drawn in, at any width, with a track or none", () => {
+    for (const width of [320, 360, 420, 600, 820]) {
+      for (const hasTrack of [true, false]) {
+        const { at } = placesOf({ ...asked("bar", width, 70), hasTrack });
+        expect(at.lyricsW).toBe(barTextWidth(width, hasTrack));
+      }
+    }
+    expect(barTextWidth(320, true)).toBe(104);
   });
 
   test("an ad is there at every height above the bar's, over a list too", () => {

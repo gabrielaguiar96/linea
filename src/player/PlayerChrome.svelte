@@ -21,8 +21,9 @@
    * Bare stroke icons (16 px, 1.6 wide, white 75%), no circle, no border, no glass bubble; what is lit has a white 16%
    * fill and 7 px corners. Every button keeps its `aria-label` and its `title`. It takes the height its parent gives
    * (`height: 100%`). The two groups sit in one wrapper 10 px in from each side, the bar's optical group (`top-bar`).
-   * "Music | Video" is there at every width: its words closer to their edges in a narrow bar, and two icons where three
-   * forms leave them no room.
+   * "Music | Video" is there at every width: its words closer to their edges in a narrow bar, and two icons under 380 px.
+   * There the bar keeps every button too, each group (the window's, "Music | Video", the forms, the panels) apart from the
+   * next by `--between`: the buttons are as wide as that leaves them, 30 px at 360 and 26 at 320, the narrowest window.
    * The buttons are 30 px apart centre to centre (`TOP_BAR.gap`). Each group of tabs is its own tablist.
    *
    * Dragging the bar moves the window: the bar, the wrapper and its spacer carry `data-tauri-drag-region`;
@@ -61,6 +62,7 @@
     two: { icon: "twoColumns", action: "twoColumns", label: () => t("twoColumns") },
     bar: { icon: "dock", action: "dock", label: () => t("dock") },
   };
+  const HOME_GAP = 8;
   const VIEWS = [
     { id: "music", icon: "note", label: () => t("viewMusic") },
     { id: "video", icon: "clip", label: () => t("viewVideo") },
@@ -69,6 +71,7 @@
 
 <div
   class="bar"
+  class:bar--player={searches}
   style:--btn={`${TOP_BAR.button}px`}
   style:--btn-color={TOP_BAR.color}
   style:--btn-lit-color={TOP_BAR.activeColor}
@@ -87,7 +90,7 @@
       </button>
       {#if onHome}
         <!-- Apart from the window's own two, as drawn (38 px centre to centre). -->
-        <button class="btn" type="button" onclick={onHome} aria-label={t("home")} title={t("home")} data-action="home" style:margin-inline-start="8px">
+        <button class="btn" type="button" onclick={onHome} aria-label={t("home")} title={t("home")} data-action="home" style:margin-inline-start="{HOME_GAP}px">
           <StrokeIcon name="home" contrast="control" />
         </button>
       {/if}
@@ -97,7 +100,7 @@
 
     <div class="group">
       {#if forms?.view}
-        <div class="views" class:views--tight={forms.shown.length === 3} role="group" aria-label={t("playerView")}>
+        <div class="views" role="group" aria-label={t("playerView")}>
           {#each VIEWS as view (view.id)}
             <button class="view" class:lit={forms.view === view.id} type="button" aria-pressed={forms.view === view.id} aria-label={view.label()} title={view.label()} data-view={view.id} onclick={() => forms.onPress(view.id)}>
               <span class="view__word" data-contrast="control">{view.label()}</span>
@@ -106,20 +109,24 @@
           {/each}
         </div>
       {/if}
-      {#each forms?.shown ?? [] as form (form)}
-        <button
-          class="btn"
-          class:lit={forms?.at === form}
-          type="button"
-          aria-pressed={form === "bar" ? undefined : forms?.at === form}
-          aria-label={FORMS[form].label()}
-          title={FORMS[form].label()}
-          data-action={FORMS[form].action}
-          onclick={() => forms?.onPress(form)}
-        >
-          <StrokeIcon name={FORMS[form].icon} contrast="control" />
-        </button>
-      {/each}
+      {#if forms && forms.shown.length > 0}
+        <div class="group forms">
+          {#each forms.shown as form (form)}
+            <button
+              class="btn"
+              class:lit={forms.at === form}
+              type="button"
+              aria-pressed={form === "bar" ? undefined : forms.at === form}
+              aria-label={FORMS[form].label()}
+              title={FORMS[form].label()}
+              data-action={FORMS[form].action}
+              onclick={() => forms.onPress(form)}
+            >
+              <StrokeIcon name={FORMS[form].icon} contrast="control" />
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#each GROUPS.filter(([tab]) => searches || tab !== "search") as group (group[0])}
         <div class="group" role="tablist">
           {#each group.map((id) => ({ id, icon: TABS[id].icon, label: TABS[id].label() })) as tab (tab.id)}
@@ -177,7 +184,7 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: var(--btn);
+    width: var(--btn-width, var(--btn));
     height: var(--btn);
     padding: 0;
     border: 0;
@@ -247,16 +254,26 @@
       padding: 0 5px;
     }
   }
-  /* The rest of the bar, its three forms with it, takes 276 px of the width: the two halves have what is left of it. */
+  /* Ten buttons at most, and 60 px of what is not one: the bar's two sides (20), the pill's (4), the house's gap (8), the
+     two between the groups on the right (16) and what is left between the bar's two halves (12). Home's bar has the
+     search's field between the two, and keeps its own. */
   @container (max-width: 379px) {
-    .views--tight .view {
-      width: clamp(19px, calc((100cqw - 276px - 6px) / 2), 30px);
+    .bar--player .bar__inner {
+      --between: 8px;
+      --btn-width: clamp(26px, calc((100cqw - 60px) / 10), 30px);
+    }
+    .bar--player .views,
+    .bar--player .forms {
+      margin-inline-end: var(--between);
+    }
+    .bar--player .view {
+      width: var(--btn-width);
       padding: 0;
     }
-    .views--tight .view__word {
+    .bar--player .view__word {
       display: none;
     }
-    .views--tight .view__icon {
+    .bar--player .view__icon {
       display: grid;
     }
   }
