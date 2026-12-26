@@ -21,8 +21,7 @@
    * Why there are no lyrics: the track has none (`track`), said on the artist's line ("Artist · No lyrics",
    * where a long artist is what gives way), or they did not load (`stalled`, the core retrying in the
    * background), said on a state line of its own with the white "Try again" pill under it. While the
-   * pill's retry runs (`retrying`, the App's), the line spins and says so on its one row ("The lyrics did not
-   * load · Trying again…", the whole sentence in its `title`), and the pill is locked: the block keeps the
+   * pill's retry runs (`retrying`, the App's), the line spins and says so ("Trying again…"), and the pill is locked: the block keeps the
    * stalled line's layout, so the pill keeps its height.
    *
    * The text hangs under the cover, and the progress and the transport follow it, `NO_LYRICS.progressGap`
@@ -113,7 +112,7 @@
   const showRetry = $derived(cause === "stalled" && onRetry !== undefined);
   /** The state line's text; `null` when the artist's line says it. */
   const status = $derived(
-    retrying ? `${t("stalledTitle")} · ${t("tryingAgain")}` : cause === "stalled" ? `${t("stalledTitle")} · ${t("stalledDetail")}` : null,
+    retrying ? t("tryingAgain") : cause === "stalled" ? t("stalledTitle") : null,
   );
 </script>
 
@@ -222,7 +221,6 @@
       style:line-height="{n.statusRow}px"
       style:color="rgba(255,255,255,{n.statusAlpha})"
       data-no-lyrics={retrying ? "retrying" : cause}
-      title={retrying ? t("retrying") : undefined}
       data-tauri-drag-region
     >
       {#if retrying}

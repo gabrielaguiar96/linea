@@ -5,7 +5,7 @@
 // it this process's environment. There the test's variables are put in the session of the machine, a CI one that is thrown
 // away, and the app is always on the default port.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
@@ -43,6 +43,8 @@ export class AppUnderTest {
     }
     const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "linea-update-")));
     for (const name of ["app", "tmp", "config", "cache"]) mkdirSync(join(folder, name));
+    // Its first opening was seen (`src/onboarding/`): it opens on its Home.
+    writeFileSync(join(folder, "config/settings.json"), JSON.stringify({ onboarded: true }));
     const into = join(folder, "app");
     const from = packageOf(old);
     if (platform === "linux") {

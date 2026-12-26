@@ -508,12 +508,12 @@ pub fn start_playing(context: &AppContext) {
     }
 }
 
-/// `main`'s size, read on the main thread (`seen::size`).
+/// `main`'s size, read on the main thread (`window_size::inner`).
 fn window_size(window: &tauri::Window) -> Option<Size> {
     let (tx, rx) = mpsc::channel();
     let main = window.clone();
     let read = move || {
-        let _ = tx.send(super::seen::size(&main));
+        let _ = tx.send(crate::window_size::inner(&main).ok());
     };
     window.run_on_main_thread(read).ok()?;
     rx.recv().ok()?

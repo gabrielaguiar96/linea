@@ -7,7 +7,7 @@ use std::sync::Arc;
 use linea_core::browser::{extension_id_from_key, BridgeStatus, BrowserCell};
 use serde_json::{json, Value};
 
-use super::invite::invited;
+use super::invite::{offer, Offer};
 use super::preference::PreferenceStore;
 use super::security::{EXTENSION_ORIGINS, MAX_BODY_BYTES};
 use super::server::{start, Served};
@@ -212,7 +212,9 @@ fn only_who_never_had_the_extension_is_invited_to_its_page() {
     bridge.post("/v1/report", &report().to_string());
     assert!(met(), "and the next run knows it");
     assert!(PreferenceStore::open(bridge.dir.path()).get().attach_to_video, "nobody chose anything");
-    assert_eq!([(Some("https://store"), false), (Some("https://store"), true), (None, false)].map(|(page, met)| invited(page, met)), [true, false, false]);
+    let store = Some("https://store");
+    assert_eq!([(store, false), (store, true), (None, false), (None, true)].map(|(page, met)| offer(page, met)), [Offer::New, Offer::Met, Offer::None, Offer::Met]);
+    assert_eq!(json!([Offer::New, Offer::Met, Offer::None]), json!(["new", "met", "none"]));
 }
 
 #[test]

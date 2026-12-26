@@ -46,14 +46,13 @@
     {#if retrying}
       <StateMessage
         spinner
-        title={t("retrying")}
+        title={t("tryingAgain")}
         action={{ label: t("retry"), onClick: onRetry, name: "retryLyrics", disabled: true }}
         size="panel"
       />
     {:else}
       <StateMessage
         title={t("stalledTitle")}
-        detail={t("stalledDetail")}
         action={{ label: t("retry"), onClick: onRetry, name: "retryLyrics" }}
         size="panel"
       />

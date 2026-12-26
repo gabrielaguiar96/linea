@@ -32,14 +32,16 @@ describe("i18n", () => {
   });
 
   test("the_redesign_texts", () => {
-    expect([t("playSomething", "pt-BR"), t("playSomething", "en")]).toEqual([
-      "Toque uma música em qualquer player e a letra aparece aqui",
-      "Play a song in any player and the lyrics show up here",
-    ]);
     expect([t("nowPlayingSection", "pt-BR"), t("nowPlayingSection", "en")]).toEqual(["Tocando agora", "Now playing"]);
     expect([t("playedSection", "pt-BR"), t("playedSection", "en")]).toEqual(["Já tocadas", "Played"]);
-    // The no-lyrics screen's retry, on the stalled line's one row: "A letra não carregou · Tentando de novo…".
     expect([t("tryingAgain", "pt-BR"), t("tryingAgain", "en")]).toEqual(["Tentando de novo…", "Trying again…"]);
+  });
+
+  // Owner, 2026-12-26: the screens explain nothing. One short line each, never a second sentence.
+  test("every_text_is_one_short_line", () => {
+    for (const locale of ["en", "pt-BR"] as const) {
+      expect(Object.values(STRINGS[locale]).filter((text) => text.length > 42 || /[.:!?] /.test(text.replace("Primeira vez: ", "").replace("First time: ", "")))).toEqual([]);
+    }
   });
 
   test("t reads the requested language", () => {

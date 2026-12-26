@@ -1044,7 +1044,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     await add("lineasongad", "lineaplay01");
     await ctlOk("player", "play", "0");
-    expect(await until(async () => (await surface()) === "nolyrics" && ((await ctl("window")).output as { width: number }).width === 320)).toBe(true);
+    // The window is as narrow from the start, with nothing playing: the screen may still be as wide as where it was going.
+    expect(await screenIs("nolyrics", 320, 488)).toBe(true);
     expect([await halves(), await outOfReach()]).toEqual(["[true,true]", []]);
   }, TEST_LIMIT);
 

@@ -24,7 +24,7 @@ suite() {
   shift
   env LINEA_BACKGROUND=1 LINEA_E2E=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 LINEA_LRCLIB_URL=http://127.0.0.1:17913 \
     LINEA_NETEASE_URL=http://127.0.0.1:17913 LINEA_INNERTUBE_URL=http://127.0.0.1:17914 "$@" \
-    bun scripts/run-app.ts bun test "tests/e2e/$file.e2e.test.ts"
+    bun scripts/run-app.ts bun test "./tests/e2e/$file.e2e.test.ts"
 }
 
 speech() {

@@ -123,9 +123,28 @@ fn pulled_back(before: Frame, after: Frame, area: Frame) -> Option<(f64, f64)> {
 }
 
 /// The window's own size, in the page's pixels; minimized, the one it had.
-fn inner(window: &Window) -> tauri::Result<Size> {
+pub fn inner(window: &Window) -> tauri::Result<Size> {
+    #[cfg(target_os = "linux")]
+    if let Some(size) = surface(window)? {
+        return Ok(size);
+    }
     let size = Size::from(window.inner_size()?.to_logical::<f64>(window.scale_factor()?));
     Ok(if sizeless(window) { crate::pointer::last_size().unwrap_or(size) } else { size })
+}
+
+/// The size of the window's surface, which GTK keeps on the main thread. tao's own is told by an event alone, and none comes
+/// for the size a hidden window was given and is shown with: it said the one from before that for as long as nothing else
+/// moved the window, and the page took a wide window for a column (measured, 36 of 36 openings).
+#[cfg(target_os = "linux")]
+fn surface(window: &Window) -> tauri::Result<Option<Size>> {
+    use gtk::prelude::WidgetExt;
+    let (tells, told) = std::sync::mpsc::channel();
+    let main = window.clone();
+    window.run_on_main_thread(move || {
+        let surface = main.gtk_window().ok().and_then(|window| window.window());
+        let _ = tells.send(surface.map(|surface| Size { width: surface.width().into(), height: surface.height().into() }));
+    })?;
+    Ok(told.recv().ok().flatten())
 }
 
 /// The window is minimized on Windows, where it has no size of its own: it says 0 × 0 or a stub's, 160 × 28
@@ -359,7 +378,8 @@ pub fn window_now(window: Window) -> Result<WindowNow, String> {
         Size { width: area.width / page, height: area.height / page }
     });
     let size = inner(&window).map_err(|error| error.to_string())?;
-    Ok(WindowNow { size, coming: coming(), room, follows: tells_release(&window), drag: drag(&window) })
+    let coming = coming().filter(|coming| !coming.near(size));
+    Ok(WindowNow { size, coming, room, follows: tells_release(&window), drag: drag(&window) })
 }
 
 #[cfg(test)]

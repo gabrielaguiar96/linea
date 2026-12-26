@@ -1,4 +1,6 @@
-//! The way to the extension, for who does not have it: a line under "nothing playing" that opens its page in the store.
+//! The way to the extension, for who does not have it: a line under "nothing playing", and a card in the first opening, that
+//! open its page in the store.
+use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use crate::app_state::AppContext;
@@ -7,14 +9,29 @@ use crate::app_state::AppContext;
 /// nobody is invited.
 pub const EXTENSION_PAGE: Option<&str> = None;
 
-/// Who has used the extension, once, knows of it.
-pub(super) fn invited(page: Option<&str>, met: bool) -> bool {
-    page.is_some() && !met
+/// What there is to say of the extension (`src/onboarding/onboarding.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Offer {
+    /// Nothing: it has no page yet.
+    None,
+    /// It waits to be installed.
+    New,
+    /// It was here, once: who has used it knows of it.
+    Met,
+}
+
+pub(super) fn offer(page: Option<&str>, met: bool) -> Offer {
+    match (met, page) {
+        (true, _) => Offer::Met,
+        (false, Some(_)) => Offer::New,
+        (false, None) => Offer::None,
+    }
 }
 
 #[tauri::command]
-pub fn extension_invited(context: State<'_, AppContext>) -> bool {
-    invited(EXTENSION_PAGE, context.bridge.preferences.met())
+pub fn extension_offer(context: State<'_, AppContext>) -> Offer {
+    offer(EXTENSION_PAGE, context.bridge.preferences.met())
 }
 
 #[tauri::command]

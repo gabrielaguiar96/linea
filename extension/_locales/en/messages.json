@@ -9,19 +9,13 @@
     "message": "Connected to Linea"
   },
   "notFound": {
-    "message": "Linea is not open. Open the app to use it here."
+    "message": "Open the Linea app"
   },
   "attach": {
     "message": "Lyrics on the video"
   },
-  "attachHint": {
-    "message": "While a video with lyrics plays in the window in front."
-  },
   "hideCaptions": {
     "message": "Hide YouTube's captions"
-  },
-  "hideCaptionsHint": {
-    "message": "Only while the lyrics are on the video."
   },
   "sample": {
     "message": "The lyrics, right on time"
@@ -30,25 +24,7 @@
     "message": "Lyrics on YouTube videos"
   },
   "askLead": {
-    "message": "For the lyrics to follow the video, the extension needs your permission."
-  },
-  "reads": {
-    "message": "What it reads"
-  },
-  "readsWhat": {
-    "message": "The video open on YouTube and YouTube Music: which one, its title, channel, position and whether it is an ad. And where it is on the screen, with the mouse's help."
-  },
-  "goes": {
-    "message": "Where it goes"
-  },
-  "goesWhere": {
-    "message": "Only to the Linea app, on this computer. The app uses it to look for the lyrics, captions and audio online."
-  },
-  "apart": {
-    "message": "What is left out"
-  },
-  "apartWhat": {
-    "message": "Your account, passwords and other sites. Nothing is sold or used for ads."
+    "message": "To put the lyrics on the video, the extension reads what plays on YouTube and where it is on the screen. Only the Linea app gets this, and uses it to look for the lyrics online."
   },
   "agree": {
     "message": "I agree"
@@ -63,7 +39,7 @@
     "message": "The extension is off"
   },
   "offDetail": {
-    "message": "It reads and sends nothing. If you change your mind, click Linea's icon in the browser's toolbar."
+    "message": "It reads and sends nothing."
   },
   "review": {
     "message": "Review and turn on"

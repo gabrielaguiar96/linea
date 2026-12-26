@@ -38,7 +38,7 @@ describe("auto-compactar sem letra", () => {
 
 describe("compactSize", () => {
   test("each_screen_has_its_contents_size", () => {
-    expect(compactSize({ surface: "idle", panelOpen: false, stalled: false })).toEqual({ width: 320, height: 300 });
+    expect(compactSize({ surface: "idle", panelOpen: false, stalled: false })).toEqual({ width: 320, height: 252 });
     expect(compactSize({ surface: "nolyrics", panelOpen: false, stalled: false })).toEqual({ width: 320, height: 488 });
   });
 
@@ -48,7 +48,7 @@ describe("compactSize", () => {
     }
     expect(compactSize({ surface: "nolyrics", panelOpen: false, stalled: true })).toEqual({ width: 320, height: 528 });
     // Nothing playing has no lyrics to retry.
-    expect(compactSize({ surface: "idle", panelOpen: false, stalled: true })).toEqual({ width: 320, height: 300 });
+    expect(compactSize({ surface: "idle", panelOpen: false, stalled: true })).toEqual({ width: 320, height: 252 });
   });
 });
 
@@ -56,8 +56,8 @@ describe("restauração", () => {
   test("vale enquanto a janela ainda tem o tamanho que aplicamos", () => {
     expect(restoreStillValid({ width: 320, height: 528 }, { width: 320, height: 528 })).toBe(true);
     // Whichever of the mini-player's sizes was applied, never one constant.
-    expect(restoreStillValid({ width: 320, height: 300 }, { width: 320, height: 300 })).toBe(true);
-    expect(restoreStillValid({ width: 320, height: 300 }, { width: 320, height: 528 })).toBe(false);
+    expect(restoreStillValid({ width: 320, height: 252 }, { width: 320, height: 252 })).toBe(true);
+    expect(restoreStillValid({ width: 320, height: 252 }, { width: 320, height: 528 })).toBe(false);
   });
 
   test("o dono redimensionou: o tamanho DELE vence e a restauração cai", () => {

@@ -51,7 +51,6 @@ const SHIPPED: [string, number, ContrastRole][] = [
   ["played row disabled control", LIST.playedAlpha * disabledInk(LIST.playedAlpha), "inactive"],
   ["no-lyrics status", NO_LYRICS.statusAlpha, "meta"],
   ["an action while it runs", BUSY_ACTION_ALPHA, "inactive"],
-  ["idle detail", IDLE.detailAlpha, "meta"],
   ["idle link", IDLE.linkAlpha, "meta"],
   ["bar's next lyric line", DOCK.nextAlpha, "inactive"],
   ["a locked skip", TRANSPORT_METRICS.skipDisabledOpacity, "inactive"],
