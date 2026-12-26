@@ -170,6 +170,10 @@ describe.skipIf(!chosen)("the opening", () => {
     const app = start();
     await opensAt(app, "nothing playing", HOME_SIZE);
     expect([await surface(app), await onboarding(app)]).toEqual(["home", "over"]);
+    // The page is told the size the window really has, though it was given while hidden.
+    expect((await app.ctl("eval", "(window.__TAURI_INTERNALS__.invoke('window_now').then((now) => (window.__now = now)), 'asked')")).code).toBe(0);
+    const told = async () => ((await app.ctl("eval", "JSON.stringify([window.__now?.size, window.__now?.coming])")).output as { value: string }).value;
+    expect(await until(async () => (await told()) === JSON.stringify([HOME_SIZE, null]), 5_000)).toBe(true);
     // The size to go back to is the one before Home, never its own.
     await plays(app, THE_CURE);
     expect(await sizeIs(app, TALL)).toBe(true);
