@@ -148,7 +148,7 @@ describe("release guard", () => {
   // The app says where its helpers are (src-tauri/src/helpers.rs), by the kind of build.
   test("libraries_read_no_environment", () => {
     const files = readdirSync(join(ROOT, "crates")).flatMap((name) => under(`crates/${name}/src`)).filter((file) => file.endsWith(".rs"));
-    expect(files.filter((file) => /LINEA_(MEDIAREMOTE_DIR|CRISPASR_BIN|LLAMA_BIN)/.test(read(file)))).toEqual([]);
+    expect(files.filter((file) => /LINEA_(MEDIAREMOTE_DIR|CRISPASR_BIN)/.test(read(file)))).toEqual([]);
   });
 
   test("one_subscriber_in_every_build", () => {

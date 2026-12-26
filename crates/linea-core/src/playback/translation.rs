@@ -63,7 +63,7 @@ pub enum TranslationStatus {
     /// - `no-catalog`: the lyrics are of a source that gives them no number;
     /// - `language`: they are in the person's language already, or in one that is not translated;
     /// - `none`: there is no translation of them;
-    /// - `later`: it could not be had now, and is asked for again while the song plays.
+    /// - `later`: it could not be had now, and is asked for again a few times while the song plays.
     Unavailable { reason: &'static str },
 }
 
@@ -83,6 +83,10 @@ pub enum Translated {
 pub trait TranslationProvider: Send + Sync {
     /// Whether lyrics in `language` are translated into `target`: if not, nobody asks.
     fn speaks(&self, language: &str, target: Target) -> bool;
+
+    /// The one that was kept, whatever its age, at once and with nobody asked: it is shown while [`translate`](Self::translate)
+    /// sees whether there is a better one, or none any more.
+    async fn kept(&self, request: &TranslationRequest) -> Option<HashMap<String, String>>;
 
     /// It is kept for the next time by who gives it.
     async fn translate(&self, request: &TranslationRequest) -> Translated;

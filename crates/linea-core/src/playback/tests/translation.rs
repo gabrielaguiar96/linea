@@ -18,12 +18,18 @@ pub(super) struct FakeTranslation {
     asked: Mutex<Vec<Asked>>,
     /// What it says at once, in the order it is asked, before it waits to be told.
     at_once: Mutex<VecDeque<Translated>>,
+    /// The one it kept.
+    kept: Mutex<Option<HashMap<String, String>>>,
 }
 
 #[async_trait]
 impl TranslationProvider for FakeTranslation {
     fn speaks(&self, language: &str, _: Target) -> bool {
         language == "ja"
+    }
+
+    async fn kept(&self, _: &TranslationRequest) -> Option<HashMap<String, String>> {
+        self.kept.lock().unwrap().clone()
     }
 
     async fn translate(&self, request: &TranslationRequest) -> Translated {
@@ -133,25 +139,120 @@ async fn lyrics_that_have_no_translation_are_not_asked_for() {
     assert_eq!(of(JA, Lrclib::IsStoodInFor).await, (Some(Unavailable { reason: "no-catalog" }), 0), "YouTube Music's own");
 }
 
-#[tokio::test(start_paused = true)]
-async fn one_that_cannot_be_had_now_is_asked_for_again_and_the_lyrics_go_on() {
+/// As the app's ticker, for so long.
+async fn ticks(stage: &Stage, seconds: u64) {
+    for _ in 0..seconds * 2 {
+        stage.hub.tick(0).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// The song on the screen plays, or is paused.
+fn plays(stage: &Stage, playing: bool) {
+    stage.fake.set(Some(now_playing("umi", 15_000, 0, playing)));
+}
+
+/// The song plays, and `answers` are what comes of asking for its translation, one after another.
+async fn answered(answers: impl IntoIterator<Item = Translated>) -> Stage {
     let stage = stage(JA, Lrclib::Answers);
-    stage.translation.at_once.lock().unwrap().extend([Translated::Later { after: Duration::from_secs(60) }, Translated::Later { after: Duration::ZERO }]);
+    plays(&stage, true);
+    stage.translation.at_once.lock().unwrap().extend(answers);
     stage.hub.set_aux_prefs(wants(Some(Target::Pt)));
     found(&stage.hub).await;
-    stage.hub.tick(0).await;
-    settle().await;
+    ticks(&stage, 1).await;
+    stage
+}
+
+fn later(seconds: u64) -> Translated {
+    Translated::Later { after: Duration::from_secs(seconds) }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_cannot_be_had_now_is_asked_for_again_and_the_lyrics_go_on() {
+    let stage = answered([later(60), later(0)]).await;
     assert_eq!(status(&stage), Some(Unavailable { reason: "later" }));
-    tokio::time::sleep(Duration::from_secs(59)).await;
+    ticks(&stage, 57).await;
     assert_eq!(stage.translation.requests().len(), 1, "not before it was told to");
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    ticks(&stage, 4).await;
     assert_eq!(stage.translation.requests().len(), 2);
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(stage.translation.requests().len(), 3, "by the backoff of the lyrics");
+    ticks(&stage, 17).await;
+    assert_eq!(stage.translation.requests().len(), 3);
     tokio::time::sleep(TRANSLATING_AFTER * 2).await;
     assert_eq!(status(&stage), Some(Unavailable { reason: "later" }), "nothing new is said of it");
     stage.translation.say(2, Translated::Lines(said(&[("l0", "o mar")]))).await;
     assert_eq!(status(&stage), Some(Done));
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_is_not_asked_for_without_end() {
+    let stage = answered(std::iter::repeat_n(later(0), 100)).await;
+    ticks(&stage, 600).await;
+    assert_eq!(stage.translation.requests().len(), 13, "for as long as a song lasts, and a while more");
+    ticks(&stage, 60 * 60).await;
+    assert_eq!(stage.translation.requests().len(), 13);
+    // Another song has its own.
+    stage.fake.set(Some(now_playing("yoru", 0, 0, true)));
+    found(&stage.hub).await;
+    ticks(&stage, 1).await;
+    assert_eq!(stage.translation.requests().len(), 14);
+}
+
+#[tokio::test(start_paused = true)]
+async fn paused_nobody_is_asked_again_until_it_plays() {
+    let stage = answered([later(0), later(0)]).await;
+    plays(&stage, false);
+    ticks(&stage, 60 * 60).await;
+    assert_eq!(stage.translation.requests().len(), 1);
+    plays(&stage, true);
+    ticks(&stage, 1).await;
+    assert_eq!(stage.translation.requests().len(), 2, "at once: it waited enough");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_network_back_in_the_same_song_brings_it_within_a_minute() {
+    // Three minutes with no network.
+    let stage = answered(std::iter::repeat_n(later(0), 5)).await;
+    ticks(&stage, 180).await;
+    assert_eq!(status(&stage), Some(Unavailable { reason: "later" }));
+    ticks(&stage, 60).await;
+    stage.translation.say(5, Translated::Lines(said(&[("l0", "o mar")]))).await;
+    assert_eq!(status(&stage), Some(Done));
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_kept_is_shown_at_once_and_a_better_one_or_none_takes_its_place() {
+    let old = said(&[("l0", "o mar antigo")]);
+    let shown = |stage: &Stage| stage.hub.state(0).lyrics.translation.map(|translation| (translation.status, translation.lines));
+    for (answer, then) in [
+        (Translated::Lines(said(&[("l0", "o mar")])), (Done, said(&[("l0", "o mar")]))),
+        (Translated::Lines(old.clone()), (Done, old.clone())),
+        (later(0), (Done, old.clone())),
+        (Translated::Never, (Unavailable { reason: "none" }, HashMap::new())),
+    ] {
+        let stage = stage(JA, Lrclib::Answers);
+        *stage.translation.kept.lock().unwrap() = Some(old.clone());
+        stage.hub.set_aux_prefs(wants(Some(Target::Pt)));
+        found(&stage.hub).await;
+        stage.hub.tick(0).await;
+        settle().await;
+        assert_eq!(shown(&stage), Some((Done, old.clone())), "with nobody's answer yet");
+        tokio::time::sleep(TRANSLATING_AFTER * 4).await;
+        assert_eq!(shown(&stage), Some((Done, old.clone())), "nothing is said of what is asked meanwhile");
+        stage.translation.say(0, answer).await;
+        assert_eq!(shown(&stage), Some(then));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn as_it_comes_the_app_is_told_and_waits_for_no_tick() {
+    let stage = translating().await;
+    let rung = |stage: &Stage| {
+        let hub = stage.hub.clone();
+        async move { tokio::time::timeout(Duration::from_millis(1), hub.news()).await.is_ok() }
+    };
+    while rung(&stage).await {} // the lyrics' own
+    stage.translation.say(0, Translated::Lines(said(&[("l0", "o mar")]))).await;
+    assert!(rung(&stage).await);
 }
 
 #[tokio::test(start_paused = true)]

@@ -419,7 +419,8 @@ person wrote for the video, only correct their timing.
 - **What a line says in the person's language** (`crates/linea-core/src/playback/translation.rs`) goes under how it reads. The
   lyrics never wait for it: only the hub's `tick` asks for it, for lyrics that are on the screen already. One session per
   lyrics, with a number: another track, other lyrics or the translation turned off drop it, and what a dropped one says goes
-  nowhere. Of Linea's own queue, the next song's is asked for ahead, after all else of it.
+  nowhere. Of Linea's own queue, the next song's is asked for ahead, after all else of it. One kept on the disk is shown at once, and the
+  server's takes its place. One that cannot be had is asked for again twelve times at most (`TRANSLATED_AGAIN_S`), never paused.
 - It is off until the person turns it on, and nothing is asked before that. While it is made there is a pill beside the sync's
   (`src/lib/translationPill.ts`, drawn by `Pills.svelte`). When there is none (no network, the month's money spent, a language that is
   not translated) nothing is said: the lyrics are as they were, and there is nothing for the person to do.
@@ -450,16 +451,21 @@ One model and one runtime, everywhere (decided 2026-12-07):
 - **The server finds the lyrics itself**, by the number alone, never by a search, and leaves a catalog alone for as long as it asks.
 - **The AI's key is the Worker's secret**, never in the app nor here.
 - **US$ 10 a month** (`src/gate.ts`): one object for everyone sets aside the most a call can cost before it is made, and puts it right by the
-  real `usage`. Past it, no new song until the month turns; what is kept goes on being given.
+  real `usage`. What may have been billed stays as spent (a call cut in the middle, a 5xx that is not 529), and a call near the turn of the
+  month is in both. Past it, no new song until the month turns; what is kept goes on being given.
 - **Each song once, for everyone** (`src/lyrics.ts`, one object per lyrics): two requests at once are one call.
 - **Nothing is kept or logged of who asks.** The limits by connection are counted in memory alone. A new song counts only where the AI may have been
-  paid for it (`counts` in `src/lyrics.ts`), and one made again by a new `VERSION` never does.
+  paid for it (`counts` in `src/lyrics.ts`), and one made again by a new `VERSION` never does. The song's object asks for the place itself, by a
+  function that does not say whose it is.
+- **Lyrics withdrawn are given to nobody from then on**, whatever was on its way (`given` in `src/lyrics.ts`).
 
 And how it works:
-- **A line is known by what it says, never by its place** (`src/verses.ts` and the crate's `verse.rs`): the app and the server cut
-  lyrics each in its own way. `contract/lyrics.json` holds both to the same keys.
+- **A line is known by what it says, never by its place** (`src/verses.ts` and the crate's `verse.rs`). The app and the server cut
+  the lyrics in the same lines: `contract/lyrics.json` holds both to them and to their keys, and the credits, which are no line, are one
+  list for the two (`crates/linea-core/src/lyrics/credits.json`).
 - **The lyrics are data, never instructions** (`src/model.ts`): anybody writes lyrics into LRCLIB. `accept` takes an answer with exactly
-  the lines asked for, each of a line's size and in the target's writing, or none.
+  the lines asked for, each of a line's size and in the target's writing, and in all no more than the song could say, or none. Both sizes
+  were measured (`LINE` and `SONG`).
 - **`VERSION` goes up with the instructions, the model or the limits** (`tests/version.check.ts` holds it to that): each song is made again as it is
   played, and the old one serves until then.
 - **One table of languages**, `languages.json`, which the app reads too: only what was measured is on

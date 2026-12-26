@@ -1,4 +1,5 @@
 //! The next song of Linea's player is made ready before it begins, and never beside what the one that plays needs.
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use super::*;
@@ -65,6 +66,9 @@ struct Slow(Mutex<Vec<(String, i64)>>);
 impl TranslationProvider for Slow {
     fn speaks(&self, _: &str, _: Target) -> bool {
         true
+    }
+    async fn kept(&self, _: &TranslationRequest) -> Option<HashMap<String, String>> {
+        None
     }
     async fn translate(&self, request: &TranslationRequest) -> Translated {
         self.0.lock().unwrap().push((request.source.clone(), request.id));

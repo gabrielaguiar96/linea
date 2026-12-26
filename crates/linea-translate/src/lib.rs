@@ -8,6 +8,7 @@ mod verse;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -93,6 +94,10 @@ enum Answer {
 impl TranslationProvider for Remote {
     fn speaks(&self, language: &str, target: Target) -> bool {
         is_translated(language, target)
+    }
+
+    async fn kept(&self, request: &TranslationRequest) -> Option<HashMap<String, String>> {
+        Some(of_lines(&self.cache.get(request).await?.lines, request))
     }
 
     /// The one kept here, while it is recent; or else the server's. One kept for longer still does while the server has none to give.

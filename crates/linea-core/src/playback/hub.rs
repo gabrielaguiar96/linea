@@ -171,6 +171,10 @@ pub const ARTIST_WAIT: Duration = Duration::from_millis(DURATION_WAIT_MS);
 /// and goes in a blink says nothing.
 pub(crate) const TRANSLATING_AFTER: Duration = Duration::from_millis(500);
 
+/// A translation that could not be had is asked for again while its song plays, after so many seconds each time, and then no
+/// more: ten minutes in all, more than a song has, so that one whose network comes back has its own within a minute.
+const TRANSLATED_AGAIN_S: [u64; 12] = [5, 15, 30, 60, 60, 60, 60, 60, 60, 60, 60, 60];
+
 /// A line on the screen is not put out by times that would light it again this soon.
 const LIT_MS: u64 = 1_000;
 
@@ -421,6 +425,10 @@ impl Current {
 /// One translation, by its number (`Current::translations`).
 struct Translation {
     number: u64,
+    /// How many were asked for before it, of the same lyrics.
+    tries: usize,
+    /// It could not be had, and the wait is over: the next tick asks for another, if the song plays.
+    again: bool,
     /// Held for its `Drop`, which stops it.
     _task: SyncTask,
 }
@@ -644,7 +652,7 @@ impl PlaybackHub {
                 start_pending_sync(&self.shared, &mut current, np.as_ref(), Some(now_ms));
                 start_background_sync(&self.shared, &mut current, np.as_ref());
                 start_reading(&self.shared, &mut current);
-                start_translation(&self.shared, &mut current);
+                start_translation(&self.shared, &mut current, np.as_ref().is_some_and(|np| np.playing));
                 // YouTube Music's own recording of a song has a picture for a video, and nobody writes captions for it. Its clip,
                 // which has the same cover, is told by the song it is of.
                 let is_clip = current.pair.as_ref().is_some_and(|pair| pair.kind == ResultKind::Song);
@@ -917,57 +925,73 @@ fn start_reading(shared: &Arc<Shared>, current: &mut Current) {
     });
 }
 
-/// Starts the translation of the lyrics on the screen, if the person wants one and it has not started. Only a tick does it, so
-/// the lyrics are shown first, and whoever changes the preference needs no runtime.
-fn start_translation(shared: &Arc<Shared>, current: &mut Current) {
-    let (Some(provider), Some(target), None) = (&shared.translation, current.aux.translate, &current.translation) else { return };
+/// Starts the translation of the lyrics on the screen, if the person wants one and it has not started, or could not be had
+/// and is worth another try: paused, that one waits for who hears it. Only a tick does it, so the lyrics are shown first, and
+/// whoever changes the preference needs no runtime.
+fn start_translation(shared: &Arc<Shared>, current: &mut Current, playing: bool) {
+    let (Some(provider), Some(target)) = (&shared.translation, current.aux.translate) else { return };
+    let tries = match &current.translation {
+        None => 0,
+        Some(last) if last.again && playing => last.tries + 1,
+        Some(_) => return,
+    };
     let Some(document) = current.lyrics.document.clone() else { return };
     current.translations += 1;
     let number = current.translations;
-    let task = tokio::spawn(translate(Arc::downgrade(shared), provider.clone(), number, document, target));
-    current.translation = Some(Translation { number, _task: SyncTask::of(task) });
+    let task = tokio::spawn(translate(Arc::downgrade(shared), provider.clone(), number, tries, document, target));
+    current.translation = Some(Translation { number, tries, again: false, _task: SyncTask::of(task) });
 }
 
-/// Asks for the translation `number` until there is one or there never will be, and shows what comes. The hub aborts it as
+/// Asks for the translation `number`, once, and shows what comes; one that was kept is shown meanwhile. The hub aborts it as
 /// the track, the lyrics or the preference changes. Of a failure the person sees nothing: the lyrics are there.
-async fn translate(shared: Weak<Shared>, provider: Arc<dyn TranslationProvider>, number: u64, document: LyricDocument, target: Target) {
-    let tell = |status: TranslationStatus, lines: HashMap<String, String>| {
+async fn translate(shared: Weak<Shared>, provider: Arc<dyn TranslationProvider>, number: u64, tries: usize, document: LyricDocument, target: Target) {
+    let with_own = |change: &dyn Fn(&mut Current)| {
         let Some(shared) = shared.upgrade() else { return };
         let mut current = shared.current();
         if current.translation.as_ref().map(|translation| translation.number) == Some(number) {
-            tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), ?target, ?status, lines = lines.len(), "translation");
-            current.lyrics.translation = Some(TranslationState { status, target, lines });
+            change(&mut current);
+            shared.bell.ring();
         }
     };
-    let without = |reason: &'static str| tell(TranslationStatus::Unavailable { reason }, HashMap::new());
+    let tell = |status: TranslationStatus, lines: &HashMap<String, String>| {
+        with_own(&|current| {
+            tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), ?target, ?status, tries, lines = lines.len(), "translation");
+            current.lyrics.translation = Some(TranslationState { status: status.clone(), target, lines: lines.clone() });
+        });
+    };
+    let without = |reason: &'static str| tell(TranslationStatus::Unavailable { reason }, &HashMap::new());
     let request = match TranslationRequest::of(&document, target) {
         Ok(request) if provider.speaks(request.language, target) => request,
         Ok(_) => return without("language"),
         Err(reason) => return without(reason),
     };
-    let mut attempt = 0;
-    loop {
-        let mut asked = provider.translate(&request);
-        let answer = match tokio::time::timeout(TRANSLATING_AFTER, &mut asked).await {
-            Ok(answer) => answer,
-            Err(_) => {
-                // Once: a wait that starts again says nothing new.
-                if attempt == 0 {
-                    tell(TranslationStatus::Translating, HashMap::new());
-                }
-                asked.await
+    let kept = provider.kept(&request).await;
+    if let Some(lines) = &kept {
+        tell(TranslationStatus::Done, lines);
+    }
+    let mut asked = provider.translate(&request);
+    let answer = match tokio::time::timeout(TRANSLATING_AFTER, &mut asked).await {
+        Ok(answer) => answer,
+        Err(_) => {
+            // Once: a wait that starts again says nothing new.
+            if tries == 0 && kept.is_none() {
+                tell(TranslationStatus::Translating, &HashMap::new());
             }
-        };
-        match answer {
-            Translated::Lines(lines) => return tell(TranslationStatus::Done, lines),
-            Translated::Never => return without("none"),
-            Translated::Later { after } => {
-                if attempt == 0 {
-                    without("later");
-                }
-                tokio::time::sleep(after.max(retry_delay(attempt))).await;
-                attempt = attempt.saturating_add(1);
+            asked.await
+        }
+    };
+    match answer {
+        Translated::Lines(lines) if kept.as_ref() == Some(&lines) => {}
+        Translated::Lines(lines) => tell(TranslationStatus::Done, &lines),
+        Translated::Never => without("none"),
+        Translated::Later { .. } if kept.is_some() => {}
+        Translated::Later { after } => {
+            if tries == 0 {
+                without("later");
             }
+            let Some(wait) = TRANSLATED_AGAIN_S.get(tries) else { return };
+            tokio::time::sleep(after.max(Duration::from_secs(*wait))).await;
+            with_own(&|current| current.translation.iter_mut().for_each(|translation| translation.again = true));
         }
     }
 }

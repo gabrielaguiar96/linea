@@ -46,8 +46,8 @@ speech() {
 
 part() {
   case $1 in
-    lint) behind cargo clippy -j 4 -p linea --all-targets --features control -- -D warnings && behind cargo clippy -j 4 -p linea-media -p linea-proc -p linea-sync --all-targets -- -D warnings ;;
-    unit) behind cargo test -j 4 -p linea-core -p linea-media -p linea-proc -p linea-sync && behind cargo test -j 4 -p linea --features control && bun test scripts/macos ;;
+    lint) behind cargo clippy -j 4 -p linea --all-targets --features control -- -D warnings && behind cargo clippy -j 4 -p linea-media -p linea-proc -p linea-sync -p linea-translate --all-targets -- -D warnings ;;
+    unit) behind cargo test -j 4 -p linea-core -p linea-media -p linea-proc -p linea-sync -p linea-translate && behind cargo test -j 4 -p linea --features control && bun test scripts/macos ;;
     speech) speech ;;
     player) build && suite player LINEA_E2E_PLAYER=1 ;;
     ytmusic-1) build && suite ytmusic LINEA_E2E_YTMUSIC=1 LINEA_E2E_PART=1/2 ;;

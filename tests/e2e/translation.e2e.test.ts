@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AUX } from "../../src/lib/look";
 import { startTranslateFake } from "../media/translate-fake";
 import { FORMS, HANG, ctl, ctlOk, evaluate, kept, lit, lyricsNow, play, settled, stopOnce, until, windowAt } from "./aux-lines";
-import { CHINESE_SONG, E2E_TRACKS, JAPANESE_SONG, KOREAN_SONG, PORTUGUESE_SONG, startLyricsFake, WRAP_SONG } from "./lyrics-fake";
+import { CHINESE_SONG, E2E_TRACKS, JAPANESE_SONG, KOREAN_SONG, PLAIN_SONG, PORTUGUESE_SONG, startLyricsFake, WRAP_SONG } from "./lyrics-fake";
 
 const JA = "君の声が聞こえるまで";
 const JA_READ = "kimi no koe ga kikoeru made";
@@ -35,6 +35,7 @@ type Pills = { texts: string[]; label: string | null; crossing: boolean; inside:
 const pills = async () => JSON.parse(await evaluate(PILLS)) as Pills;
 const aux = async () => (await lit())?.aux ?? null;
 const WORKING = /^(Traduzindo a letra|Translating the lyrics)$/;
+const UNTIMED = /^(Esta letra não tem tempo|These lyrics have no timing)$/;
 
 describe.if(process.env.LINEA_E2E === "1" && Boolean(process.env.LINEA_TRANSLATE_URL))("what the lines say, in the background", () => {
   let lyrics: { stop: () => void } | null = null;
@@ -88,7 +89,6 @@ describe.if(process.env.LINEA_E2E === "1" && Boolean(process.env.LINEA_TRANSLATE
       expect(ms).toBeLessThan(3_000);
       expect(await until(async () => WORKING.test((await pills()).label ?? ""))).toBe(true);
       expect((await lyricsNow()).translation).toMatchObject({ status: { status: "translating" }, lines: {} });
-      // Beside the sync's, at the least width of the column too.
       for (const [surface, width, height] of [["column", 420, 640], ["column", 320, 528], ["wide", 820, 480]] as const) {
         await windowAt(surface, width, height);
         expect(await pills()).toMatchObject({ crossing: false, inside: true, label: expect.stringMatching(WORKING) });
@@ -100,6 +100,28 @@ describe.if(process.env.LINEA_E2E === "1" && Boolean(process.env.LINEA_TRANSLATE
     expect(await until(async () => (await aux())?.[1] === `[pt] ${KO}`)).toBe(true);
     expect(await until(async () => (await pills()).label === null)).toBe(true);
     expect(await settled()).toBe(true);
+  }, 4 * HANG);
+
+  test("the_pill_goes_beside_the_syncs_and_both_fit_in_every_form", async () => {
+    try {
+      server.hold();
+      await windowAt("column", 420, 640);
+      // Lyrics with no times, and no audio to give them any: the sync's pill stays, and says so.
+      await play(PLAIN_SONG);
+      expect(await until(async () => (await pills()).texts.length === 2)).toBe(true);
+      await ctlOk("action", "pause");
+      for (const [surface, width, height] of [["column", 420, 640], ["column", 320, 528], ["wide", 820, 480]] as const) {
+        await windowAt(surface, width, height);
+        const { texts, ...rest } = await pills();
+        expect(texts).toHaveLength(2);
+        expect(texts.filter((text) => UNTIMED.test(text))).toHaveLength(1);
+        expect(rest).toEqual({ crossing: false, inside: true, label: expect.stringMatching(WORKING) });
+      }
+    } finally {
+      server.release();
+    }
+    expect(await until(async () => (await pills()).texts.length === 1)).toBe(true);
+    expect((await pills()).label).toBeNull();
   }, 4 * HANG);
 
   test("a_song_never_has_the_translation_of_the_one_before", async () => {

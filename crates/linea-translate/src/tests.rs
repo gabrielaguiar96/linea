@@ -109,6 +109,8 @@ async fn an_old_one_is_asked_for_again_and_does_while_there_is_no_other() {
     let remote = Remote::new(&url, dir.path().into());
     let old = HashMap::from([(key_of("夜の海").unwrap(), "mar noite".to_string())]);
     remote.cache.put_at(&request(), &old, long_ago()).await;
+    assert_eq!(remote.kept(&request()).await, Some(HashMap::from([("a".into(), "mar noite".into()), ("c".into(), "mar noite".into())])), "shown at once");
+    assert_eq!(asked.lock().unwrap().len(), 0, "with nobody asked");
     assert_eq!(remote.translate(&request()).await, said(&[("a", "mar noite"), ("c", "mar noite")]), "the month is spent, and it is still there");
     let new = said(&[("a", "o mar à noite"), ("c", "o mar à noite")]);
     assert_eq!(remote.translate(&request()).await, new);

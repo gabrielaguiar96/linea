@@ -11,7 +11,7 @@ use crate::types::LyricLine;
 pub struct AuxPrefs {
     /// How a line in Japanese, Chinese or Korean reads, in Latin letters.
     pub romanize: bool,
-    /// The language the lines are translated into; `None`, they are not. Nothing is downloaded before there is one.
+    /// The language the lines are translated into; `None`, they are not, and nobody is asked for it.
     pub translate: Option<Target>,
 }
 
