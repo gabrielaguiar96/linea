@@ -1158,26 +1158,23 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const corner = async () => (({ x, y }) => [x, y])((await placedOnScreen(evaluate)).window);
     const { window, area } = await placedOnScreen(evaluate);
     const edge = cornerAt(window, area, process.platform);
-    // On a slow machine the border may be taken only as the way ends, and the form's size is the last one then: that tells nothing
-    // of the hand, and it is taken again. Three times over would be the way's own doing.
-    let taken: number[];
-    for (let time = 1; ; time++) {
-      await ctlOk("window", "--at", `${edge.x},${edge.y}`);
-      expect(await until(async () => Math.abs((await corner())[0] - (area.x + area.width - window.width)) <= 2)).toBe(true);
-      const [from] = await corner();
-      await ctlOk("click", "[data-action=twoColumns]");
-      expect(await until(async () => (await corner())[0] < from - 5)).toBe(true);
-      await ctlOk("window", "--drag", "930x640");
-      taken = await corner();
-      expect(await until(settled)).toBe(true);
-      if (time === 3 || ((await ctl("window")).output as { width: number }).width !== 940) break;
-      console.log(`MEASURE border taken too late ${process.platform}: time ${time}`);
-      await ctlOk("click", "[data-action=oneColumn]");
-      expect(await screenIs("column", 520, 680)).toBe(true);
-    }
+    await ctlOk("window", "--at", `${edge.x},${edge.y}`);
+    expect(await until(async () => Math.abs((await corner())[0] - (area.x + area.width - window.width)) <= 2)).toBe(true);
+    // As the window itself says: its page learns of its place late, once the way is over.
+    const left = async () => ((await ctl("window")).output as { x: number }).x;
+    const from = await left();
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await left()) < from - 5)).toBe(true);
+    // A hand goes on: one size alone may be lost to a step of the way, or to its end, already asked of the system.
+    await ctlOk("window", "--drag", "935x640");
+    await ctlOk("hold", "--before");
+    await ctlOk("window", "--drag", "930x640");
+    const taken = await left();
+    await ctlOk("hold", "--end");
+    expect(await until(settled)).toBe(true);
     expect(await screenIs("wide", 930, 640)).toBe(true);
-    console.log(`MEASURE border taken on a way back into the screen ${process.platform}: ${JSON.stringify([taken, await corner()])}`);
-    expect(await corner()).toEqual(taken);
+    console.log(`MEASURE border taken on a way back into the screen ${process.platform}: from ${from}, ${JSON.stringify([taken, await left()])}`);
+    expect(await left()).toBe(taken);
     await ctlOk("window", "--at", "0,0");
     // As the other tests find them.
     await ctlOk("window", "--drag", "820x560");
