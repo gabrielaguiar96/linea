@@ -321,6 +321,8 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await onboarding(app)).toBe("play");
     // In two columns, in the window as it is, for who never had a form of their own.
     expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
+    const page = (await app.ctl("eval", "`${innerWidth}x${innerHeight}, ${document.querySelector('[data-action=twoColumns]')?.getAttribute('aria-pressed')}`")).output as { value: string };
+    console.log(`MEASURE the first song ${process.platform}: sizes ${JSON.stringify((await app.look())?.seenSizes)}, the page ${page.value}, ${JSON.stringify(settingsOf(app))}`);
     expect(await surface(app)).toBe("wide");
     expect(await sizeIs(app, HOME_SIZE)).toBe(true);
     expect(steps(((await app.look())?.seenSizes ?? []).map(([, width, height]) => ({ width, height })))).toEqual([HOME_SIZE]);
