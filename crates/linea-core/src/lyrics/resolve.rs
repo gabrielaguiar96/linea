@@ -13,7 +13,7 @@ use super::guards::*;
 use super::provider::{LyricsProvider, ProviderHit};
 use crate::disk;
 use crate::track_normalization::{clean_youtube_title, same_title, says_instrumental, split_artist_title_parts};
-use crate::types::{doc_relevance_score, song_title_recall, LyricDocument, LyricsTrackRequest};
+use crate::types::{doc_relevance_score, sings_its_title, song_title_recall, LyricDocument, LyricsTrackRequest};
 
 /// Per-provider budget: lyrics must reach the screen in < 3 s (spec goal 1).
 pub const PROVIDER_BUDGET: Duration = Duration::from_millis(2800);
@@ -175,7 +175,7 @@ impl Resolver {
         let sings = |(document, sure): &(LyricDocument, u8)| {
             let same_length = document.length_ms.is_some() && track.duration_ms.is_some() && document.times_are_of(track.duration_ms);
             let named = same_title(&track.title, &document.track_title, &[&track.artist, &document.artist]) && request_title_vouches_for_doc_artist(&track.title, &document.artist);
-            (*sure == 2 || evidence(track, &document.artist, named) == 2) && same_length && song_title_recall(&track.title, &track.artist, document) >= 0.5
+            (*sure == 2 || evidence(track, &document.artist, named) == 2) && same_length && sings_its_title(&track.title, &track.artist, document)
         };
         let selected = match (netease_hit.and_then(stands).filter(|standing| !instrumental || sings(standing)), lrclib_doc) {
             (Some((netease, netease_sure)), Some((lrclib, lrclib_sure))) => {

@@ -429,6 +429,17 @@ async fn an_instrumental_never_gets_the_words_of_its_sung_version() {
     }
 }
 
+/// A title with no letters is sung in no words: nothing says the mark is wrong.
+#[tokio::test]
+async fn an_instrumental_with_no_letters_in_its_title_stays_one() {
+    let instrumental = r#"{"id":1,"trackName":"10:35","artistName":"Mara Vale","duration":200.0,"instrumental":true,"plainLyrics":null,"syncedLyrics":null}"#;
+    let (lrclib, _) = serve(Box::new(move |target| if target.starts_with("/api/get") { (200, instrumental.to_string()) } else { (200, "[]".to_string()) })).await;
+    let (netease, _) = netease_with("10:35", "Mara Vale", 200_000, "somebody wrote this").await;
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(lrclib)), Arc::new(NetEaseProvider::with_base_url(netease)), LyricsCache::open(dir.path().to_path_buf()));
+    assert_eq!(resolver.resolve(&playing("10:35", "Mara Vale", 200)).await.origin, ResolutionOrigin::NotFound);
+}
+
 /// Under the same names, how it reads has the player's length, and what is sung another.
 #[tokio::test]
 async fn of_two_scripts_under_the_same_names_the_one_most_people_sent_is_sung() {
@@ -623,4 +634,20 @@ async fn lyrics_already_found_are_never_lost_to_a_slow_search() {
         assert_eq!((first_line(&out), out.origin), (Some("umi made aruita"), ResolutionOrigin::Lrclib), "{title}");
         assert_eq!(resolver.resolve(&track).await.origin, ResolutionOrigin::Lrclib, "{title}");
     }
+}
+
+/// Of several searches, one that never answers does not silence the others: what they say decides, for now.
+#[tokio::test]
+async fn a_search_that_never_answers_does_not_silence_the_others() {
+    let sung = "海まで歩いた道";
+    let catalog = lrclib_of(vec![song("Glass Bee", "Mara Vale", 230, sung), song("Glass Bee", "Mara Vale", 200, "umi made aruita"), song("Glass Bee (a)", "Mara Vale", 230, sung), song("Glass Bee (b)", "Mara Vale", 230, sung)]);
+    let (url, asked) = serve(Box::new(move |target| if target.starts_with("/api/search?track_name") { (SILENCE, String::new()) } else { catalog(target) })).await;
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(url)), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let track = playing("Glass Bee", "Mara Vale", 200);
+    for _ in 0..2 {
+        let out = resolver.resolve(&track).await;
+        assert_eq!((first_line(&out), out.origin), (Some(sung), ResolutionOrigin::Lrclib));
+    }
+    assert!(asked.lock().unwrap().iter().any(|path| path.starts_with("/api/search?track_name")));
 }

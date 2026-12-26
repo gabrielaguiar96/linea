@@ -289,6 +289,12 @@ pub fn song_title_recall(request_title: &str, request_artist: &str, doc: &LyricD
     crate::text::recall(&strip_parenthetical_feature(&song_title), &doc.text())
 }
 
+/// Whether the lyrics sing the song's title, as far as that proves anything: a title with no letters proves nothing.
+pub(crate) fn sings_its_title(request_title: &str, request_artist: &str, doc: &LyricDocument) -> bool {
+    let has_letters = song_sung(request_title, &[request_artist, &doc.artist]).chars().any(char::is_alphabetic);
+    has_letters && song_title_recall(request_title, request_artist, doc) >= 0.5
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
