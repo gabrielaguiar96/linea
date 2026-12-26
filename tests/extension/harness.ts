@@ -92,7 +92,8 @@ export async function openPanel({ page }: ExtBrowser): Promise<void> {
   const opened = (await (await fetch(`http://${page.address}/json/new?${encodeURIComponent(own)}`, { method: "PUT" })).json()) as Target;
   const tab = await connect(opened.webSocketDebuggerUrl);
   const deadline = Date.now() + 5_000;
-  while ((await tab.evaluate<string>("document.readyState")) !== "complete" && Date.now() < deadline) await Bun.sleep(50);
+  // A new tab has an empty document first, complete too, and what is asked of it ends without an answer as the page comes.
+  while (!(await tab.evaluate<boolean>(`location.href === ${JSON.stringify(own)} && document.readyState === "complete"`)) && Date.now() < deadline) await Bun.sleep(50);
   const said = await tab.evaluate<string>("chrome.windows.getCurrent().then(({ id }) => chrome.sidePanel.open({ windowId: id })).then(() => 'open', String)", true);
   tab.close();
   await fetch(`http://${page.address}/json/close/${opened.id}`);
