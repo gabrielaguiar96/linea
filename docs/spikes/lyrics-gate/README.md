@@ -50,9 +50,11 @@ bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do 
 - **O número honesto é o da primeira vez que o código viu cada amostra às cegas**: 34 de 40 (85%) e 51 de 60 (85%). Os 37 e os 57
   são depois de consertos feitos olhando para elas, e os 109 de 109, da amostra em que os primeiros foram feitos.
 - **Músicas seguidas tomadas pela mesma** (a letra da anterior ficava na tela): 7 pares antes, nenhum depois.
-- **Até a letra**, com as fontes de verdade, 16 faixas, uma de cada vez: mediana de 914 e 868 ms antes da revisão de fora (duas
-  rodadas), 845, 854 e 860 ms com o código final (três). A pior é quase sempre a primeira faixa, com as conexões por abrir: 2298 e 1879 ms
-  antes; 2957, 1889 e 1910 ms depois.
+- **Até a letra**, com as fontes de verdade, 16 faixas, uma de cada vez, duas rodadas de cada: mediana de 914 e 868 ms antes da revisão
+  de fora, 862 e 847 ms com o código final. A pior é quase sempre a primeira faixa, com as conexões por abrir: 2298 e 1879 ms antes, 2107 e
+  1967 ms depois; numa rodada do caminho, 2957 ms.
+- **O LRCLIB limita as perguntas**: as 60 faixas seguidas, com as fontes de verdade, levaram 38 recusas (429), e de uma a duas faixas ficaram sem
+  letra em cada rodada, marcadas para nova tentativa. Nenhuma recebeu a de outra música, e sozinhas dão o resultado da tabela.
 
 A terceira amostra (60), com o código que passou pela revisão de fora:
 
@@ -65,7 +67,7 @@ A terceira amostra (60), com o código que passou pela revisão de fora:
 | nenhuma, havendo | 8 (13%) | 3 (5%) |
 | de outra música | 1 (2%) | 0 |
 
-A de outra música na primeira passada (307) era a própria música, em letras latinas em vez de japonesas.
+A de outra música na primeira passada (307) era a própria música, em letras latinas em vez de japonesas: pela medida, conta como de outra.
 
 ## O que derrubava o número
 
