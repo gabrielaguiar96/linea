@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+  import type { AccountButton } from "../home/home";
   import AccountMenu from "../home/AccountMenu.svelte";
   import type { Form, FormButtons } from "../lib/forms";
   import { t } from "../lib/i18n";
@@ -36,7 +37,7 @@
     onHome,
     forms = null,
     searches = true,
-    onSignOut,
+    account,
   }: {
     panel: PlayerPanel;
     onPanel: (panel: PlayerPanel) => void;
@@ -48,8 +49,8 @@
     forms?: FormButtons | null;
     /** The 🔍: none at Home, which has the search's field in the bar. */
     searches?: boolean;
-    /** Out of the account whose Home shows; none elsewhere, nor with nobody signed in. */
-    onSignOut?: () => void;
+    /** Whose Home shows, and the way in or out; none elsewhere. */
+    account?: AccountButton;
   } = $props();
 
   const TABS: Record<Exclude<PlayerPanel, "lyrics">, { icon: "queue" | "search"; label: () => string }> = {
@@ -139,7 +140,7 @@
           {/each}
         </div>
       {/each}
-      {#if onSignOut}<AccountMenu {onSignOut} />{/if}
+      {#if account}<AccountMenu {...account} />{/if}
     </div>
   </div>
 </div>

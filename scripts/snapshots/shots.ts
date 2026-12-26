@@ -254,7 +254,10 @@ export const SHOTS: Shot[] = [
   // Pictures only: the window's edge cuts the second shelf's words as the list scrolls (the gate is on the other sizes).
   { fixture: "home", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-820", optics: BAR },
   { fixture: "home-grid", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-account-820", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
-  { fixture: "home", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-360-470", optics: BAR, dom: [{ selector: "[data-action=account]", count: 0 }] },
+  { fixture: "home", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-360-470", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
+  { fixture: "home-welcome", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR, dom: [{ selector: "[data-home-welcome]", count: 1 }] },
+  { fixture: "home-welcome", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-welcome-360", optics: BAR },
+  { fixture: "home-welcome-loading", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-grid", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-account-360", optics: BAR },
   { fixture: "home-song-account", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-song-account-360", optics: BAR },
   { fixture: "home", width: 1280, height: 800, group: "home", tones: ["dark"], check: true, name: "home-1280", optics: BAR },
