@@ -38,7 +38,8 @@ Precisa de uma conta da Cloudflare (o plano gratuito basta para começar), de um
   ```
 - **O gasto do mês** é o do Console da Anthropic. O teto do servidor é `MONTHLY` em `src/gate.ts`; o mês vira à meia-noite UTC.
 - **Mudar o pedido, o modelo ou os limites:** suba `VERSION` em `src/model.ts` (um teste cobra) e publique com `bun run deploy`.
-  Cada letra é refeita quando for tocada, e a antiga serve até lá.
-- **Ligar uma língua:** `languages.json`, depois de medir a qualidade. O arquivo é o mesmo que o app lê, então a língua nova só
+  Cada letra guardada é refeita, e paga de novo, quando for tocada; a antiga serve até lá.
+- **Ligar uma língua:** `languages.json`, depois de medir a qualidade, e suba `VERSION` como acima: a lista faz parte do pedido, e
+  cada letra guardada é refeita, e paga de novo, quando for tocada. O arquivo é o mesmo que o app lê, então a língua nova só
   aparece na versão do app que sair com ele: publique o servidor antes.
 - **Trocar a chave ou o token:** `bunx wrangler secret put` de novo; vale na hora.

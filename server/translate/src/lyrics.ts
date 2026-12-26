@@ -5,7 +5,7 @@ import { fits, mostCost, translate, VERSION } from "./model";
 import { find } from "./sources";
 import { versesOf } from "./verses";
 
-/** Of one version of the request: after these, the lyrics have no translation, and nobody pays for them again. */
+/** Of one version of the request: after these, the lyrics stay with what they had, if anything, and nobody pays for them again. */
 const MOST_REJECTED = 2;
 const ASK_AGAIN_S = 60;
 
@@ -65,7 +65,7 @@ export class Lyrics extends DurableObject<Env> {
     if ("rejected" in said) {
       const before = this.kv.get<{ version: number; times: number }>(`rejected:${target}`);
       const times = (before?.version === VERSION ? before.times : 0) + 1;
-      if (times >= MOST_REJECTED) return this.keep(target, {});
+      if (times >= MOST_REJECTED) return this.keep(target, kept?.lines ?? {});
       this.kv.put(`rejected:${target}`, { version: VERSION, times });
       return { later: ASK_AGAIN_S };
     }

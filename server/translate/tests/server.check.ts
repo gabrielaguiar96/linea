@@ -118,6 +118,15 @@ describe("a translation", () => {
     world.model = (sent) => says(translated(sent));
     expect(Object.values(await linesIn(await ask(song(7))))).toContain("linha 1");
   });
+
+  test("of another version stays if the new one has no good answer, and nobody pays for a third", async () => {
+    world.song(7, SONG);
+    const old = { [(await keyOf(SONG[0]!))!]: "a antiga" };
+    await runInDurableObject(lyrics(7), (_, state) => state.storage.kv.put("kept:pt", { version: 0, lines: old }));
+    world.model = () => says("no answer");
+    for (let at = 0; at < 3; at += 1) expect(await linesIn(await ask(song(7)))).toEqual(old);
+    expect(world.toModel).toHaveLength(2);
+  });
 });
 
 describe("the money", () => {

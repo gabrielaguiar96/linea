@@ -233,14 +233,14 @@ Feita antes da tradução, em um PR só dela. O texto acima foi corrigido onde o
 |---|---|---|
 | O app nunca manda texto | O pedido só tem três campos. O servidor recusa qualquer outro, e os valores: duas fontes, um inteiro, um idioma da tabela | `contract.check.ts`; `linea-translate` `tests.rs`; `translation.e2e.test.ts` lê os corpos que o app mandou |
 | O servidor busca a letra | Só pelo número (`/api/get/{id}`; no NetEase, o mesmo pedido do app). Nunca pela busca. Um 429 deixa a fonte em paz pelo tempo que ela pediu | `server.check.ts` |
-| A chave só no servidor | Segredo do Worker. O app só conhece um endereço | `forbidden-strings.txt`; nenhum arquivo a tem |
+| A chave só no servidor | Segredo do Worker. O app só conhece um endereço | Sem teste automático: o app não tem onde guardá-la nem código que a leia |
 | Limite por conexão | 60 pedidos por minuto, e 150 músicas que ninguém pediu antes por dia. Em IPv6, a conexão é a rede /64 | `gate.check.ts`, `server.check.ts` |
 | Teto de US$ 10 por mês | Um objeto só (`Gate`) reserva o pior custo antes da chamada e acerta depois pelo `usage`. O pior custo conta um token por byte enviado e o `max_tokens` inteiro. Uma chamada que cai no meio fica como gasta | `gate.check.ts` (pedidos simultâneos), `model.check.ts` |
 | Estourou, o resto segue | O que está guardado é servido antes de olhar o teto. No app, a letra fica sem tradução, sem aviso | `server.check.ts`, `translation.e2e.test.ts` |
 | Uma vez para todos | Um objeto por letra (`Lyrics`): dois pedidos juntos esperam a mesma chamada, e quem sai no meio não a cancela | `server.check.ts` |
 | Nada de quem pede | Sem log, sem rastreio, `Cache-Control: no-store`. O limite diário vive só na memória, por um hash com sal que se perde com ela. A letra guardada não sabe quem a pediu | `server.check.ts`; `wrangler.jsonc` |
 
-**A letra é dado, não instrução.** Ela vai como JSON numerado, e a resposta só pode ser uma lista de números e textos (saída estruturada). O servidor só a aceita com exatamente os números pedidos. Um verso longo demais para o original, com letra de outra escrita ou com um link que a música não tem fica sem tradução; se são mais de um em quatro, nada é aceito nem guardado. Duas recusas na mesma versão do pedido, e a letra fica sem tradução, para ninguém pagar por ela de novo. No máximo 250 versos distintos e 8.000 caracteres.
+**A letra é dado, não instrução.** Ela vai como JSON numerado, e a resposta só pode ser uma lista de números e textos (saída estruturada). O servidor só a aceita com exatamente os números pedidos. Um verso longo demais para o original, com letra de outra escrita ou com um link que a música não tem fica sem tradução; se são mais de um em quatro, nada é aceito nem guardado. Duas recusas na mesma versão do pedido, e a letra fica com a tradução da versão anterior, se houver, ou sem nenhuma, para ninguém pagar por ela de novo. No máximo 250 versos distintos e 8.000 caracteres.
 
 **Custo.** Haiku 5.5 a US$ 0,10 por milhão de tokens de entrada e US$ 0,50 de saída, sem raciocínio. Uma letra comum (50 versos distintos, uns 1.800 tokens de entrada e 1.300 de saída) sai por volta de US$ 0,0008: os US$ 10 dão umas 12 mil letras novas por mês. A reserva é maior, até meio centavo nessa letra e no máximo 2 centavos na maior aceita, mas só vale durante a chamada.
 
@@ -254,7 +254,7 @@ Feita antes da tradução, em um PR só dela. O texto acima foi corrigido onde o
 
 **O que falta medir, e só dá com a chave:** quanto uma letra demora na primeira vez, o custo real, quantas respostas a regra acima recusa, a qualidade deste pedido (os 97 e 98 % são do modelo, medidos com outro) e as línguas que ainda estão desligadas.
 
-**Limites conhecidos:** o limite diário por conexão se perde quando a Cloudflare recicla o objeto; quem tiver muitas conexões pode gastar o mês dos outros, mas nunca mais do que o teto.
+**Limites conhecidos:** o limite por conexão protege pouco. Ele se perde quando a Cloudflare recicla o objeto, e 150 letras comuns por dia são uns US$ 3,60 por mês; com letras do tamanho máximo, uma conexão só esgota o mês em cerca de uma semana. Quem segura o dinheiro é o teto. E uma letra maliciosa a que a IA obedeça sem fugir do número, do tamanho e da escrita dos versos passa pela conferência e fica guardada: o estrago são versos errados sob aquela letra, até ela ser apagada.
 
 ## Decisões do dono
 
