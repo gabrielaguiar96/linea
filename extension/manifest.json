@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "default_locale": "en",
   "minimum_chrome_version": "111",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvzB9mmGOyCZ4djshnIpTIwjnHhnmKRHTB8dNhgx3E6U4XGQzwAWiezRXFZKcZPS0/uUX7lu5N+aaEfYBykjXOs1D1L3jFiG8NUn5FOks+ra40nc4HIpcvNerpVo3TSR13cctWIYs4Jo1pp385OFavyM3QU4CyL6B/ZqGNjakMDqr9DRSt1CnO8XKHDjurcEVnnYck/GKK3szYBxv88oYoDMQvYKByqWdatIzQT/j8GqyZgfYvWM9/xRiNxlP8bhVIF5fEpXVTDkrR18Ie97dJOdwIt+adwT9k30ZLfdDVDz5MR4YTUH4gEc/si1GflOBrOc68rp1ZVl+o5y+xjTHsQIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4i3dXzFbYhW5VwC7kybsIHr+f7RFg4Rf2JaCeBI0IILbNrCNqwmo+VHtXCGL6LL1xkzXyjYhAPkeSFmMJYi2OiQkuovo+AjD6oTBeufHlSnUZdypASyL8pa/q+E/jh5F8vPhAOaEN9dlz99Yl7SiOvfNp0qb6LA2c0kps7Sbv4uvbU4IEAmi6nINbK0pCZVEJEnb1VjRJ8zwnQ+mWf6JWJAYZrJQ3tGJnW97DoSIsW0nwX1Im2rkwPprE4ES48NZ9dxqTrrkKONeC8o2lJkiefWWQG90QwVrTule5txOnfJfXUALjwKnQW1P6apV9L6HwsPNUT1dSAbsKwfFCQe7IQIDAQAB",
   "permissions": [
     "scripting",
     "storage"
