@@ -292,16 +292,16 @@ Com o pedido em português, o Qwen de 1 linha dá 36 % em ko, 46 % em ja, 59 % e
 |---|---|---|---|---|
 | Download | 2,5 GB | 1,9 GB | 3,9 GB | 5,1 GB |
 | Placa: por verso | 0,14 s | 0,13 s | 0,27 s | 0,28 s |
-| Placa: memória de vídeo | 3,1 GB | 2,2 GB | 4,4 GB | 5,6 GB |
+| Placa: memória de vídeo | 3,2 GB | 2,3 GB | 4,6 GB | 5,8 GB |
 | Só CPU: por verso | 1,7 a 3,3 s | 0,8 s | 4,2 s | 3,3 a 4,4 s |
 | Só CPU: primeira resposta | 1 a 6 s | 3,3 s (4 linhas) | 13 s | 11 a 14 s |
-| Só CPU: memória do servidor | 3,2 GB | 2,2 GB | 4,5 GB | 5,7 GB |
+| Só CPU: memória do servidor | 3,2 GB | 2,3 GB | 4,6 GB | 5,9 GB |
 
 **Não medidos:** o Hy-MT3 no Mac e no Windows; o 7B IQ2 para o inglês; it, fr, de, nl, pl, vi, el e ar para o inglês, em qualquer motor.
 
 ## Recomendação
 
-**Trocar o Qwen3 4B pelo Hy-MT3, no tamanho que a máquina aguenta:** o **7B Q4** onde há placa com uns 6 GB livres e no Mac, e o **1.8B Q8** só com CPU.
+**Trocar o Qwen3 4B pelo Hy-MT3, no tamanho que a máquina aguenta:** o **7B Q4** onde há placa com uns 6 GB livres, além do que a fala usa, e no Mac, e o **1.8B Q8** só com CPU.
 A regra de hoje só pergunta se há placa; falta-lhe o limite de memória, que o `llama-server --list-devices` já diz.
 
 - **7B Q4:** 86 a 100 % em ko, ja e zh, nos dois destinos. Em chinês para o português são 48 de 56 (86 %): no limite dos 85 %, e não acima dele com folga.
@@ -311,7 +311,7 @@ A regra de hoje só pergunta se há placa; falta-lhe o limite de memória, que o
 É do dono:
 
 - **O teto de 5 GB** para os dois servidores juntos (decisão 6 do plano). Num Mac, onde a memória é uma só, a estimativa (soma do que se mediu no Linux e
-  no Mac do GitHub) é de 6,2 GB com o 7B Q4 e de 5,0 a 5,1 GB com o IQ2. Se o teto ficar, o Mac fica com o 1.8B Q8.
+  no Mac do GitHub) é de 6,5 GB com o 7B Q4 e de 5,3 GB com o IQ2: os dois passam. Se o teto ficar, o Mac fica com o 1.8B Q8.
 - **Lançar as línguas que não chegam a 85 %.** Só com CPU, com o 1.8B: ko, ja e zh para o português (73, 79 e 79 %), ja e zh para o inglês (75 %) e, no
   limite, pt para o inglês (84 %). O 7B ali leva 3 a 4 s por verso e 11 a 14 s até o primeiro: não acompanha a música.
 - **Se ficar o Qwen:** ko, ja e zh ficam abaixo de 85 % em toda máquina e nos dois destinos.
@@ -331,6 +331,6 @@ O Qwen às vezes deixa uma palavra como estava: "At坐 na parada, o último ôni
 - **Na chegada:** a mesma regra confere a linha, de qualquer motor. A que falha fica sem tradução, e não serve de exemplo para as seguintes. O
   motor escreveria o mesmo de novo, e por isso a letra é guardada sem ela.
 - **Depois:** nenhuma, contando também as linhas vazias, onde a conferência esconderia uma falha da gramática. Pelo caminho do app: PC com placa, todas as línguas e
-  os dois destinos, 0 de 1.056; GitHub, GITHUB. As únicas vazias, antes e depois, são os dois versos que já estavam em inglês, com destino
+  os dois destinos, 0 de 1.056; GitHub (rodada 51888433772), 0 de 1.376 no Linux e no Windows, com os dois motores. O Mac do GitHub ainda não tinha dado máquina a essa rodada quando isto foi escrito. As únicas vazias, antes e depois, são os dois versos que já estavam em inglês, com destino
   inglês. As duas linhas que falhavam: "Sentado na parada, o último ônibus já partiu" e "That raincoat you left at my house". A escrita está certa; o sentido
   da segunda, não (é guarda-chuva), e isso é da qualidade do modelo. Na bancada desta página, 0 de 8.656.
