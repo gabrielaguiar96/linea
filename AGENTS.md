@@ -449,8 +449,9 @@ whole life, which starts and ends the engines; what is on the screen is in "Unde
     sh scripts/headless/run-linux.sh "bun test tests/e2e/translator-ends.e2e.test.ts"
   ```
 - **Everything is pinned** by revision and sha256 (`provision.rs`) and downloaded on first use to `$LINEA_CACHE_DIR`.
-- **The sync goes first**: a chunk of audio waits for no batch of lines, no batch starts while there is a chunk
-  (`linea_runtime::Accelerator`), and `llama-server` runs at a low priority.
+- **The sync goes first** (`linea_runtime::Accelerator`): a chunk of audio waits for no batch of lines, and no batch starts while
+  there is a chunk. `llama-server` runs at a low priority, and is stopped (`linea_proc::Pause`) while one of a song's first 3
+  chunks runs and its lyrics have no times from the audio yet.
 - **The line being sung goes first too**: a session is told where the song is as it plays, and each batch starts there.
 - **On Windows every program of the workspace has the C++ runtime inside it** (`.cargo/config.toml`), as CTranslate2 asks; OpenMP's
   DLL stays outside, and the installer sees to it, as to those of the servers. **The app opens without it**: `linea.exe` only
