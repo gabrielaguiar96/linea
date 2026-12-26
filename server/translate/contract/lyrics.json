@@ -44,14 +44,12 @@
     }
   },
   {
-    "name": "credits, which the app hides",
+    "name": "credits, which are no line of the song",
     "lyrics": {
-      "synced": "[00:00.00] 作词 : 林内亚\n[00:01.00] 作曲 : 林内亚\n[00:12.00] 银行门口的雨还在下\n[00:16.00] 我们都已经长大了\n[00:20.00] 音乐停在最后一个字",
+      "synced": "[00:00.00] 作词 : 林内亚\n[00:01.00] 作曲 : 林内亚\n[00:12.00] 银行门口的雨还在下\n[00:16.00] 我们都已经长大了\n[00:20.00] 音乐停在最后一个字\n[00:24.00] — 混音师：林内亚\n[00:25.00] Produced by Linea",
       "plain": null
     },
     "verses": {
-      "b21701a86f8455e6": "作词 : 林内亚",
-      "f77eefcd0a432f53": "作曲 : 林内亚",
       "8c13a596f67a86a9": "银行门口的雨还在下",
       "b736323298817170": "我们都已经长大了",
       "6b762841f64c5faa": "音乐停在最后一个字"
@@ -65,9 +63,7 @@
     },
     "verses": {
       "14231564802082a4": "밤바람이 불어오면",
-      "d4da312e331c597f": "bambarami bureoomyeon",
-      "001a05524f275206": "우리 같이 걸을까",
-      "90dc297f79a9550f": "uri gachi georeulkka"
+      "001a05524f275206": "우리 같이 걸을까"
     }
   },
   {
@@ -104,6 +100,66 @@
       "e3bf87eb5e641bd5": "かが゙み — ①②③ ⅷ",
       "eb79bb2e430f4ab2": "हिन्दी में गाओ",
       "e27ac9d0d22ab629": "𠮷野家で 🍚"
+    }
+  },
+  {
+    "name": "a file with nothing but credits, and the song in the plain text",
+    "lyrics": {
+      "synced": "[00:00.00] 作词 : 林内亚\n[00:01.00] 作曲 : 林内亚",
+      "plain": "作词 : 林内亚\n银行门口的雨还在下\n我们都已经长大了"
+    },
+    "verses": {
+      "8c13a596f67a86a9": "银行门口的雨还在下",
+      "b736323298817170": "我们都已经长大了"
+    }
+  },
+  {
+    "name": "a translation under most of the lines, in another writing, and a file not in the order it is sung",
+    "lyrics": {
+      "synced": "[00:05.00]遠い空\n[00:05.00] The far sky\n[00:01.00]青い海\n[00:01.00] The blue sea\n[00:09.00]la la",
+      "plain": null
+    },
+    "verses": {
+      "fc7605162d0ceb3a": "青い海",
+      "6e5657132ff8a260": "遠い空",
+      "494414ded24da13c": "la la"
+    }
+  },
+  {
+    "name": "two voices at once, in the same writing",
+    "lyrics": {
+      "synced": "[00:01.00]one voice\n[00:01.00]another voice\n[00:05.00]together",
+      "plain": null
+    },
+    "verses": {
+      "0d5b1f0059f239e6": "one voice",
+      "112b24adea623090": "another voice",
+      "0c24734d7bf5954f": "together"
+    }
+  },
+  {
+    "name": "one line alone with an answer in another writing",
+    "lyrics": {
+      "synced": "[00:01.00]青い海\n[00:01.00]blue sea\n[00:05.00]遠い空\n[00:09.00]白い雲",
+      "plain": null
+    },
+    "verses": {
+      "fc7605162d0ceb3a": "青い海",
+      "9bb8dd5daace0d96": "blue sea",
+      "6e5657132ff8a260": "遠い空",
+      "83a537db3a53b06d": "白い雲"
+    }
+  },
+  {
+    "name": "which writing a line is in goes by its words, whatever the letters are drawn like",
+    "lyrics": {
+      "synced": "[00:01.00]Tu sais, ２０２６\n[00:01.00]你知道的\n[00:03.00]Ça ｖａ, l'été\n[00:03.00]没关系，夏天\n[00:06.00]Naïve ﾊｰﾄ tonight\n[00:06.00]今晚的心",
+      "plain": null
+    },
+    "verses": {
+      "858ba7a13b2713ff": "Tu sais, ２０２６",
+      "fed1d15259f35c65": "Ça ｖａ, l'été",
+      "2871cd9d9d884d5d": "Naïve ﾊｰﾄ tonight"
     }
   }
 ]

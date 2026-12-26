@@ -52,8 +52,24 @@ const schema = (target: string) => ({
 
 const characters = (text: string) => [...text].length;
 
-/** How long the translation of `text` may be: a Chinese, Japanese or Korean character is up to a word of the others. */
-const mostOf = (text: string) => [...text].reduce((most, one) => most + (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(one) ? 6 : 3), 60);
+/** How many characters a translation may have: some of its own, and so many for each character of what it is of, a Chinese,
+ *  Japanese or Korean one (`dense`) being up to a word of the others. Never more than `most`. */
+interface Size {
+  own: number;
+  dense: number;
+  other: number;
+  most: number;
+}
+/** Measured on 30 songs, 540 lines, translated by this model (`docs/plans/2026-12-14-fase1-traducao-romanizacao.md`): by these
+ *  factors no line needed more than 30 of its own, and no song any. The longest line had 73 characters. */
+const LINE: Size = { own: 45, dense: 4, other: 2, most: 300 };
+const SONG: Size = { own: 200, dense: 6, other: 2, most: 10_000 };
+
+function mostOf(texts: string[], { own, dense, other, most }: Size): number {
+  const all = [...texts.join("")];
+  const characters = all.filter((one) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(one)).length;
+  return Math.min(own + dense * characters + other * (all.length - characters), most);
+}
 
 /** Whether the lyrics are of a song's size. */
 export const fits = (verses: string[]) =>
@@ -105,11 +121,11 @@ export async function translate(verses: string[], target: string, apiKey: string
     const text = message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
     return { cost, ...accept(verses, target, text) };
   } catch (error) {
-    // Refused with a status, it was not billed. Cut in the middle, it may have been.
+    // Refused, or with no room for it (529), it was not billed. Of any other failure there, or cut in the middle, nobody knows.
     if (error instanceof Anthropic.APIError && typeof error.status === "number") {
       const wait = Number(error.headers?.get("retry-after") ?? NaN);
       const busy = ![400, 413, 422].includes(error.status);
-      return { cost: 0, busy, later: Number.isFinite(wait) && wait > 0 ? Math.min(Math.ceil(wait), 86_400) : 60 };
+      return { cost: error.status < 500 || error.status === 529 ? 0 : null, busy, later: Number.isFinite(wait) && wait > 0 ? Math.min(Math.ceil(wait), 86_400) : 60 };
     }
     return { cost: null, busy: !(error instanceof Anthropic.APIConnectionTimeoutError), later: 60 };
   }
@@ -118,8 +134,8 @@ export async function translate(verses: string[], target: string, apiKey: string
 const LINK = /https?:|www\.|\S@\S/i;
 
 /** The answer to `verses`, the translation of each in its place, `""` for one with nothing to show. Every line is there once and
- *  no other, or none is taken. A line too long, in another writing or with a link that the song has not is left out, and
- *  with more than one in four of those it is no translation. */
+ *  no other, or none is taken. A line too long, in another writing or with a link that the song has not is left out. With
+ *  more than one in four of those, or with more in all than the song could say, it is no translation. */
 export function accept(verses: string[], target: string, text: string): { lines: string[] } | { other: true } | { rejected: true } {
   let answer: { language?: unknown; lines?: unknown };
   try {
@@ -140,9 +156,9 @@ export function accept(verses: string[], target: string, text: string): { lines:
   for (const [at, verse] of verses.entries()) {
     const line = said.get(at + 1);
     if (line === undefined) return { rejected: true };
-    const right = characters(line) <= mostOf(verse) && !TARGETS[target]!.foreign.test(line) && (!LINK.test(line) || LINK.test(verse));
+    const right = characters(line) <= mostOf([verse], LINE) && !TARGETS[target]!.foreign.test(line) && (!LINK.test(line) || LINK.test(verse));
     if (!right) left += 1;
     lines.push(right ? line : "");
   }
-  return left * 4 > verses.length ? { rejected: true } : { lines };
+  return left * 4 > verses.length || characters(lines.join("")) > mostOf(verses, SONG) ? { rejected: true } : { lines };
 }

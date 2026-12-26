@@ -53,6 +53,10 @@ export class World {
     });
   }
 
+  handler(url: string): Handler {
+    return this.catalogs.get(url)!;
+  }
+
   at(url: string, handler: Handler) {
     this.catalogs.set(url, handler);
   }

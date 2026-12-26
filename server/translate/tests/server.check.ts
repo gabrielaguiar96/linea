@@ -1,8 +1,9 @@
 import { env, evictDurableObject, reset, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { MONTHLY } from "../src/gate";
+import { Gate, MONTHLY } from "../src/gate";
 import { connectionOf } from "../src/index";
+import { mostCost } from "../src/model";
 import { keyOf } from "../src/verses";
 import { later, linesOf, lrclib, netease, says, translated, World } from "./world";
 
@@ -178,23 +179,64 @@ describe("the money", () => {
     expect([world.toModel.length, world.fetches], "nobody was asked for the new one").toEqual([1, 1]);
   });
 
-  test("many new songs at once never spend more than is left", async () => {
-    for (let id = 1; id <= 12; id += 1) world.song(id, SONG.map((line) => `${line}${id}`));
-    const left = 20_000_000;
+  test("many new songs at once never spend more than is left: those that fit are made, and the others wait", async () => {
+    // Long ones: with less than a cent left nobody even asks the catalog.
+    const long = (id: number) => Array.from({ length: 60 }, (_, at) => `${"a line of song ".repeat(3)}${id + 10}, ${at + 10}`);
+    const one = mostCost(long(1), "pt");
+    const left = Math.floor(2.5 * one);
+    expect(left).toBeGreaterThan(10_000_000);
     await gate().reserve(MONTHLY - left);
-    const model = later();
-    let most = 0;
+    // All of them find the money there, and have their lyrics, before the first one sets any aside.
+    const [catalog, model] = [later(), later()];
+    let looked = 0;
+    for (let id = 1; id <= 12; id += 1) {
+      world.song(id, long(id));
+      const lyrics = world.handler(lrclib(id));
+      world.at(lrclib(id), async (request) => {
+        looked += 1;
+        await catalog.promise;
+        return lyrics(request);
+      });
+    }
     world.model = async (sent) => {
-      most += sent.max_tokens * 500;
       await model.promise;
-      return says(translated(sent));
+      return says(translated(sent, "en"));
     };
     const asked = Array.from({ length: 12 }, (_, at) => ask(song(at + 1)));
-    await vi.waitFor(async () => expect(await gate().spentIn(MONTH)).toBeGreaterThan(MONTHLY - left));
+    await until(() => looked === 12);
+    catalog.done();
+    await until(() => world.toModel.length === 2);
+    await vi.waitFor(async () => expect(await gate().spentIn(MONTH)).toBe(MONTHLY - left + 2 * one));
     model.done();
-    await Promise.all(asked);
-    expect(most).toBeLessThanOrEqual(left);
+    const statuses = (await Promise.all(asked)).map(({ status }) => status);
+    expect([statuses.filter((status) => status === 200).length, statuses.filter((status) => status === 503).length]).toEqual([2, 10]);
+    expect(world.toModel).toHaveLength(2);
     expect(await gate().spentIn(MONTH)).toBeLessThanOrEqual(MONTHLY);
+  });
+
+  test("a failure of the API that may have been billed is paid for, and lyrics that always fail stop being asked", async () => {
+    const of = { "CF-Connecting-IP": "203.0.113.40" };
+    let spent = 0;
+    for (const [at, status] of [500, 502, 504].entries()) {
+      world.song(10 + at, SONG);
+      world.model = () => new Response("{}", { status });
+      expect((await ask(song(10 + at), of)).status).toBe(503);
+      expect((await gate().spentIn(MONTH)) - spent, String(status)).toBe(mostCost([...new Set(SONG)], "pt"));
+      spent = await gate().spentIn(MONTH);
+      await gate().leaveAlone("model", 0);
+    }
+    expect(await placesOf("203.0.113.40")).toBe(37);
+    // The same song, asked for every hour of two months.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-01T00:00:00Z") });
+    world.song(7, SONG);
+    world.model = () => Promise.reject(new TypeError("the network is gone"));
+    const calls = world.toModel.length;
+    for (let hour = 0; hour < 60 * 24; hour += 1) {
+      await lyrics(7).translate("lrclib", 7, "pt", async () => 0);
+      pass(3_601);
+    }
+    expect(world.toModel.length - calls).toBe(4);
+    expect(await linesIn(await ask(song(7)))).toEqual({});
   });
 });
 
@@ -241,7 +283,7 @@ describe("lyrics that give orders", () => {
       world.song(10 + at, SONG);
       world.model = answer;
       expect((await ask(song(10 + at))).status, String(at)).toBe(503);
-      expect(await kept(10 + at)).toEqual({ "failed:pt": { version: 1, rejected: 1, until: expect.any(Number) } });
+      expect(await kept(10 + at)).toEqual({ "failed:pt": { version: 1, rejected: 1, cut: 0, until: expect.any(Number) } });
     }
   });
 
@@ -249,8 +291,15 @@ describe("lyrics that give orders", () => {
     world.song(7, Array.from({ length: 251 }, (_, at) => `line ${at}`));
     world.song(8, ["a".repeat(8_001)]);
     world.at(lrclib(9), () => new Response("x".repeat(600 * 1_024)));
-    for (const id of [7, 8, 9]) expect(await linesIn(await ask(song(id)))).toEqual({});
+    for (const [id, places] of [[7, 40], [8, 40], [9, 39]] as const) {
+      const connection = `203.0.113.${50 + id}`;
+      expect(await linesIn(await ask(song(id), { "CF-Connecting-IP": connection }))).toEqual({});
+      // Known from then on, and it cost nothing. A number with no lyrics counts all the same: nothing is kept of it.
+      expect(await placesOf(connection), String(id)).toBe(places);
+    }
     expect(world.toModel).toHaveLength(0);
+    for (const id of [7, 8]) expect(await linesIn(await ask(song(id)))).toEqual({});
+    expect(world.fetches).toBe(3);
   });
 });
 
@@ -340,7 +389,7 @@ describe("who asks", () => {
     expect((await ask(song(1), of("203.0.113.10"))).status).toBe(503);
     for (let at = 0; at < 2; at += 1) expect((await ask(song(2), of("203.0.113.10"))).status).toBe(503);
     expect(await placesOf("203.0.113.10")).toBe(40);
-    for (const [at, status] of [529, 500, 429, 401, 400].entries()) {
+    for (const [at, status] of [529, 429, 401, 413, 400].entries()) {
       pass(3_600);
       const connection = `203.0.113.${20 + at}`;
       world.song(10 + at, SONG);
@@ -414,6 +463,31 @@ describe("who asks", () => {
     expect(world.toModel).toHaveLength(1);
   });
 
+  test("the same song twice at the 40th: whichever is told first that there is no place, both have it", async () => {
+    const of = { "CF-Connecting-IP": "203.0.113.18" };
+    world.song(7, SONG);
+    for (let at = 0; at < 39; at += 1) await gate().admit("203.0.113.18");
+    // Who has the place hears it long after who has none would.
+    const admit = Gate.prototype.admit;
+    vi.spyOn(Gate.prototype, "admit").mockImplementation(async function (this: Gate, connection) {
+      const admitted = await admit.call(this, connection);
+      if ("day" in admitted) await new Promise((resolve) => setTimeout(resolve, 60));
+      return admitted;
+    });
+    const answers = await Promise.all([ask(song(7), of), ask(song(7), of)]);
+    expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+    expect(world.toModel).toHaveLength(1);
+  });
+
+  test("with no place left does not keep the song from who has one and asks at the same time", async () => {
+    world.song(7, SONG);
+    for (let at = 0; at < 40; at += 1) await gate().admit("203.0.113.19");
+    const answers = await Promise.all(["203.0.113.19", "203.0.113.19", "203.0.113.21"].map((connection) => ask(song(7), { "CF-Connecting-IP": connection })));
+    expect(answers.map(({ status }) => status)).toEqual([429, 429, 200]);
+    expect(world.toModel).toHaveLength(1);
+    expect(await placesOf("203.0.113.21")).toBe(39);
+  });
+
   test("who joins a song that is being made for another has it, and it does not count", async () => {
     world.song(7, SONG);
     const model = later();
@@ -443,7 +517,9 @@ describe("who asks", () => {
     expect(connectionOf("203.0.113.7")).toBe("203.0.113.7");
     expect(connectionOf("2001:db8:12:34:aaaa::1")).toBe(connectionOf("2001:0db8:0012:0034:ffff:1:2:3"));
     expect(connectionOf("2001:db8::1")).toBe("2001:db8:0:0");
-    expect(connectionOf("2001:db8:12:35::1")).not.toBe(connectionOf("2001:db8:12:34::1"));
+    // A home is given 256 networks, and may ask from any of them.
+    expect(new Set(["12:3400", "12:34ff", "0012:3456"].map((network) => connectionOf(`2001:db8:${network}::1`))).size).toBe(1);
+    expect(connectionOf("2001:db8:12:3500::1")).not.toBe(connectionOf("2001:db8:12:3400::1"));
     expect(connectionOf(null)).toBe("");
   });
 });
@@ -486,6 +562,32 @@ describe("a song withdrawn", () => {
     model.done();
     expect(await linesIn(await asked)).toEqual({});
     expect(await kept(7)).toEqual({ withdrawn: true });
+  });
+
+  test("while a new version is made is not given, though the call comes to nothing", async () => {
+    const old = { [(await keyOf(SONG[0]!))!]: "a antiga" };
+    for (const [id, failure] of [
+      () => new Response("{}", { status: 529 }),
+      () => new Response("{}", { status: 400 }),
+      () => says("no answer"),
+      () => Promise.reject(new TypeError("the network is gone")),
+    ].entries()) {
+      pass(DAY);
+      world.song(20 + id, SONG);
+      await runInDurableObject(lyrics(20 + id), (_, state) => state.storage.kv.put("kept:pt", { version: 0, lines: old }));
+      const model = later();
+      world.model = async () => {
+        await model.promise;
+        return failure();
+      };
+      const calls = world.toModel.length;
+      const asked = [ask(song(20 + id)), ask(song(20 + id))];
+      await until(() => world.toModel.length === calls + 1);
+      expect((await withdraw(`lrclib/${20 + id}`)).status).toBe(204);
+      model.done();
+      for (const answer of await Promise.all(asked)) expect(await linesIn(answer), String(id)).toEqual({});
+      expect(await kept(20 + id)).toEqual({ withdrawn: true });
+    }
   });
 
   test("takes the owner's token", async () => {

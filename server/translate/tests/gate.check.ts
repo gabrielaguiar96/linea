@@ -39,14 +39,26 @@ describe("the money of the month", () => {
     expect(await gate().spentIn("2027-01")).toBe(3 * CENT);
   });
 
-  test("a new month has all of it, and a call that crossed it is paid by the one it began in", async () => {
-    const id = await reserved(MONTHLY);
+  test("a new month has all of it", async () => {
+    await reserved(MONTHLY);
     expect(await gate().waitFor("lrclib")).toBe(3_600);
     vi.setSystemTime(new Date("2027-02-01T00:00:01Z"));
     expect(await gate().waitFor("lrclib")).toBe(0);
     expect(await gate().reserve(MONTHLY)).toHaveProperty("id");
-    await gate().settle(id, CENT);
-    expect([await gate().spentIn("2027-01"), await gate().spentIn("2027-02")]).toEqual([CENT, MONTHLY]);
+  });
+
+  test("a call that crosses into the next month is in both: nobody knows which one it is billed in", async () => {
+    const both = async () => [await gate().spentIn("2027-01"), await gate().spentIn("2027-02")];
+    vi.setSystemTime(new Date("2027-01-31T23:58:30Z"));
+    const [crosses, cut, ends] = [await reserved(5 * CENT), await reserved(3 * CENT), await reserved(2 * CENT)];
+    await gate().settle(ends, CENT);
+    expect(await both(), "one that ended before is of its own month alone").toEqual([9 * CENT, 8 * CENT]);
+    vi.setSystemTime(new Date("2027-02-01T00:00:10Z"));
+    expect(await gate().reserve(MONTHLY - 8 * CENT + 1), "what is on its way is not there to spend").toHaveProperty("later");
+    await gate().settle(crosses, 2 * CENT);
+    expect(cut, "never told").toBeGreaterThan(0);
+    expect(await both()).toEqual([6 * CENT, 5 * CENT]);
+    expect(await gate().reserve(MONTHLY - 5 * CENT)).toHaveProperty("id");
   });
 
   test("with under a cent left no catalog is asked", async () => {

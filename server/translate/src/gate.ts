@@ -7,6 +7,8 @@ import type { Source } from "./contract";
 export const MONTHLY = 10 * 1_000_000_000;
 /** With less than this left, a cent, the month is spent: no catalog is asked for lyrics that could not be paid for. */
 const LEAST = 10_000_000;
+/** No call is this long (`src/model.ts` gives up on it before). */
+const CALL_MS = 5 * 60 * 1_000;
 
 const monthOf = (at: Date) => at.toISOString().slice(0, 7);
 const secondsUntil = (then: number) => Math.max(1, Math.ceil((then - Date.now()) / 1_000));
@@ -20,7 +22,7 @@ export class Gate extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS months (month TEXT PRIMARY KEY, spent INTEGER NOT NULL)");
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS reserved (id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, amount INTEGER NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS reserved (id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, next TEXT, amount INTEGER NOT NULL)");
   }
 
   /** Whose count is `connection`'s today. */
@@ -54,21 +56,26 @@ export class Gate extends DurableObject<Env> {
     else today.asked.delete(who);
   }
 
-  /** Sets `most` aside of this month's money, or says in how many seconds there is more. No other request runs in between. */
+  /** Sets `most` aside of this month's money, or says in how many seconds there is more. No other request runs in between. A
+   *  call that may end in the next month is set aside there too: nobody says in which of the two it will be billed. */
   reserve(most: number): { id: number } | { later: number } {
     const now = new Date();
     const month = monthOf(now);
     if (this.spentIn(month) + most > MONTHLY) return { later: untilNextMonth(now) };
-    this.add(month, most);
-    const { id } = this.ctx.storage.sql.exec<{ id: number }>("INSERT INTO reserved (month, amount) VALUES (?, ?) RETURNING id", month, most).one();
+    const ends = monthOf(new Date(now.getTime() + CALL_MS));
+    const next = ends === month ? null : ends;
+    for (const of of [month, next]) if (of !== null) this.add(of, most);
+    const { id } = this.ctx.storage.sql.exec<{ id: number }>("INSERT INTO reserved (month, next, amount) VALUES (?, ?, ?) RETURNING id", month, next, most).one();
     return { id };
   }
 
-  /** What the reservation `id` came to, in the month it was made. Once: a second time changes nothing. One that is never
-   *  settled stays as spent. */
+  /** What the reservation `id` came to, in the month it was made, and in the next one too if it is there already. Once: a
+   *  second time changes nothing. One that is never settled stays as spent. */
   settle(id: number, cost: number): void {
-    const [made] = this.ctx.storage.sql.exec<{ month: string; amount: number }>("DELETE FROM reserved WHERE id = ? RETURNING month, amount", id).toArray();
-    if (made) this.add(made.month, cost - made.amount);
+    const [made] = this.ctx.storage.sql.exec<{ month: string; next: string | null; amount: number }>("DELETE FROM reserved WHERE id = ? RETURNING month, next, amount", id).toArray();
+    if (!made) return;
+    this.add(made.month, cost - made.amount);
+    if (made.next !== null) this.add(made.next, (monthOf(new Date()) === made.month ? 0 : cost) - made.amount);
   }
 
   spentIn(month: string): number {

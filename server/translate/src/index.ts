@@ -10,16 +10,15 @@ const reply = (status: number, body: Answered | null = null, headers: Record<str
   new Response(body && JSON.stringify(body), { status, headers: { "Cache-Control": "no-store", ...(body && { "Content-Type": "application/json" }), ...headers } });
 const later = (status: 429 | 503, seconds: number) => reply(status, null, { "Retry-After": String(seconds) });
 
-/** Whose connection it is, to count its requests: an address, or, of IPv6, the network that one customer is given. */
+/** Whose connection it is, to count its requests: an address, or, of IPv6, the network that one home is given, a /56 as a rule. */
 export function connectionOf(address: string | null): string {
   if (address === null || !address.includes(":")) return address ?? "";
   const [head = "", tail = ""] = address.split("::");
   const [first, last] = [head, tail].map((part) => part.split(":").filter((group) => group !== "")) as [string[], string[]];
   const groups = [...first, ...Array<string>(Math.max(0, 8 - first.length - last.length)).fill("0"), ...last];
-  return groups.slice(0, 4).map((group) => Number.parseInt(group, 16).toString(16)).join(":");
+  const [a, b, c, d] = groups.map((group) => Number.parseInt(group, 16)) as [number, number, number, number];
+  return [a, b, c, d >> 8].map((part) => part.toString(16)).join(":");
 }
-
-const given = (what: { lines: Answered["lines"] } | { later: number }) => ("lines" in what ? reply(200, { lines: what.lines }) : later(503, what.later));
 
 async function translation(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   // A page of the web may only send this with a leave (CORS) that nobody gives it: no visitor of one asks without knowing.
@@ -29,30 +28,24 @@ async function translation(request: Request, env: Env, ctx: ExecutionContext): P
   const asked = readRequest((await readCapped(request.body, MAX_REQUEST_BYTES)) ?? "");
   if (asked === null) return reply(400);
   const { source, id, target } = asked;
-  const lyrics = env.LYRICS.getByName(`${source}:${id}`);
   const gate = env.GATE.getByName("gate");
-  // What is there is anyone's, whatever was spent and whoever asks: it comes before every limit but the first.
-  const there = await lyrics.standing(target);
-  if (there && ("later" in there || there.current)) return given(there);
+  // Only for a song that is new and that this request is to have made: what is there, or is being made, is anyone's. The
+  // song's object asks for it, and is told no more than whether.
   let day: string | null = null;
-  // Lyrics that are kept are no new song of anybody's, though a new version makes them again: only the month's money holds that.
-  if (there === null) {
+  const admit = async () => {
     const admitted = await gate.admit(connection);
-    if ("later" in admitted) {
-      // Another request of theirs may have been let in for the same song at this moment.
-      const since = await lyrics.standing(target);
-      return since ? given(since) : later(429, admitted.later);
-    }
+    if ("later" in admitted) return admitted.later;
     day = admitted.day;
-  }
-  const made = lyrics.translate(source, id, target).then(async (answer) => {
+    return 0;
+  };
+  const made = env.LYRICS.getByName(`${source}:${id}`).translate(source, id, target, admit).then(async (answer) => {
     if (day !== null && !answer.counts) await gate.giveBack(connection, day);
     return answer;
   });
   // Who skips the song leaves in the middle: it is made all the same, and there the next time.
   ctx.waitUntil(made.then(() => {}, () => {}));
   const answer = await made;
-  return given("later" in answer && there ? there : answer);
+  return "lines" in answer ? reply(200, { lines: answer.lines }) : later(answer.refused ? 429 : 503, answer.later);
 }
 
 /** `DELETE /v1/translations/{source}/{id}`, with the owner's token. */

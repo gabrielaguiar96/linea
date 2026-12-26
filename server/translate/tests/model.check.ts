@@ -41,6 +41,41 @@ describe("lyrics that give orders", () => {
     expect(taken([essay, essay, ...right.slice(2)])).toEqual({ rejected: true });
   });
 
+  test("lines that are each of a line's size, and in all say more than the song could, are none", () => {
+    const [verses, forty] = [Array.from({ length: 250 }, (_, at) => `la ${at}`), "e assim vai o texto que ninguém cantou, "];
+    expect(accept(verses, "pt", answer(numbered(verses.map(() => forty)), "en"))).toEqual({ rejected: true });
+    // The longest lyrics that are taken, whole or in one line: what comes of them is never longer than a long song.
+    for (const verses of [Array<string>(200).fill("海".repeat(40)), Array<string>(200).fill("a".repeat(40))]) {
+      const said = (length: number) => accept(verses, "pt", answer(numbered(verses.map(() => "a".repeat(length)))));
+      expect(said(50)).toHaveProperty("lines");
+      expect(said(51)).toEqual({ rejected: true });
+    }
+    expect(taken(["a".repeat(301)], ["海".repeat(MOST_CHARACTERS)])).toEqual({ rejected: true });
+  });
+
+  // Of the 540 lines measured, by language, the ones nearest to the limit; and of the 30 songs, all of them. Only how long
+  // they are: characters of Chinese, Japanese or Korean, the others, and those of the translation.
+  test.each([[8, 0, 62], [11, 0, 65], [4, 0, 31], [0, 44, 73]])("a line of %i and %i characters may be said in %i", (dense, other, said) => {
+    const line = "a".repeat(said);
+    expect(accept(["海".repeat(dense) + "b".repeat(other)], "pt", answer([{ n: 1, t: line }]))).toEqual({ lines: [line] });
+  });
+
+  test("no song that was measured is refused", () => {
+    // prettier-ignore
+    const songs = [
+      [0, 689, 742], [0, 623, 708], [0, 732, 734], [0, 597, 622], [0, 564, 563], [0, 567, 539], [0, 590, 564], [0, 656, 645], [0, 605, 560], [204, 6, 609],
+      [203, 19, 607], [227, 15, 726], [206, 11, 575], [194, 2, 645], [217, 12, 668], [208, 82, 768], [166, 104, 614], [178, 57, 712], [198, 66, 645], [189, 55, 605],
+      [195, 59, 638], [0, 532, 738], [0, 538, 759], [0, 581, 819], [146, 3, 825], [166, 6, 799], [173, 2, 771], [152, 2, 608], [162, 6, 761], [170, 6, 669],
+    ] as const;
+    const LINES = 18;
+    /** `length` characters in so many lines. */
+    const cut = (text: string) => Array.from({ length: LINES }, (_, at) => text.slice(Math.floor((at * text.length) / LINES), Math.floor(((at + 1) * text.length) / LINES)));
+    for (const [dense, other, said] of songs) {
+      const [verses, lines] = [cut("海".repeat(dense) + "b".repeat(other)), cut("a".repeat(said))];
+      expect(taken(lines, verses), `${dense} ${other} ${said}`).toEqual({ lines });
+    }
+  });
+
   test("a link or an address that the song has not is left out", () => {
     for (const line of ["Visite https://example.com", "www.example.com já", "escreva para eu@example.com"]) {
       expect(taken([line, ...right.slice(1)]), line).toEqual({ lines: ["", ...right.slice(1)] });

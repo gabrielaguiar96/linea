@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -163,21 +163,20 @@ fn only_the_measured_languages_are_asked_for() {
     }
 }
 
-/// The app and the server cut the lyrics of a catalog in the same lines and call each one by the same key: the server's test
-/// (`tests/verses.check.ts`) reads the same file.
+/// The app and the server cut the lyrics of a catalog in the same lines, no more and no fewer, and call each one by the same
+/// key: the server's test (`tests/verses.check.ts`) reads the same file.
 #[test]
-fn each_line_on_the_screen_is_one_of_the_servers() {
+fn the_lines_on_the_screen_are_the_servers() {
     let contract: Vec<Value> = serde_json::from_str(include_str!("../../../server/translate/contract/lyrics.json")).unwrap();
-    assert!(contract.len() > 5);
+    assert!(contract.len() > 10);
     for case in contract {
         let name = case["name"].as_str().unwrap();
         let song = json!({ "id": 7, "trackName": "a song", "artistName": "Linea", "syncedLyrics": case["lyrics"]["synced"], "plainLyrics": case["lyrics"]["plain"] });
         let document = response_to_document(serde_json::from_value::<LrcLibLyricsResponse>(song).unwrap(), "lrclib").expect(name);
-        for line in &document.lines {
-            let Some(key) = key_of(&line.text) else { continue };
-            assert!(case["verses"][&key].is_string(), "{name}: {} is not a line of the server's", line.text);
-        }
-        for (key, text) in case["verses"].as_object().unwrap() {
+        let shown: BTreeSet<_> = document.lines.iter().filter_map(|line| key_of(&line.text)).collect();
+        let verses = case["verses"].as_object().unwrap();
+        assert_eq!(shown, verses.keys().cloned().collect(), "{name}");
+        for (key, text) in verses {
             assert_eq!(key_of(text.as_str().unwrap()).as_ref(), Some(key), "{name}: {text}");
         }
     }
