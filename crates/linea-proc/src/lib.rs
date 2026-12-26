@@ -6,7 +6,6 @@
 use std::io;
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 #[cfg(test)]
@@ -24,28 +23,8 @@ use windows as platform;
 /// ~2 s on Unix (SIGTERM, then SIGKILL), at once on Windows. Async code drops it off its threads.
 pub struct Guarded {
     child: Child,
-    pause: Pause,
-}
-
-/// Stops a [`Guarded`] child for a while, and lets it go on. The child ends with its guard all the same, stopped or not; after
-/// that, this does nothing.
-#[derive(Clone)]
-pub struct Pause {
-    /// What keeps the child alive: the watchdog's stdin (Unix) or the job (Windows). `None` once the guard is gone:
-    /// only the guard's own drop lets go of it.
-    tie: Arc<Mutex<Option<platform::Tie>>>,
-}
-
-impl Pause {
-    /// Unix: `SIGSTOP` and `SIGCONT`. Windows: the process suspended, and resumed.
-    pub fn set(&self, paused: bool) -> io::Result<()> {
-        self.tie.lock().unwrap_or_else(PoisonError::into_inner).as_mut().map_or(Ok(()), |tie| platform::pause(tie, paused))
-    }
-
-    /// Its child has ended with its guard.
-    pub fn is_over(&self) -> bool {
-        self.tie.lock().unwrap_or_else(PoisonError::into_inner).is_none()
-    }
+    /// What keeps the child alive: the watchdog's stdin (Unix) or the job handle (Windows).
+    tie: Option<platform::Tie>,
 }
 
 impl Guarded {
@@ -59,11 +38,6 @@ impl Guarded {
         self.child.stderr.take()
     }
 
-    /// What stops the child for a while.
-    pub fn pause(&self) -> Pause {
-        self.pause.clone()
-    }
-
     /// `Some` once the child has exited (on Unix, once its watchdog has).
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         self.child.try_wait()
@@ -72,7 +46,7 @@ impl Guarded {
 
 impl Drop for Guarded {
     fn drop(&mut self) {
-        drop(self.pause.tie.lock().unwrap_or_else(PoisonError::into_inner).take());
+        drop(self.tie.take());
         let _ = self.child.wait();
     }
 }
@@ -87,21 +61,8 @@ impl Drop for Guarded {
 /// Windows: the first spawn makes this whole process stop showing loader error dialogs (see
 /// `windows.rs`); the children inherit that.
 pub fn spawn_guarded(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<Guarded> {
-    spawn_guarded_at(Priority::Normal, cmd, stdout, stderr)
-}
-
-/// What the child gets of the processor while others want it too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Priority {
-    Normal,
-    /// What the others leave: `nice` 19 on Unix, below normal on Windows. Alone on the machine, all of it.
-    Low,
-}
-
-/// [`spawn_guarded`], for a child of that priority.
-pub fn spawn_guarded_at(priority: Priority, cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<Guarded> {
-    let (child, tie) = platform::spawn(priority, cmd, stdout, stderr)?;
-    Ok(Guarded { child, pause: Pause { tie: Arc::new(Mutex::new(Some(tie))) } })
+    let (child, tie) = platform::spawn(cmd, stdout, stderr)?;
+    Ok(Guarded { child, tie: Some(tie) })
 }
 
 /// Windows: the system directory (`C:\Windows\System32`), to check that DLLs a child needs are

@@ -4,28 +4,34 @@
 
 mod crisp;
 pub(crate) mod provision;
+mod system;
 #[cfg(test)]
 mod tests;
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-use linea_runtime::backend::load_or_choose;
-use linea_runtime::system::{check_windows_dlls, vulkan_loader_present};
-use linea_runtime::{OnDemand, RuntimeError};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
 
 pub use crisp::CrispServer;
-pub use linea_runtime::Backend;
 pub use provision::{ensure_crispasr, ensure_model};
+pub(crate) use system::check_windows_runtime;
 
 use crate::align::Word;
+use crate::on_demand::OnDemand;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AsrError {
     #[error("i/o: {0}")]
     Io(#[from] std::io::Error),
-    /// The model or the CrispASR build could not be downloaded, verified or unpacked.
-    #[error(transparent)]
-    Runtime(#[from] RuntimeError),
+    #[error("download failed: {0}")]
+    Download(String),
+    #[error("{name}: sha256 {actual}, expected {expected}")]
+    Checksum { name: String, expected: String, actual: String },
+    #[error("cannot unpack {0}")]
+    Archive(String),
     #[error("the speech server did not start: {0}")]
     Start(String),
     /// Where it was looked for, when the caller had a place for it.
@@ -63,16 +69,68 @@ pub trait Transcriber: Send + Sync {
     }
 }
 
-/// What CrispASR's Windows builds load and do not ship: the MSVC runtime and OpenMP (the Visual C++
-/// redistributable) and Media Foundation (absent on Windows "N" editions). Installing the redistributable is
-/// the installer's job (plan 8).
-const WINDOWS_RUNTIME_DLLS: [&str; 6] =
-    ["MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "VCOMP140.dll", "MFPlat.dll", "MFReadWrite.dll"];
+/// The CrispASR build for Linux and Windows. The Mac always runs its Metal build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    Vulkan,
+    Cpu,
+}
 
-/// Windows: `WindowsRuntimeMissing` with the DLLs CrispASR needs and the system lacks. A sync session checks it
-/// before it downloads anything (yt-dlp, the track, the model, CrispASR). Other systems: nothing to check.
-pub(crate) fn check_windows_runtime() -> Result<(), AsrError> {
-    check_windows_dlls(&WINDOWS_RUNTIME_DLLS).map_err(AsrError::WindowsRuntimeMissing)
+/// Vulkan devices that are the CPU in disguise: the CPU build is faster than them.
+const SOFTWARE_DEVICES: [&str; 3] = ["llvmpipe", "lavapipe", "swiftshader"];
+/// Where the choice is remembered, in `<cache>/models`.
+const BACKEND_FILE: &str = "backend.json";
+
+/// The capability rule (AGENTS.md rule 1: no "try Vulkan, fall back on failure"): Vulkan when the
+/// Vulkan build's startup log lists at least one device (`ggml_vulkan: N = <name>`) that is not a
+/// software rasterizer; otherwise the CPU build. The Vulkan build never falls back to the CPU itself.
+///
+/// The rule reads only the device list (the plan's limit): a listed GPU whose driver later fails
+/// to load the model is still chosen, and that start fails with its error.
+pub fn choose_backend(vulkan_startup_log: &str) -> Backend {
+    let hardware = device_line().captures_iter(vulkan_startup_log).any(|device| {
+        let name = device[1].to_lowercase();
+        !SOFTWARE_DEVICES.iter().any(|software| name.contains(software))
+    });
+    if hardware {
+        Backend::Vulkan
+    } else {
+        Backend::Cpu
+    }
+}
+
+/// `ggml_vulkan: 0 = AMD Radeon RX 6750 XT (RADV NAVI22) (radv) | uma: 0 | …`: the name runs up to the first `|`.
+fn device_line() -> &'static Regex {
+    static DEVICE: OnceLock<Regex> = OnceLock::new();
+    DEVICE.get_or_init(|| Regex::new(r"(?m)^ggml_vulkan: \d+ = ([^|\r\n]+)").expect("valid regex"))
+}
+
+#[derive(Serialize, Deserialize)]
+struct BackendChoice {
+    backend: Backend,
+}
+
+/// The backend remembered in `models_dir/backend.json`. Without a readable one it is decided and
+/// written down:
+/// - no Vulkan loader on the machine (`vulkan_loader_present` false, Windows only): the CPU build,
+///   without starting the Vulkan build;
+/// - otherwise `probe` gives the Vulkan build's startup log and [`choose_backend`] decides. A probe
+///   that could not run the build, or saw no end of its start, is an error, and nothing is written.
+pub(crate) async fn load_or_choose<F, Fut>(models_dir: &Path, vulkan_loader_present: bool, probe: F) -> Result<Backend, AsrError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<String, AsrError>>,
+{
+    let path = models_dir.join(BACKEND_FILE);
+    let remembered = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<BackendChoice>(&bytes).ok());
+    if let Some(choice) = remembered {
+        return Ok(choice.backend);
+    }
+    let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
+    let json = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other)?;
+    linea_core::disk::write_whole(&path, &json)?;
+    Ok(backend)
 }
 
 /// The speech server for this machine. Linux and Windows: the remembered backend, or the one the
@@ -82,7 +140,7 @@ pub async fn start_for_machine(cache: &Path, model: PathBuf, mac_binary: Option<
         // The backend argument is ignored on the Mac.
         return CrispServer::start(ensure_crispasr(cache, Backend::Cpu, mac_binary).await?, model).await;
     }
-    let backend = load_or_choose(&cache.join("models"), vulkan_loader_present(), || async {
+    let backend = load_or_choose(&cache.join("models"), system::vulkan_loader_present(), || async {
         let vulkan = ensure_crispasr(cache, Backend::Vulkan, None).await?;
         crisp::startup_log(&vulkan, &model, crisp::HEALTH_WAIT).await
     })

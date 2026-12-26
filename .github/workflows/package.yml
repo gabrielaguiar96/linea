@@ -4,11 +4,6 @@ name: package
 
 on:
   workflow_dispatch:
-    inputs:
-      only:
-        description: The packages of one system alone, and what is checked of them
-        type: choice
-        options: ["", linux, windows]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -18,7 +13,6 @@ on:
       # The whole app: it goes in the package, and it is what a new version closes, replaces and opens again.
       - src-tauri/**
       - crates/**
-      - .cargo/**
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
@@ -28,7 +22,6 @@ on:
       - THIRD_PARTY.md
       - scripts/headless/run-linux.sh
       - tests/e2e/packaged.e2e.test.ts
-      - tests/e2e/translator-ends.e2e.test.ts
       - tests/e2e/update.e2e.test.ts
       - tests/release/**
       - .github/workflows/package.yml
@@ -47,18 +40,15 @@ jobs:
   packages:
     if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/packages.yml
-    with:
-      only: ${{ inputs.only || '' }}
 
   update:
-    if: ${{ !github.event.pull_request.draft && !inputs.only }}
+    if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/update-e2e.yml
     with:
       macos: true
 
   release-dry-run:
     needs: packages
-    if: ${{ !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

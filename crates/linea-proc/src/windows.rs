@@ -8,7 +8,7 @@
 use std::ffi::{c_void, OsString};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
-use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -21,16 +21,9 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use crate::Priority;
-
-pub(crate) struct Tie {
-    /// Never read: the child ends as it closes, suspended or not.
-    _job: OwnedHandle,
-    process: OwnedHandle,
-    paused: bool,
-}
+pub(crate) type Tie = OwnedHandle;
 
 fn kill_on_close_job() -> io::Result<OwnedHandle> {
     // SAFETY: a new unnamed job with default (non-inheritable) security; the handle is owned at once.
@@ -59,29 +52,6 @@ fn kill_on_close_job() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-#[link(name = "ntdll")]
-extern "system" {
-    // In no header, and what debuggers and Sysinternals' `pssuspend` have called since Windows XP. The documented way, each
-    // thread by itself, misses the ones that start meanwhile; a job's share of the processor (0.01% at the least) let a child go on.
-    fn NtSuspendProcess(process: *mut c_void) -> i32;
-    fn NtResumeProcess(process: *mut c_void) -> i32;
-}
-
-/// Once for each change: Windows counts how many times a process was suspended.
-pub(crate) fn pause(tie: &mut Tie, paused: bool) -> io::Result<()> {
-    if tie.paused == paused {
-        return Ok(());
-    }
-    let process = tie.process.as_raw_handle();
-    // SAFETY: the handle is this struct's own, from `CreateProcess`, with every right over the child.
-    let status = unsafe { if paused { NtSuspendProcess(process) } else { NtResumeProcess(process) } };
-    if status < 0 {
-        return Err(io::Error::other(format!("NTSTATUS {status:#010x}")));
-    }
-    tie.paused = paused;
-    Ok(())
-}
-
 /// No loader dialog ("vulkan-1.dll was not found") may ever appear for a child: a missing DLL must
 /// end the child with an error code. A child gets its error mode only by inheriting it from this
 /// process (Linea never passes `CREATE_DEFAULT_ERROR_MODE`), so the mode is set on the whole Linea
@@ -96,15 +66,11 @@ fn silence_loader_errors() {
     });
 }
 
-pub(crate) fn spawn(priority: Priority, cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<(Child, Tie)> {
+pub(crate) fn spawn(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<(Child, Tie)> {
     silence_loader_errors();
     let job = kill_on_close_job()?;
-    let class = match priority {
-        Priority::Normal => 0,
-        Priority::Low => BELOW_NORMAL_PRIORITY_CLASS,
-    };
     // No console window: Linea is a GUI app and its children are console programs.
-    let mut child = cmd.stdin(Stdio::null()).stdout(stdout).stderr(stderr).creation_flags(CREATE_NO_WINDOW | class).spawn()?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(stdout).stderr(stderr).creation_flags(CREATE_NO_WINDOW).spawn()?;
     // SAFETY: both handles are valid for the duration of the call.
     if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
         let error = io::Error::last_os_error();
@@ -112,8 +78,7 @@ pub(crate) fn spawn(priority: Priority, cmd: &mut Command, stdout: Stdio, stderr
         let _ = child.wait();
         return Err(error);
     }
-    let process = child.as_handle().try_clone_to_owned()?;
-    Ok((child, Tie { _job: job, process, paused: false }))
+    Ok((child, job))
 }
 
 /// The system directory (`C:\Windows\System32`), where system DLLs live.

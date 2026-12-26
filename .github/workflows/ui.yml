@@ -7,7 +7,6 @@ on:
     paths:
       - src/**
       - src-tauri/**
-      - .cargo/**
       - crates/**
       - Cargo.toml
       - Cargo.lock

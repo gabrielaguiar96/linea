@@ -1,5 +1,5 @@
 # What the Windows installer must do, on a machine that has the Visual C++ runtime (a CI machine: it installs and removes
-# Linea for the current user). Installs in silence, looks at what is there, updates it with no OpenMP, starts it twice, installs over it, uninstalls.
+# Linea for the current user). Installs in silence, looks at what is there, starts it twice, installs over it, uninstalls.
 param([Parameter(Mandatory = $true)][string]$Installer)
 $ErrorActionPreference = "Stop"
 function Fail($why) { throw "verify-windows: $why" }
@@ -26,32 +26,13 @@ foreach ($notice in "LICENSE", "THIRD_PARTY.md") { if (-not (Test-Path (Join-Pat
 & bash "$Root/scripts/release/guard.sh".Replace("\", "/") $Exe.Replace("\", "/")
 if ($LASTEXITCODE -ne 0) { Fail "the guard refuses linea.exe" }
 
-# linea.exe loads no DLL of the Visual C++ runtime as it opens, which it must do on a machine whose owner said no to it. What it
-# loads later is what the hook looks for.
+# Every DLL of the Visual C++ runtime that linea.exe imports is one the hook looks for.
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $dumpbin = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
 if (-not $dumpbin) { Fail "no dumpbin.exe" }
-$opening, $later = ((& $dumpbin /nologo /dependents $Exe) -join "`n") -split "delay load dependencies:", 2
-if ($opening -notmatch "KERNEL32\.dll" -or -not $later) { Fail "dumpbin no longer says what linea.exe imports: $opening $later" }
-function Redist($text) { [regex]::Matches($text, '(?im)^\s*((MSVCP|VCRUNTIME|VCOMP|CONCRT)\S*\.dll)\s*$') | ForEach-Object { $_.Groups[1].Value } }
-if (Redist $opening) { Fail "linea.exe does not open without $(Redist $opening)" }
-if ((Redist $later) -notcontains "VCOMP140.dll") { Fail "linea.exe loads no VCOMP140.dll later: $later" }
+$imports = & $dumpbin /nologo /dependents $Exe | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^(MSVCP|VCRUNTIME|VCOMP|CONCRT)\S*\.dll$' }
 $hook = Get-Content -Raw "$Root/src-tauri/windows/hooks.nsh"
-foreach ($dll in Redist $later) { if ($hook -notmatch [regex]::Escape("`$SYSDIR\$dll")) { Fail "linea.exe imports $dll, which the hook does not look for" } }
-
-# And it does open without them: for the starts below this machine has no OpenMP.
-$Omp = Join-Path $env:SystemRoot "System32\VCOMP140.dll"
-& takeown /f $Omp | Out-Null
-& icacls $Omp /grant "*S-1-5-32-544:F" | Out-Null
-Rename-Item $Omp "VCOMP140.away"
-if (Test-Path $Omp) { Fail "VCOMP140.dll is still there" }
-
-# Nor does a new version that comes by itself bring them: it does not ask for the administrator (hooks.nsh). As the updater runs it.
-$update = Start-Process $Installer -ArgumentList "/P", "/UPDATE" -PassThru
-if (-not $update.WaitForExit(120000)) { Fail "the update waits for a hand" }
-if ($update.ExitCode -ne 0) { Fail "the update ended with $($update.ExitCode)" }
-if (Test-Path $Omp) { Fail "the update installed the Visual C++ runtime" }
-if (Test-Path (Join-Path $Dir "vc_redist.x64.exe")) { Fail "the update left vc_redist.x64.exe behind" }
+foreach ($dll in $imports) { if ($hook -notmatch [regex]::Escape("`$SYSDIR\$dll")) { Fail "linea.exe imports $dll, which the hook does not look for" } }
 
 # A second start shows the first one and ends. Neither reaches YouTube: the workflow closes its names in the hosts file.
 $log = Join-Path $env:TEMP "linea-first.txt"
@@ -82,7 +63,6 @@ if ($said -notmatch "first screen decided") { Fail "it never decided its first s
 if ($said -match " ERROR |panicked") { Fail "its log has an error" }
 Stop-Process -Id $first.Id
 $first.WaitForExit()
-Rename-Item (Join-Path $env:SystemRoot "System32\VCOMP140.away") "VCOMP140.dll"
 
 Leave-Data
 Install # over the one there, as an update is

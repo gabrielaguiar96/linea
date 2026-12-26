@@ -1,6 +1,6 @@
 //! A resource the app starts on its first use and keeps for its whole life. The speech server and
-//! yt-dlp are never started with the app: a model is a first-use download. (The translator is let go when
-//! nothing needs it: `while_used`.)
+//! yt-dlp are never started with the app: the model is a first-use download, and the server holds
+//! GB of RAM.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -12,7 +12,7 @@ type Start<T, E> = Box<dyn Fn() -> Starting<T, E> + Send + Sync>;
 
 /// Started by the first `get`; first calls made at the same time wait for that one start. A failed
 /// start is that call's error and leaves the resource unstarted, so the next `get` starts it again.
-pub struct OnDemand<T, E> {
+pub(crate) struct OnDemand<T, E> {
     cell: tokio::sync::OnceCell<T>,
     start: Start<T, E>,
     /// When the start that succeeded ended, and how long it took.
@@ -20,11 +20,11 @@ pub struct OnDemand<T, E> {
 }
 
 impl<T, E> OnDemand<T, E> {
-    pub fn new(start: impl Fn() -> Starting<T, E> + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(start: impl Fn() -> Starting<T, E> + Send + Sync + 'static) -> Self {
         Self { cell: tokio::sync::OnceCell::new(), start: Box::new(start), started: OnceLock::new() }
     }
 
-    pub async fn get(&self) -> Result<&T, E> {
+    pub(crate) async fn get(&self) -> Result<&T, E> {
         self.cell
             .get_or_try_init(|| async {
                 let begun = Instant::now();
@@ -36,7 +36,7 @@ impl<T, E> OnDemand<T, E> {
     }
 
     /// When the resource became ready and how long its start took; `None` until a start succeeded.
-    pub fn started(&self) -> Option<(Instant, Duration)> {
+    pub(crate) fn started(&self) -> Option<(Instant, Duration)> {
         self.started.get().copied()
     }
 }

@@ -22,7 +22,6 @@ on:
       - scripts/run-app.ts
       - scripts/macos/**
       - scripts/windows/**
-      - .cargo/**
       - Cargo.lock
       - .github/workflows/extension.yml
   push:

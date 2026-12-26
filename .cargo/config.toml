@@ -1,4 +1,0 @@
-# CTranslate2 (crates/linea-translate) is built with the C++ runtime inside it, and Windows links one kind into a program: all of
-# it takes that one. Of Visual C++'s DLLs only OpenMP's stays outside. RUSTFLAGS in the environment would undo this.
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]

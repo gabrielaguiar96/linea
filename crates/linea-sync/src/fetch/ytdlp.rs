@@ -10,10 +10,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use linea_proc::{spawn_guarded, Guarded};
 
 use linea_core::youtube::is_video_id;
-use linea_runtime::download::{download_verified, lock_target};
-use linea_runtime::OnDemand;
 
 use super::{AudioDownload, FetchError, Subtitles};
+use crate::asr::provision::{download_verified, lock_target};
+use crate::on_demand::OnDemand;
 
 const RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);

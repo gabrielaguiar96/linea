@@ -39,26 +39,19 @@ fn sleeper() -> Command {
 
 /// Start the sleeper behind the guard and read its pid.
 fn guarded_sleeper() -> (Guarded, u32) {
-    guarded_sleeper_at(Priority::Normal)
-}
-
-fn guarded_sleeper_at(priority: Priority) -> (Guarded, u32) {
-    let mut guard = spawn_guarded_at(priority, &mut sleeper(), Stdio::piped(), Stdio::null()).unwrap();
+    let mut guard = spawn_guarded(&mut sleeper(), Stdio::piped(), Stdio::null()).unwrap();
     let mut line = String::new();
     BufReader::new(guard.take_stdout().unwrap()).read_line(&mut line).unwrap();
     (guard, line.trim().parse().unwrap())
 }
 
-/// How `ps` has it: `T` when it is stopped, `Z` when it has died and nobody reaped it, nothing when there is none.
-#[cfg(unix)]
-fn stat(pid: u32) -> String {
-    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
 #[cfg(unix)]
 fn alive(pid: u32) -> bool {
-    !stat(pid).is_empty() && !stat(pid).starts_with('Z')
+    // A zombie has already died; `ps` still lists it until it is reaped.
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|out| out.status.success() && !String::from_utf8_lossy(&out.stdout).trim_start().starts_with('Z'))
 }
 
 /// No process with this pid at all, not even a zombie: it was reaped.
@@ -81,99 +74,6 @@ fn alive(pid: u32) -> bool {
         CloseHandle(handle);
         running
     }
-}
-
-/// What the system says of a process's share of the processor.
-#[cfg(unix)]
-fn nice(pid: u32) -> i32 {
-    let out = std::process::Command::new("ps").args(["-o", "nice=", "-p", &pid.to_string()]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
-}
-
-#[cfg(windows)]
-fn class(pid: u32) -> u32 {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{GetPriorityClass, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    // SAFETY: plain Win32 calls on a handle this function opens and closes.
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        let class = GetPriorityClass(handle);
-        CloseHandle(handle);
-        class
-    }
-}
-
-/// The same guard, with the processor that others leave.
-#[test]
-fn a_low_child_gives_way_and_dies_with_its_guard_too() {
-    let (guard, pid) = guarded_sleeper_at(Priority::Low);
-    let (normal, other) = guarded_sleeper();
-    #[cfg(unix)]
-    assert_eq!((nice(pid), nice(other)), (19, nice(std::process::id())));
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
-        assert_eq!(class(pid), BELOW_NORMAL_PRIORITY_CLASS);
-        assert_eq!(class(other), class(std::process::id())); // a CI machine runs its jobs below normal
-    }
-    drop((guard, normal));
-    assert!(wait_until(|| !alive(pid), Duration::from_secs(2)));
-}
-
-/// A child that says a line over and over, as fast as it can.
-fn talker() -> Command {
-    #[cfg(unix)]
-    {
-        let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", "while :; do echo x; done"]);
-        cmd
-    }
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", "while ($true) { [Console]::Out.WriteLine('x') }"]);
-        cmd
-    }
-}
-
-#[test]
-fn a_paused_child_does_nothing_until_it_goes_on() {
-    let mut guard = spawn_guarded_at(Priority::Low, &mut talker(), Stdio::piped(), Stdio::null()).unwrap();
-    let said = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (lines, counted) = (BufReader::new(guard.take_stdout().unwrap()).lines(), said.clone());
-    std::thread::spawn(move || {
-        lines.map_while(Result::ok).for_each(|_| {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        })
-    });
-    let said = || said.load(std::sync::atomic::Ordering::SeqCst);
-    assert!(wait_until(|| said() > 1000, Duration::from_secs(30)), "it talks");
-    let pause = guard.pause();
-    pause.set(true).unwrap();
-    std::thread::sleep(Duration::from_secs(1)); // what it had said already is read
-    let before = said();
-    std::thread::sleep(Duration::from_secs(2));
-    let meanwhile = said() - before;
-    assert_eq!(meanwhile, 0, "lines while paused");
-    pause.set(false).unwrap();
-    let before = said();
-    assert!(wait_until(|| said() > before + 1000, Duration::from_secs(30)), "it goes on");
-    assert!(!pause.is_over());
-    drop(guard);
-    assert!(pause.is_over());
-    pause.set(true).unwrap(); // there is nobody
-}
-
-#[test]
-fn a_paused_child_dies_with_its_guard_all_the_same() {
-    let (guard, pid) = guarded_sleeper();
-    guard.pause().set(true).unwrap();
-    #[cfg(unix)]
-    assert!(wait_until(|| stat(pid).starts_with('T'), Duration::from_secs(5)));
-    let dropped = Instant::now();
-    drop(guard);
-    assert!(wait_until(|| !alive(pid), Duration::from_secs(1)), "child {pid} still alive");
-    assert!(dropped.elapsed() < Duration::from_millis(1500), "by its SIGTERM, and not by the SIGKILL 2 s later");
 }
 
 #[test]
@@ -292,8 +192,7 @@ fn guard_helper() {
     if std::env::var_os(HELPER_ENV).is_none() {
         return;
     }
-    let (guard, pid) = guarded_sleeper();
-    guard.pause().set(true).unwrap();
+    let (_guard, pid) = guarded_sleeper();
     println!("child-pid={pid}");
     std::thread::sleep(Duration::from_secs(60));
 }
@@ -318,9 +217,6 @@ fn guarded_child_dies_with_its_parent() {
         })
         .expect("the helper reports its child's pid");
     assert!(alive(pid));
-    // And one that is paused as its parent dies does too: `guard_helper` leaves it so.
-    #[cfg(unix)]
-    assert!(wait_until(|| stat(pid).starts_with('T'), Duration::from_secs(5)));
     // SIGKILL on Unix, TerminateProcess on Windows: the parent gets no chance to clean up.
     helper.kill().unwrap();
     helper.wait().unwrap();

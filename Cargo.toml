@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/linea-core", "crates/linea-media", "crates/linea-proc", "crates/linea-runtime", "crates/linea-sync", "crates/linea-translate", "src-tauri"]
+members = ["crates/linea-core", "crates/linea-media", "crates/linea-proc", "crates/linea-sync", "src-tauri"]
 resolver = "2"
 
 [profile.release]
@@ -16,14 +16,6 @@ debug = "line-tables-only"
 [profile.dev.package.linea-sync]
 opt-level = 1
 [profile.dev.package.rustfft]
-opt-level = 3
-# C++ that does arithmetic all the time, built as the release has it: nobody steps through it, and on Windows a debug build of
-# it would not link with the rest.
-[profile.dev.package.ct2rs-sys]
-opt-level = 3
-[profile.dev.package.onednn-src]
-opt-level = 3
-[profile.dev.package.sentencepiece-sys]
 opt-level = 3
 # The Japanese dictionary is unpacked at its first line (linea-core's lang::romanize): seconds unoptimized, on a budget of 3 s.
 [profile.dev.package.flate2]

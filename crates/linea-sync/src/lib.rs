@@ -11,6 +11,7 @@ pub mod captions;
 #[cfg(test)]
 mod fakes;
 pub mod fetch;
+mod on_demand;
 pub mod page;
 pub mod session;
 pub mod timeline;

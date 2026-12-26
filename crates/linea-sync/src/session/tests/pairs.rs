@@ -135,7 +135,6 @@ async fn session(pair: &Pair, case: Case, cache: &Path) -> Value {
             *hearing.chunk.lock().unwrap() = (start, end);
         }),
         runtime: Arc::new(|| Ok(())),
-        accelerator: Accelerator::default(),
     };
     let playhead = move || Some(case.playhead + if case.moves { began.elapsed().as_millis() as u64 } else { 0 });
     let request = SyncRequest { duration_ms: pair.end_s * 1000, video_id: Some("vid-a".into()), ..request(pair.lines.clone()) };
