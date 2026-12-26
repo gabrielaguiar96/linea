@@ -347,9 +347,10 @@ pub async fn fetch_lyrics(
     }
 
     let artist = song.artists.as_deref().map_or_else(|| track.artist.clone(), names_of);
+    let duration_ms = song.duration.filter(|length| *length > 0);
     Ok(Some(ProviderHit {
         exact: sureness(track, &song) > 0,
-        duration_ms: song.duration,
+        duration_ms,
         unanswered: false,
         instrumental: false,
         document: LyricDocument {
@@ -358,7 +359,7 @@ pub async fn fetch_lyrics(
             artist,
             synced: true,
             lines,
-            length_ms: song.duration,
+            length_ms: duration_ms,
             ..Default::default()
         },
     }))

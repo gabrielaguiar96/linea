@@ -10,6 +10,10 @@ parte do tempo, com áudio, é a de `docs/spikes/sync-gate/`.
   Uma em cada seis tem `holdout`.
 - `blind.json`: 40 faixas escolhidas depois dos consertos, por regra fixa: para a busca de número n, o resultado n módulo 3 do
   YouTube, sem os que não são a música (bastidores, show inteiro).
+- `blind-2.json`: 60 faixas novas, congeladas antes de rodar nelas o código que passou pela revisão de fora: artista em outro
+  alfabeto, instrumentais, ao vivo, remasterizadas, remixes, nomes com "&", vírgula e "The", de uma palavra, com traço e com ano. Metade vem do
+  catálogo da Apple, com os nomes como estão lá (nas de número ímpar, o sufixo escrito como no Spotify), e metade do YouTube, pela
+  mesma regra de antes. Nenhuma música das outras duas amostras nem dos exemplos da revisão.
 
 Só há metadados. `reference` é o número no LRCLIB da letra conferida à mão; `null`, a música não tem letra.
 
@@ -26,7 +30,7 @@ dentro), e o antes e o depois usam as mesmas.
 
 ```sh
 cargo build -p linea-core --example lyrics_gate
-bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do repo> <saída.jsonl> [--offline] [--blind]
+bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do repo> <saída.jsonl> [--offline] [--blind | --blind-2]
 ```
 
 ## Resultado (2026-12-26)
@@ -43,11 +47,27 @@ bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do 
 
 - **Os zeros do tempo são por construção**: quem conta usa a mesma regra de duração do conserto. A prova de fora é o áudio já medido, abaixo.
 - **Sem destacar verso é o começo, não o fim**: as legendas do vídeo ou o áudio dão os tempos, e o verso passa a ser destacado.
-- **O número honesto é o das 40.** Na primeira vez que o código as viu, deu 34 de 40 (85%), e nenhuma de outra música; os 37 de 40
-  da tabela são depois de mais consertos, feitos olhando para elas. Os 109 de 109 são da amostra em que os consertos foram feitos.
+- **O número honesto é o da primeira vez que o código viu cada amostra às cegas**: 34 de 40 (85%) e 51 de 60 (85%). Os 37 e os 57
+  são depois de consertos feitos olhando para elas, e os 109 de 109, da amostra em que os primeiros foram feitos.
 - **Músicas seguidas tomadas pela mesma** (a letra da anterior ficava na tela): 7 pares antes, nenhum depois.
-- **Até a letra**, na letra certa, com as fontes de verdade, 16 faixas, uma de cada vez, uma rodada: mediana de 987 para 936 ms, 90% em 2796 e em
-  1846 ms, a pior de 2953 para 2007 ms. Saber de quem são os tempos não a atrasou: duas rodadas de cada, mediana de 871 e 959 ms sem, 897 e 977 ms com.
+- **Até a letra**, com as fontes de verdade, 16 faixas, uma de cada vez, duas rodadas de cada: mediana de 914 e 868 ms antes da revisão
+  de fora, 862 e 847 ms com o código final. A pior é quase sempre a primeira faixa, com as conexões por abrir: 2298 e 1879 ms antes, 2107 e
+  1967 ms depois; numa rodada do caminho, 2957 ms.
+- **O LRCLIB limita as perguntas**: as 60 faixas seguidas, com as fontes de verdade, levaram 38 recusas (429), e de uma a duas faixas ficaram sem
+  letra em cada rodada, marcadas para nova tentativa. Nenhuma recebeu a de outra música, e sozinhas dão o resultado da tabela.
+
+A terceira amostra (60), com o código que passou pela revisão de fora:
+
+| desfecho | primeira passada | depois |
+|---|---|---|
+| certa, tempo da mesma gravação | 31 (52%) | 34 (57%) |
+| certa, sem destacar verso | 13 (22%) | 16 (27%) |
+| certa, destacada com o tempo de outra gravação | 0 | 0 |
+| certo não ter | 7 (12%) | 7 (12%) |
+| nenhuma, havendo | 8 (13%) | 3 (5%) |
+| de outra música | 1 (2%) | 0 |
+
+A de outra música na primeira passada (307) era a própria música, em letras latinas em vez de japonesas: pela medida, conta como de outra.
 
 ## O que derrubava o número
 
@@ -64,11 +84,18 @@ bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do 
    são da mais curta das que os têm iguais (`own_length`), e só destacam verso na gravação que dura o mesmo (`times_are_of`).
    Das faixas com o tempo já medido pelo áudio em `sync-gate`, as 5 certas da amostra seguem destacadas, e as 4 erradas deixam de ser.
 8. **Faixa com mais de uma hora** nunca acabava de procurar: o LRCLIB recusa a pergunta com essa duração.
+9. **Um traço, um "&" ou um rótulo lido demais**: o nome como o player o deu é sempre um dos perguntados, e a leitura dele, outro.
 
 ## O que ainda falha
 
 - Títulos que não têm o nome da música como ela está nos catálogos: 214 (o nome do show, e a música só em inglês entre parênteses), 215
-  ("MAYDAY [ Suddenly Missing You So Bad ]") e 229 (uma versão feita por fã).
+  ("MAYDAY [ Suddenly Missing You So Bad ]") e 229 (uma versão feita por fã); 336 ("Música - Artista", com palavras de descrição soltas),
+  341 (o título é uma frase sobre a música) e 345 ("ao vivo" seguido do lugar, sem traço: "Live in Time" também é nome). Na dúvida, nenhuma.
+- **O nome sozinho não separa** "Roxy" de "Roxy Music" sem recusar também "Eminem Music", nem um cantor escrito em outro alfabeto de
+  outro cantor com a mesma música e a mesma duração. Dois nomes juntos são dois artistas, menos os de uma lista (`guests::ONE_NAME`): um nome
+  composto fora dela ("X & Y") também casa com "X" ou "Y" que tenha uma música de mesmo título.
+- **A marca de instrumental do LRCLIB é posta por pessoas**, e está em músicas cantadas. Vale, a não ser que o NetEase tenha a mesma
+  música, do mesmo artista, com a mesma duração e o título cantado nela.
 - **Uma apresentação ao vivo que dura o mesmo que a letra guardada** segue destacada com os tempos dela, sejam ou não os seus (072, sem medida
   de áudio aqui; outra ao vivo da mesma música, no `sync-gate`, tinha o tempo errado em 5,8 s). Quem o vê é o áudio.
 - Tempos certos de um clipe que dura mais do que a música só por ter um fim mais longo esperam as legendas ou o áudio para serem destacados.

@@ -56,10 +56,9 @@ pub(crate) fn document_has_clear_artist_mismatch(track: &LyricsTrackRequest, doc
 /// How sure lyrics are the track's, by the names alone: 2 under its title and its artist, 1 with somebody the track does not
 /// name beside the artist (a remix, a cover), and 0 when they only resemble.
 pub(crate) fn evidence(track: &LyricsTrackRequest, artist: &str, exact: bool) -> u8 {
-    let mut known = vec![track.artist.as_str(), track.title.as_str()];
-    known.extend(track.featured_artists.iter().map(String::as_str));
+    let known: Vec<&str> = [track.artist.as_str()].into_iter().chain(track.featured_artists.iter().map(String::as_str)).collect();
     match exact {
-        true if crate::artist::credits_another(artist, &known) => 1,
+        true if crate::artist::credits_another(artist, &track.title, &known) => 1,
         true => 2,
         false => 0,
     }
