@@ -680,7 +680,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 
 ### Task 8: Mac, caminho B: Developer ID e notarização (só depois da decisão 1)
 
-Emenda (2026-12-26): o dono viu o bloqueio do Gatekeeper no próprio Mac e decidiu que a 0.1.0 espera a conta Apple. O código desta task foi escrito antes da conta (`with-apple.sh`, `notarize-dmg.sh`, `owner-apple.sh`, o modo `developer-id` do `verify-macos.sh`); os Steps 2 a 4, que precisam dela, rodam pelo `package-signed.yml`. O `.dmg` é assinado pelo `notarize-dmg.sh`, porque não sai mais do bundler. O framework do adapter não leva o hardened runtime, que é só de executáveis.
+Emenda (2026-12-26): o dono viu o bloqueio do Gatekeeper no próprio Mac e decidiu que a 0.1.0 espera a conta Apple. O código desta task foi escrito antes da conta (`with-apple.sh`, `notarize-dmg.sh`, `owner-apple.sh`, o modo `developer-id` do `verify-macos.sh`); os Steps 2 a 4, que precisam dela, rodam pelo `package-signed.yml`. O `.dmg` é assinado pelo `notarize-dmg.sh`, porque não sai mais do bundler. A config assina sempre ad-hoc, e a identidade vem só do `APPLE_SIGNING_IDENTITY` que o `with-apple.sh` dá ao build da release: os outros builds do mesmo job não têm o certificado. O framework do adapter não leva o hardened runtime, que é só de executáveis.
 
 **Files:**
 - **Create:** `scripts/release/notarize-dmg.sh DMG`: `xcrun notarytool submit "$DMG" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait` (reprova se o estado não for `Accepted`, e imprime o log da Apple) e depois `xcrun stapler staple "$DMG"`.

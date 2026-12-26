@@ -6,7 +6,7 @@ set -eu
 [ $# -eq 1 ] || { echo "usage: sh scripts/release/notarize-dmg.sh DMG" >&2; exit 2; }
 : "${APPLE_CERTIFICATE:?}" "${APPLE_CERTIFICATE_PASSWORD:?}" "${APPLE_SIGNING_IDENTITY:?}" "${APPLE_API_ISSUER:?}" "${APPLE_API_KEY:?}" "${APPLE_API_KEY_PATH:?}"
 DMG="$1"
-WORK="$(mktemp -d)"
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
 KEYCHAIN="$WORK/linea.keychain-db"
 fail() { echo "notarize-dmg: $*" >&2; exit 1; }
 leave() { security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true; find "$WORK" -delete; }
@@ -29,9 +29,15 @@ codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" --keychain "$KEYCH
 
 asked() { xcrun notarytool "$@" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"; }
 asked submit "$DMG" --wait --output-format json > "$WORK/answer.json" || { cat "$WORK/answer.json" >&2; fail "Apple did not take it"; }
-status="$(plutil -extract status raw "$WORK/answer.json")"
+status="$(plutil -extract status raw "$WORK/answer.json" 2>/dev/null)" || { cat "$WORK/answer.json" >&2; fail "Apple's answer is not one it gives (above)"; }
 if [ "$status" != Accepted ]; then
   asked log "$(plutil -extract id raw "$WORK/answer.json")" >&2 || true
   fail "Apple says $status (its reasons above)"
 fi
-xcrun stapler staple "$DMG"
+# Its word may take some seconds to be where the stapler looks for it.
+left=6
+until xcrun stapler staple "$DMG"; do
+  left=$((left - 1))
+  [ "$left" -gt 0 ] || fail "Apple accepted it, and its word did not come"
+  sleep "${LINEA_STAPLE_WAIT:-10}"
+done

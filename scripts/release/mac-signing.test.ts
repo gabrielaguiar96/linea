@@ -64,10 +64,11 @@ describe.skipIf(process.platform === "win32")("the Mac's signature", () => {
     expect(existsSync(path)).toBe(false);
   });
 
-  const notarize = (answer: string) => {
+  const notarize = (answer: string, xcrun = "") => {
     for (const name of ["codesign", "security"]) stub(name);
-    stub("xcrun", `case "$*" in "notarytool submit"*) echo '${answer}' ;; "notarytool log"*) echo "why not" ;; esac`);
-    return run(["sh", script("notarize-dmg.sh"), "Linea.dmg"], { ...SECRETS, APPLE_API_KEY_PATH: "key.p8" });
+    stub("xcrun", `${xcrun}
+case "$*" in "notarytool submit"*) echo '${answer}' ;; "notarytool log"*) echo "why not" ;; esac`);
+    return run(["sh", script("notarize-dmg.sh"), "Linea.dmg"], { ...SECRETS, APPLE_API_KEY_PATH: "key.p8", LINEA_STAPLE_WAIT: "0" });
   };
 
   // (`plutil`, which reads Apple's answer, is macOS's.)
@@ -82,6 +83,13 @@ describe.skipIf(process.platform === "win32")("the Mac's signature", () => {
     expect(readdirSync(dir).sort()).toEqual(["bin", "calls"]);
   });
 
+  test.skipIf(process.platform !== "darwin")("apples_word_is_waited_for_and_not_for_ever", () => {
+    const comes = (after: number) => notarize('{"id":"1","status":"Accepted"}', `[ "$1" != stapler ] || [ "$(grep -c "xcrun stapler" "${dir}/calls")" -gt ${after} ] || exit 65`);
+    expect(comes(2).code).toBe(0);
+    rmSync(join(dir, "calls"));
+    expect(comes(99)).toMatchObject({ code: 1, said: "notarize-dmg: Apple accepted it, and its word did not come\n" });
+  });
+
   test.skipIf(process.platform !== "darwin")("a_dmg_apple_refuses_is_not_stapled_and_says_why", () => {
     const { code, said } = notarize('{"id":"1","status":"Invalid"}');
     expect([code, said]).toEqual([1, "why not\nnotarize-dmg: Apple says Invalid (its reasons above)\n"]);
@@ -91,13 +99,18 @@ describe.skipIf(process.platform === "win32")("the Mac's signature", () => {
   describe.skipIf(process.platform !== "darwin")("the owner's", () => {
     const ISSUER = "01234567-89ab-cdef-0123-456789abcdef";
     const owner = (...words: string[]) => run(["bash", script("owner-apple.sh"), ...words], { LINEA_APPLE_DIR: join(dir, "apple"), GH_REPO: "o/r" });
-    /** A certificate for the owner's request, as Apple gives it, and one of Apple's own. */
-    const certificate = (name: string) => {
-      const key = join(dir, "apple/developer-id.key");
-      for (const [subject, out] of [[name, "given.cer"], ["Apple", "ca.cer"]]) {
-        expect(run(["openssl", "req", "-utf8", "-x509", "-new", "-key", key, "-subj", `/CN=${subject}`, "-days", "2", "-outform", "DER", "-out", join(dir, out)]).code).toBe(0);
+    const openssl = (...words: string[]) => expect(run(["/usr/bin/openssl", ...words]).code).toBe(0);
+    /** A certificate for the owner's request, as Apple gives it (`by`: from its own, or from another), and what else `keep` wants. */
+    const certificate = (name: string, by = "ca") => {
+      for (const ca of ["ca", "other"]) {
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, `${ca}.key`), "-subj", `/CN=${ca}`, "-days", "2", "-out", join(dir, `${ca}.pem`));
       }
-      writeFileSync(join(dir, "key.p8"), "-----BEGIN PRIVATE KEY-----\nx\n");
+      openssl("x509", "-in", join(dir, "ca.pem"), "-outform", "DER", "-out", join(dir, "ca.cer"));
+      openssl("req", "-utf8", "-new", "-key", join(dir, "apple/developer-id.key"), "-subj", `/CN=${name}`, "-out", join(dir, "given.csr"));
+      openssl("x509", "-req", "-in", join(dir, "given.csr"), "-CA", join(dir, `${by}.pem`), "-CAkey", join(dir, `${by}.key`), "-set_serial", "7", "-days", "2", "-outform", "DER", "-out", join(dir, "given.cer"));
+      openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", join(dir, "ec.key"));
+      openssl("pkcs8", "-topk8", "-nocrypt", "-in", join(dir, "ec.key"), "-out", join(dir, "key.p8"));
+      stub("xcrun");
       stub("curl", `cp "${dir}/ca.cer" "$4"`);
       stub("gh", `case "$1" in secret) cat > "${dir}/secret-$3" ;; esac`);
       return ["keep", join(dir, "given.cer"), join(dir, "key.p8"), "ABCDE12345", ISSUER];
@@ -111,7 +124,7 @@ describe.skipIf(process.platform === "win32")("the Mac's signature", () => {
       const { code, out, said } = owner(...words);
       expect({ code, said }).toEqual({ code: 0, said: "" });
       expect(secret("APPLE_SIGNING_IDENTITY")).toBe("Developer ID Application: José Ninguém (TEAM123456)");
-      expect([secret("APPLE_API_ISSUER"), secret("APPLE_API_KEY"), secret("APPLE_API_KEY_P8")]).toEqual([ISSUER, "ABCDE12345", "-----BEGIN PRIVATE KEY-----\nx\n"]);
+      expect([secret("APPLE_API_ISSUER"), secret("APPLE_API_KEY"), secret("APPLE_API_KEY_P8")]).toEqual([ISSUER, "ABCDE12345", readFileSync(join(dir, "key.p8"), "utf8")]);
       writeFileSync(join(dir, "back.p12"), Buffer.from(secret("APPLE_CERTIFICATE"), "base64"));
       const back = run(["/usr/bin/openssl", "pkcs12", "-in", join(dir, "back.p12"), "-nodes", "-passin", `pass:${secret("APPLE_CERTIFICATE_PASSWORD")}`]);
       expect([back.out.match(/BEGIN CERTIFICATE/g)?.length, back.out.match(/BEGIN (RSA )?PRIVATE KEY/g)?.length]).toEqual([2, 1]);
@@ -119,10 +132,25 @@ describe.skipIf(process.platform === "win32")("the Mac's signature", () => {
       expect(out).not.toContain(secret("APPLE_CERTIFICATE_PASSWORD"));
     });
 
-    test("a_certificate_for_something_else_changes_nothing", () => {
+    test("what_would_fail_at_the_release_changes_nothing", () => {
+      const NAME = "Developer ID Application: x (TEAM123456)";
+      const changed = () => calls().filter((call) => /^gh (secret|variable) set/.test(call));
       owner("request");
       expect(owner(...certificate("Apple Development: x")).said).toContain("not a Developer ID Application");
-      expect(calls().filter((call) => call.startsWith("gh"))).toEqual([]);
+      expect(owner(...certificate(NAME, "other")).said).toContain("not given by Apple's Developer ID authority");
+      const words = certificate(NAME);
+      expect(owner(...words.with(2, join(dir, "apple/developer-id.key"))).said).toContain("not the key App Store Connect gives");
+      stub("xcrun", "exit 1");
+      expect(owner(...words).said).toContain("Apple does not take that key");
+      expect(changed()).toEqual([]);
+    });
+
+    test("stopped_halfway_it_says_so", () => {
+      owner("request");
+      const words = certificate("Developer ID Application: x (TEAM123456)");
+      stub("gh", 'case "$*" in "secret list"*) ;; *APPLE_API_ISSUER*) exit 1 ;; *) cat >/dev/null ;; esac');
+      const { code, said } = owner(...words);
+      expect([code, said]).toEqual([1, "owner-apple: stopped halfway, and o/r makes no release of the Mac's until this is run again\n"]);
     });
   });
 });

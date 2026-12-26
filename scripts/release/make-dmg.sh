@@ -8,6 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(cd "$1" && pwd)"
 mkdir -p "$(dirname "$2")"
 OUT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "make-dmg: dmgbuild needs Python 3.11 or later, and python3 is $(python3 --version)" >&2; exit 1; }
 TOOLS="$(mktemp -d)"
 trap 'find "$TOOLS" -delete' EXIT
 python3 -m venv "$TOOLS/venv"
