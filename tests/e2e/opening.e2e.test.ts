@@ -246,6 +246,12 @@ describe.skipIf(!chosen)("the opening", () => {
     await Bun.sleep(500);
     const states = await drawn(app);
     console.log(`MEASURE the last Home ${process.platform}: ${states.length} state(s) of ${states[0].at.length} things in the window`);
+    // What moved, came or went from one state to the next.
+    for (const [i, { opacity, at }] of states.entries()) {
+      if (i === 0) continue;
+      const [was, is] = [states[i - 1].at, at].map((things) => things.map((thing) => JSON.stringify(thing)));
+      console.log(`MEASURE the last Home's state ${i}: opacity ${states[i - 1].opacity} -> ${opacity}; gone ${was.filter((thing) => !is.includes(thing)).slice(0, 6)}; came ${is.filter((thing) => !was.includes(thing)).slice(0, 6)}`);
+    }
     expect(states).toHaveLength(1);
     expect(states[0].at.filter(([text]) => text.startsWith("Kept, ")).length).toBeGreaterThanOrEqual(4);
     const titles = await titlesOf(app);
