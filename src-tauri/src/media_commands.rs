@@ -31,21 +31,10 @@ pub async fn retry_lyrics(context: tauri::State<'_, AppContext>) -> Result<bool,
 }
 
 /// The album cover or the YouTube thumbnail at `url` as a `data:` URL (`None` when it cannot be had).
-/// Only iTunes covers and YouTube's image hosts (and, in a control build, the e2e's local iTunes and
-/// local YouTube Music: `crate::app_state::local_itunes`, `crate::app_state::local_innertube`).
+/// Which hosts they come from is `crate::pictures`'s to say.
 #[tauri::command]
-pub async fn artwork_data_url(url: String) -> Option<String> {
-    let dir = linea_core::artwork::default_artwork_dir();
-    #[cfg(feature = "control")]
-    let fetched = linea_core::artwork::artwork_data_url_also(
-        &url,
-        &dir,
-        linea_core::artwork::LocalImages { covers: crate::app_state::local_itunes(), thumbnails: crate::app_state::local_innertube() },
-    )
-    .await;
-    #[cfg(not(feature = "control"))]
-    let fetched = linea_core::artwork::artwork_data_url(&url, &dir).await;
-    fetched.map_err(|error| tracing::warn!(%error, "cover not fetched")).ok()
+pub async fn artwork_data_url(context: tauri::State<'_, AppContext>, url: String) -> Result<Option<String>, String> {
+    Ok(context.pictures.get(&url).await)
 }
 
 #[cfg(test)]

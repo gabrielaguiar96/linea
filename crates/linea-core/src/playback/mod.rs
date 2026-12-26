@@ -1,6 +1,7 @@
 //! What is playing, where it is, and which lyric line is active.
 
 mod active_line;
+mod ahead;
 mod auxiliary;
 mod bell;
 mod fake_source;

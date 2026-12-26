@@ -30,6 +30,7 @@ use crate::aux_settings::AuxStore;
 use crate::bridge::preference::PreferenceStore;
 use crate::bridge::server::Served;
 use crate::captions::VideoCaptions;
+use crate::pictures::Pictures;
 use crate::player::store;
 use crate::player::window::WindowWatch;
 use crate::ytmusic::home::Home;
@@ -55,6 +56,8 @@ pub struct AppContext {
     pub home: Home,
     /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `linea_sync::fetch::SearchedAudio`).
     pub youtube_music: YouTubeMusic,
+    /// The covers and thumbnails the page asks for, and the next song's.
+    pub pictures: Arc<Pictures>,
     /// What the person wants under the lyrics; changed by `aux_settings::set_aux` alone.
     pub aux: AuxStore,
     /// What the browser's extension says, and what it may ask (`crate::bridge`).
@@ -226,13 +229,15 @@ impl AppContext {
         #[cfg(not(feature = "control"))]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
         let browser = BrowserCell::default();
-        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), player: Some(player.clone()), browser: Some(browser.clone()) };
+        let pictures = Arc::new(Pictures::default());
+        let options = HubOptions { artwork: Some(artwork), pictures: Some(pictures.clone()), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), player: Some(player.clone()), browser: Some(browser.clone()) };
         // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
         let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
         let (hub, aux) = (PlaybackHub::with_options(followed, Arc::new(resolver), options), AuxStore::open(config));
         hub.set_aux_prefs(aux.get());
         Self {
             hub,
+            pictures,
             aux,
             router,
             player,
