@@ -49,7 +49,8 @@ pub struct Program {
 pub enum Turn {
     /// The sync's: the restart of a server that is down is part of its turn.
     Asr,
-    /// The translation's: only the request is, since a restart loads GB; and its server has the processor that others leave.
+    /// The translation's: only the request is, since a restart loads GB; and its server has the processor that others leave, or
+    /// none of it for a while.
     Batch,
 }
 
@@ -148,6 +149,9 @@ impl Running {
             Turn::Batch => Priority::Low,
         };
         let mut process = spawn_guarded_at(priority, &mut (program.command)(port), Stdio::null(), Stdio::piped())?;
+        if program.turn == Turn::Batch {
+            program.accelerator.serves_batches(process.pause());
+        }
         let tail = Tail::default();
         if let Some(stderr) = process.take_stderr() {
             let (lines, ended) = (tail.clone(), tail.ended.clone());

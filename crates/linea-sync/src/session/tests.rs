@@ -221,6 +221,9 @@ struct FakeAsr {
     warm_hold: Option<Hold>,
     /// Getting ready fails with this.
     warm_error: Mutex<Option<AsrError>>,
+    accelerator: Accelerator,
+    /// Of each call, whether it had the machine to itself.
+    alone: Mutex<Vec<bool>>,
 }
 
 impl FakeAsr {
@@ -238,6 +241,8 @@ impl FakeAsr {
             warms: AtomicUsize::new(0),
             warm_hold: None,
             warm_error: Mutex::new(None),
+            accelerator: Accelerator::default(),
+            alone: Mutex::default(),
         }
     }
 }
@@ -259,6 +264,7 @@ impl Transcriber for FakeAsr {
         assert_eq!(language, "en");
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         assert!(call < 100, "the session never stops transcribing");
+        self.alone.lock().unwrap().push(self.accelerator.waits_for_times());
         if let Some(error) = self.error.lock().unwrap().take() {
             return Err(error);
         }
@@ -473,6 +479,7 @@ impl Rig {
                     }
                     Ok(())
                 }),
+                accelerator: self.asr.accelerator.clone(),
             },
         )
     }
@@ -556,6 +563,24 @@ async fn first_correction_comes_from_the_playhead_chunk() {
     assert_eq!(first.len(), 45);
     assert_shift(&first, 0..45, -3_000);
     assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::Corrected)));
+}
+
+/// The translator stands aside for the chunks that may give the first times, and for no other: with one it would wait for the
+/// whole song.
+#[tokio::test(start_paused = true)]
+async fn only_the_chunks_before_the_first_times_have_the_machine_to_themselves() {
+    let rig = Rig::new(FakeFetcher::with_id("vid-a"));
+    collect(rig.start(synced_lines())).await;
+    let alone = rig.asr.alone.lock().unwrap().clone();
+    assert!(alone.len() > 5 && alone[0] && !alone[1..].contains(&true), "{alone:?}");
+    assert!(!rig.asr.accelerator.waits_for_times());
+
+    // Without a line of its own in the audio, a song has no first times to wait for.
+    let rig = Rig::with_audio(FakeFetcher::with_id("vid-a"), Vec::new());
+    collect(rig.start(synced_lines())).await;
+    let alone = rig.asr.alone.lock().unwrap().clone();
+    assert!(alone.len() > 5 && !alone[..3].contains(&false) && !alone[3..].contains(&true), "{alone:?}");
+    assert!(!rig.asr.accelerator.waits_for_times());
 }
 
 #[tokio::test(start_paused = true)]

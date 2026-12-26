@@ -46,8 +46,8 @@ fn each_opus_engine_gets_its_own_token() {
 #[test]
 fn batch_size_follows_engine_and_backend() {
     for on_gpu in [true, false] {
-        assert_eq!(batch_size(Engine::OpusEnPt, on_gpu), 16);
-        assert_eq!(batch_size(Engine::OpusItcPt, on_gpu), 16);
+        assert_eq!(batch_size(Engine::OpusEnPt, on_gpu), 4);
+        assert_eq!(batch_size(Engine::OpusItcPt, on_gpu), 4);
     }
     assert_eq!((batch_size(Engine::Qwen, true), batch_size(Engine::Qwen, false)), (8, 1));
 }

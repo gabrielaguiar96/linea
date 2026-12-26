@@ -39,11 +39,12 @@ pub fn route(source: &str, target: Target) -> Option<Engine> {
     })
 }
 
-/// How many lines go at a time. On a GPU, as many as Qwen translates in some 3 s, which is how long a chunk of the sync
-/// may have one beside it; on the CPU, what a person waits for the first line. Opus-MT always runs on the CPU.
+/// How many lines go at a time: a chunk of the sync may have a batch beside it, and a person waits one for the first line. On a
+/// GPU, as many as Qwen translates in some 3 s. Opus-MT, always on the CPU, takes 1 s for its 4; with 16 it would end the lyrics
+/// a third sooner, and hold the sync for 2.5 s.
 pub fn batch_size(engine: Engine, on_gpu: bool) -> usize {
     match (engine, on_gpu) {
-        (Engine::OpusEnPt | Engine::OpusItcPt, _) => 16,
+        (Engine::OpusEnPt | Engine::OpusItcPt, _) => 4,
         (Engine::Qwen, true) => 8,
         (Engine::Qwen, false) => 1,
     }

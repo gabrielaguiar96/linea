@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use linea_runtime::Accelerator;
 use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 
@@ -121,6 +122,9 @@ pub enum SyncUpdate {
 /// Room for the updates the receiver has not read yet.
 const CHANNEL: usize = 128;
 const SAMPLE_RATE: u64 = 16_000;
+/// The chunks that have the machine to themselves while a song has no times from its audio: nearly always the first one gives
+/// them. Of a song whose audio never does, the translation waits for these and no more.
+const ALONE: u32 = 3;
 /// Longer tracks are not synced: a 1 h track would hold ~0.9 GB of PCM at once.
 const MAX_DURATION_MS: u64 = 20 * 60 * 1000;
 
@@ -136,6 +140,8 @@ pub(crate) struct Hooks {
     pub prepare: Prepare,
     pub on_chunk: Arc<dyn Fn(u64, u64) + Send + Sync>,
     pub runtime: Arc<dyn Fn() -> Result<(), AsrError> + Send + Sync>,
+    /// The speech server's.
+    pub accelerator: Accelerator,
 }
 
 /// Starts the session for `request` on the current tokio runtime. `playhead` is read before each
@@ -159,6 +165,7 @@ pub fn run(
         }),
         on_chunk: Arc::new(|_, _| {}),
         runtime: Arc::new(check_windows_runtime),
+        accelerator: Accelerator::global().clone(),
     };
     run_with(request, playhead, fetcher, page, asr, cache, hooks)
 }
@@ -548,6 +555,7 @@ impl Session {
         let mut unkept = false;
         // For the log: chunks sent to the speech server, and silent ones covered without it.
         let (mut sent, mut silent) = (0u32, 0u32);
+        let mut first_times = None;
         loop {
             self.catch_up(supply, heard, &visited, last_end).await;
             if turn != supply.turn {
@@ -588,6 +596,11 @@ impl Session {
             } else {
                 (self.hooks.on_chunk)(start, end);
                 sent += 1;
+                if self.sent.is_some() || sent > ALONE {
+                    first_times = None;
+                } else if first_times.is_none() {
+                    first_times = Some(self.hooks.accelerator.first_times());
+                }
                 let asked = std::time::Instant::now();
                 let wav = wav_bytes(&track.pcm, start, end);
                 drop(track);

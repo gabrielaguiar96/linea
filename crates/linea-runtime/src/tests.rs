@@ -189,6 +189,51 @@ async fn batches_run_freely_without_asr() {
     assert_eq!(*order.lock().unwrap(), ["next"]);
 }
 
+/// Whether the system has the process stopped. It is told so by its watchdog, a moment later.
+#[cfg(unix)]
+fn is_stopped(pid: &str, expected: bool) -> bool {
+    let stopped = || {
+        let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim_start().starts_with('T')
+    };
+    (0..250).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        stopped() == expected
+    })
+}
+
+/// A chunk stops the translator's servers only while the first times are waited for, those that start meanwhile too.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_chunk_that_may_give_the_first_times_has_the_machine_to_itself() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let server = || {
+        let mut process = linea_proc::spawn_guarded(Command::new("/bin/sh").args(["-c", "echo $$; exec sleep 60"]), Stdio::piped(), Stdio::null()).unwrap();
+        let mut pid = String::new();
+        BufReader::new(process.take_stdout().unwrap()).read_line(&mut pid).unwrap();
+        (process, pid.trim().to_string())
+    };
+    let accelerator = Accelerator::default();
+    let (first, pid) = server();
+    accelerator.serves_batches(first.pause());
+    let chunk = accelerator.asr();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(is_stopped(&pid, false), "beside a chunk of a song that has its times");
+    let waiting = accelerator.first_times();
+    assert!(is_stopped(&pid, true));
+    let (second, other) = server();
+    accelerator.serves_batches(second.pause());
+    assert!(is_stopped(&other, true), "one that starts meanwhile");
+    drop(chunk);
+    assert!(is_stopped(&pid, false) && is_stopped(&other, false), "between two chunks");
+    let chunk = accelerator.asr();
+    assert!(is_stopped(&pid, true));
+    drop(waiting);
+    assert!(is_stopped(&pid, false), "once the times are there");
+    drop((chunk, first, second));
+}
+
 // --- what Windows must have ---
 
 #[test]
