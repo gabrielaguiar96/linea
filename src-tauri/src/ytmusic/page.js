@@ -9,7 +9,7 @@
 //   play() pause() seek(ms) stop()   of that song; after `stop` there is none
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
-//   home(again) more()               the Home (the one the page came with, or a new one), and its next shelves
+//   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
 //   radio(id) open(id) pairs(ids)    a song's radio; the songs of an album, playlist or mix; songs with their clips
 //   answers(n)                       what came of one of these five, by the number it returned: `{ state: "waiting" |
 //                                    "failed" }`, or `{ state: "done", signedIn, answer }`, once; failed after 10 s with
@@ -40,6 +40,8 @@ try {
 const NO_CLIP = "MUSIC_VIDEO_TYPE_ATV";
 /** How long the page is given to answer; signed in, it leaves some of its first asks with no answer at all. */
 const ANSWER_MS = 10_000;
+/** With no Home, the page asks for it again this long after it began, or asked last: whichever comes first is the answer. */
+const HOME_AGAIN_MS = 3_000;
 /** `HTMLMediaElement.HAVE_FUTURE_DATA`: from here on it could play. */
 const COULD_PLAY = 3;
 const FRAME_MS = 16;
@@ -367,6 +369,8 @@ const listed = (body) => (body && body.contents ? kept(body.contents) : null);
  */
 let home = null;
 let drawnAt = null;
+/** When the Home was last asked for, by whichever ask: the page begins with one. */
+let homeAskedAt = Date.now();
 const HOME = "FEmusic_home";
 const MARK = "ytmusic-browse-response yt-next-continuation";
 const DOWN_MS = 60;
@@ -391,7 +395,8 @@ const give = (one, at) => {
 };
 const takeHome = (one) => {
   if (!one.again) home ??= drawnHome();
-  if (home && (!one.again || home.order > one.after)) give(one, 0);
+  if (home && (!one.again || home.order > one.after)) return give(one, 0);
+  if (Date.now() - homeAskedAt >= HOME_AGAIN_MS && Date.now() - one.askedAt < ANSWER_MS) goHome();
 };
 const takeMore = (one) => {
   if (!home || home.given === 0) return settle(one, null); // not of the Home that Linea has
@@ -462,6 +467,10 @@ const visit = (endpoint) => {
   app.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));
   return true;
 };
+const goHome = () => {
+  homeAskedAt = Date.now();
+  return visit({ browseEndpoint: { browseId: HOME } });
+};
 
 window.__linea = {
   snapshot() {
@@ -509,7 +518,7 @@ window.__linea = {
 
   home(again) {
     const one = begin("home", { again, after: home?.order ?? 0, take: takeHome });
-    if (again && !visit({ browseEndpoint: { browseId: HOME } })) settle(one, null);
+    if (again && !goHome()) settle(one, null);
     return one.n;
   },
   more() {
