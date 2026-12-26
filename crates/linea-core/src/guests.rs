@@ -20,7 +20,7 @@ const AND: [&str; 20] = [
 /// capital ("Música (Com Amor)").
 const COMMON_WORDS: [&str; 7] = ["com ", "con ", "avec ", "mit ", "met ", "med ", "cu "];
 /// The artists with a comma in their name, small letters: it parts no two guests.
-const WITH_A_COMMA: [&str; 3] = ["tyler, the creator", "earth, wind & fire", "crosby, stills & nash"];
+pub(crate) const WITH_A_COMMA: [&str; 3] = ["tyler, the creator", "earth, wind & fire", "crosby, stills & nash"];
 /// The openings the song's own title may have in English: there a lone "a" or "i" is a name's, unless it ends a list.
 const ENGLISH: usize = 5;
 

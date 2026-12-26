@@ -829,6 +829,23 @@ mod resolver_tests {
         assert_eq!((out.origin, asked), (ResolutionOrigin::NotFound, 0));
     }
 
+    /// LRCLIB has it, and nothing is sung in it: what the video's page shows is of its sung version.
+    #[tokio::test(start_paused = true)]
+    async fn an_instrumental_never_gets_youtube_musics_words() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let silent = Some(ProviderHit { exact: true, instrumental: true, ..Default::default() });
+        for (lrclib_ms, ytm_ms) in [(100, 0), (0, 100)] {
+            let dir = tempfile::tempdir().unwrap();
+            let after = |hit, ms| Arc::new(After(hit, Duration::from_millis(ms), Default::default()));
+            let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+            let r = Resolver::with_ytm(after(silent.clone(), lrclib_ms), Arc::new(StaticProvider("netease", None)), cache, Some(after(from_ytm(), ytm_ms)));
+            let foreseen = AtomicBool::new(false);
+            let out = r.resolve_foreseen(&LyricsTrackRequest { video_id: Some("lineaTest01".into()), ..request() }, || foreseen.store(true, Ordering::SeqCst)).await;
+            assert_eq!((out.document, out.origin, out.provider_failed), (None, ResolutionOrigin::NotFound, false));
+            assert!(!foreseen.load(Ordering::SeqCst), "no lyrics were promised");
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_ytm_failure_never_retries() {
         let dir = tempfile::tempdir().unwrap();
@@ -986,6 +1003,7 @@ mod resolver_tests {
             (Some(198_000), Some(215_000), false, ResolutionOrigin::Lrclib), // it only resembles the track
             (Some(198_000), Some(240_000), true, ResolutionOrigin::Lrclib),
             (None, Some(214_000), true, ResolutionOrigin::Lrclib),
+            (Some(198_000), None, true, ResolutionOrigin::Lrclib), // nobody says whose its times are
         ] {
             let (r, _dir) = resolver(StaticProvider("lrclib", of_length("lrclib", lrclib, true)), StaticProvider("netease", of_length("netease", netease, exact)));
             assert_eq!(r.resolve(&request()).await.origin, origin, "{lrclib:?} {netease:?} {exact}");
