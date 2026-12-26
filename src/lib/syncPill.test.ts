@@ -5,12 +5,13 @@ import { SYNC_CUE_MS, SYNC_PILL_BAND, shownSyncPill, syncPill, syncPillIsCue, sy
 describe("syncPill", () => {
   const RUNNING = [{ status: "finding-audio" }, { status: "downloading-audio" }, { status: "preparing", percent: 41.6 }, { status: "transcribing" }] as const;
 
-  test("a running sync says only that it is syncing, over lyrics with or without timing", () => {
-    // The owner's decision (2026-12-17): "Sincronizando", the step out of the text.
+  test("a running sync says only that it is syncing, but for the first time's download, over lyrics with or without timing", () => {
+    // The owner's decision (2026-12-17): "Sincronizando", the step out of the text; and of 2026-12-26: the one long download is said.
     for (const sync of RUNNING) {
       for (const synced of [false, true]) {
-        expect(syncPill(true, synced, sync, "pt-BR")).toBe("Sincronizando");
-        expect(syncPill(true, synced, sync, "en")).toBe("Syncing");
+        const downloads = sync.status === "preparing";
+        expect(syncPill(true, synced, sync, "pt-BR")).toBe(downloads ? "Primeira vez: baixando 500 MB" : "Sincronizando");
+        expect(syncPill(true, synced, sync, "en")).toBe(downloads ? "First time: downloading 500 MB" : "Syncing");
       }
     }
   });

@@ -326,7 +326,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
     // The field is the only search there, and there is no cover to change for the clip; the forms and the queue stay.
     const buttons = await evaluate("JSON.stringify([...document.querySelectorAll('[data-regular-chrome] button')].map((b) => b.dataset.action ?? b.dataset.playerTab ?? b.dataset.view))");
-    expect(JSON.parse(buttons)).toEqual(["hideWindow", "minimize", "oneColumn", "twoColumns", "dock", "queue"]);
+    expect(JSON.parse(buttons)).toEqual(["hideWindow", "minimize", "oneColumn", "twoColumns", "dock", "queue", "account"]);
     const query = (text: string) =>
       evaluate(`(() => { const field = document.querySelector('[data-home-search]'); field.value = ${JSON.stringify(text)}; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()`);
     const scrolled = () => evaluate("(() => { const home = document.querySelector('[data-home]'); return JSON.stringify([getComputedStyle(home).visibility, home.scrollTop]); })()");
@@ -358,8 +358,10 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   const shares = process.platform !== "darwin" || process.env.LINEA_YTMUSIC_STORED === "1";
   const signIn = () => evaluate("document.querySelector('[data-sign-in]')?.dataset.signIn ?? 'closed'");
   const sheet = async () => (await ctlOk("player", "sheet", "document.querySelector('h1')?.textContent ?? ''")) as { value: string; at: { x: number; y: number; width: number; height: number } };
-  /** The invitation, and Google's page in its place in the sheet. */
+  /** The way in from the window's bar, and Google's page in its place in the sheet. */
   async function sheetOpens() {
+    await until("nobody is in, as YouTube Music says", async () => (await evaluate("document.querySelector('[data-account]')?.dataset.account ?? ''")) === "out");
+    await ctlOk("click", "[data-action=account]");
     await ctlOk("click", "[data-action=signIn]");
     await until("Google's page", async () => (await signIn()) === "open");
     await until("in its place", async () => (await sheet()).at.x > 0);
@@ -427,7 +429,6 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect((await titles())[0]).toBe(GRID_TITLE);
     expect(JSON.stringify(made)).not.toMatch(/Ouça|Linea|lineaplay|PLlinea|RDlinea/i);
     console.log(`MEASURE signed in after ${ms} ms, the person's Home ${shelves} ms later`);
-    expect(await evaluate("String(document.querySelector('[data-home-invite]'))")).toBe("null");
     // The way out is the last of the window's bar.
     expect(await evaluate("[...document.querySelectorAll('[data-optic=top-bar] button')].at(-1)?.dataset.action ?? ''")).toBe("account");
     // The page leaves its first asks with no answer: the clips of the queue's songs are asked for again soon.
@@ -587,9 +588,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("silence", async () => ytmusic.sounds().every((sound) => sound.toMs !== null) && (await state()).player?.status.status === "paused");
     await until("signed out", async () => log().includes("signed out of YouTube Music"));
     const calls = ytmusic.calls().length; // the page before may have asked until it closed
-    const ms = await until("the invitation", async () => (await evaluate("String(document.querySelector('[data-home-invite]') !== null)")) === "true");
+    const ms = await until("a Home of nobody's", async () => (await titles()).includes("Músicas para começar"));
+    expect(await evaluate("document.querySelector('[data-account]')?.dataset.account ?? ''")).toBe("out");
     console.log(`MEASURE signed out, a Home of nobody's ${ms} ms later`);
-    expect(await titles()).toContain("Músicas para começar");
     expect(await titles()).not.toContain("Ouça de novo");
     expect(kept()).not.toContain("Ouça de novo");
     // The song waits where it was, and plays with no account.
@@ -648,6 +649,38 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       ytmusic.options.documentMs = 0;
     }
     await until("the next Home", async () => (await titles()).length >= 2 && (await covers()) > 0);
+  }, 120_000);
+
+  test("while_the_first_home_does_not_come_a_search_answers_and_a_song_plays_and_it_says_so_in_time", async () => {
+    await nobody();
+    await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
+    Object.assign(ytmusic.options, { drawsAtMs: 600_000, homeMs: Array(100).fill(600_000) });
+    const [openings, failed] = [ytmusic.openings(), said("no Home came")];
+    try {
+      await invokes("music_sign_out"); // a new page, with nothing kept
+      await until("the page", async () => ytmusic.openings() > openings);
+      const askedAt = Date.now();
+      await evaluate(`(() => { const field = document.querySelector('[data-home-search]'); field.value = "linea player one"; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()`);
+      await ctlOk("click", "[data-action=homeSearch]");
+      const search = await until("the result", async () => (await evaluate("String(document.querySelectorAll('[data-home-found] [data-result-index]').length)")) === "1", 5_000);
+      await ctlOk("click", "[data-home-found] [data-action=resultPlay]");
+      await plays("lineaplay01");
+      const song = Date.now() - askedAt;
+      expect([await titles(), said("no Home came")]).toEqual([[], failed]);
+      await until("the Home says so", async () => said("no Home came") > failed, 30_000);
+      // By the app's own clock, from the page that is ready: how long it takes to open is the machine's.
+      const lastAt = (what: string) => Date.parse(log().split("\n").filter((line) => line.includes(what)).at(-1)!.match(/\d{4}-\d\d-\d\dT[\d:.]+Z/)![0]);
+      const told = lastAt("no Home came") - lastAt("the YouTube Music page is ready");
+      console.log(`MEASURE with no Home: a search answers in ${search} ms, its song plays ${song} ms after the page opened, and the Home says so ${told} ms after the page is ready`);
+      expect(told).toBeGreaterThan(9_000);
+      expect(told).toBeLessThan(11_500);
+      expect((await state()).player?.status.status).toBe("playing");
+    } finally {
+      Object.assign(ytmusic.options, { drawsAtMs: 200, homeMs: [] });
+    }
+    await ctlOk("click", "[data-action=home]");
+    await invokes("music_sign_out");
+    await until("the shelves", async () => (await titles()).length >= 2);
   }, 120_000);
 
   test("a_page_whose_document_is_slow_to_come_is_waited_for", async () => {

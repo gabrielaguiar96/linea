@@ -1,7 +1,7 @@
 //! Wires the core (now-playing source, resolver, playback hub, audio sync) into the Tauri app.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
 #[cfg(feature = "control")]
@@ -11,10 +11,8 @@ use linea_core::lyrics::{LrclibProvider, LyricsCache, LyricsProvider, NetEasePro
 #[cfg(feature = "control")]
 use crate::control::local_audio::{audio_source, sync_fetcher, video_subtitles, AudioSlot, AudioSource, CaptionSlot};
 #[cfg(feature = "control")]
-use crate::control::translate::FakeTranslator;
-#[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
-use linea_core::playback::{HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, TranslationEvent, TranslationProvider, TranslationRequest};
+use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, TranslationProvider};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
 use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
@@ -24,26 +22,29 @@ use linea_sync::fetch::SearchedAudio;
 use linea_sync::fetch::{AudioFetcher, OnDemandYtDlp, Subtitles};
 use linea_sync::page::{NoPage, PageAudio, PagePart};
 use linea_sync::session::{self, SyncRequest, SyncUpdate};
-use linea_translate::cache::TranslationCache;
-use linea_translate::provision::Pins;
-use linea_translate::{Local, Translator};
+use linea_translate::Remote;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 use crate::attached::Strip;
 use crate::aux_settings::AuxStore;
 use crate::bridge::preference::PreferenceStore;
 use crate::bridge::server::Served;
 use crate::captions::VideoCaptions;
+use crate::pictures::Pictures;
 use crate::player::store;
 use crate::player::window::WindowWatch;
 use crate::ytmusic::home::Home;
 use crate::ytmusic::{Engine, Site, Storage};
 
 pub const STATE_EVENT: &str = "linea://state";
-/// How often the state reaches the UI. Mirrored by `STATE_TICK_MS` in `src/lib/autoCompact.ts`, whose
+/// How often the state reaches the UI, at least: what is new reaches it at once (`PlaybackHub::news`). Mirrored by `STATE_TICK_MS` in `src/lib/autoCompact.ts`, whose
 /// mini-player debounce is two ticks plus a margin.
 const TICK: Duration = Duration::from_millis(250);
+
+/// Linea's translations (`server/translate`). `None` until the server is published: with nowhere to ask, the tray offers none.
+#[cfg(not(feature = "control"))]
+const TRANSLATIONS_URL: Option<&str> = None;
 
 /// Shared app objects: the hub follows the router, which picks the clock owner by its one rule
 /// (spec 4.2, `SourceRouter`): the fake source (control builds only), Linea's YouTube player and
@@ -60,8 +61,14 @@ pub struct AppContext {
     pub home: Home,
     /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `linea_sync::fetch::SearchedAudio`).
     pub youtube_music: YouTubeMusic,
+    /// The covers and thumbnails the page asks for, and the next song's.
+    pub pictures: Arc<Pictures>,
+    /// The sync's, which the ticker lets rest (`OnDemandServer::rest`).
+    speech: Arc<OnDemandServer>,
     /// What the person wants under the lyrics; changed by `aux_settings::set_aux` alone.
     pub aux: AuxStore,
+    /// There is a server to have the translation from.
+    pub translates: bool,
     /// What the browser's extension says, and what it may ask (`crate::bridge`).
     pub bridge: Arc<Served>,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
@@ -77,9 +84,6 @@ pub struct AppContext {
     /// The captions a video has with `LINEA_SYNC_OFFLINE=1`; set by the control CLI (`captions`).
     #[cfg(feature = "control")]
     pub captions: CaptionSlot,
-    /// With `LINEA_TRANSLATE_FAKE`, who translates; the control CLI holds it (`translate-fake`).
-    #[cfg(feature = "control")]
-    pub fake_translator: Option<Arc<FakeTranslator>>,
 }
 
 /// Where the player and the searches go: YouTube's own, and in the control build the fakes its tests name.
@@ -228,28 +232,28 @@ impl AppContext {
             Some(engine) => Arc::new(PlayersPage { player: player.clone(), engine: engine.clone() }),
             None => Arc::new(NoPage),
         };
-        #[cfg(feature = "control")]
-        let fake_translator = FakeTranslator::of_env(std::env::var("LINEA_TRANSLATE_FAKE").ok().as_deref()).map(Arc::new);
-        let translation = AuxTranslation::new(&cache);
-        #[cfg(feature = "control")]
-        let translation = match &fake_translator {
-            Some(fake) => AuxTranslation { translator: fake.clone(), cache: TranslationCache::new(cache.join("translations-fake")) },
-            None => translation,
-        };
-        let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, page, cache));
+        let translations = cache.join("translations");
+        let translation = translations_url().map(|url| Arc::new(Remote::new(&url, translations)) as Arc<dyn TranslationProvider>);
+        let translates = translation.is_some();
+        let speech = Arc::new(OnDemandServer::new(cache.clone(), crate::helpers::mac_crispasr()));
+        let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, page, speech.clone(), cache));
         #[cfg(feature = "control")]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::with_base_url(local_itunes().map_or(ITUNES_SEARCH_URL.to_string(), |url| format!("{url}/search"))));
         #[cfg(not(feature = "control"))]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
         let browser = BrowserCell::default();
-        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), translation: Some(Arc::new(translation)), player: Some(player.clone()), browser: Some(browser.clone()) };
+        let pictures = Arc::new(Pictures::default());
+        let options = HubOptions { artwork: Some(artwork), pictures: Some(pictures.clone()), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), translation, player: Some(player.clone()), browser: Some(browser.clone()) };
         // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
         let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
         let (hub, aux) = (PlaybackHub::with_options(followed, Arc::new(resolver), options), AuxStore::open(config));
         hub.set_aux_prefs(aux.prefs());
         Self {
             hub,
+            pictures,
+            speech,
             aux,
+            translates,
             router,
             player,
             engine,
@@ -264,8 +268,6 @@ impl AppContext {
             sync_audio,
             #[cfg(feature = "control")]
             captions: given_captions,
-            #[cfg(feature = "control")]
-            fake_translator,
         }
     }
 
@@ -292,6 +294,14 @@ fn provider_base_url(env: Option<&str>, default: &str) -> String {
         Some(url) if !url.is_empty() => url.to_string(),
         _ => default.to_string(),
     }
+}
+
+/// Where the translations are asked for. A control build never asks the real server: it has the one `LINEA_TRANSLATE_URL` names, or none.
+fn translations_url() -> Option<String> {
+    #[cfg(not(feature = "control"))]
+    return TRANSLATIONS_URL.map(str::to_string);
+    #[cfg(feature = "control")]
+    Some(provider_base_url(std::env::var("LINEA_TRANSLATE_URL").ok().as_deref(), "")).filter(|url| !url.is_empty())
 }
 
 /// `LINEA_ITUNES_URL` (control builds only; release builds always ask Apple): the base of a local
@@ -347,8 +357,8 @@ struct AudioSync {
 impl AudioSync {
     /// Starts nothing: the first session that needs the speech server starts it (the model is a
     /// first-use download, and the server holds GB of RAM), and the same holds for yt-dlp.
-    fn new(fetcher: Arc<dyn AudioFetcher>, page: Arc<dyn PageAudio>, cache: PathBuf) -> Self {
-        Self { fetcher, page, asr: Arc::new(OnDemandServer::new(cache.clone(), crate::helpers::mac_crispasr())), cache }
+    fn new(fetcher: Arc<dyn AudioFetcher>, page: Arc<dyn PageAudio>, asr: Arc<dyn Transcriber>, cache: PathBuf) -> Self {
+        Self { fetcher, page, asr, cache }
     }
 }
 
@@ -366,7 +376,9 @@ impl SyncProvider for AudioSync {
         };
         let mut updates = session::run(request, playhead, self.fetcher.clone(), self.page.clone(), self.asr.clone(), self.cache.clone());
         let (tx, rx) = mpsc::channel(16);
+        let in_use = self.asr.in_use();
         tokio::spawn(async move {
+            let _in_use = in_use; // for as long as the session goes on
             loop {
                 tokio::select! {
                     // The hub dropped the receiver: dropping `updates` stops the session.
@@ -381,29 +393,6 @@ impl SyncProvider for AudioSync {
             }
         });
         rx
-    }
-}
-
-/// The hub's translation: one `linea_translate::session` per lyrics, with one translator for the app's whole life.
-struct AuxTranslation {
-    translator: Arc<dyn Translator>,
-    cache: TranslationCache,
-}
-
-impl AuxTranslation {
-    /// Starts nothing and downloads nothing: the first lyrics to translate do, each engine when it is needed.
-    fn new(cache: &Path) -> Self {
-        Self { translator: Arc::new(Local::new(cache, Pins::default())), cache: TranslationCache::new(cache.join("translations")) }
-    }
-}
-
-impl TranslationProvider for AuxTranslation {
-    fn start(&self, request: TranslationRequest, playhead: watch::Receiver<Option<usize>>) -> mpsc::Receiver<TranslationEvent> {
-        linea_translate::session::run(request, playhead, self.translator.clone(), self.cache.clone())
-    }
-
-    fn release(&self) {
-        self.translator.release();
     }
 }
 
@@ -424,8 +413,8 @@ fn sync_event(update: SyncUpdate) -> SyncEvent {
 /// The wall clock the hub's positions are read with (`linea_core::playback::now_ms`).
 pub use linea_core::playback::now_ms;
 
-/// 4 Hz: tell the player what the OS did to the window, detect track changes, resolve lyrics, and
-/// push the state to the UI.
+/// 4 Hz, and at once when there is something new to show: tell the player what the OS did to the window, detect track
+/// changes, resolve lyrics, and push the state to the UI.
 pub fn start_ticker(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -434,10 +423,17 @@ pub fn start_ticker(app: &AppHandle) {
             crate::player::window::watch_main(&app);
             let state = hub.tick(now_ms()).await;
             crate::attached::refresh_with(&app, &state);
+            app.state::<AppContext>().speech.rest(Instant::now(), left_of(&state));
             let _ = app.emit_to("main", STATE_EVENT, &state);
-            tokio::time::sleep(TICK).await;
+            let _ = tokio::time::timeout(TICK, hub.news()).await;
         }
     });
+}
+
+/// How long until the track that plays ends, when that is known; `None` with none playing.
+fn left_of(state: &AppState) -> Option<Duration> {
+    let np = state.now_playing.as_ref().filter(|np| np.playing)?;
+    Some(Duration::from_millis(np.duration_ms?.saturating_sub(state.position_ms?)))
 }
 
 #[cfg(test)]
@@ -508,6 +504,35 @@ mod tests {
             video_id: None,
             detected_at: std::time::Instant::now(),
         }
+    }
+
+    /// A server that is in use as long as somebody holds it, and speech for nobody.
+    struct Counted(OnDemandServer);
+    #[async_trait::async_trait]
+    impl Transcriber for Counted {
+        async fn transcribe(&self, _: Vec<u8>, _: &str) -> Result<Vec<Word>, AsrError> {
+            unreachable!("nothing is downloaded")
+        }
+        fn in_use(&self) -> Option<linea_sync::asr::InUse> {
+            self.0.in_use()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_speech_server_is_in_use_from_the_start_of_a_session_to_its_end() {
+        let cache = tempfile::tempdir().unwrap();
+        let asr = Arc::new(Counted(OnDemandServer::new(cache.path().to_path_buf(), None)));
+        let sync = AudioSync::new(Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(None) }), Arc::new(NoPage), asr.clone(), cache.path().to_path_buf());
+        assert!(!asr.0.is_in_use());
+        let rx = sync.start(request(), Arc::new(|| Some(0)));
+        assert!(asr.0.is_in_use(), "before anything of it runs");
+        drop(rx);
+        let ends = async {
+            while asr.0.is_in_use() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), ends).await.expect("the session let it go in 5 s");
     }
 
     #[tokio::test]

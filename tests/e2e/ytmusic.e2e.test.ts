@@ -190,10 +190,15 @@ const goesOnFrom = (fromMs: number) =>
     const { player, positionMs } = await state();
     return player?.status.status === "playing" && (positionMs ?? 0) > fromMs - 1_500 && (positionMs ?? 0) < fromMs + 4_000;
   });
-/** The page's webview is gone, and none comes until something asks for it. */
-async function noPage() {
-  if ((await ctl("player", "page", "1")).code === 0) await ctlOk("player", "crash");
+/** The page dies as its song plays: the app opens another by itself. */
+async function pageDies() {
+  await ctlOk("player", "crash");
   expect(await until(async () => (await ctl("player", "page", "1")).code !== 0)).toBe(true);
+}
+/** With nothing playing: the page's webview is gone, and none comes until something asks for it. It is the crash that says so,
+ *  which only a webview can take: one that is still opening may answer no more than none does. */
+async function noPage() {
+  expect(await until(async () => (await ctl("player", "crash")).code !== 0)).toBe(true);
 }
 /** The picture the clip has in two columns as they first are, and in a window of 1280 x 780: by the pixels of the screen, which
  *  a Mac's own has twice of. */
@@ -219,6 +224,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     await play("lineaplay01");
     await showTheClip();
+    // Its screen is there before the page is: the first page of a slow machine is still opening, or is given up for another.
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
   }, TEST_LIMIT);
 
   // YouTube chooses the picture by the size the page has then.
@@ -249,7 +256,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("player", "play", "0");
     await loaded("lineaplong1");
     // In a page that comes anew too.
-    await noPage();
+    await pageDies();
     await ctlOk("player", "play", "1");
     await loaded("lineaplay01");
     await ctlOk("click", "[data-action=expand]");
@@ -294,7 +301,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await showTheClip();
     expect(await screenIs("youtube", 960, 530)).toBe(true);
     await Bun.sleep(1_200); // the size of the clip is the one it rests at
-    await noPage(); // one that opens at that size
+    await pageDies(); // one that opens at that size
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     expect(await until(inPlace)).toBe(true);
@@ -314,7 +321,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(sounds()).toHaveLength(soundsBefore);
     // The page dies with one asked for: the next one finds nothing.
     await page(`(localStorage.setItem("yt-player-quality", JSON.stringify({ data: JSON.stringify({ quality: 144 }) })), 1)`);
-    await noPage();
+    await pageDies();
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     expect(await picture()).toMatchObject({ quality: bigger.quality, kept: null });
@@ -639,8 +646,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     }
     // The bar once it is there: the size it takes at its way's end is its own.
     expect(await screenIs("bar", 600, 70)).toBe(true);
-    // A line longer than the bar's place is cut at its own end, on the left for Arabic: its first word is there.
-    const inBar = async () => JSON.parse(await evaluate(`JSON.stringify((() => { const bar = document.querySelector('.bar-line'); const text = [...bar.childNodes].find((node) => node.nodeType === 3 && node.data.trim() !== ''); const from = text.data.search(/\\S/); const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + 1); const [first, box] = [range.getBoundingClientRect(), bar.getBoundingClientRect()]; return { text: text.data.trim().slice(0, 5), cut: bar.scrollWidth > bar.clientWidth, first: [first.left - box.left, box.right - first.right], box: box.width }; })())`)) as { text: string; cut: boolean; first: [number, number]; box: number };
+    // A line longer than the bar's place ends in the row under it, both from the right for Arabic: its first word is there.
+    const inBar = async () => JSON.parse(await evaluate(`JSON.stringify((() => { const bar = document.querySelector('.bar-line'); const text = [...bar.childNodes].find((node) => node.nodeType === 3 && node.data.trim() !== ''); const from = text.data.search(/\\S/); const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + 1); const [first, box] = [range.getBoundingClientRect(), bar.getBoundingClientRect()]; const end = document.querySelector('[data-bar-row=end]'); return { text: text.data.trim().slice(0, 5), cut: bar.scrollWidth > bar.clientWidth, whole: end === null ? null : bar.textContent.trim() + ' ' + end.textContent.trim(), first: [first.left - box.left, box.right - first.right], box: box.width }; })())`)) as { text: string; cut: boolean; whole: string | null; first: [number, number]; box: number };
     const arabic = ROWS_SONG.lrc.split("\n").findIndex((line) => /[\u0600-\u06ff]/.test(line));
     const atMs = (([, m, s]) => (Number(m) * 60 + Number(s)) * 1000)(/\[(\d+):([\d.]+)\]/.exec(ROWS_SONG.lrc.split("\n")[arabic])!);
     await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", String(atMs + 300), "--paused");
@@ -655,9 +662,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const long = await inBar();
     console.log(`MEASURE arabic in the bar ${process.platform}: ${JSON.stringify(long)}`);
     await shot("bar-arabic");
-    expect(long.cut).toBe(true);
+    expect(long.cut).toBe(false);
+    expect(long.whole).toBe(ROWS_SONG.lrc.split("\n")[arabic].replace(/^\[[^\]]*\]\s*/, "").trim());
     expect(long.first[1]).toBeGreaterThanOrEqual(-0.5);
-    expect(long.first[1]).toBeLessThan(2);
+    expect(long.first[0]).toBeGreaterThan(0);
     await ctlOk("window", "--size", "600x70");
     await ctlOk("click", "[data-action=expand]");
     expect(await screenIs("column", 600, 600)).toBe(true);
@@ -1150,26 +1158,23 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const corner = async () => (({ x, y }) => [x, y])((await placedOnScreen(evaluate)).window);
     const { window, area } = await placedOnScreen(evaluate);
     const edge = cornerAt(window, area, process.platform);
-    // On a slow machine the border may be taken only as the way ends, and the form's size is the last one then: that tells nothing
-    // of the hand, and it is taken again. Three times over would be the way's own doing.
-    let taken: number[];
-    for (let time = 1; ; time++) {
-      await ctlOk("window", "--at", `${edge.x},${edge.y}`);
-      expect(await until(async () => Math.abs((await corner())[0] - (area.x + area.width - window.width)) <= 2)).toBe(true);
-      const [from] = await corner();
-      await ctlOk("click", "[data-action=twoColumns]");
-      expect(await until(async () => (await corner())[0] < from - 5)).toBe(true);
-      await ctlOk("window", "--drag", "930x640");
-      taken = await corner();
-      expect(await until(settled)).toBe(true);
-      if (time === 3 || ((await ctl("window")).output as { width: number }).width !== 940) break;
-      console.log(`MEASURE border taken too late ${process.platform}: time ${time}`);
-      await ctlOk("click", "[data-action=oneColumn]");
-      expect(await screenIs("column", 520, 680)).toBe(true);
-    }
+    await ctlOk("window", "--at", `${edge.x},${edge.y}`);
+    expect(await until(async () => Math.abs((await corner())[0] - (area.x + area.width - window.width)) <= 2)).toBe(true);
+    // As the window itself says: its page learns of its place late, once the way is over.
+    const left = async () => ((await ctl("window")).output as { x: number }).x;
+    const from = await left();
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await left()) < from - 5)).toBe(true);
+    // A hand goes on: one size alone may be lost to a step of the way, or to its end, already asked of the system.
+    await ctlOk("window", "--drag", "935x640");
+    await ctlOk("hold", "--before");
+    await ctlOk("window", "--drag", "930x640");
+    const taken = await left();
+    await ctlOk("hold", "--end");
+    expect(await until(settled)).toBe(true);
     expect(await screenIs("wide", 930, 640)).toBe(true);
-    console.log(`MEASURE border taken on a way back into the screen ${process.platform}: ${JSON.stringify([taken, await corner()])}`);
-    expect(await corner()).toEqual(taken);
+    console.log(`MEASURE border taken on a way back into the screen ${process.platform}: from ${from}, ${JSON.stringify([taken, await left()])}`);
+    expect(await left()).toBe(taken);
     await ctlOk("window", "--at", "0,0");
     // As the other tests find them.
     await ctlOk("window", "--drag", "820x560");
@@ -1730,6 +1735,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // The next song takes that place.
     await ctlOk("player", "play", "7");
     expect(await nowIs(7)).toBe(true);
+    // It has no lyrics: the list goes on to that screen (with the clip, it stays), and is scrolled once there.
+    expect(await until(async () => ["nolyrics", "youtube"].includes(await surface()))).toBe(true);
+    expect(await nowIs(7)).toBe(true);
     // Scrolled to the first ones played, the list is the person's: the next song does not take it away.
     await evaluate("(() => { document.querySelector('.queue').scrollTop = 0; return 'up'; })()");
     await Bun.sleep(300);
@@ -1868,7 +1876,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await play("lineaplay01", "lineaplay02");
     expect(await until(async () => ((await state()).positionMs ?? 0) > 5_000)).toBe(true);
     await ctlOk("window", "--hide");
-    await noPage();
+    await pageDies();
     expect((await state()).nowPlaying).toBeNull();
     // Every text the mode shows, from its opening on.
     const nothing = JSON.stringify(Object.values(STRINGS).map((words) => words.nothingPlaying));

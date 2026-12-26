@@ -63,7 +63,7 @@ const CURRENT_ROW: DomFact[] = [
   { selector: ".row.is-current .row__now", count: 1, attrs: { role: "img" } },
   { selector: ".row.is-current [data-action=queueUp], .row.is-current [data-action=queueDown], .row.is-current [data-action=queueRemove]", count: 0 },
 ];
-/** The pill of a sync preparing the model at 42%: "Sincronizando", the step whole in its name and title, the ring at 42. */
+/** The pill of a sync preparing the model at 42%: the first time's download, the step whole in its name and title, the ring at 42. */
 const PILL_AT_42 = "Sincronizando pelo áudio · preparando o modelo 42%";
 /** The retry running (spec 5.2, item 6): its state on one row, `NO_LYRICS.statusRow` high, over the pill, still `NO_LYRICS.retry`. */
 const RETRYING_ROW: DomFact[] = [
@@ -73,7 +73,7 @@ const RETRYING_ROW: DomFact[] = [
 
 const PILL_PERCENT: DomFact[] = [
   { selector: "[data-sync-status]", count: 1, attrs: { role: "status", "aria-label": PILL_AT_42, title: PILL_AT_42 } },
-  { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
+  { selector: "[data-sync-status] .pill__text", count: 1, text: "Primeira vez: baixando 500 MB" },
   { selector: "[data-sync-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
 ];
 
@@ -96,6 +96,21 @@ const RESULT_CHANNELS: DomFact = { selector: "[data-channel]", height: SEARCH.de
 const QUEUE_CHANNELS: DomFact = { selector: "[data-channel]", height: LIST.detailLine };
 /** How many of the search's six titles are cut: only the one made to be too long, at every width. */
 const cutTitles = (count: number): DomFact[] => [{ selector: "[data-title][role=img]", count }];
+/** The bar's second row: the current line's `end`, or the `next` one. */
+const barRow = (is: "end" | "next", text?: string): DomFact[] => [{ selector: "[data-bar-row]", count: 1, attrs: { "data-bar-row": is }, ...(text === undefined ? {} : { text }) }];
+/** An item that cannot play has one button, "Remover", and its row one more line; one with no title says so and no more. */
+const BLOCKED_ROW: DomFact[] = [
+  { selector: ".row.is-unplayable .row__controls button", count: 1, attrs: { "data-action": "queueRemove" }, text: "Remover" },
+  { selector: ".row.is-unplayable .row__now", count: 0 },
+  { selector: ".row.is-unplayable .row__reason", count: 1, text: "Só toca no YouTube" },
+];
+/** Four of the five items have a channel: the one with no title has nothing under it. */
+const UNTITLED_ROW: DomFact[] = [
+  { selector: "[data-queue-index='4'] .row__title", count: 1, text: "Vídeo do YouTube" },
+  { selector: "[data-queue-index='4'] [data-channel], [data-queue-index='4'] .row__length", count: 0 },
+];
+/** Every button the app's top bar has while a song with a clip plays. */
+const ALL_BUTTONS: DomFact[] = [{ selector: "[data-optic=top-bar] button", count: 10 }];
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
   { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
@@ -147,9 +162,20 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-auto", width: 700, height: 560, group: "switch", tones: ALL, check: true, name: "playing-auto-700", optics: BAR },
   { fixture: "playing-auto", width: 760, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-760", optics: BAR },
   // The bar (screen 4) and the locked bar with nothing playing: measured, the gate of Task 5.
-  { fixture: "dock", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE },
-  { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
-  { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
+  { fixture: "dock", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("end", "place") },
+  // A line longer than the bar's room ends in the row under it, however many pieces it is in and with no line after it;
+  // one that fits has the next line there. "Everything falls into place" fits from 600 px.
+  { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE, dom: barRow("end") },
+  { fixture: "dock-long-words", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("end", "place when the choir sings") },
+  { fixture: "dock-long-last", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE, dom: barRow("end", "place at the end of the night") },
+  { fixture: "dock-short", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("next", "Everything falls into place") },
+  ...[320, 360].flatMap((width): Shot[] => [
+    { fixture: "dock", width, height: 70, group: "dock", tones: BOTH, check: true, name: `dock-${width}`, optics: NONE, dom: barRow("end") },
+    { fixture: "dock-rtl", width, height: 70, group: "dock", tones: BOTH, check: true, name: `dock-rtl-${width}`, optics: NONE, dom: [...barRow("end"), { selector: ".bar-line", count: 2, attrs: { dir: "rtl" } }] },
+  ]),
+  // Too low for a second row: the line in one, with "…".
+  { fixture: "dock-long", width: 420, height: 54, group: "dock", tones: ["dark"], check: true, name: "dock-long-low", optics: NONE, dom: [{ selector: ".bar-line", count: 1 }] },
+  { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("next") },
   { fixture: "dock-instrumental", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   // On the browser's video: one line, whole, over the blurred cover. At 480 x 108, a screen of 1.5 on Linux.
@@ -222,8 +248,8 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-beside-search", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR, dom: [...cutTitles(1), RESULT_CHANNELS] },
   // The narrowest panel beside the video (248 px at 760 wide): its 224 px rows, the ＋ beside a title of one line or two.
   { fixture: "youtube-beside-search", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-760", optics: BAR, dom: cutTitles(1) },
-  // In the queue no title is cut there, nor the one of an item with none, over its video's id.
-  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title [role=img]", count: 0 }, QUEUE_CHANNELS] },
+  // In the queue no title is cut there.
+  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title [role=img]", count: 0 }, QUEUE_CHANNELS, ...BLOCKED_ROW, ...UNTITLED_ROW] },
   { fixture: "youtube-beside-queue", width: 810, height: 423, group: "lists", tones: ALL_VIDEO, check: true, optics: BAR },
   // The default window (960 x 480) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
   // panel's top, over the thumbnail's white area.
@@ -241,7 +267,11 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-wide-search", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-search-640", optics: BAR, dom: [...cutTitles(1), RESULT_CHANNELS] },
   { fixture: "playing-wide-queue", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-queue-640", optics: BAR },
   // Linea's queue in the regular window (its ≡), over the column, side by side, no lyrics and nothing playing.
-  { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: CURRENT_ROW },
+  { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: [...CURRENT_ROW, ...BLOCKED_ROW, ...UNTITLED_ROW] },
+  ...[320, 360].map((width): Shot => ({ fixture: "playing-queue", width, height: 600, group: "column", tones: BOTH, check: true, name: `playing-queue-${width}`, optics: BAR_AND_BLOCK, dom: [...CURRENT_ROW, ...BLOCKED_ROW, ...UNTITLED_ROW] })),
+  // It went past one that does not play, which is in "Played", dimmed; and it stopped at one.
+  { fixture: "playing-queue-skipped", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: BLOCKED_ROW },
+  { fixture: "playing-queue-blocked", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: BLOCKED_ROW },
   // "Autoplay": the similar songs after the chosen ones, and the section with none.
   { fixture: "queue-automatic", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "queue-automatic", width: 820, height: 560, group: "wide", tones: BOTH, check: true, name: "queue-automatic-wide", optics: BAR },
@@ -249,6 +279,13 @@ export const SHOTS: Shot[] = [
   ...(["loading", "empty", "failed", "off"] as const).map((state): Shot => ({ fixture: `queue-automatic-${state}`, width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK })),
   // "Music | Video" at the widths where the bar has the least room for it.
   ...[320, 360, 379, 380, 400, 401].map((width): Shot => ({ fixture: "playing-clip-choice", width, height: 600, group: "column", tones: ["dark"], check: true, name: `playing-clip-choice-${width}`, optics: BAR_AND_BLOCK })),
+  // The same with the house, as the app has it: ten buttons, in their groups, in the narrowest windows.
+  ...[320, 360].flatMap((width): Shot[] => [
+    { fixture: "playing-all-buttons", width, height: 600, group: "column", tones: BOTH, check: true, name: `playing-all-buttons-${width}`, optics: BAR_AND_BLOCK, dom: ALL_BUTTONS },
+    { fixture: "playing-no-choice", width, height: 600, group: "column", tones: ["dark"], check: true, name: `playing-no-choice-${width}`, optics: BAR_AND_BLOCK },
+  ]),
+  { fixture: "playing-all-buttons", width: 380, height: 600, group: "column", tones: ["dark"], check: true, name: "playing-all-buttons-380", optics: BAR_AND_BLOCK, dom: ALL_BUTTONS },
+  { fixture: "nolyrics-all-buttons", width: 320, height: 488, group: "nolyrics", tones: ["dark"], check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-clip-choice", width: 320, height: 488, group: "nolyrics", tones: ["dark"], check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-queue-empty", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-queue", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
@@ -263,7 +300,10 @@ export const SHOTS: Shot[] = [
   // Pictures only: the window's edge cuts the second shelf's words as the list scrolls (the gate is on the other sizes).
   { fixture: "home", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-820", optics: BAR },
   { fixture: "home-grid", width: 820, height: 560, group: "home", tones: ["dark"], check: false, name: "home-account-820", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
-  { fixture: "home", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-360-470", optics: BAR, dom: [{ selector: "[data-action=account]", count: 0 }] },
+  { fixture: "home", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-360-470", optics: BAR, dom: [{ selector: "[data-optic=top-bar] [data-action=account]", count: 1 }] },
+  { fixture: "home-welcome", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR, dom: [{ selector: "[data-home-welcome]", count: 1 }] },
+  { fixture: "home-welcome", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-welcome-360", optics: BAR },
+  { fixture: "home-welcome-loading", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-grid", width: 360, height: 470, group: "home", tones: ["dark"], check: false, name: "home-account-360", optics: BAR },
   { fixture: "home-song-account", width: 360, height: 470, group: "home", tones: ["dark"], check: true, name: "home-song-account-360", optics: BAR },
   { fixture: "home", width: 1280, height: 800, group: "home", tones: ["dark"], check: true, name: "home-1280", optics: BAR },

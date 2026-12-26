@@ -15,55 +15,24 @@ use crate::app_state::AppContext;
 #[serde(rename_all = "camelCase", default)]
 pub struct AuxSettings {
     pub romanize: bool,
-    /// Off until the person asks: from then on the models are downloaded, up to 2.5 GB of them.
+    /// Off until the person asks: from then on Linea's server hears which lyrics are on the screen (`linea_translate`).
     pub translate: bool,
-    /// `None`: the system's language.
-    pub translation_target: Option<Target>,
 }
 
 impl Default for AuxSettings {
     fn default() -> Self {
-        Self { romanize: true, translate: false, translation_target: None }
+        Self { romanize: true, translate: false }
     }
 }
 
 impl AuxSettings {
-    /// What the hub is told, on a system in `locale`.
-    fn prefs(&self, locale: Option<&str>) -> AuxPrefs {
-        let target = self.translation_target.unwrap_or_else(|| Target::of_system(locale));
-        AuxPrefs { romanize: self.romanize, translate: self.translate.then_some(target) }
+    /// What the hub is told. There is one language to translate into: with a second, the person will choose.
+    fn prefs(&self) -> AuxPrefs {
+        AuxPrefs { romanize: self.romanize, translate: self.translate.then_some(Target::Pt) }
     }
 
-    fn with(&self, AuxChange { romanize, translate, target }: AuxChange) -> Self {
-        Self {
-            romanize: romanize.unwrap_or(self.romanize),
-            translate: translate.unwrap_or(self.translate),
-            translation_target: match target {
-                None => self.translation_target,
-                Some(TargetChoice::System) => None,
-                Some(TargetChoice::Pt) => Some(Target::Pt),
-                Some(TargetChoice::En) => Some(Target::En),
-            },
-        }
-    }
-}
-
-/// The tray's "Translate to".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TargetChoice {
-    System,
-    Pt,
-    En,
-}
-
-impl TargetChoice {
-    pub fn of(target: Option<Target>) -> Self {
-        match target {
-            None => Self::System,
-            Some(Target::Pt) => Self::Pt,
-            Some(Target::En) => Self::En,
-        }
+    fn with(&self, AuxChange { romanize, translate }: AuxChange) -> Self {
+        Self { romanize: romanize.unwrap_or(self.romanize), translate: translate.unwrap_or(self.translate) }
     }
 }
 
@@ -73,12 +42,6 @@ impl TargetChoice {
 pub struct AuxChange {
     pub romanize: Option<bool>,
     pub translate: Option<bool>,
-    pub target: Option<TargetChoice>,
-}
-
-/// What the hub is told of `settings`, on this system.
-fn prefs_here(settings: AuxSettings) -> AuxPrefs {
-    settings.prefs(sys_locale::get_locale().as_deref())
 }
 
 pub struct AuxStore {
@@ -105,7 +68,7 @@ impl AuxStore {
 
     /// What the hub is told of it.
     pub fn prefs(&self) -> AuxPrefs {
-        prefs_here(self.get())
+        self.get().prefs()
     }
 
     /// Kept for the next run too, and told to `tell` before any other change is made, so the last one told is the one that
@@ -124,7 +87,7 @@ impl AuxStore {
 /// The one way to change it: kept, shown and marked in the tray.
 pub fn set_aux(app: &AppHandle, change: AuxChange) {
     let Some(context) = app.try_state::<AppContext>() else { return };
-    context.aux.change(change, |settings| context.hub.set_aux_prefs(prefs_here(settings)));
+    context.aux.change(change, |settings| context.hub.set_aux_prefs(settings.prefs()));
     // The tray is the main thread's, which may be waiting to make a change: it marks what holds once it gets there.
     let shown = app.clone();
     let marked = app.run_on_main_thread(move || {
@@ -145,7 +108,7 @@ mod tests {
     fn what_the_person_chose_is_there_the_next_time() {
         let dir = tempfile::tempdir().unwrap();
         let store = AuxStore::open(dir.path());
-        assert_eq!(store.get(), AuxSettings { romanize: true, translate: false, translation_target: None }, "for who never chose");
+        assert_eq!(store.get(), AuxSettings { romanize: true, translate: false }, "for who never chose");
         let change = |change| {
             let mut told = None;
             store.change(change, |settings| {
@@ -155,8 +118,8 @@ mod tests {
             assert_eq!(told, Some(store.get()));
             store.get()
         };
-        let chosen = AuxSettings { romanize: false, translate: true, translation_target: Some(Target::En) };
-        assert_eq!(change(AuxChange { romanize: Some(false), translate: Some(true), target: Some(TargetChoice::En) }), chosen);
+        let chosen = AuxSettings { romanize: false, translate: true };
+        assert_eq!(change(AuxChange { romanize: Some(false), translate: Some(true) }), chosen);
         assert_eq!(change(AuxChange::default()), chosen, "what is left out stays");
         assert_eq!(AuxStore::open(dir.path()).get(), chosen);
         assert_eq!(change(AuxChange { romanize: Some(true), ..Default::default() }), AuxSettings { romanize: true, ..chosen });
@@ -173,20 +136,8 @@ mod tests {
     }
 
     #[test]
-    fn a_change_reads_its_json() {
-        let from = AuxSettings { translation_target: Some(Target::Pt), ..Default::default() };
-        let target = |json: &str| from.with(serde_json::from_str(json).unwrap()).translation_target;
-        for (json, expected) in [("{}", Some(Target::Pt)), (r#"{"target":null}"#, Some(Target::Pt)), (r#"{"target":"system"}"#, None), (r#"{"target":"en"}"#, Some(Target::En)), (r#"{"target":"pt"}"#, Some(Target::Pt))] {
-            assert_eq!(target(json), expected, "{json}");
-        }
-        assert!(serde_json::from_str::<AuxChange>(r#"{"target":"fr"}"#).is_err());
-    }
-
-    #[test]
     fn the_hub_is_told_of_a_language_only_while_the_person_wants_a_translation() {
-        let of = |translate, translation_target, locale| AuxSettings { romanize: true, translate, translation_target }.prefs(locale).translate;
-        assert_eq!(of(false, Some(Target::Pt), Some("pt-BR")), None);
-        assert_eq!((of(true, None, Some("pt-BR")), of(true, None, Some("ja"))), (Some(Target::Pt), Some(Target::En)));
-        assert_eq!(of(true, Some(Target::En), Some("pt-BR")), Some(Target::En));
+        let of = |translate| AuxSettings { romanize: true, translate }.prefs().translate;
+        assert_eq!((of(false), of(true)), (None, Some(Target::Pt)));
     }
 }

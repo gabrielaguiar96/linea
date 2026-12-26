@@ -42,6 +42,8 @@ person wrote for the video, only correct their timing.
   10 GB GitHub keeps; and a pull request's release builds go without LTO, which `main` and a release have.
 - A workflow installs Ubuntu's packages by `bash scripts/ci/apt.sh PACKAGE...` alone: it leaves out Azure's mirror where that one is slow.
 - Core: `cargo test -p linea-core`
+- Core: how many tracks of a sample get their own lyrics, `docs/spikes/lyrics-gate/README.md`: run it before and after a change to how the
+  lyrics are looked up or judged.
 - Web and scripts: `bun test`
 - App, in the background (Linux, invisible and silent):
   ```sh
@@ -238,6 +240,9 @@ person wrote for the video, only correct their timing.
     of Music | Video does (`player_recording`).
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
+- **The queue's next song is made ready before it begins** (`crates/linea-core/src/playback/ahead.rs`): its lyrics, into the
+  cache they are always looked for in, and its cover, in memory alone (`src-tauri/src/pictures.rs`). Only once the song that
+  plays has all it needs, and it stops if the queue changes. Never its audio nor its sync; and no other player says what comes next.
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
@@ -397,7 +402,11 @@ person wrote for the video, only correct their timing.
 - **A release**: the version is `src-tauri/Cargo.toml`'s (and `package.json`'s, the same), its notes are
   `docs/releases/v<version>.md`, and the tag `v<version>`, with no suffix, makes a draft (`release.yml`). The owner alone
   tags and publishes. The repository's variable `LINEA_MAC_SIGNING` says how the Mac's is signed: `adhoc`, or
-  `developer-id`, refused until the notarization is written (the plan's Task 8).
+  `developer-id`: signed with the owner's certificate and notarized by Apple, the app and its `.dmg`. The owner gives the six
+  `APPLE_*` secrets once, with `bash scripts/release/owner-apple.sh`; only the build and `notarize-dmg.sh` get them
+  (`with-apple.sh`). To try it with no tag: `gh workflow run package-signed.yml`.
+- **The `.dmg`'s window** is `scripts/release/dmg/`: `background.html` drawn by `draw.sh`, and written into the image by
+  `make-dmg.sh`, with no Finder.
 
 ## Under each line of the lyrics
 
@@ -427,9 +436,13 @@ One model and one runtime, everywhere (decided 2026-12-07):
 - **Model:** Cohere Transcribe 2 Nano, GGUF Q8 (`cohere-transcribe-2-nano-q8_0.gguf`, 504 MB, Apache-2.0),
   revision and sha256 pinned in `crates/linea-sync/src/asr/provision.rs`. Downloaded on first use to
   `$LINEA_CACHE_DIR/models`, never shipped in the installer.
-- **Runtime:** CrispASR v0.8.57 (MIT), a resident local server. Linux and Windows use the pinned release
+- **Runtime:** CrispASR v0.8.57 (MIT), a local server, started by the first session that needs it. It rests after 5 min
+  with no session, unless the track that plays is in its last minute (`asr/rest.rs`), and the next session starts it again. Linux and Windows use the pinned release
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
+- **The sync tries again by itself** while the track plays, never paused, when what failed may pass (`playback/sync.rs`, `Tries`): the
+  search, the download or the model's download after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes, each with its
+  own count. Nothing asks the person to.
 
 ## Translation runtime
 

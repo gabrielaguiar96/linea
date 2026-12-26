@@ -81,7 +81,8 @@ impl NowPlaying {
             artist: self.artist.clone(),
             featured_artists,
             album: self.album.clone(),
-            duration_ms: self.duration_ms,
+            // A player that says 0 has not read it yet.
+            duration_ms: self.duration_ms.filter(|length| *length > 0),
             video_id: self.video_id.clone(),
             source_url: None,
         }

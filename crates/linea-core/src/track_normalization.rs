@@ -18,12 +18,27 @@ pub(crate) fn clean_youtube_title(title: &str) -> String {
     let without_event_suffix = strip_video_event_suffix(&without_youtube_suffix);
     let without_live_session = strip_live_session_suffix(&without_event_suffix);
     let without_bare_labels = strip_bare_event_labels(&without_live_session);
+    let without_hashtags = strip_hashtags(&without_bare_labels);
 
-    without_bare_labels
+    without_hashtags
         .trim()
         .trim_matches(['-', '–', '—'])
         .trim()
         .to_string()
+}
+
+/// A title without the hashtags at its end ("Artist - Song - #AWord #Another"); a song may have one for a name ("Artist - #aWord").
+fn strip_hashtags(title: &str) -> &str {
+    let mut kept = title.trim();
+    while let Some((before, last)) = kept.rsplit_once(' ').filter(|(_, last)| last.len() > 1 && last.starts_with('#')) {
+        let song = before.trim().trim_end_matches(['-', '–', '—', '|']).trim_end();
+        let is_the_name = song.len() < before.trim().len() && at_dash(song).is_none();
+        if is_the_name || song.is_empty() || last[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            break;
+        }
+        kept = song;
+    }
+    kept
 }
 
 /// Strip live-session / live-TV suffixes that pollute the canonical song title
@@ -91,7 +106,7 @@ fn strip_bare_event_labels(title: &str) -> String {
 }
 
 /// The brackets a title may have a part of it in, half-width and full-width.
-pub(crate) const BRACKETS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('（', '）'), ('【', '】')];
+pub(crate) const BRACKETS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('（', '）'), ('［', '］'), ('【', '】')];
 
 /// A title without its parts in brackets, and those parts. A bracket that never closes stays where it is.
 pub(crate) fn split_brackets(title: &str) -> (String, Vec<String>) {
@@ -112,20 +127,232 @@ pub(crate) fn strip_all_parenthetical(title: &str) -> String {
     split_brackets(title).0
 }
 
-/// Whether two titles name the same song, whatever else each says of it: as they are, without an "Artist - " before them, or
-/// without what is in brackets; and what one has in brackets may be the other's whole name ("밤편지 (Through the Night)").
-pub(crate) fn same_title(left: &str, right: &str) -> bool {
+/// Whether two titles name the same song, whatever else each says of it: as they are, without one of its `artists` before or
+/// after them, without which recording it is, or without what is in brackets; and what one has in brackets may be the other's
+/// whole name ("밤편지 (Through the Night)"). Two songs of an artist with the same words after a dash ("- Remastered 2011",
+/// "- movie ver.") are two songs.
+pub(crate) fn same_title(left: &str, right: &str, artists: &[&str]) -> bool {
     // The names a title may go by, and what it has in brackets.
     let forms = |title: &str| {
         let cleaned = crate::types::strip_parenthetical_feature(&clean_youtube_title(title));
-        let song = split_youtube_artist_prefix(&cleaned);
-        let (outside, inside) = split_brackets(song.as_deref().unwrap_or(&cleaned));
-        let names: Vec<String> = [Some(cleaned), song, Some(outside)].into_iter().flatten().filter(|name| !name.is_empty()).collect();
+        let song = song_of(&cleaned, artists).to_string();
+        let studio = unquoted(&song).or_else(|| without_recording(&song)).map(String::from);
+        let (outside, mut inside) = split_brackets(studio.as_deref().unwrap_or(&song));
+        // Another name is in another script. In the same one it is a word on the recording, a year, or anything else.
+        inside.retain(|name| !crate::text::comparable(name, &outside) && crate::text::main_script(name).is_some() && !says_a_recording(name));
+        // The same name in two scripts, with no brackets: "光年之外 LIGHT YEARS AWAY".
+        inside.extend(Some(crate::text::script_runs(&outside)).filter(|runs| runs.len() > 1).into_iter().flatten());
+        let names: Vec<String> = [Some(cleaned), Some(song), studio, Some(outside)].into_iter().flatten().filter(|name| !name.is_empty()).collect();
         (names, inside)
     };
     let ((left, left_inside), (right, right_inside)) = (forms(left), forms(right));
     let any = |names: &[String], others: &[String]| names.iter().any(|name| others.iter().any(|other| crate::text::same_name(name, other)));
     any(&left, &right) || any(&left, &right_inside) || any(&left_inside, &right)
+}
+
+/// A title that also has one of `artists` beside its song, parted: the artist as the title writes it, and the song. The song is
+/// after it ("Artist - Song", "Artist 'Song' MV", "Artist《Song》"), or before it ("Song - Artist", "Song / Artist"), and then
+/// `last` is true.
+struct Beside<'a> {
+    artist: &'a str,
+    song: &'a str,
+    last: bool,
+}
+
+fn beside<'a>(title: &'a str, artists: &[&str]) -> Option<Beside<'a>> {
+    let is_artist = |name: &str| artists.iter().any(|artist| crate::artist::same_artist(&strip_vevo_suffix(name), &strip_vevo_suffix(artist)));
+    let before = quoted(title).into_iter().chain(at_dash(title)).find(|(first, _)| is_artist(first));
+    let found = match before {
+        Some((artist, song)) => Beside { artist, song, last: false },
+        None => {
+            // The last of them all: "Artist - Song / Channel". In brackets it is no artist beside the song ("Maneater (Live Aid 1985)"),
+            // but for who sings a cover.
+            let is_last = |last: &str| is_artist(&strip_all_parenthetical(last)) || is_artist(last) && crate::text::words(last).iter().any(|word| word == "cover");
+            let (song, artist) = LAST.iter().filter_map(|dash| title.rsplit_once(dash)).max_by_key(|(song, _)| song.len()).filter(|(_, last)| is_last(last))?;
+            Beside { artist, song, last: true }
+        }
+    };
+    Some(Beside { artist: found.artist.trim(), song: found.song.trim(), ..found }).filter(|found| !found.song.is_empty())
+}
+
+/// The song a cleaned title names, for who has one of `artists`: without any of them beside it, and as it came when none is. The
+/// one owner of what a title's dash means once the artist is known.
+pub(crate) fn song_of<'a>(title: &'a str, artists: &[&str]) -> &'a str {
+    let mut song = title;
+    while let Some(found) = beside(song, artists) {
+        song = found.song;
+    }
+    song
+}
+
+/// What a cleaned title is, by the artist it came with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reading<'a> {
+    /// The song's name, and the artist as the title writes it when it does.
+    Song { song: &'a str, artist: Option<&'a str> },
+    /// Two parts, and none is the artist's: the title of somebody's channel ("Artist - Song"), or a name that has both ("Song -
+    /// from the film", "Re: Song"). `likely` says it is the first.
+    Either { artist: &'a str, song: &'a str, likely: bool },
+}
+
+pub(crate) fn read_title<'a>(title: &'a str, artist: &str) -> Reading<'a> {
+    let (mut song, mut named, mut ends) = (title, None, false);
+    while let Some(found) = beside(song, &[artist]) {
+        (song, named, ends) = (found.song, Some(found.artist), found.last);
+    }
+    match two_parts(song, artist.trim().is_empty()) {
+        // "Artist - Song - subtitle" is all told; "Artist - Song / Channel" is not yet.
+        Some((first, rest, likely)) if named.is_none() || ends => match read_title_after(rest, artist) {
+            // "Channel - Artist - Song"
+            Some(found) => found,
+            None => Reading::Either { artist: first.trim(), song: rest.trim(), likely },
+        },
+        _ => Reading::Song { song, artist: named },
+    }
+}
+
+/// The two parts of a title that may be an artist and a song, and whether they likely are. With an artist who is none of the two, a
+/// colon and 【】 are in more names than between an artist and a song, "Song - Somebody's Remix" is one's too, and a hyphen with no
+/// spaces around it is a name's ("The Star-Spangled Banner").
+fn two_parts(song: &str, nobody: bool) -> Option<(&str, &str, bool)> {
+    let whole = |(first, rest, likely): (&str, &str, bool)| (!first.trim().is_empty() && !rest.trim().is_empty()).then_some(()).map(|()| likely);
+    let quoted = quoted(song).map(|(first, rest)| (first, rest, nobody || !song.contains('【')));
+    let parts = quoted.or_else(|| {
+        let (first, rest) = split_artist_title_parts(song)?;
+        let after = song.strip_prefix(first)?;
+        let hyphen = after.starts_with('-');
+        (nobody || !hyphen).then(|| (first, rest, nobody || !after.starts_with(':') && !says_a_recording(rest)))
+    });
+    parts.filter(|parts| whole(*parts).is_some())
+}
+
+fn read_title_after<'a>(rest: &'a str, artist: &str) -> Option<Reading<'a>> {
+    let named = beside(rest, &[artist])?.artist;
+    Some(Reading::Song { song: song_of(rest, &[artist]), artist: Some(named) })
+}
+
+/// The marks a song's name comes between after its artist, as Korean, Japanese and Chinese channels write it.
+const QUOTES: [(char, char); 9] = [('\'', '\''), ('"', '"'), ('‘', '’'), ('“', '”'), ('「', '」'), ('『', '』'), ('《', '》'), ('〈', '〉'), ('【', '】')];
+
+/// What is before a name in [`QUOTES`], and the name: "NewJeans 'Super Shy' Official MV". `None` when nothing is before it, or a
+/// dash is out of it: that parts the title ("Nat 'King' Cole - Smile").
+fn quoted(title: &str) -> Option<(&str, &str)> {
+    let has_dash = |text: &str| DASHES.iter().any(|dash| text.contains(dash));
+    title.char_indices().find_map(|(at, ch)| {
+        let (open, close) = QUOTES.iter().find(|(open, _)| *open == ch)?;
+        let (before, inside) = (&title[..at], &title[at + open.len_utf8()..]);
+        // An apostrophe is one of these too: alone, a mark is between a space and a letter, and between a letter and a space.
+        let alone = !matches!(ch, '\'' | '"' | '‘' | '“');
+        let opens = alone || before.ends_with(|c: char| !c.is_alphanumeric()) && !inside.starts_with(' ');
+        let end = inside.match_indices(*close).map(|(end, _)| end).find(|end| alone || !inside[end + close.len_utf8()..].starts_with(char::is_alphanumeric))?;
+        let after = &inside[end + close.len_utf8()..];
+        (opens && !before.trim().is_empty() && !inside[..end].trim().is_empty() && !has_dash(before) && !has_dash(after)).then(|| (before.trim(), inside[..end].trim()))
+    })
+}
+
+/// A title without the recording it says it is, after a dash as Spotify writes it ("Song - Remastered 2011", "Song - Live at the
+/// Hall") or with none ("Song 1999 Live Video"): `None` when it says none.
+pub(crate) fn without_recording(title: &str) -> Option<&str> {
+    let after_a_dash = DASHES.iter().filter_map(|dash| title.rsplit_once(dash)).max_by_key(|(song, _)| song.len());
+    let song = match after_a_dash.filter(|(_, recording)| says_a_recording(recording)) {
+        Some((song, _)) => song,
+        None => title.match_indices(' ').map(|(at, _)| title.split_at(at)).find(|(_, rest)| is_a_live_label(rest))?.0,
+    };
+    Some(song.trim()).filter(|song| !song.is_empty())
+}
+
+/// Whether the end of a title, with nothing to part it from the song, says only that it is live, or remastered, and the year: two
+/// words or more ("1999 Live Video", "Remastered 2011"). "Long Live" is a song, and so may be anything with a place ("We Live in Time").
+fn is_a_live_label(end: &str) -> bool {
+    let words = crate::text::words(end);
+    let is_a_year = |word: &str| word.len() == 4 && (word.starts_with("19") || word.starts_with("20")) && word.bytes().all(|b| b.is_ascii_digit());
+    !end.contains(|c| BRACKETS.iter().any(|(open, _)| *open == c))
+        && words.len() > 1
+        && words.iter().all(|word| RECORDINGS.contains(&word.as_str()) || ["ao", "en", "video"].contains(&word.as_str()) || is_a_year(word))
+        && words.iter().any(|word| ["live", "vivo", "remaster", "remastered"].contains(&word.as_str()))
+}
+
+/// Whether what comes after a title's dash says which recording of the song it is, and maybe whose ("Skrillex Remix"), or where
+/// it is from (`From "Frozen"`).
+fn says_a_recording(label: &str) -> bool {
+    let words = crate::text::words(&strip_all_parenthetical(label));
+    let from_a_film = label.trim().to_lowercase().strip_prefix("from ").is_some_and(|film| QUOTES.iter().any(|(open, _)| film.starts_with(*open)));
+    is_only_a_recording(label) || is_tempo(label) || from_a_film || words.last().is_some_and(|last| RECORDINGS.contains(&last.as_str())) || in_portuguese(&words)
+}
+
+/// Whether it says nothing else: "Remastered 2011", "2004 Remaster", "Live at the Hall". "Levels Remix" may be a song's name.
+fn is_only_a_recording(label: &str) -> bool {
+    const WITH: [&str; 12] = ["up", "radio", "single", "album", "original", "extended", "the", "studio", "video", "digital", "bonus", "track"];
+    let words = crate::text::words(&strip_all_parenthetical(label));
+    let is_one = |word: &String| RECORDINGS.contains(&word.as_str());
+    let is_with = |word: &String| WITH.contains(&word.as_str()) || word.bytes().all(|b| b.is_ascii_digit());
+    match words.first().map(String::as_str) {
+        None => false,
+        Some("live" | "recorded") if words.get(1).is_some_and(|word| ["at", "from", "in", "on"].contains(&word.as_str())) => true,
+        _ if in_portuguese(&words) => true,
+        _ => words.iter().any(is_one) && words.iter().all(|word| is_one(word) || is_with(word)),
+    }
+}
+
+const RECORDINGS: [&str; 27] = [
+    "remaster", "remastered", "remasterizado", "remasterizada", "mono", "stereo", "live", "acoustic", "acustico", "demo", "unplugged", "instrumental",
+    "sped", "slowed", "nightcore", "remix", "edit", "mix", "version", "versao", "ver", "vivo", "edition", "session", "sessions", "take", "mv",
+];
+
+/// "Ao Vivo", "En Vivo", wherever and whenever it says it was.
+fn in_portuguese(words: &[String]) -> bool {
+    words.windows(2).any(|pair| ["ao", "en"].contains(&pair[0].as_str()) && pair[1] == "vivo")
+}
+
+/// Whether a label says only how fast the song is played.
+fn is_tempo(label: &str) -> bool {
+    const TEMPO: [&str; 8] = ["sped", "speed", "slowed", "reverb", "nightcore", "daycore", "8d", "tiktok"];
+    const WITH: [&str; 8] = ["up", "down", "and", "version", "ver", "audio", "lyrics", "lyric"];
+    let words = crate::text::words(label);
+    words.iter().any(|word| TEMPO.contains(&word.as_str())) && words.iter().all(|word| TEMPO.contains(&word.as_str()) || WITH.contains(&word.as_str()))
+}
+
+/// Whether the title says that nothing is sung in this recording: "Song - Instrumental", "Song (Official Inst. Ver.)", "Song
+/// instrumental". A song may be called "Instrumental", or "Instrumental Love": the word ends the title or its label, or has only what
+/// describes a recording after it, or who plays it.
+pub(crate) fn says_instrumental(title: &str, artist: &str) -> bool {
+    const WITH_IT: [&str; 6] = ["track", "karaoke", "beat", "cover", "piano", "guitar"];
+    const WHO_PLAYS: [&str; 5] = ["by", "with", "feat", "ft", "from"];
+    let title = strip_youtube_suffix(title);
+    let song = song_of(&title, &[artist]);
+    let (outside, mut labels) = split_brackets(song);
+    labels.retain(|_| !outside.is_empty());
+    let parted = LAST.iter().fold(song.to_string(), |song, dash| song.replace(dash, "\n"));
+    labels.extend(parted.split('\n').skip(1).map(str::to_string));
+    let describes = |word: &String| RECORDINGS.contains(&word.as_str()) || WITH_IT.contains(&word.as_str()) || is_upload_word(word) || word.bytes().all(|b| b.is_ascii_digit());
+    // Where the word is, with nothing but that after it.
+    let says = |words: &[String], short: bool| {
+        words.iter().enumerate().any(|(at, word)| {
+            let after = &words[at + 1..];
+            (["instrumental", "instrumentals"].contains(&word.as_str()) || short && word == "inst") && (after.iter().all(describes) || after.first().is_some_and(|next| WHO_PLAYS.contains(&next.as_str())))
+        })
+    };
+    let words = crate::text::words(&strip_all_parenthetical(parted.split('\n').next().unwrap_or_default()));
+    words.len() > 1 && says(&words[1..], false) || labels.iter().any(|label| says(&crate::text::words(label), true))
+}
+
+/// A title without what only says how fast it is played ("(Sped Up)", "[slowed + reverb]", "| slowed down + lyrics"): its words are
+/// the song's own.
+pub(crate) fn without_tempo(title: &str) -> Option<String> {
+    let mut without = title.rsplit_once(" | ").filter(|(_, label)| is_tempo(label)).map_or(title, |(song, _)| song).to_string();
+    for label in split_brackets(&without).1.into_iter().filter(|label| is_tempo(label)) {
+        without = BRACKETS.iter().fold(without, |title, (open, close)| title.replace(&format!("{open}{label}{close}"), " "));
+    }
+    let without = without.split_whitespace().collect::<Vec<_>>().join(" ");
+    (without != title && !without.is_empty()).then_some(without)
+}
+
+/// The name a title puts in quotes, whatever comes after it (`"Song" - 1974`): `None` when it does not begin with one.
+pub(crate) fn unquoted(title: &str) -> Option<&str> {
+    let (open, close) = QUOTES.iter().find(|(open, _)| title.starts_with(*open))?;
+    let inside = &title[open.len_utf8()..];
+    let end = inside.match_indices(*close).map(|(end, _)| end).find(|end| !inside[end + close.len_utf8()..].starts_with(char::is_alphanumeric))?;
+    Some(inside[..end].trim()).filter(|name| !name.is_empty())
 }
 
 pub(crate) fn remove_video_noise_segments(title: &str, opener: char, closer: char) -> String {
@@ -174,14 +401,19 @@ pub(crate) fn normalize_noise_label(label: &str) -> String {
 /// Whether a title's part in brackets says only what the upload is ("Official Music Video", "Lyric-Video", "Áudio Oficial"),
 /// for the lyrics and the covers alike: every word of it is one an upload is described with, and one of them is enough alone.
 pub(crate) fn is_upload_label(label: &str) -> bool {
-    const ENOUGH: [&str; 14] = [
-        "official", "oficial", "video", "audio", "visualizer", "visualiser", "visualizador", "videoclip", "videoclipe", "lyrics", "lyricvideo",
-        "lyricsvideo", "mv", "youtube",
-    ];
-    const WITH_THEM: [&str; 15] = ["music", "musical", "lyric", "letra", "clip", "clipe", "com", "con", "with", "hd", "hq", "4k", "uhd", "full", "original"];
     let words = crate::text::words(label);
-    let of = |list: &[&str], word: &String| list.contains(&word.as_str());
-    words.iter().any(|word| of(&ENOUGH, word)) && words.iter().all(|word| of(&ENOUGH, word) || of(&WITH_THEM, word))
+    words.iter().any(|word| ENOUGH.contains(&word.as_str())) && words.iter().all(|word| is_upload_word(word))
+}
+
+const ENOUGH: [&str; 20] = [
+    "official", "oficial", "video", "audio", "visualizer", "visualiser", "visualizador", "videoclip", "videoclipe", "lyrics", "lyricvideo",
+    "lyricsvideo", "mv", "youtube", "歌詞", "歌词", "歌詞付き", "歌詞版", "歌词版", "가사",
+];
+
+/// A word an upload is described with.
+fn is_upload_word(word: &str) -> bool {
+    const WITH_THEM: [&str; 15] = ["music", "musical", "lyric", "letra", "clip", "clipe", "com", "con", "with", "hd", "hq", "4k", "uhd", "full", "original"];
+    ENOUGH.contains(&word) || WITH_THEM.contains(&word)
 }
 
 pub(crate) fn is_video_noise_label(label: &str) -> bool {
@@ -247,13 +479,20 @@ pub(crate) fn strip_video_event_suffix(title: &str) -> String {
     title.to_string()
 }
 
-pub(crate) fn split_youtube_artist_prefix(title: &str) -> Option<String> {
-    let (_, track_title) = split_artist_title_parts(title)?;
-    Some(track_title.trim().to_string())
+/// The underscore is how a big Korean channel writes it ("[MV] IU(아이유) _ Blueming(블루밍)").
+const DASHES: [&str; 4] = [" - ", " – ", " — ", " _ "];
+/// What parts a song from an artist, or a channel, that comes after it.
+const LAST: [&str; 8] = [" - ", " – ", " — ", " _ ", " / ", "／", " | ", "｜"];
+
+/// The artist and the song of a title that has both, by its dash or colon alone: for a track that came with no artist.
+/// [`read_title`] is for the others. What says only the recording is no song ("Song - Remastered 2011").
+pub(crate) fn split_artist_title_parts(title: &str) -> Option<(&str, &str)> {
+    at_dash(title).filter(|(_, rest)| !is_only_a_recording(rest))
 }
 
-pub(crate) fn split_artist_title_parts(title: &str) -> Option<(&str, &str)> {
-    for separator in [" - ", " – ", " — ", ": "] {
+/// A title at its first dash, or colon, or else at a bar.
+fn at_dash(title: &str) -> Option<(&str, &str)> {
+    for separator in DASHES.into_iter().chain([": ", " | ", " / "]) {
         if let Some(parts) = title.split_once(separator) {
             return Some(parts);
         }
@@ -280,7 +519,9 @@ pub(crate) fn strip_feature_suffix(title: &str) -> String {
 
     for marker in feature_markers {
         if let Some((prefix, _)) = shortest.split_once(marker) {
-            shortest = prefix.trim();
+            // Never half of a bracket: "Song (Artist feat. Guest cover)".
+            let open = prefix.rfind(|c| BRACKETS.iter().any(|(open, _)| *open == c)).filter(|at| !prefix[*at..].contains(|c| BRACKETS.iter().any(|(_, close)| *close == c)));
+            shortest = prefix[..open.filter(|at| *at > 0).unwrap_or(prefix.len())].trim();
         }
     }
 
@@ -406,6 +647,94 @@ pub(crate) fn join_compound_surname(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_reads_as_the_song_and_who_sings_it() {
+        let song = |song, artist| Reading::Song { song, artist };
+        let either = |artist, song, likely| Reading::Either { artist, song, likely };
+        for (title, artist, reading) in [
+            ("Song", "Artist", song("Song", None)),
+            ("Artist - Song", "Artist", song("Song", Some("Artist"))),
+            ("Song - Artist", "Artist", song("Song", Some("Artist"))),
+            ("Song / Artist", "Artist", song("Song", Some("Artist"))),
+            ("Artist 'Song' Teaser", "Artist", song("Song", Some("Artist"))),
+            ("Artist《Song》", "Artist", song("Song", Some("Artist"))),
+            ("Label - Artist - Song", "Artist", song("Song", Some("Artist"))),
+            ("Artist - Song - Part Two", "Artist", song("Song - Part Two", Some("Artist"))),
+            // On somebody else's channel.
+            ("Artist - Song", "Label", either("Artist", "Song", true)),
+            ("Artist - Song / Label", "Label", either("Artist", "Song", true)),
+            ("Artist (예술가) 'Song' MV", "Label", either("Artist (예술가)", "Song", true)),
+            ("Artist: Song", "Label", either("Artist", "Song", false)),
+            ("Song | Artist", "Label", either("Song", "Artist", true)),
+            ("IU(아이유) _ Song(노래)", "Label", either("IU(아이유)", "Song(노래)", true)),
+            ("Song - Somebody (Artist feat. Guest acoustic cover)", "Artist", song("Song", Some("Somebody (Artist feat. Guest acoustic cover)"))),
+            ("Artist - Song (Big Label 1985)", "Big Label", either("Artist", "Song (Big Label 1985)", true)),
+            ("Artist LIVE \"Song\" | one man live tour", "Artist", song("Song", Some("Artist LIVE"))),
+            // Names with a dash, a colon or a quote.
+            ("Song - Remastered 2011", "Artist", song("Song - Remastered 2011", None)),
+            ("Song - Live at the Hall", "Artist", song("Song - Live at the Hall", None)),
+            ("Song - Somebody Remix", "Artist", either("Song", "Somebody Remix", false)),
+            ("Re: Song", "Artist", either("Re", "Song", false)),
+            ("Don't Stop 'Til You Get It", "Artist", song("Don't Stop 'Til You Get It", None)),
+            ("Anti-Hero", "Artist", song("Anti-Hero", None)),
+            ("Nat 'King' Cole - Song", "Nat King Cole", song("Song", Some("Nat 'King' Cole"))),
+        ] {
+            assert_eq!(read_title(title, artist), reading, "{title} / {artist}");
+        }
+    }
+
+    #[test]
+    fn a_title_that_begins_with_a_wide_space_is_read() {
+        for title in ["\u{3000}a 'Song'", "\u{3000}Artist - Song", "\u{3000}Artist「Song」", "\u{a0}İ: Song"] {
+            let _ = read_title(title, "somebody");
+            let _ = clean_youtube_title(title);
+        }
+    }
+
+    #[test]
+    fn only_a_name_in_brackets_is_another_name_of_the_song() {
+        for (left, right) in [
+            ("Acoustic", "Creep (Acoustic)"), ("Live", "Glass Bee (Live)"), ("Intro", "Glass Bee (Intro)"), ("Demo", "Glass Bee [Demo]"), ("1999", "Purple Rain (1999)"),
+            ("2009", "Glass Bee (2009)"), ("Acoustic", "夜の道 (Acoustic)"),
+        ] {
+            assert!(!same_title(left, right, &["Mara Vale"]) && !same_title(right, left, &["Mara Vale"]), "{left} / {right}");
+        }
+        for (left, right) in [("밤편지 (Through the Night)", "Through the Night"), ("光年之外 LIGHT YEARS AWAY", "光年之外"), ("(I Can't Get No) Satisfaction", "Satisfaction")] {
+            assert!(same_title(left, right, &["Mara Vale"]) && same_title(right, left, &["Mara Vale"]), "{left} / {right}");
+        }
+    }
+
+    #[test]
+    fn hashtags_at_the_end_are_no_part_of_the_title() {
+        assert_eq!(clean_youtube_title("Artist - Song - #AWord #Another"), "Artist - Song");
+        assert_eq!(clean_youtube_title("Song #AWord"), "Song");
+        for title in ["Artist - #aWord", "Mambo #5", "#aWord"] {
+            assert_eq!(clean_youtube_title(title), title);
+        }
+    }
+
+    #[test]
+    fn a_recording_is_told_from_a_name() {
+        for title in ["Song - 2004 Remaster", "Song - Live", "Song - Mono Version", "Song - Somebody Remix", "Song - DVD Ao Vivo No Lugar", "Song - Radio Edit"] {
+            assert_eq!(without_recording(title), Some("Song"), "{title}");
+        }
+        for title in ["Song - Live to Tell", "Song - Part Two", "Song (Live)", "Remastered"] {
+            assert_eq!(without_recording(title), None, "{title}");
+        }
+        for title in ["Song 1999 Live Video", "Song Live 2019", "Song Remastered 2011", "Song Ao Vivo"] {
+            assert_eq!(without_recording(title), Some("Song"), "{title}");
+        }
+        for title in ["Long Live", "Live 2019", "We Live in Time", "Live and Let Die", "Summer Mix 2020", "Song 1999", "Summer of 69 Live", "Stand Up Live"] {
+            assert_eq!(without_recording(title), None, "{title}");
+        }
+        assert_eq!(without_recording("Two Words Ao Vivo"), Some("Two Words"));
+        assert_eq!(without_tempo("Song (Sped Up) (Twin Version)").as_deref(), Some("Song (Twin Version)"));
+        assert_eq!(without_tempo("Song (slowed + reverb)").as_deref(), Some("Song"));
+        assert_eq!(without_tempo("Song | slowed down + reverb + lyrics").as_deref(), Some("Song"));
+        assert_eq!((unquoted("\"Song\" - 1974"), unquoted("'Til I Go"), unquoted("Song \"Two\"")), (Some("Song"), None, None));
+        assert_eq!(without_tempo("Song (Slowed Down in the Night)"), None);
+    }
 
     #[test]
     fn channel_artists_are_the_topic_and_vevo_channels_only() {
@@ -604,5 +933,21 @@ mod tests {
             clean_youtube_title("Madonna - Live to Tell"),
             "Madonna - Live to Tell"
         );
+    }
+
+    #[test]
+    fn a_title_that_says_nothing_is_sung() {
+        for title in [
+            "Song - Instrumental", "Song (Inst.)", "Song instrumental", "Song - Instrumental - YouTube", "Song (Official Instrumental Version)", "Song (Official Inst. Ver.)", "Song [Original Instrumental Audio]",
+            "Song - Instrumental - Remastered 2011", "Song | Official Instrumental", "Song Instrumental Version", "Song (Instrumental by Somebody)", "Song (Piano Instrumental)", "Artist - Song (Official Instrumental Video) [HD]",
+        ] {
+            assert!(says_instrumental(title, "Artist"), "{title}");
+        }
+        for title in [
+            "Instrumental", "Artist - Instrumental", "Song", "Song (My Instrumental Heart)", "Song (Instrumental Love)", "Label - Instrumental Love", "Instrumental Love - Remastered 2011", "The Inst", "Song (Institute Live)",
+            "Instrumental Love (Official Video)", "Song | Instrumental Heroes Channel", "Instrumental - YouTube", "An Instrumental Love Song",
+        ] {
+            assert!(!says_instrumental(title, "Artist"), "{title}");
+        }
     }
 }

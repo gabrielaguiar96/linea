@@ -218,14 +218,14 @@ shoot column-search
 ctl window --size 810x520 >/dev/null; shoot wide-search
 ctl click "[data-player-tab=search]" >/dev/null
 # Lyrics without timing while the audio sync runs (the fixture's audio, given to the offline sync):
-# the pill says "Syncing", with the step in its label. The model is not on this machine, so the step
+# the pill's label says "Syncing to the audio", with the step. The model is not on this machine, so the step
 # is most likely "preparing the model"; whatever the pill says when it first shows the sync is shot.
 # No pill is a failure of the capture, never a capture without it.
 ctl fake --title "Linea sync fixture" --artist "Linea E2E" --duration 44000 --position 0 --paused --audio tests/media/fixtures/sync-fixture.m4a >/dev/null
 ctl wait --state found --timeout 10000 >/dev/null
 ctl window --size 380x600 >/dev/null
 tries=0
-until ctl eval "document.querySelector('[data-sync-status]')?.textContent ?? ''" | grep -q -e "Sincronizando" -e "Syncing"; do
+until ctl eval "document.querySelector('[data-sync-status]')?.ariaLabel ?? ''" | grep -q -e "Sincronizando" -e "Syncing"; do
   tries=$((tries + 1)); [ $tries -gt 80 ] && { echo "no syncing pill"; tail -30 "$OUT/app.log"; exit 4; }
   sleep 0.25
 done

@@ -1,6 +1,7 @@
 #!/bin/sh
 # What a macOS package must be, looked at without opening the app: signed, whole, with its helpers inside and able to run,
-# for macOS 15 on any Apple Silicon, and with nothing of the control build.
+# for macOS 15 on any Apple Silicon, and with nothing of the control build. With LINEA_MAC_SIGNING=developer-id, also that
+# macOS opens it with no complaint: signed by the owner, and looked at by Apple.
 # Usage: sh scripts/release/verify-macos.sh APP [DMG]
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -10,6 +11,14 @@ MOUNT=
 fail() { echo "verify-macos: $*" >&2; exit 1; }
 # The hash its signature gives the whole app: the executable, and every other file through it.
 sealed() { codesign -dvvv "$1" 2>&1 | grep '^CDHash=' || fail "no hash in the signature of $1"; }
+# `opens KIND THING [CONTEXT...]`: Apple's word on it is in it, and the Gatekeeper takes it.
+opens() {
+  kind="$1" thing="$2"
+  shift 2
+  xcrun stapler validate "$thing" >&2 || fail "Apple's word is not in $thing"
+  said="$(spctl -a -vv -t "$kind" "$@" "$thing" 2>&1)" || fail "the Gatekeeper does not take $thing: $said"
+  echo "$said" | grep -qx 'source=Notarized Developer ID' || fail "the Gatekeeper takes $thing, but not by Apple's word: $said"
+}
 leave() { [ -z "$MOUNT" ] || hdiutil detach -quiet "$MOUNT" || true; }
 trap leave EXIT
 [ -d "$1" ] || fail "no app at $1"
@@ -29,6 +38,16 @@ look() {
   for signed in "$linea" "$crispasr" "$framework"; do
     codesign -d "$signed" 2>/dev/null || fail "not signed: $signed"
   done
+
+  if [ "${LINEA_MAC_SIGNING:-adhoc}" = developer-id ]; then
+    for signed in "$linea" "$crispasr" "$framework"; do
+      codesign -dvv "$signed" 2>&1 | grep -q '^Authority=Developer ID Application: ' || fail "not signed with the Developer ID: $signed"
+    done
+    for binary in "$linea" "$crispasr"; do
+      codesign -dvv "$binary" 2>&1 | grep -q 'flags=.*runtime' || fail "not of the hardened runtime: $binary"
+    done
+    opens exec "$app"
+  fi
 
   "$crispasr" --help >/dev/null 2>&1 || fail "crispasr does not run"
   # What it says is what plays on this machine (null with nothing): never shown.
@@ -64,10 +83,15 @@ look() {
 
 look "$APP"
 if [ -n "$DMG" ]; then
+  [ "${LINEA_MAC_SIGNING:-adhoc}" != developer-id ] || opens open "$DMG" --context context:primary-signature
   MOUNT="$(mktemp -d)"
   hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" || { MOUNT=; fail "the .dmg does not mount"; }
   look "$MOUNT/$(basename "$APP")"
   [ "$(sealed "$APP")" = "$(sealed "$MOUNT/$(basename "$APP")")" ] || fail "the .dmg holds another app"
+  [ "$(readlink "$MOUNT/Applications")" = /Applications ] || fail "no Applications to drag it to, in the .dmg"
+  # The window it opens in: laid out, over the drawing in both its sizes.
+  [ -s "$MOUNT/.DS_Store" ] || fail "the .dmg's window is laid out by nobody"
+  [ "$(tiffutil -info "$MOUNT/.background.tiff" 2>/dev/null | grep -c 'Image Width')" = 2 ] || fail "no drawing under the .dmg's icons, or not in two sizes"
 fi
 # What the installed app takes to replace itself (made when the build is given a key).
 if [ -f "$APP.tar.gz" ]; then

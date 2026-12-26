@@ -6,7 +6,7 @@
   import StateMessage from "../lib/StateMessage.svelte";
   import type { QueueItem, QueueOp } from "../lib/state";
   import { listFade } from "./listFade";
-  import { type Radio, UNPLAYABLE_REASONS, queueSections, radioNote } from "./queue";
+  import { type Radio, UNPLAYABLE_REASONS, queueSections, radioNote, shownText } from "./queue";
   import { type Kept, queueFollow } from "./queueFollow";
   import QueueRow from "./QueueRow.svelte";
 
@@ -15,9 +15,9 @@
    * "Now playing", "Up next · N", the ones the person chose, and "Autoplay", the similar songs that go on after them,
    * with its switch (`radio`). Each row has its picture, square for a song and 16:9 for a
    * video (`thumb.ts`). The current item is lit; why an
-   * item cannot play is said under it. Play, move up, move down and remove on every item. An item with
-   * no title (one an older build found with the removed Data API search, whose metadata left the disk
-   * when the queue was read) shows "YouTube video", its id and no thumbnail.
+   * item cannot play is said under it, with "Remove" for its one action; every other item is played, moved up, moved
+   * down and removed. An item with no title (one an older build found with the removed Data API search, whose metadata
+   * left the disk when the queue was read) shows "YouTube video" alone, never its id (`shownText`).
    *
    * "Played" and "Now playing" show only when they hold an item; "Up next · N" shows with any queue,
    * even at N = 0. It opens at "Now playing", the played ones above, and goes with the music until the
@@ -52,14 +52,6 @@
 
   const sections = $derived(queueSections(queue, current, intro === null ? radio?.automatic : 0));
   const note = $derived(radio && radioNote(radio));
-
-  /** An item with no title has only its id to say; otherwise the channel, and the length kept apart. */
-  function detail(item: QueueItem): string {
-    return item.title == null ? item.videoId : (item.channel ?? "");
-  }
-  function length(item: QueueItem): string | null {
-    return item.title == null || item.durationMs == null ? null : formatTime(item.durationMs);
-  }
 </script>
 
 {#snippet heading(text: string, header = false)}
@@ -89,9 +81,9 @@
         aria-current={index === current ? "true" : undefined}
       >
         <QueueRow
-          title={item.title ?? t("youtubeVideo")}
-          detail={detail(item)}
-          length={length(item)}
+          title={shownText(item, item.title) ?? t("youtubeVideo")}
+          detail={shownText(item, item.channel) ?? ""}
+          length={item.durationMs == null ? null : formatTime(item.durationMs)}
           reason={item.unplayable ? t(UNPLAYABLE_REASONS[item.unplayable]) : null}
           thumbnailUrl={item.thumbnailUrl ?? null}
           isCurrent={index === current}

@@ -223,13 +223,19 @@ describe.skipIf(!chosen)("the opening", () => {
   };
   const HOUR_MS = 3_600_000;
   type Drawn = { opacity: number; at: [string, number, number, number, number][] };
-  /** Everything the Home shows in the window at each frame, each state once in a row, from now on. */
+  /**
+   * Everything the Home shows in the window at each frame, each state once in a row, from now on. The cover under the
+   * machine's pointer, which is wherever it was left, does not grow meanwhile. A fade that is over is where it ends: until
+   * WebKit draws again it says the opacity of its first frame, which the screen never goes back to (seen in a recording).
+   */
   const record = (app: ReturnType<typeof start>, first = "") =>
     until(async () => {
       const on = await app.ctl("eval", `(() => { const home = document.querySelector("[data-home=shelves]"); if (!home) return ""; ${first}
+        const still = new CSSStyleSheet(); still.replaceSync(".card__cover { transform: none !important }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
         const seen = window.__home = []; const look = () => { if (document.hidden || innerWidth < 300) return void requestAnimationFrame(look); const now = document.querySelector("[data-home]"); const end = now?.getBoundingClientRect().bottom ?? 0;
           const at = [...(now?.querySelectorAll("h2, .card__cover, .card__title, .card__detail") ?? [])].map((e) => { const r = e.getBoundingClientRect(); return [e.textContent.trim(), r.x, r.y, r.width, r.height]; }).filter(([, x, y]) => y < end && x < innerWidth);
-          const state = { opacity: now ? Number(getComputedStyle(now).opacity) : 0, at }; if (JSON.stringify(seen.at(-1)) !== JSON.stringify(state)) seen.push(state); requestAnimationFrame(look); }; look(); return "on"; })()`);
+          const way = now?.getAnimations().find((one) => one.transitionProperty === "opacity" && one.playState === "finished");
+          const state = { opacity: now ? Number(way ? way.effect.getKeyframes().at(-1).opacity : getComputedStyle(now).opacity) : 0, at }; if (JSON.stringify(seen.at(-1)) !== JSON.stringify(state)) seen.push(state); requestAnimationFrame(look); }; look(); return "on"; })()`);
       return (on.output as { value?: string } | null)?.value === "on";
     });
   const drawn = async (app: ReturnType<typeof start>) => JSON.parse(((await app.ctl("eval", "JSON.stringify(window.__home)")).output as { value: string }).value) as Drawn[];
@@ -246,6 +252,12 @@ describe.skipIf(!chosen)("the opening", () => {
     await Bun.sleep(500);
     const states = await drawn(app);
     console.log(`MEASURE the last Home ${process.platform}: ${states.length} state(s) of ${states[0].at.length} things in the window`);
+    // What moved, came or went from one state to the next.
+    for (const [i, { opacity, at }] of states.entries()) {
+      if (i === 0) continue;
+      const [was, is] = [states[i - 1].at, at].map((things) => things.map((thing) => JSON.stringify(thing)));
+      console.log(`MEASURE the last Home's state ${i}: opacity ${states[i - 1].opacity} -> ${opacity}; gone ${was.filter((thing) => !is.includes(thing)).slice(0, 6)}; came ${is.filter((thing) => !was.includes(thing)).slice(0, 6)}`);
+    }
     expect(states).toHaveLength(1);
     expect(states[0].at.filter(([text]) => text.startsWith("Kept, ")).length).toBeGreaterThanOrEqual(4);
     const titles = await titlesOf(app);
@@ -267,7 +279,8 @@ describe.skipIf(!chosen)("the opening", () => {
     const asked = await preferMotion(async (expression) => ((await alone.ctl("eval", expression)).output as { value: string }).value, "full");
     console.log(`MEASURE motion ${process.platform}: the machine asks for ${asked}`);
     expect(await until(async () => (await titlesOf(alone))[0] === "Vídeos em alta")).toBe(true);
-    await Bun.sleep(500);
+    // Whole: a machine with much to draw takes longer than the fade.
+    expect(await until(async () => (await drawn(alone)).at(-1)!.opacity === 1)).toBe(true);
     const states = await drawn(alone);
     // It goes, the new one comes, and nothing is half of each: the change itself is not seen.
     const texts = states.map(({ at }) => at.map((one) => one[0]).join());
@@ -279,7 +292,6 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(gone).toBeLessThan(0.1);
     expect(comes[0]).toBeLessThan(0.5);
     expect(comes).toEqual([...comes].sort((a, b) => a - b));
-    expect(states.at(-1)!.opacity).toBe(1);
 
     const watched = start({ home: lastHome(13 * HOUR_MS) });
     // At it from the very moment it is there: the new Home may come at any time after that.
@@ -299,6 +311,34 @@ describe.skipIf(!chosen)("the opening", () => {
     await plays(app, THE_CURE);
     expect(await sizeIs(app, { width: TALL.width, height: DOCK_DEFAULT_HEIGHT })).toBe(true);
     expect(await surface(app)).toBe("bar");
+  }, 2 * HANG);
+
+  const welcomes = async (app: ReturnType<typeof start>) => ((await app.ctl("eval", "String(document.querySelector('[data-home-welcome]') !== null)")).output as { value: string } | null)?.value;
+  const welcomed = (app: ReturnType<typeof start>) => {
+    try {
+      return (JSON.parse(readFileSync(join(app.config, "settings.json"), "utf8")) as { welcomed?: boolean }).welcomed === true;
+    } catch {
+      return false; // none yet
+    }
+  };
+
+  test("the_first_home_says_how_linea_is_used_until_it_is_closed", async () => {
+    const app = start();
+    await opensAt(app, "the first time", HOME_SIZE);
+    expect([await surface(app), await welcomes(app), welcomed(app)]).toEqual(["home", "true", false]);
+    expect((await app.ctl("click", "[data-action=closeWelcome]")).code).toBe(0);
+    expect(await until(async () => (await welcomes(app)) === "false" && welcomed(app))).toBe(true);
+    const again = start({ settings: { welcomed: true } });
+    await opensAt(again, "the second time", HOME_SIZE);
+    expect([await surface(again), await welcomes(again)]).toEqual(["home", "false"]);
+  }, 2 * HANG);
+
+  test("a_song_of_another_player_leaves_nothing_to_say_at_home", async () => {
+    const app = start();
+    await opensAt(app, "the first time, then a song", HOME_SIZE);
+    expect([await welcomes(app), welcomed(app)]).toEqual(["true", false]);
+    await plays(app, THE_CURE);
+    expect(await until(async () => (await surface(app)) === "column" && welcomed(app))).toBe(true);
   }, 2 * HANG);
 
   test("a_track_with_lyrics_opens_at_the_tall_size", async () => {

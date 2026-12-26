@@ -191,6 +191,20 @@ const DOCK_LONG_LINES: FixtureLine[] = [
   PFB_LINES[4],
 ];
 
+/** O verso atual em palavras, longo demais para a barra: as cantadas vão além da primeira fileira. */
+const DOCK_LONG_WORDS: FixtureLine[] = [
+  PFB_LINES[0],
+  PFB_LINES[1],
+  {
+    id: "l3",
+    text: "Everything falls into place when the choir sings",
+    timestampMs: 6_000,
+    words: ["Everything", "falls", "into", "place", "when", "the", "choir", "sings"].map((text, i) => ({ text, startMs: 6_000 + i * 200, endMs: 6_200 + i * 200 })),
+  },
+  PFB_LINES[3],
+  PFB_LINES[4],
+];
+
 /** A letra em hebraico (a tradução das linhas de teste): da direita para a esquerda. */
 const RTL_LINES: FixtureLine[] = [
   { id: "l1", text: "הכובד מושך אותו אל האדמה", timestampMs: 0 },
@@ -221,6 +235,8 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home" | "attached";
   /** O Início, sem rede. */
   home?: HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice };
+  /** O Início ainda diz como se usa o Linea (primeira abertura). */
+  welcome?: boolean;
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -248,6 +264,8 @@ export type PfbFixture = {
   translation?: TranslationStatus;
   /** The line that leads to the browser's extension. */
   invited?: boolean;
+  /** A casa na barra de cima, como no app: sem ela a barra tem um botão a menos. */
+  withHome?: boolean;
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
   lyricsPhase?: "idle" | "resolving" | "found" | "none";
   noLyricsCause?: "track" | "stalled";
@@ -540,6 +558,14 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   dock: { ...BASE, name: "dock", cover: COVERS.dark, surface: "dock" },
   /** A barra com uma linha longa demais para o espaço: reticências antes do transporte. */
   "dock-long": { ...BASE, name: "dock-long", cover: COVERS.dark, surface: "dock", lines: DOCK_LONG_LINES },
+  /** O verso que não cabe em palavras, já na segunda fileira. */
+  "dock-long-words": { ...BASE, name: "dock-long-words", cover: COVERS.dark, surface: "dock", lines: DOCK_LONG_WORDS, positionMs: 7_100 },
+  /** O último verso, que não cabe e não tem próximo: a segunda fileira ainda o termina. */
+  "dock-long-last": { ...BASE, name: "dock-long-last", cover: COVERS.dark, surface: "dock", lines: [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: "Everything falls into place at the end of the night" }] },
+  /** Um verso que cabe, com o próximo embaixo. */
+  "dock-short": { ...BASE, name: "dock-short", cover: COVERS.dark, surface: "dock", currentLineId: "l2" },
+  /** Da direita para a esquerda, cortado: o começo do verso fica, e o fim dele vai para baixo. */
+  "dock-rtl": { ...BASE, name: "dock-rtl", cover: COVERS.dark, surface: "dock", lines: RTL_LINES, currentLineId: "l5", positionMs: 12_500 },
   /** A barra larga (820×70): a linha atual cabe inteira. */
   "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
   /** A barra no instrumental: as bolinhas no lugar da linha, com a próxima embaixo. */
@@ -574,6 +600,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** Nada tocando (tela 5, 320×528): a capa vazia, os dois textos e o botão do YouTube. */
   /** O Início: as prateleiras, com uma música tocando, entrando, falhou e ainda sem nada. */
   home: { ...HOME_BASE, name: "home" },
+  "home-welcome": { ...HOME_BASE, name: "home-welcome", welcome: true },
+  "home-welcome-loading": { ...HOME_BASE, name: "home-welcome-loading", welcome: true, home: { ...HOME_SHELVES, shelves: [], fresh: false } },
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
   "home-song-account": { ...HOME_BASE, name: "home-song-account", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true } },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
@@ -794,6 +822,14 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** "Música | Vídeo" na barra, com letra e sem. */
   "playing-clip-choice": { ...BASE, name: "playing-clip-choice", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP },
   "nolyrics-clip-choice": { ...BASE, name: "nolyrics-clip-choice", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none", regular: WITH_CLIP },
+  /** A mesma escolha com a casa ao lado, como o app a tem: a barra com todos os botões. */
+  "playing-all-buttons": { ...BASE, name: "playing-all-buttons", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP, withHome: true },
+  "playing-no-choice": { ...BASE, name: "playing-no-choice", cover: COVERS.dark, coverIsImage: true, withHome: true },
+  "nolyrics-all-buttons": { ...BASE, name: "nolyrics-all-buttons", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none", regular: WITH_CLIP, withHome: true },
+  /** A fila que parou num item que não toca: "Remover" nele, no lugar do equalizador. */
+  "playing-queue-blocked": { ...BASE, name: "playing-queue-blocked", title: "The Key", cover: COVERS.addressedToTheStars, coverIsImage: true, regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: 2 } } },
+  /** A fila que pulou um item que não toca: ele está entre os já tocados. */
+  "playing-queue-skipped": { ...BASE, name: "playing-queue-skipped", title: "Let It In", cover: COVERS.ashes, coverIsImage: true, regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: 3 } } },
   /** A fila sem nada nela. */
   "playing-queue-empty": { ...BASE, name: "playing-queue-empty", cover: COVERS.dark, coverIsImage: true, regular: { panel: "queue", queue: { items: [], current: null } } },
   /** A mesma fila no lado a lado: dona da coluna da direita. */

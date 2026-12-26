@@ -38,6 +38,7 @@ impl LyricsProvider for Words {
         }
         document.synced = self.synced;
         document.source = if self.synced { "lrclib" } else { "ytm" }.into();
+        document.catalog_id = self.synced.then_some(7);
         document.track_title = track.title.clone();
         document.artist = track.artist.clone();
         Ok(Some(ProviderHit { document, exact: true, ..Default::default() }))

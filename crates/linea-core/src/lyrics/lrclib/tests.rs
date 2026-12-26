@@ -837,9 +837,9 @@ fn title_candidates_snapshot_for_la_fama() {
         candidates,
         vec![
             "LA FAMA",
-            "LA FAMA  ft. The Weeknd",
+            "LA FAMA ft. The Weeknd",
             "ROSALÍA - LA FAMA",
-            "ROSALÍA - LA FAMA  ft. The Weeknd",
+            "ROSALÍA - LA FAMA ft. The Weeknd",
             "ROSALÍA - LA FAMA (Official Video) ft. The Weeknd",
         ]
     );
@@ -1030,4 +1030,30 @@ fn lyrics_with_several_times_on_a_line_score_as_the_same_written_out() {
     };
     let written_out = "[00:10.00]a\n[00:25.00]b\n[00:40.00]c\n[00:55.00]a\n[01:10.00]b";
     assert_eq!(score("[00:10.00][00:55.00]a\n[00:25.00][01:10.00]b\n[00:40.00]c"), score(written_out));
+}
+
+/// The letters of the artist's name, on the label's channel, say nothing of what is sung.
+#[test]
+fn the_script_of_the_artist_is_not_the_songs() {
+    let song = |id: i64, line: &str| -> LrcLibLyricsResponse {
+        serde_json::from_value(serde_json::json!({ "id": id, "trackName": "Glass Bee", "artistName": "BLUE", "syncedLyrics": format!("[00:01.00]{line}") })).unwrap()
+    };
+    for title in ["BLUE (푸른소년단) 'Glass Bee' Official MV", "BLUE (푸른소년단) - Glass Bee"] {
+        let track = LyricsTrackRequest { title: title.into(), artist: "BIG LABELS".into(), featured_artists: Vec::new(), album: None, duration_ms: None, video_id: None, source_url: None };
+        let responses = vec![song(1, "유리로 만든 벌이 날아가"), song(2, "the bee that is made of glass"), song(3, "the bee that is made of glass"), song(4, "the bee that is made of glass")];
+        assert_eq!(super::scoring::best_search_response_for_test(&track, responses).unwrap().id, 2, "{title}");
+    }
+}
+
+/// The song may come first, and the artist's name in other letters after it.
+#[test]
+fn the_song_is_read_in_any_order_to_know_its_script() {
+    let song = |id: i64, line: &str| -> LrcLibLyricsResponse {
+        serde_json::from_value(serde_json::json!({ "id": id, "trackName": "ガラスの蜂", "artistName": "BLUE", "syncedLyrics": format!("[00:01.00]{line}") })).unwrap()
+    };
+    for (title, artist) in [("ガラスの蜂 - BLUE", "BIG LABELS"), ("BLUE - ガラスの蜂", "BIG LABELS"), ("ガラスの蜂", "BLUE")] {
+        let track = LyricsTrackRequest { title: title.into(), artist: artist.into(), featured_artists: Vec::new(), album: None, duration_ms: None, video_id: None, source_url: None };
+        let responses = vec![song(1, "garasu no hachi ga tonde iku"), song(2, "garasu no hachi ga tonde iku"), song(3, "garasu no hachi ga tonde iku"), song(4, "ガラスの蜂が飛んでいく")];
+        assert_eq!(super::scoring::best_search_response_for_test(&track, responses).unwrap().id, 4, "{title}");
+    }
 }

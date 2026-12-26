@@ -1,4 +1,5 @@
-//! A resource the app starts on its first use and keeps for its whole life. The speech server and
+//! A resource the app starts on its first use and keeps for its whole life (the speech server's process rests in between,
+//! `asr::OnDemandServer::rest`). The speech server and
 //! yt-dlp are never started with the app: the model is a first-use download, and the server holds
 //! GB of RAM.
 
@@ -33,6 +34,11 @@ impl<T, E> OnDemand<T, E> {
                 Ok(resource)
             })
             .await
+    }
+
+    /// The resource, if it was started: starts nothing.
+    pub(crate) fn there(&self) -> Option<&T> {
+        self.cell.get()
     }
 
     /// When the resource became ready and how long its start took; `None` until a start succeeded.

@@ -1,10 +1,10 @@
 use std::collections::{HashSet, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::intent::{Intent, Wait};
 use super::same_line::{same_line, HeardLines, InBoth};
-use super::{error_rule, ErrorRule, PairsRequest, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
-use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
+use super::{error_rule, ErrorRule, PairsRequest, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, NextUp, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
+use crate::playback::{advanced_ms, now_ms, Bell, NowPlaying, NowPlayingSource, PlaybackAction};
 use crate::youtube::{Pair, ResultKind, Segment};
 
 /// Where the player's commands go (the app: `Show` shows the window, the rest go to the engine).
@@ -152,6 +152,11 @@ struct Effects {
 impl Inner {
     fn visible(&self) -> bool {
         self.shown && self.window_visible
+    }
+
+    /// Changes with the song it is on, and with whether it is on any.
+    fn on(&self) -> (u64, bool) {
+        (self.orders, self.last.is_some())
     }
 
     fn current_id(&self) -> Option<String> {
@@ -640,6 +645,7 @@ pub struct YouTubePlayer {
     sink: CommandSink,
     persist: QueueSink,
     waits: Arc<dyn Fn() + Send + Sync>,
+    bell: OnceLock<Bell>,
     clock: Clock,
 }
 
@@ -680,7 +686,7 @@ impl YouTubePlayer {
             alone: HashSet::new(),
             heard: None,
         };
-        Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), clock: Arc::new(now_ms) }
+        Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), bell: OnceLock::new(), clock: Arc::new(now_ms) }
     }
 
     /// The same player, which calls `waits` each time it starts to wait for its engine ([`Wants::awaits`]): the mode
@@ -688,6 +694,11 @@ impl YouTubePlayer {
     pub fn whose_wait_is_told_to(mut self, waits: Arc<dyn Fn() + Send + Sync>) -> Self {
         self.waits = waits;
         self
+    }
+
+    /// `bell` is rung from now on whenever a song is asked for, or the mode opens or closes: what plays is another.
+    pub(crate) fn rings(&self, bell: Bell) {
+        let _ = self.bell.set(bell);
     }
 
     /// The same player on another wall clock (tests).
@@ -703,7 +714,11 @@ impl YouTubePlayer {
         let mut fx = Effects { now: (self.clock)(), commands: Vec::new(), save: None };
         let (result, drain) = {
             let mut inner = lock(&self.inner);
+            let before = inner.on();
             let result = f(&mut inner, &mut fx);
+            if let Some(bell) = self.bell.get().filter(|_| inner.on() != before) {
+                bell.ring();
+            }
             let awaits = inner.awaits();
             let waits = awaits.is_some() && awaits != inner.waited;
             inner.waited = awaits;
@@ -1303,9 +1318,18 @@ impl YouTubePlayer {
     /// The picture YouTube Music gives the queue's `video_id`: of a song's clip, the song's.
     pub(crate) fn picture(&self, video_id: &str) -> Option<String> {
         self.step(|inner, _| {
-            let item = inner.queue.items.iter().find(|item| item.video_id == video_id)?;
-            let song = item.pair.as_ref().filter(|pair| pair.kind == ResultKind::Song);
-            song.and_then(|song| song.thumbnail_url.clone()).or_else(|| item.thumbnail_url.clone())
+            inner.queue.items.iter().find(|item| item.video_id == video_id)?.picture()
+        })
+    }
+
+    /// The song after the current one, in the recording it would play in (`Inner::load`).
+    pub(crate) fn next_up(&self) -> Option<NextUp> {
+        self.step(|inner, _| {
+            let mut item = inner.queue.items.get(inner.queue.next_playable()?)?.clone();
+            item.turn_to(inner.recording);
+            // One that knows only its id has no name to look for.
+            item.title.as_ref()?;
+            Some(NextUp { track: item.track(), picture: item.picture(), pair: item.pair })
         })
     }
 }
@@ -1344,17 +1368,13 @@ impl NowPlayingSource for YouTubePlayer {
             let last = inner.last.as_ref()?;
             let item = inner.queue.items.get(inner.queue.current?)?;
             Some(NowPlaying {
-                source: SOURCE.into(),
-                title: item.title.clone().unwrap_or_else(|| item.video_id.clone()),
-                artist: item.channel.clone().unwrap_or_default(),
-                album: None,
                 duration_ms: item.duration_ms.or(last.duration_ms.filter(|&d| d > 0)),
                 position_ms: last.position_ms,
                 position_at_ms: last.position_at_ms,
                 // A stalled PLAYING, or an ad, holds the clock: the content is not moving.
                 playing: last.state == ReportedState::Playing && !inner.stalled,
-                video_id: Some(item.video_id.clone()),
                 rate_permille: last.rate_permille,
+                ..item.track()
             })
         })
     }

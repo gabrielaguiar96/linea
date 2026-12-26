@@ -212,6 +212,20 @@ describe("release workflow", () => {
     expect(read(".github/workflows/package.yml")).not.toContain("secrets");
     expect(read(".github/workflows/update-e2e.yml")).not.toContain("secrets");
   });
+
+  test("apples_secrets_are_given_to_the_steps_that_sign_alone", () => {
+    const { jobs } = workflow("packages");
+    const steps = Object.values(jobs).flatMap((job) => job.steps ?? []) as { run?: string; env?: Record<string, string> }[];
+    const given = steps.filter(({ env }) => Object.keys(env ?? {}).some((name) => name.startsWith("APPLE_")));
+    // The check of the mode; the app; its .dmg.
+    expect(given.map(({ run }) => /mac-signing\.sh|with-apple\.sh bash scripts\/release\/signed\.sh|with-apple\.sh sh scripts\/release\/notarize-dmg\.sh/.exec(run ?? "")?.[0])).toEqual([
+      "mac-signing.sh",
+      "with-apple.sh bash scripts/release/signed.sh",
+      "with-apple.sh sh scripts/release/notarize-dmg.sh",
+    ]);
+    // What every other build is signed with: none of them has the certificate.
+    expect(json("src-tauri/tauri.bundle-macos.conf.json.in").bundle.macOS.signingIdentity).toBe("-");
+  });
 });
 
 // A binary built for the CPU of a newer Mac dies with SIGILL on an M1.

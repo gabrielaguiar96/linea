@@ -103,8 +103,6 @@ pub enum ControlRequest {
     Captions { video_id: String, lang: String, file: PathBuf },
     /// What goes under the lyrics, as the tray's items choose it (`aux_settings::set_aux`).
     Aux(AuxChange),
-    /// Holds the fake translator's model at half its download, or lets it go (`control::translate`).
-    TranslateFake { hold: bool },
     /// A report of a browser's tab, as the bridge takes it from the extension.
     ExtensionReport(Box<BrowserReport>),
     /// New versions (`update`): what the app says of them, a look now, their page, and the restart that installs one.
@@ -203,11 +201,6 @@ struct CaptionsBody {
 }
 
 #[derive(Deserialize)]
-struct TranslateFakeBody {
-    hold: bool,
-}
-
-#[derive(Deserialize)]
 struct ClickBody {
     selector: String,
 }
@@ -269,7 +262,6 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("captions")) => {
             serde_json::from_str::<CaptionsBody>(body).map(|b| ControlRequest::Captions { video_id: b.video_id, lang: b.lang, file: b.file }).map_err(bad)
         }
-        ("POST", Some("translate-fake")) => serde_json::from_str::<TranslateFakeBody>(body).map(|b| ControlRequest::TranslateFake { hold: b.hold }).map_err(bad),
         ("POST", Some("aux")) => serde_json::from_str(body).map(ControlRequest::Aux).map_err(bad),
         ("POST", Some("extension/report")) => serde_json::from_str(body).map(|report| ControlRequest::ExtensionReport(Box::new(report))).map_err(bad),
         ("GET", Some("update")) => Ok(ControlRequest::Update),
@@ -433,13 +425,6 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         }
         Ok(ControlRequest::Leave(_)) => (202, String::new()),
         Ok(ControlRequest::Home) => (200, app.state::<AppContext>().home.made_of().to_string()),
-        Ok(ControlRequest::TranslateFake { hold }) => match &context.fake_translator {
-            Some(fake) => {
-                fake.hold(hold);
-                (204, String::new())
-            }
-            None => (409, r#"{"error":"the app runs without LINEA_TRANSLATE_FAKE"}"#.into()),
-        },
         Ok(ControlRequest::Aux(change)) => {
             set_aux(app, change);
             (204, String::new())

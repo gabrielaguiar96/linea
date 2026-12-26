@@ -1,14 +1,13 @@
 //! The floating window's life: closing hides it (the tray brings it back or quits), so a lyric
 //! window never vanishes for good without a way back. Hiding and showing go through the player's
 //! window paths (`player::window`), so the player always knows.
-use linea_core::lang::is_portuguese;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WindowEvent, Wry};
 
 use crate::app_state::AppContext;
 use crate::app_exit::quit;
-use crate::aux_settings::{set_aux, AuxChange, AuxSettings, TargetChoice};
+use crate::aux_settings::{set_aux, AuxChange, AuxSettings};
 use crate::bridge::preference::Preferences;
 use crate::player::window::{hide_main, toggle_main};
 use crate::update::{self, ExitReason, Status, UpdateState};
@@ -30,9 +29,6 @@ pub struct TrayLabels {
     pub strip: &'static str,
     pub romanize: &'static str,
     pub translate: &'static str,
-    pub translate_to: &'static str,
-    /// Under it: the system's language, Portuguese and English.
-    pub targets: [&'static str; 3],
     pub sign_out: &'static str,
     pub quit: &'static str,
     pub check_updates: &'static str,
@@ -61,9 +57,9 @@ fn update_line(labels: &TrayLabels, status: &Status) -> Option<UpdateLine> {
 }
 
 pub fn tray_labels(locale: Option<&str>) -> TrayLabels {
-    if is_portuguese(locale) {
+    if locale.is_some_and(|l| l.to_lowercase().starts_with("pt")) {
         TrayLabels { toggle: "Mostrar/Esconder letra", youtube: "YouTube", strip: "Letra no vídeo do navegador", romanize: "Romanização",
-            translate: "Tradução", translate_to: "Traduzir para", targets: ["Idioma do sistema", "Português", "Inglês"],
+            translate: "Traduzir para português",
             sign_out: "Sair do YouTube Music", quit: "Sair do Linea",
             check_updates: "Procurar atualizações automaticamente",
             restart: "Reiniciar agora",
@@ -72,7 +68,7 @@ pub fn tray_labels(locale: Option<&str>) -> TrayLabels {
         }
     } else {
         TrayLabels { toggle: "Show/Hide lyrics", youtube: "YouTube", strip: "Lyrics on the browser's video", romanize: "Romanization",
-            translate: "Translation", translate_to: "Translate to", targets: ["System language", "Portuguese", "English"],
+            translate: "Translate to Portuguese",
             sign_out: "Sign out of YouTube Music", quit: "Quit Linea",
             check_updates: "Check for updates automatically",
             restart: "Restart now",
@@ -122,32 +118,19 @@ fn turn_strip(app: &AppHandle) {
 struct Aux {
     romanize: CheckMenuItem<Wry>,
     translate: CheckMenuItem<Wry>,
-    translate_to: Submenu<Wry>,
-    targets: Vec<(TargetChoice, CheckMenuItem<Wry>)>,
 }
-
-/// The languages under "Translate to", by their item's id.
-const TARGETS: [(&str, TargetChoice); 3] = [("translate-system", TargetChoice::System), ("translate-pt", TargetChoice::Pt), ("translate-en", TargetChoice::En)];
 
 impl Aux {
     fn new(app: &AppHandle, labels: &TrayLabels, settings: AuxSettings) -> tauri::Result<Self> {
         let check = |id: &str, text: &str| CheckMenuItem::with_id(app, id, text, true, false, None::<&str>);
-        let targets = TARGETS.iter().zip(labels.targets).map(|((id, choice), text)| Ok((*choice, check(id, text)?))).collect::<tauri::Result<Vec<_>>>()?;
-        let translate_to = Submenu::with_id(app, "translate-to", labels.translate_to, true)?;
-        for (_, item) in &targets {
-            translate_to.append(item)?;
-        }
-        let aux = Self { romanize: check("romanize", labels.romanize)?, translate: check("translate", labels.translate)?, translate_to, targets };
+        let aux = Self { romanize: check("romanize", labels.romanize)?, translate: check("translate", labels.translate)? };
         aux.show(settings)?;
         Ok(aux)
     }
 
     fn show(&self, settings: AuxSettings) -> tauri::Result<()> {
         self.romanize.set_checked(settings.romanize)?;
-        self.translate.set_checked(settings.translate)?;
-        self.translate_to.set_enabled(settings.translate)?;
-        let chosen = TargetChoice::of(settings.translation_target);
-        self.targets.iter().try_for_each(|(choice, item)| item.set_checked(*choice == chosen))
+        self.translate.set_checked(settings.translate)
     }
 }
 
@@ -165,7 +148,7 @@ fn aux_change(id: &str, now: AuxSettings) -> Option<AuxChange> {
     match id {
         "romanize" => Some(AuxChange { romanize: Some(!now.romanize), ..Default::default() }),
         "translate" => Some(AuxChange { translate: Some(!now.translate), ..Default::default() }),
-        _ => TARGETS.iter().find(|(target, _)| *target == id).map(|(_, choice)| AuxChange { target: Some(*choice), ..Default::default() }),
+        _ => None,
     }
 }
 
@@ -228,7 +211,10 @@ pub fn install_tray(app: &AppHandle) {
         let strip_item = CheckMenuItem::with_id(app, "strip", labels.strip, true, wanted, None::<&str>)?;
         let aux = Aux::new(app, &labels, app.try_state::<AppContext>().map(|context| context.aux.get()).unwrap_or_default())?;
         let quit_item = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&toggle_item, &youtube_item, &aux.romanize, &aux.translate, &aux.translate_to, &strip_item, &sign_out_item, &quit_item])?;
+        let menu = Menu::with_items(app, &[&toggle_item, &youtube_item, &aux.romanize, &strip_item, &sign_out_item, &quit_item])?;
+        if app.try_state::<AppContext>().is_some_and(|context| context.translates) {
+            menu.insert(&aux.translate, 3)?; // under the romanization's
+        }
         app.manage(SignOut(sign_out_item));
         app.manage(OnVideo(strip_item));
         app.manage(aux);
@@ -301,10 +287,7 @@ mod tests {
         assert_eq!((tray_labels(Some("pt-BR")).sign_out, tray_labels(None).sign_out), ("Sair do YouTube Music", "Sign out of YouTube Music"));
         assert_eq!((tray_labels(Some("pt-BR")).strip, tray_labels(None).strip), ("Letra no vídeo do navegador", "Lyrics on the browser's video"));
         assert_eq!((tray_labels(Some("pt-BR")).romanize, tray_labels(None).romanize), ("Romanização", "Romanization"));
-        assert_eq!((tray_labels(Some("pt-BR")).translate, tray_labels(None).translate), ("Tradução", "Translation"));
-        assert_eq!((tray_labels(Some("pt-BR")).translate_to, tray_labels(None).translate_to), ("Traduzir para", "Translate to"));
-        assert_eq!(tray_labels(Some("pt-BR")).targets, ["Idioma do sistema", "Português", "Inglês"]);
-        assert_eq!(tray_labels(None).targets, ["System language", "Portuguese", "English"]);
+        assert_eq!((tray_labels(Some("pt-BR")).translate, tray_labels(None).translate), ("Traduzir para português", "Translate to Portuguese"));
         assert_eq!((tray_labels(Some("pt-BR")).youtube, tray_labels(Some("en-US")).youtube), ("YouTube", "YouTube"));
         assert_eq!((tray_labels(Some("pt-BR")).check_updates, tray_labels(None).check_updates), ("Procurar atualizações automaticamente", "Check for updates automatically"));
         assert_eq!((tray_labels(Some("pt-BR")).restart, tray_labels(None).restart), ("Reiniciar agora", "Restart now"));
@@ -316,9 +299,6 @@ mod tests {
         assert_eq!(aux_change("romanize", now), Some(AuxChange { romanize: Some(false), ..Default::default() }));
         assert_eq!(aux_change("translate", now), Some(AuxChange { translate: Some(true), ..Default::default() }));
         assert_eq!(aux_change("translate", AuxSettings { translate: true, ..now }), Some(AuxChange { translate: Some(false), ..Default::default() }));
-        for (id, choice) in TARGETS {
-            assert_eq!(aux_change(id, now), Some(AuxChange { target: Some(choice), ..Default::default() }));
-        }
         assert_eq!(aux_change("something else", now), None);
     }
 

@@ -1,36 +1,118 @@
 # Linea
 
-Synced lyrics floating over whatever is playing: any player, any language, on macOS, Windows and Linux.
+**Synced lyrics in a floating window, for whatever is playing on your computer.** Spotify, Apple Music, a browser tab: Linea
+follows the player you already use. Or pick a song in Linea itself, which plays YouTube Music. macOS, Windows and Linux.
 
-It follows the player you already use, or plays by itself: YouTube Music, with its own Home, search and queue. Signing in
-to YouTube Music is optional; it brings your library's shelves and playlists.
+<p align="center">
+  <img src="docs/assets/demo.webp" width="760" alt="Linea follows a song line by line while its window goes from one column to two columns, to a bar, and back.">
+</p>
 
-## Install
+You choose the song and how the lyrics show. Linea finds the lyrics and times them.
+
+[**Download**](#download) · [First song](#the-first-song) · [Privacy](#privacy) · [Limits](#limits)
+
+## Three ways to show the lyrics
+
+<table>
+  <tr>
+    <td align="center" width="30%"><img src="docs/assets/one-column.webp" width="230" alt="One column: the lyrics over the blurred cover, with the player's controls below."></td>
+    <td align="center"><img src="docs/assets/two-columns.webp" width="560" alt="Two columns: the clip on the left, the lyrics on the right."></td>
+  </tr>
+  <tr>
+    <td align="center"><b>One column</b></td>
+    <td align="center"><b>Two columns</b>, with the cover, or with the clip when Linea plays the song</td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/assets/bar.webp" width="480" alt="Bar: the current line and the next one, with the player's controls."><br><b>Bar</b>: this line and the next</td>
+  </tr>
+</table>
+
+The window stays above the others in all three. Play, pause, skip, or click a line to go to it: Linea tells the player
+that is playing.
+
+## What it does
+
+- **Follows any player that your system knows of**, the ones that show up in the media controls of macOS, Windows or Linux.
+  There is no account to connect.
+- **Plays YouTube Music by itself**, with Home, search and a queue. Signing in is optional; it brings your own shelves and
+  playlists.
+- **Times the lyrics by the audio.** Lyrics made for another version of the song, or that came with no timing, are matched to
+  the recording that plays, on your computer.
+- **Writes Japanese, Chinese and Korean in Latin letters** under each line: 今日は雨です *kyou wa ame desu*, 你好世界
+  *nǐ hǎo shì jiè*, 사랑 *sarang*.
+
+## Download
 
 From the [latest release](https://github.com/gabrielaguiar96/linea/releases/latest):
 
-- **macOS 15 or later, Apple Silicon:** open the `.dmg` and drag Linea to Applications. The release is not notarized by
-  Apple yet, so the first time macOS refuses it: open System Settings, Privacy & Security, and press "Open Anyway". Or,
-  in the Terminal, `xattr -d -r com.apple.quarantine /Applications/Linea.app`.
-- **Windows 10 or 11, 64-bit:** run the `-setup.exe`. If "Windows protected your PC" shows, press "More info", then "Run
-  anyway". It asks for the administrator only when the machine lacks Microsoft's Visual C++ runtime, which the audio
-  sync needs. The "N" editions of Windows also need Microsoft's Media Feature Pack.
-- **Ubuntu 24.04 or later, Debian 13 or later:** `sudo apt install ./Linea_*_amd64.deb`.
-- **Any other Linux with glibc 2.39 or later:** the AppImage: `chmod +x Linea_*.AppImage`, and run it. If it asks for FUSE,
-  install your system's `libfuse2`, or run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
+| System | File | How |
+|---|---|---|
+| **macOS** 15 or later, Apple Silicon | `.dmg` | Open it and drag Linea to Applications. |
+| **Windows** 10 or 11, x64 | `-setup.exe` | Run it. See below about the warning. |
+| **Ubuntu** 24.04 or later, **Debian** 13 or later, x64 | `.deb` | `sudo apt install ./Linea_*_amd64.deb` |
+| **Other Linux** with glibc 2.39 or later, x64 | `.AppImage` | `chmod +x Linea_*.AppImage`, and run it. |
 
-**Updates.** Linea asks GitHub for the last version 30 seconds after it opens and every 6 hours, downloads a new one by itself,
-and puts it in place when you quit; "Restart now", in the tray, does it at once. Nothing interrupts what is playing.
-On Linux and Windows only the tray's "Quit Linea" installs it, never the end of the session. Installed from the `.deb`,
-or in a folder you cannot write to, it only says that there is a new version. On a Linux desktop with no tray, Linea's Home
-has the "Restart now". "Check for updates automatically", in the
-tray, turns all of it off.
+- **Windows may show "Windows protected your PC".** SmartScreen says that of new programs with no Windows code-signing
+  certificate, and Linea has none. Press "More info", then "Run anyway".
+- Windows asks for the administrator only when the machine lacks Microsoft's Visual C++ runtime, which the audio sync needs.
+  The "N" editions also need Microsoft's Media Feature Pack.
+- If the AppImage asks for FUSE, install your system's `libfuse2`, or run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+**Updates.** Linea looks for a new version on GitHub, downloads it, and installs it when you quit from the tray; "Restart now"
+does it at once (on a desktop with no tray, it is on Linea's Home). Installed from the `.deb`, or in a folder you cannot write to, it only tells you there is one. "Check for
+updates automatically", in the tray, turns it off.
+
+## The first song
+
+Play something. The lyrics show as soon as they are found. The first song that Linea times by the audio also downloads the
+speech model, about 500 MB, once. The lyrics stay on screen meanwhile, with the timing they came with.
+
+## Privacy
+
+Linea has no telemetry, no analytics and no server of its own. It does not use the microphone or record your computer's sound.
+
+**On your computer:** the speech recognition, the timing and the romanization. Lyrics, covers and the words heard in each
+song are kept in a local cache, and so are your queue, Home's last shelves and, if you sign in, YouTube Music's session. The
+audio downloaded to time a song is deleted once it is decoded.
+
+**Over the network:**
+
+| What for | Who is asked | With what |
+|---|---|---|
+| Lyrics | [LRCLIB](https://lrclib.net), NetEase Cloud Music; YouTube Music when the song is a YouTube video they do not have | The title and artist, the length, or the video's id |
+| Covers | Apple's iTunes Search; YouTube's pictures for what comes from there | The title and artist |
+| The audio that times the lyrics | YouTube: Linea searches it for the same recording and downloads it, or the captions written for it, with [yt-dlp](https://github.com/yt-dlp/yt-dlp). For a song Linea itself plays, the audio may come from its own YouTube Music page | The title and artist, or the video's id |
+| Home, search and playing | YouTube Music: its search, and its own page, opened inside Linea; Home is also what opens when nothing is playing | What you search for and do there. Google's terms and privacy policy apply |
+| The speech model and the programs that use it | Hugging Face and GitHub, once; yt-dlp also updates itself | Nothing about you or your music |
+| New versions of Linea | GitHub, 30 seconds after it opens and every 6 hours | Nothing about you or your music |
+
+You sign in to YouTube Music on Google's own page: Linea never sees your password. Signing out deletes from your computer what
+Google's and YouTube's sites left in Linea.
+
+## Limits
+
+- **Lyrics come in any language; timing them by the audio works in 14:** Arabic, Chinese, Dutch, English, French, German,
+  Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. In other languages the lyrics keep the timing
+  they came with, if any.
+- **Tracks over 20 minutes** are not timed by the audio either.
+- The same recording has to be on YouTube, and YouTube has to let it be downloaded. When it does not, the lyrics also keep the
+  timing they came with, or show with none.
+- Some songs have no lyrics in any of the sources. Linea never makes them up from the audio.
+- On Linux with Wayland, whether the window stays above the others is up to your desktop.
+- There is no version for Intel Macs, or for Windows and Linux on ARM.
 
 ## Development
 
-Work in progress. See `AGENTS.md` for the layout and how to test.
+`AGENTS.md` has the layout and how to test. What Linea is built with, and under which licenses, is in
+[`THIRD_PARTY.md`](THIRD_PARTY.md).
 
-Linea is not affiliated with, endorsed by or sponsored by YouTube or Google. YouTube and YouTube Music are trademarks of
-Google LLC.
+## Credits
 
-License: MIT.
+The pictures here show ["Gravity"](https://www.joshwoodward.com/song/Gravity), from *Dirty Wings*, by Josh Woodward: words and
+cover under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), the cover cropped and resized. In the two columns the
+cover stands in for the clip.
+
+Linea is not affiliated with, endorsed by or sponsored by YouTube, Google, Spotify, Apple or any other service named here.
+YouTube and YouTube Music are trademarks of Google LLC; the other names are trademarks of their owners.
+
+License: [MIT](LICENSE).
