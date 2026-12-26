@@ -234,7 +234,7 @@ Feita antes da tradução, em um PR só dela. O texto acima foi corrigido onde o
 | O app nunca manda texto | O pedido só tem três campos. O servidor recusa qualquer outro, e os valores: duas fontes, um inteiro, um idioma da tabela | `contract.check.ts`; `linea-translate` `tests.rs`; `translation.e2e.test.ts` lê os corpos que o app mandou |
 | O servidor busca a letra | Só pelo número (`/api/get/{id}`; no NetEase, o mesmo pedido do app). Nunca pela busca. Um 429 deixa a fonte em paz pelo tempo que ela pediu | `server.check.ts` |
 | A chave só no servidor | Segredo do Worker. O app só conhece um endereço | Sem teste automático: o app não tem onde guardá-la nem código que a leia |
-| Limite por conexão | 60 pedidos por minuto, e 150 músicas que ninguém pediu antes por dia. Em IPv6, a conexão é a rede /64 | `gate.check.ts`, `server.check.ts` |
+| Limite por conexão | 60 pedidos por minuto, e 40 músicas por dia que o servidor ainda não tem (`NEW_SONGS_A_DAY`, configuração do servidor). Em IPv6, a conexão é a rede /64 | `gate.check.ts`, `server.check.ts` |
 | Teto de US$ 10 por mês | Um objeto só (`Gate`) reserva o pior custo antes da chamada e acerta depois pelo `usage`. O pior custo conta um token por byte enviado e o `max_tokens` inteiro. Uma chamada que cai no meio fica como gasta | `gate.check.ts` (pedidos simultâneos), `model.check.ts` |
 | Estourou, o resto segue | O que está guardado é servido antes de olhar o teto. No app, a letra fica sem tradução, sem aviso | `server.check.ts`, `translation.e2e.test.ts` |
 | Uma vez para todos | Um objeto por letra (`Lyrics`): dois pedidos juntos esperam a mesma chamada, e quem sai no meio não a cancela | `server.check.ts` |
@@ -254,7 +254,7 @@ Feita antes da tradução, em um PR só dela. O texto acima foi corrigido onde o
 
 **O que falta medir, e só dá com a chave:** quanto uma letra demora na primeira vez, o custo real, quantas respostas a regra acima recusa, a qualidade deste pedido (os 97 e 98 % são do modelo, medidos com outro) e as línguas que ainda estão desligadas.
 
-**Limites conhecidos:** o limite por conexão protege pouco. Ele se perde quando a Cloudflare recicla o objeto, e 150 letras comuns por dia são uns US$ 3,60 por mês; com letras do tamanho máximo, uma conexão só esgota o mês em cerca de uma semana. Quem segura o dinheiro é o teto. E uma letra maliciosa a que a IA obedeça sem fugir do número, do tamanho e da escrita dos versos passa pela conferência e fica guardada: o estrago são versos errados sob aquela letra, até ela ser apagada.
+**Limites conhecidos:** o limite por conexão protege pouco. Ele se perde quando a Cloudflare recicla o objeto, e 40 letras comuns por dia são uns US$ 1 por mês; com letras do tamanho máximo, uma conexão só esgota o mês em duas a três semanas. Quem segura o dinheiro é o teto. E uma letra maliciosa a que a IA obedeça sem fugir do número, do tamanho e da escrita dos versos passa pela conferência e fica guardada: o estrago são versos errados sob aquela letra, até ela ser apagada.
 
 ## Decisões do dono
 

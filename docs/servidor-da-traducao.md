@@ -37,6 +37,8 @@ Precisa de uma conta da Cloudflare (o plano gratuito basta para começar), de um
   curl -i -X DELETE https://ENDERECO/v1/translations/lrclib/ID -H "Authorization: Bearer TOKEN"   # ou netease/ID; responde 204
   ```
 - **O gasto do mês** é o do Console da Anthropic. O teto do servidor é `MONTHLY` em `src/gate.ts`; o mês vira à meia-noite UTC.
+- **O limite por conexão** é `NEW_SONGS_A_DAY` em `wrangler.jsonc`: quantas músicas que o servidor ainda não tem uma conexão pode
+  pedir por dia. Mude o número e publique com `bun run deploy`; não precisa de versão nova do app.
 - **Mudar o pedido, o modelo ou os limites:** suba `VERSION` em `src/model.ts` (um teste cobra) e publique com `bun run deploy`.
   Cada letra guardada é refeita, e paga de novo, quando for tocada; a antiga serve até lá.
 - **Ligar uma língua:** `languages.json`, depois de medir a qualidade, e suba `VERSION` como acima: a lista faz parte do pedido, e

@@ -1,6 +1,6 @@
 import { env, evictDurableObject, reset, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { MONTHLY, NEW_SONGS_A_DAY, type Gate } from "../src/gate";
+import { MONTHLY, type Gate } from "../src/gate";
 
 const CENT = 10_000_000;
 const gate = () => env.GATE.getByName("gate");
@@ -53,14 +53,24 @@ describe("the money of the month", () => {
 });
 
 describe("the new songs of a connection", () => {
-  test("have a limit a day, each connection its own", async () => {
+  test("are 40 a day, each connection its own", async () => {
     const admitted = [];
-    for (let at = 0; at < NEW_SONGS_A_DAY; at += 1) admitted.push(await gate().admit("203.0.113.7"));
+    for (let at = 0; at < 40; at += 1) admitted.push(await gate().admit("203.0.113.7"));
     expect(admitted.every((wait) => wait === 0)).toBe(true);
     expect(await gate().admit("203.0.113.7")).toBe(3_600);
     expect(await gate().admit("203.0.113.8")).toBe(0);
     vi.setSystemTime(new Date("2027-02-01T00:00:01Z"));
     expect(await gate().admit("203.0.113.7")).toBe(0);
+  });
+
+  test("are as many as the server's configuration says, and none if it says no number", async () => {
+    const most = (value: unknown) => runInDurableObject(gate(), (object: Gate) => void ((object as unknown as { env: unknown }).env = { ...env, NEW_SONGS_A_DAY: value }));
+    await most(2);
+    for (const wait of [0, 0, 3_600]) expect(await gate().admit("203.0.113.7")).toBe(wait);
+    await most(3);
+    for (const wait of [0, 3_600]) expect(await gate().admit("203.0.113.7")).toBe(wait);
+    await most(undefined);
+    expect(await gate().admit("203.0.113.8")).toBe(3_600);
   });
 
   test("are never written, and what is held of the connection is not its address", async () => {

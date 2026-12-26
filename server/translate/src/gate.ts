@@ -7,8 +7,6 @@ import type { Source } from "./contract";
 export const MONTHLY = 10 * 1_000_000_000;
 /** With less than this left, a cent, the month is spent: no catalog is asked for lyrics that could not be paid for. */
 const LEAST = 10_000_000;
-/** New songs of one connection in a day, those nobody asked for before: more than a day of music has. */
-export const NEW_SONGS_A_DAY = 150;
 
 const monthOf = (at: Date) => at.toISOString().slice(0, 7);
 const secondsUntil = (then: number) => Math.max(1, Math.ceil((then - Date.now()) / 1_000));
@@ -33,7 +31,8 @@ export class Gate extends DurableObject<Env> {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(today.salt + connection));
     const who = String.fromCharCode(...new Uint8Array(digest));
     const asked = today.asked.get(who) ?? 0;
-    if (asked >= NEW_SONGS_A_DAY) return secondsUntil(Date.parse(day) + 86_400_000);
+    // Said so that a limit that is no number lets nobody in, instead of everybody.
+    if (!(asked < this.env.NEW_SONGS_A_DAY)) return secondsUntil(Date.parse(day) + 86_400_000);
     today.asked.set(who, asked + 1);
     return 0;
   }

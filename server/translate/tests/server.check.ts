@@ -1,7 +1,7 @@
 import { env, evictDurableObject, reset, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { MONTHLY, NEW_SONGS_A_DAY } from "../src/gate";
+import { MONTHLY } from "../src/gate";
 import { connectionOf } from "../src/index";
 import { keyOf } from "../src/verses";
 import { later, linesOf, lrclib, netease, says, translated, World } from "./world";
@@ -303,7 +303,9 @@ describe("who asks", () => {
     world.song(8, SONG);
     await ask(song(7));
     const of = { "CF-Connecting-IP": "203.0.113.6" };
-    for (let at = 0; at < NEW_SONGS_A_DAY; at += 1) await gate().admit("203.0.113.6");
+    // The kept one does not count, however often it is played.
+    for (let at = 0; at < 45; at += 1) expect((await ask(song(7), of)).status).toBe(200);
+    for (let at = 0; at < 40; at += 1) expect(await gate().admit("203.0.113.6")).toBe(0);
     const answer = await ask(song(8), of);
     expect(answer.status).toBe(429);
     expect(Number(answer.headers.get("retry-after"))).toBeGreaterThan(0);
