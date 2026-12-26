@@ -245,13 +245,16 @@
     }
   }
   .still,
-  .still * {
+  .still *,
+  .still .tick path {
     animation: none;
   }
   @media (prefers-reduced-motion: reduce) {
     .places,
-    .places * {
+    .places *,
+    .places .tick path {
       animation: none;
+      transition: none;
     }
   }
 </style>

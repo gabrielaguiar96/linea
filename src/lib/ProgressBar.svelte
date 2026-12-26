@@ -19,6 +19,7 @@
    * shows (R8): a `progressbar` that takes no pointer and no keyboard.
    */
   let {
+    song,
     positionMs,
     durationMs,
     onSeek = undefined,
@@ -27,6 +28,8 @@
     look = PROGRESS,
     scale = 1,
   }: {
+    /** Whose progress it is: a drag is of the song it began on, and never moves the next one. */
+    song: string;
     positionMs: number;
     durationMs: number;
     onSeek?: (fraction: number) => void;
@@ -98,9 +101,9 @@
     onSeek?.(target);
   }
 
-  // The seek going away mid-drag (the parent swapped its props) leaves nothing held.
+  // The seek going away mid-drag (the parent swapped its props), or the song, leaves nothing held.
   $effect(() => {
-    if (onSeek !== undefined) return;
+    void [song, seekable];
     dragging = false;
     preview = null;
   });

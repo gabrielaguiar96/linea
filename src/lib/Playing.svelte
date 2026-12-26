@@ -648,7 +648,7 @@
 
   {#if at.progress > 0.001}
     <div class="progress-place" class:is-bar={shown === "bar"} style="left:{at.progressX}px;top:{at.progressY}px;width:{Math.max(0, at.progressW)}px" style:opacity={at.progress < 1 ? at.progress : undefined} data-tauri-drag-region>
-      <ProgressBar {positionMs} {durationMs} onSeek={shown === "column" || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={at.timesPx / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
+      <ProgressBar song={stage.track} {positionMs} {durationMs} onSeek={shown === "column" || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={at.timesPx / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
     </div>
   {/if}
 

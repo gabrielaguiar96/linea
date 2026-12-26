@@ -392,10 +392,11 @@
     });
   });
 
-  /** The demonstration's are nobody's, and are not kept. */
+  /** The demonstration's are nobody's, and are not kept; nor is anything before the mark is gone, which says that the first
+   *  opening was seen. */
   function saveSettings(next: Settings) {
     settings = next;
-    if (demo === null) void invoke("set_settings", { settings: next });
+    if (demo === null && ink === null) void invoke("set_settings", { settings: next });
   }
 
   /** The sizes to go back to from a mini-player or from Home, the window's own then among them, whoever gave it. Never
@@ -409,6 +410,7 @@
    *  from the same point, now and first in the next songs. */
   function pressed(button: FormButton) {
     if (fixture) return;
+    // From now on: no verse comes before what was pressed.
     if (demo !== null && button !== "music" && button !== "video") demo = { ...demo, picked: press(button, { form: "one", twoColumns: settings.twoColumns }) };
     if (button === "music" || button === "video") {
       const asked = playerItem && (turning = turnTo(playerItem, button, turning));
@@ -424,6 +426,7 @@
       const at = placeNow(now);
       const from = formAt(at);
       const form = press(button, { form: from, twoColumns: settings.twoColumns });
+      if (demo !== null && button !== "video") demo = { ...demo, picked: form }; // after that border's
       const fixed = compactForm !== null;
       // The mini-player has no clip: from there it opens at once, also to the form it came from.
       const opens = fixed && button === "video" && hasTrack;
@@ -510,8 +513,8 @@
 
   // --- The first opening (`onboarding/`): the window as it is from then on, with a song of its own until there is another ---
   function startDemo() {
-    // With reduced motion no form goes by, nor any verse: the places are there at once.
-    demo = { clock: { ...songFrom(Date.now()), playing: calm() }, places: calm(), picked: null, own: settings };
+    // Its song waits for the mark to open. With reduced motion no form goes by, nor any verse: the places are there at once.
+    demo = { clock: { ...songFrom(Date.now()), playing: false }, places: calm(), picked: null, own: settings };
     settings = demoSettings(settings);
     ink = calm() ? null : { sooner: false };
   }
@@ -522,18 +525,25 @@
     demo = null;
     saveSettings(next);
   }
-  /** The mark opens: onto a song that plays in a player, which is all there was to see, or onto the demonstration. */
+  /** The mark opens: onto a song that plays in a player, or onto the demonstration, whose song begins. */
   function inkOpens(inMs: number) {
     if (demo !== null) demo = { ...demo, clock: songFrom(Date.now() + inMs) };
-    else saveSettings(settings);
+  }
+  /** With a song on, the mark was all there was to see. */
+  function inkGone() {
+    ink = null;
+    saveSettings(settings);
   }
   /** The demonstration's place in its song. */
   const demoMs = $derived(demo === null ? null : positionMs);
   const asksForm = $derived(demoMs === null || demo?.places || demo?.picked ? null : formOfVerse(demoMs));
   // The window takes the form of the verse, until the person picks one.
   $effect(() => {
-    const form = asksForm;
-    if (form !== null && opened) inWindow(async () => demo !== null && !demo.places && demo.picked === null && (await demoTakes(form)));
+    if (asksForm === null || !opened) return;
+    inWindow(async () => {
+      await borderRests();
+      if (asksForm !== null) await demoTakes(asksForm);
+    });
   });
   async function demoTakes(form: Form) {
     const now = await windowNow();
@@ -552,22 +562,27 @@
     if (demo === null || demo.places) return;
     demo = { ...demo, places: true };
     inWindow(async () => {
+      await borderRests();
       if (demo === null) return;
       const from = formAt(placeNow(await windowNow()));
       if (from === "bar" || (demo.picked === null && from !== "two")) await demoTakes("two");
     });
   }
   /** Nobody sees it: the song waits. */
-  const demoWaits = $derived(demo !== null && hidden);
+  let demoWaits = false;
   $effect(() => {
-    if (!demoWaits || !untrack(() => demo?.clock.playing)) return;
-    untrack(() => act({ kind: "playPause" }));
-    return () => demo !== null && act({ kind: "play" });
+    const away = hidden;
+    untrack(() => {
+      if (demo === null || demoWaits === away || (away && !demo.clock.playing)) return;
+      demoWaits = away;
+      act({ kind: away ? "playPause" : "play" });
+    });
   });
   /** On to Home, to pick a song. */
   function demoGoesHome() {
     if (fixture) return;
     inWindow(async () => {
+      await borderRests();
       if (demo === null) return;
       const now = await windowNow();
       [wentHome, demoLeaves] = [true, true];
@@ -584,11 +599,14 @@
     const { dockLocked, twoColumns } = seen(demo!.own, demo!.picked, settings);
     return dockLocked ? "bar" : twoColumns ? "two" : "one";
   };
-  // A song plays, in any player: the window is for its lyrics, and there is nothing left to show.
+  // A song plays, in any player: the window is for its lyrics, and there is nothing left to show. Not over somebody who is
+  // signing in: it waits for the sheet, and a song that is over by then leaves them where they were, at the places.
   $effect(() => {
     if (demo !== null && began && opened && !sheetShown) inWindow(demoGivesWay);
   });
   async function demoGivesWay() {
+    await borderRests();
+    if (sheetWindow !== null) await settleSheet(); // its height, and the least that came with it, go first
     if (demo === null || !began || sheetShown) return;
     const form = formAfter();
     const now = await windowNow();
@@ -920,10 +938,9 @@
       // The first time of all: a song that plays is what Linea is for, and with none there is its own. Linea's player,
       // opened by the tray, has something to show already.
       if (!settings.onboarded && silent) startDemo();
-      else if (!settings.onboarded && !first?.player?.shown) {
-        settings = seen(settings, null);
-        ink = calm() ? null : { sooner: true };
-        if (ink === null) saveSettings(settings);
+      else if (!settings.onboarded) {
+        ink = calm() || first?.player?.shown ? null : { sooner: true };
+        saveSettings(seen(settings, null));
       }
       const home = demo === null && first !== null && silent;
       settingsLoaded = true;
@@ -957,6 +974,11 @@
     const last = held;
     held = null;
     if (last !== null) onState(last);
+  }
+
+  /** The border is in nobody's hand, and what they did with it is known: no size of the window's own comes over it. */
+  async function borderRests() {
+    for (await look(); lookAgain !== undefined; await look()) await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS));
   }
 
   let lookAgain: ReturnType<typeof setTimeout> | undefined;
@@ -1130,6 +1152,7 @@
   class:veiled
   data-surface={surface}
   data-lyrics-state={fixture ? "found" : view.status}
+  data-first-opening={ink !== null ? "mark" : placesShown ? "places" : demo !== null ? "song" : undefined}
   style:width={still ? undefined : `${size.width}px`}
   style:height={still ? undefined : `${size.height}px`}
 >
@@ -1274,7 +1297,7 @@
       waits={ink.sooner && lyricsPhase === "resolving"}
       given={fixture?.onboarding?.ink}
       onOpens={inkOpens}
-      onGone={() => (ink = null)}
+      onGone={inkGone}
     />
   {/if}
   {#if sheetShown && signIn !== "closed"}

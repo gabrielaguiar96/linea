@@ -329,7 +329,7 @@
 
 {#if song}
   <div class="song" style:height="{HOME.bar}px" data-home-song>
-    <div class="song__progress"><ProgressBar positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
+    <div class="song__progress"><ProgressBar song={`${song.title}\n${song.artist}`} positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
     <button class="song__back" type="button" aria-label="{t('backToSong')}: {song.title}" title={t("backToSong")} data-action="backToSong" onclick={onSong}>
       <span class="song__cover">{#if song.cover}<img src={song.cover} alt="" />{:else}<StrokeIcon name="note" size={20} />{/if}</span>
       <span class="song__text"><b data-contrast="meta">{song.title}</b><span data-contrast="meta">{song.artist}</span></span>

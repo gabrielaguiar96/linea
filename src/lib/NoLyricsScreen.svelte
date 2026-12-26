@@ -251,7 +251,7 @@
     style:min-height="{n.progressGapMin}px"
     data-tauri-drag-region
   ></div>
-  <ProgressBar {positionMs} {durationMs} {onSeek} />
+  <ProgressBar song={title} {positionMs} {durationMs} {onSeek} />
   <div class="nls__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
     <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
   </div>

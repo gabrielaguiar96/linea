@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { COMPACT_DEBOUNCE_MS, COMPACT_SIZES, STATE_TICK_MS } from "../../src/lib/autoCompact";
-import { HOME_SIZE } from "../../src/home/home";
+import { HOME_SIZE, SHEET } from "../../src/home/home";
 import { DOCK_DEFAULT_HEIGHT } from "../../src/lib/dock";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { STRINGS } from "../../src/lib/i18n";
@@ -48,14 +48,15 @@ const steps = (sizes: Size[]) => sizes.filter((size, i) => i === 0 || !near(size
 let ports = FIRST_PORT;
 const apps: { stop: () => Promise<void> }[] = [];
 
-/** Starts an app that opens with `playing` (or, `paused`, left there with nobody at it), over the saved `settings`, YouTube `queue` and last `home`. */
-function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: object | null; queue?: object; home?: object; port?: number } = {}) {
+/** Starts an app that opens with `playing` (or, `paused`, left there with nobody at it), over the saved `settings`, YouTube `queue` and last `home`;
+ *  or over what another one, closed, left in `config`. */
+function start(options: { config?: string; playing?: FakeLyrics; paused?: boolean; settings?: object | null; queue?: object; home?: object; port?: number } = {}) {
   const port = options.port ?? ports++;
   const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, `../../target/debug/linea${process.platform === "win32" ? ".exe" : ""}`);
-  const config = mkdtempSync(join(tmpdir(), "linea-opening-config-"));
+  const config = options.config ?? mkdtempSync(join(tmpdir(), "linea-opening-config-"));
   const cache = mkdtempSync(join(tmpdir(), "linea-opening-cache-"));
   // Its first opening was seen, unless the test says it was not; `null`, Linea never ran there.
-  if (options.settings !== null) writeFileSync(join(config, "settings.json"), JSON.stringify({ onboarded: true, ...options.settings }));
+  if (options.settings !== null && !options.config) writeFileSync(join(config, "settings.json"), JSON.stringify({ onboarded: true, ...options.settings }));
   if (options.queue) writeFileSync(join(config, "queue.json"), JSON.stringify(options.queue));
   if (options.home) writeFileSync(join(cache, "home.json"), JSON.stringify(options.home));
   const lyrics = `http://127.0.0.1:${LYRICS_PORT}`;
@@ -107,7 +108,12 @@ function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: obj
     // The page's processes let go of their files in the config a moment after the app (Windows).
     for (const dir of [config, cache]) expect(await until(async () => removed(dir), 20_000)).toBe(true);
   };
-  const opened = { ctl, look, answers, watch, stop, from, port, config, said, process: app };
+  /** Closed at once, with what it kept still there. */
+  const quit = async () => {
+    app.kill("SIGKILL");
+    await app.exited;
+  };
+  const opened = { ctl, look, answers, watch, stop, quit, from, port, config, said, process: app };
   apps.push(opened);
   return opened;
 }
@@ -160,7 +166,8 @@ describe.skipIf(!chosen)("the opening", () => {
     page = startYtmusicFake(PAGE_PORT);
   });
   afterEach(async () => {
-    for (const app of apps.splice(0)) await app.stop();
+    // The last one first: one started over another's config still has it in use.
+    for (const app of apps.splice(0).reverse()) await app.stop();
   }, HANG);
   afterAll(() => {
     fake?.stop();
@@ -312,7 +319,7 @@ describe.skipIf(!chosen)("the opening", () => {
 
   /** Where the first opening is (`src/onboarding/`): its mark, Linea's own song, the places to listen; or over. */
   const onboarding = async (app: ReturnType<typeof start>) =>
-    ((await app.ctl("eval", "document.querySelector('[data-ink]') ? 'mark' : document.querySelector('[data-places]') ? 'places' : document.querySelector('[data-action=onboardingSkip]') ? 'song' : 'over'")).output as { value: string } | null)?.value;
+    ((await app.ctl("eval", "document.getElementById('linea').dataset.firstOpening ?? 'over'")).output as { value: string } | null)?.value;
   /** Asked for less motion (GitHub's Macs and Windows are), there is no mark and no song: the places are there at once. */
   const calm = async (app: ReturnType<typeof start>) => ((await app.ctl("eval", "String(matchMedia('(prefers-reduced-motion: reduce)').matches)")).output as { value: string }).value === "true";
   const settingsOf = (app: ReturnType<typeof start>) => JSON.parse(readFileSync(join(app.config, "settings.json"), "utf8")) as { onboarded: boolean; dockLocked: boolean; twoColumns: boolean };
@@ -372,11 +379,15 @@ describe.skipIf(!chosen)("the opening", () => {
 
   test("the_first_opening_with_a_song_on_is_that_song", async () => {
     const app = start({ settings: null, playing: THE_CURE });
-    await opensAt(app, "the first time, a song on", HOME_SIZE);
     const seen = new Set<string | undefined>();
-    expect(await until(async () => { const at = await onboarding(app); seen.add(at); return at === "over"; })).toBe(true);
-    seen.delete("mark");
-    expect([...seen]).toEqual(["over"]);
+    const looks = async () => {
+      const at = await onboarding(app);
+      seen.add(at);
+      return at === "over";
+    };
+    await opensAt(app, "the first time, a song on", HOME_SIZE, async () => void (await looks()));
+    expect(await until(looks)).toBe(true);
+    expect([...seen]).toEqual((await calm(app)) ? ["over"] : ["mark", "over"]);
     expect(await surface(app)).toBe("wide");
     expect(await until(async () => existsSync(join(app.config, "settings.json")) && settingsOf(app).onboarded, 5_000)).toBe(true);
   }, 2 * HANG);
@@ -419,13 +430,94 @@ describe.skipIf(!chosen)("the opening", () => {
     await opensAt(app, "the first time, signing in", HOME_SIZE);
     await skips(app);
     const sheet = async () => ((await app.ctl("eval", "String(document.querySelector('[data-sign-in]') !== null)")).output as { value: string }).value === "true";
-    expect(await until(async () => (await app.ctl("click", "[data-action=onboardingSignIn]")).code === 0)).toBe(true);
-    expect(await until(sheet)).toBe(true);
-    expect((await app.ctl("click", "[data-action=signInCancel]")).code).toBe(0);
-    expect(await until(async () => !(await sheet()))).toBe(true);
+    /** The sheet, with the height it asks for. */
+    const signsIn = async () => {
+      expect(await until(async () => (await app.ctl("click", "[data-action=onboardingSignIn]")).code === 0)).toBe(true);
+      expect(await until(sheet)).toBe(true);
+      expect(await sizeIs(app, { width: HOME_SIZE.width, height: SHEET.window.height })).toBe(true);
+    };
+    const cancels = async () => {
+      expect((await app.ctl("click", "[data-action=signInCancel]")).code).toBe(0);
+      expect(await until(async () => !(await sheet()))).toBe(true);
+    };
+    await signsIn();
+    await cancels();
     expect(await onboarding(app)).toBe("places");
     expect(await sizeIs(app, HOME_SIZE)).toBe(true);
+    // A song waits for who is signing in, and then has the window, with nothing of the sheet's left to it.
+    await signsIn();
+    await plays(app, THE_CURE);
+    await Bun.sleep(1_500);
+    expect([await sheet(), await onboarding(app)]).toEqual([true, "places"]);
+    await cancels();
+    expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
+    expect(await sizeIs(app, HOME_SIZE)).toBe(true);
+    expect((await app.ctl("click", "[data-action=dock]")).code).toBe(0);
+    expect(await until(async () => (await surface(app)) === "bar" && (await app.look())?.height === DOCK_DEFAULT_HEIGHT, 10_000)).toBe(true);
   }, 2 * HANG);
+
+  test("a_song_that_begins_out_of_sight_ends_the_first_opening", async () => {
+    const app = start({ settings: null });
+    await opensAt(app, "the first time, then hidden", HOME_SIZE);
+    if (!(await calm(app))) expect(await until(async () => (await onboarding(app)) === "song")).toBe(true);
+    expect((await app.ctl("window", "--hide")).code).toBe(0);
+    expect(await until(async () => ((await app.ctl("eval", "String(document.hidden)")).output as { value: string }).value === "true")).toBe(true);
+    await plays(app, THE_CURE);
+    expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
+    await Bun.sleep(500);
+    expect((await app.ctl("window", "--show")).code).toBe(0);
+    await Bun.sleep(1_500);
+    expect([await surface(app), await onboarding(app)]).toEqual(["wide", "over"]);
+    expect(settingsOf(app).onboarded).toBe(true);
+  }, 2 * HANG);
+
+  test("a_drag_that_began_on_linea_s_own_song_moves_no_other", async () => {
+    const app = start({ settings: null });
+    await opensAt(app, "the first time, a drag", HOME_SIZE);
+    await skips(app);
+    // As the page hears a pointer; and what it then asks of the player.
+    const point = (type: string, share: number) =>
+      app.ctl("eval", `(() => { const bar = document.querySelector('.progress__band'); bar.setPointerCapture = () => {}; const at = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('${type}', { bubbles: true, pointerId: 1, clientX: at.left + at.width * ${share}, clientY: at.top + at.height / 2 })); return bar.getAttribute('aria-valuenow') ?? ''; })()`);
+    const position = async () => Number(((await app.ctl("eval", "document.querySelector('.progress__band').getAttribute('aria-valuenow')")).output as { value: string }).value);
+    await point("pointerdown", 0.5);
+    await point("pointermove", 0.9);
+    const dragged = await position();
+    await plays(app, THE_CURE);
+    expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
+    await point("pointerup", 0.9);
+    const left = await position();
+    console.log(`MEASURE a drag over the change of song ${process.platform}: ${dragged}, then ${left}`);
+    expect(dragged).toBeGreaterThan(3 * left);
+    // The same drag, all on one song, does move it: the check above looks at what it should.
+    await point("pointerdown", 0.5);
+    await point("pointerup", 0.9);
+    expect(await until(async () => (await position()) > 3 * left, 1_000)).toBe(true);
+  }, 2 * HANG);
+
+  test("closed_before_its_end_the_first_opening_is_there_again_and_after_it_never", async () => {
+    const mark = start({ settings: null, playing: THE_CURE });
+    expect(await until(async () => (await mark.look())?.visible === true)).toBe(true);
+    let left: { config?: string } = {};
+    if (!(await calm(mark))) {
+      expect(await onboarding(mark)).toBe("mark");
+      await mark.quit();
+      expect(existsSync(join(mark.config, "settings.json"))).toBe(false);
+      left = { config: mark.config };
+    }
+    const song = start({ settings: null, ...left });
+    expect(await until(async () => (await song.look())?.visible === true)).toBe(true);
+    await skips(song);
+    await song.quit();
+    const again = start({ config: song.config });
+    expect(await until(async () => (await again.look())?.visible === true)).toBe(true);
+    await skips(again);
+    expect((await again.ctl("click", "[data-action=onboardingHome]")).code).toBe(0);
+    expect(await until(async () => existsSync(join(again.config, "settings.json")), 5_000)).toBe(true);
+    await again.quit();
+    const over = start({ config: song.config });
+    await opensAt(over, "the second time", HOME_SIZE, async () => expect(await onboarding(over)).toBe("over"));
+    expect([await surface(over), await onboarding(over)]).toEqual(["home", "over"]);
+  }, 3 * HANG);
 
   test("closed_as_a_bar_nothing_playing_opens_at_home_and_a_song_leads_to_the_bar", async () => {
     const app = start({ settings: { dockLocked: true } });
@@ -496,6 +588,17 @@ describe.skipIf(!chosen)("the opening", () => {
     expect([artist, ...Object.values(STRINGS).map((words) => words.playerLoading)].filter((words) => first.text.includes(words))).toHaveLength(1);
     for (const words of Object.values(STRINGS)) expect(first.text).not.toContain(words.nothingPlaying);
     expect(await surface(app)).toBe("youtube");
+  }, 2 * HANG);
+
+  test("linea_s_player_opened_the_first_time_is_all_of_the_first_opening", async () => {
+    const { title, artist, durationMs } = THE_CURE;
+    const item = { videoId: "lineaplay01", title, channel: artist, durationMs, from: "innertube", artists: [artist] };
+    const app = start({ queue: { items: [item], current: 0, positionMs: 15_000 }, settings: { ...TWO_WITH_THE_CLIP, onboarded: false } });
+    expect(await app.answers()).toBe(true);
+    expect((await app.ctl("player", "open")).code).toBe(0);
+    await opensAt(app, "the player, the first time", { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) });
+    expect([await surface(app), await onboarding(app)]).toEqual(["youtube", "over"]);
+    expect(await until(async () => settingsOf(app).onboarded, 5_000)).toBe(true);
   }, 2 * HANG);
 
   test("a_window_asked_for_before_it_is_ready_opens_when_it_is", async () => {
