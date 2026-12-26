@@ -141,7 +141,11 @@ fn a_paused_child_does_nothing_until_it_goes_on() {
     let mut guard = spawn_guarded_at(Priority::Low, &mut talker(), Stdio::piped(), Stdio::null()).unwrap();
     let said = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (lines, counted) = (BufReader::new(guard.take_stdout().unwrap()).lines(), said.clone());
-    std::thread::spawn(move || lines.map_while(Result::ok).for_each(|_| drop(counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst))));
+    std::thread::spawn(move || {
+        lines.map_while(Result::ok).for_each(|_| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })
+    });
     let said = || said.load(std::sync::atomic::Ordering::SeqCst);
     assert!(wait_until(|| said() > 1000, Duration::from_secs(30)), "it talks");
     let pause = guard.pause();
