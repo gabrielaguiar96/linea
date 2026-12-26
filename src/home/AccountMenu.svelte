@@ -1,43 +1,53 @@
 <script lang="ts">
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
+  import StrokeIcon from "../lib/StrokeIcon.svelte";
+  import type { AccountButton } from "./home";
 
-  /** What the Home has for who is signed in, last in the window's bar: "…", and in it the way out of the account. A press anywhere else, or Esc, closes it. */
-  let { onSignOut }: { onSignOut: () => void } = $props();
+  /** The account at Home, last in the window's bar: "…" for who is signed in, and in it the way out; a person for who is not, and the way in. A press anywhere else, or Esc, closes it. */
+  let { account, onSignIn, onSignOut }: AccountButton = $props();
 
   let open = $state(false);
   let root: HTMLElement;
   let item = $state<HTMLButtonElement>();
   $effect(() => item?.focus());
+  function onKey(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !open) return;
+    open = false;
+    root.querySelector("button")?.focus();
+  }
 </script>
 
 <svelte:window
   onpointerdown={(event) => {
     if (!root.contains(event.target as Node)) open = false;
   }}
+  onkeydown={onKey}
 />
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="account"
+  class:unsaid={account === null}
+  data-account={account}
   style:--btn="{TOP_BAR.button}px"
   style:--btn-color={TOP_BAR.color}
   style:--btn-lit-color={TOP_BAR.activeColor}
   style:--btn-lit-fill={TOP_BAR.activeFill}
   style:--btn-radius="{TOP_BAR.activeRadius}px"
   bind:this={root}
-  onkeydown={(event) => {
-    if (event.key !== "Escape" || !open) return;
-    open = false;
-    root.querySelector("button")?.focus();
-  }}
 >
   <button class="more" class:open type="button" aria-label={t("account")} title={t("account")} aria-haspopup="menu" aria-expanded={open} data-action="account" onclick={() => (open = !open)}>
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-contrast="control"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
+    {#if account === "in"}
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-contrast="control"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
+    {:else}<StrokeIcon name="person" contrast="control" />{/if}
   </button>
   {#if open}
     <div class="menu" role="menu">
-      <button bind:this={item} type="button" role="menuitem" data-action="signOut" onclick={() => ((open = false), onSignOut())}>{t("signOut")}</button>
+      {#if account === "in"}
+        <button bind:this={item} type="button" role="menuitem" data-action="signOut" onclick={() => ((open = false), onSignOut())}>{t("signOut")}</button>
+      {:else}
+        <button bind:this={item} type="button" role="menuitem" data-action="signIn" aria-disabled={account !== "out"} onclick={() => account === "out" && ((open = false), onSignIn())}>{t("signInTitle")}</button>
+      {/if}
     </div>
   {/if}
 </div>
@@ -46,6 +56,10 @@
   .account {
     position: relative;
     flex: none;
+  }
+  /* Its place in the bar is there before it is known which it is. */
+  .unsaid {
+    visibility: hidden;
   }
   button {
     border: 0;
@@ -94,7 +108,11 @@
     font-weight: 550;
     white-space: nowrap;
   }
-  .menu button:hover {
+  .menu button[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .menu button:not([aria-disabled="true"]):hover {
     background: rgba(255, 255, 255, 0.12);
   }
 </style>
