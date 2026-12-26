@@ -1,4 +1,5 @@
 //! The next song of Linea's player is made ready before it begins, and never beside what the one that plays needs.
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use super::*;
@@ -39,6 +40,8 @@ impl LyricsProvider for Catalog {
         }
         let mut document = synced_doc(&std::array::from_fn::<_, 12, _>(|i| 10_000 + 4_000 * i as u64));
         (document.source, document.track_title, document.artist) = ("lrclib".into(), track.title.clone(), track.artist.clone());
+        document.catalog_id = Some(12);
+        document.lines[0].text = "夜の海を歩いていた、君の声が聞こえるまで".into();
         document.length_ms = (track.title == OF_ANOTHER).then_some(198_000);
         Ok(Some(ProviderHit { document, exact: true, unanswered: track.title == IN_PART, ..Default::default() }))
     }
@@ -55,7 +58,27 @@ impl PictureAhead for Shelf {
     }
 }
 
+/// Knows every language, and never answers in less than 3 s: what it was asked for.
+#[derive(Default)]
+struct Slow(Mutex<Vec<(String, i64)>>);
+
+#[async_trait]
+impl TranslationProvider for Slow {
+    fn speaks(&self, _: &str, _: Target) -> bool {
+        true
+    }
+    async fn kept(&self, _: &TranslationRequest) -> Option<HashMap<String, String>> {
+        None
+    }
+    async fn translate(&self, request: &TranslationRequest) -> Translated {
+        self.0.lock().unwrap().push((request.source.clone(), request.id));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        Translated::Never
+    }
+}
+
 struct Playing {
+    translation: Arc<Slow>,
     hub: PlaybackHub,
     player: Arc<YouTubePlayer>,
     catalog: Arc<Catalog>,
@@ -88,16 +111,17 @@ impl Playing {
         player.set_recording(ResultKind::Song);
         player.queue(QueueOp::Play { index: 0 });
         let dir = tempfile::tempdir().unwrap();
-        let (catalog, shelf, fake) = (Arc::new(Catalog::default()), Arc::new(Shelf::default()), Arc::new(FakeSource::default()));
+        let (translation, catalog, shelf, fake) = (Arc::new(Slow::default()), Arc::new(Catalog::default()), Arc::new(Shelf::default()), Arc::new(FakeSource::default()));
         let resolver = Resolver::new(catalog.clone(), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
         let options = HubOptions {
             player: Some(player.clone()),
             pictures: Some(shelf.clone()),
+            translation: Some(translation.clone()),
             artwork: Some(Arc::new(FakeArtwork { failures: 0, calls: Default::default() })),
             ..HubOptions::default()
         };
         let router = Arc::new(SourceRouter::new(Some(fake.clone()), Some(player.clone()), None));
-        Self { hub: PlaybackHub::with_options(router, Arc::new(resolver), options), player, catalog, shelf, fake, _dir: dir }
+        Self { hub: PlaybackHub::with_options(router, Arc::new(resolver), options), translation, player, catalog, shelf, fake, _dir: dir }
     }
 
     /// As the app's ticker, for `seconds`.
@@ -138,6 +162,21 @@ async fn the_next_song_has_its_lyrics_and_its_cover_before_it_begins() {
     assert_eq!(state.now_playing.unwrap().title, "two");
     app.ticks(5).await;
     assert_eq!((app.catalog.titles(), app.pictures()), (vec!["one".into(), "two".into(), "three".into()], vec![cover("two"), cover("three")]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_songs_translation_is_asked_for_too_and_holds_nothing_back() {
+    let app = Playing::first_of(vec![song("one"), song("two")]);
+    app.ticks(5).await;
+    assert_eq!(app.translation.0.lock().unwrap().len(), 0, "nobody wants one");
+    let app = Playing::first_of(vec![song("one"), song("two")]);
+    app.hub.set_aux_prefs(AuxPrefs { romanize: true, translate: Some(Target::Pt) });
+    app.ticks(2).await;
+    assert_eq!(*app.translation.0.lock().unwrap(), [("lrclib".to_string(), 12), ("lrclib".to_string(), 12)], "its own, and the next one's");
+    assert_eq!(app.pictures(), [cover("two")], "after all that the song needs to begin");
+    let (state, took) = app.next().await;
+    assert!(took < Duration::from_millis(100), "{took:?}");
+    assert_eq!(state.lyrics.status, LyricsStatus::Found);
 }
 
 #[tokio::test(start_paused = true)]

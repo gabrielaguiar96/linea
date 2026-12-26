@@ -4,19 +4,23 @@ import { join } from "node:path";
 import { auxLines } from "./auxLines";
 
 describe("auxLines", () => {
-  test("the reading goes under its line", () => {
-    expect(auxLines(null, { l0: "yoru no umi", l2: "ashita" })).toEqual({ l0: ["yoru no umi"], l2: ["ashita"] });
+  test("the reading goes under its line, and the translation under both", () => {
+    expect(auxLines(null, { l0: "yoru no umi", l2: "ashita" }, null)).toEqual({ l0: ["yoru no umi"], l2: ["ashita"] });
+    expect(auxLines(null, { l0: "yoru no umi" }, { l0: "o mar da noite", l1: "amanhã" })).toEqual({ l0: ["yoru no umi", "o mar da noite"], l1: ["amanhã"] });
+    expect(auxLines(null, null, { l1: "amanhã" })).toEqual({ l1: ["amanhã"] });
   });
 
   test("nothing to show is null, whatever says so", () => {
-    for (const none of [null, undefined, {}]) expect(auxLines({ l0: ["yoru"] }, none)).toBeNull();
+    for (const none of [null, undefined, {}]) expect(auxLines({ l0: ["yoru"] }, none, none)).toBeNull();
   });
 
-  test("the same reading keeps the same object", () => {
-    const first = auxLines(null, { l0: "yoru", l1: "umi" });
-    expect(auxLines(first, { l0: "yoru", l1: "umi" })).toBe(first);
-    expect(auxLines(first, { l0: "yoru", l1: "kaze" })).toEqual({ l0: ["yoru"], l1: ["kaze"] });
-    expect(auxLines(first, { l0: "yoru" })).toEqual({ l0: ["yoru"] });
+  test("the same lines keep the same object", () => {
+    const first = auxLines(null, { l0: "yoru", l1: "umi" }, { l0: "noite" });
+    expect(auxLines(first, { l0: "yoru", l1: "umi" }, { l0: "noite" })).toBe(first);
+    expect(auxLines(first, { l0: "yoru", l1: "kaze" }, { l0: "noite" })).toEqual({ l0: ["yoru", "noite"], l1: ["kaze"] });
+    expect(auxLines(first, { l0: "yoru", l1: "umi" }, { l0: "noite", l1: "mar" })).toEqual({ l0: ["yoru", "noite"], l1: ["umi", "mar"] });
+    expect(auxLines(first, { l0: "yoru", l1: "umi" }, null)).toEqual({ l0: ["yoru"], l1: ["umi"] });
+    expect(auxLines(first, null, { l0: "noite" })).toEqual({ l0: ["noite"] });
   });
 });
 

@@ -1,0 +1,165 @@
+[
+  {
+    "name": "timed lines, with tags and an empty one",
+    "lyrics": {
+      "synced": "[ar:Linea]\r\n[offset:+250]\r\n[00:05.00] 夜の海を歩いていた\r\n[00:09.10]\r\n[00:13.500] 君の声が聞こえるまで\r\n",
+      "plain": "another text, which nobody reads"
+    },
+    "verses": {
+      "fe89bbfbe9560914": "夜の海を歩いていた",
+      "fd9fa4178a181d78": "君の声が聞こえるまで"
+    }
+  },
+  {
+    "name": "a line with all its times, and one sung again on its own",
+    "lyrics": {
+      "synced": "[00:10.00][01:20.00] Come back, my love\n[00:14.00] The light is gone\n[01:24.00]The light is gone",
+      "plain": null
+    },
+    "verses": {
+      "a196011d58f1bd6d": "Come back, my love",
+      "58ec53559d3a36db": "The light is gone"
+    }
+  },
+  {
+    "name": "the same words in other marks and spaces are the same line",
+    "lyrics": {
+      "synced": "[00:01.00] Oh, tell me!\n[00:05.00] Oh tell me…\n[00:09.00] oh tell me",
+      "plain": null
+    },
+    "verses": {
+      "4e7623b3a78d4f5e": "Oh, tell me!",
+      "7c1189b49b003f4f": "oh tell me"
+    }
+  },
+  {
+    "name": "times inside a line stay in it, for both",
+    "lyrics": {
+      "synced": "[00:12.30] <00:12.30> Llévame <00:13.10> al <00:13.40> mar\n[00:16.00] ♪\n[00:20.00] (oh) y no volver",
+      "plain": null
+    },
+    "verses": {
+      "2685f0db84491569": "<00:12.30> Llévame <00:13.10> al <00:13.40> mar",
+      "23bb217869d51333": "(oh) y no volver"
+    }
+  },
+  {
+    "name": "credits, which are no line of the song",
+    "lyrics": {
+      "synced": "[00:00.00] 作词 : 林内亚\n[00:01.00] 作曲 : 林内亚\n[00:12.00] 银行门口的雨还在下\n[00:16.00] 我们都已经长大了\n[00:20.00] 音乐停在最后一个字\n[00:24.00] — 混音师：林内亚\n[00:25.00] Produced by Linea",
+      "plain": null
+    },
+    "verses": {
+      "8c13a596f67a86a9": "银行门口的雨还在下",
+      "b736323298817170": "我们都已经长大了",
+      "6b762841f64c5faa": "音乐停在最后一个字"
+    }
+  },
+  {
+    "name": "a file with each line's reading under it at the same time",
+    "lyrics": {
+      "synced": "[00:10.00] 밤바람이 불어오면\n[00:10.00] bambarami bureoomyeon\n[00:14.00] 우리 같이 걸을까\n[00:14.00] uri gachi georeulkka",
+      "plain": null
+    },
+    "verses": {
+      "14231564802082a4": "밤바람이 불어오면",
+      "001a05524f275206": "우리 같이 걸을까"
+    }
+  },
+  {
+    "name": "a bracket that is no time, and a time that is none",
+    "lyrics": {
+      "synced": "[00:08.00] [Chorus] Reste avec moi\n[99999:00.00] jamais\n[aa:bb] rien\n[00:12] Jusqu'au matin\n[00:16.1] Où vas-tu ?",
+      "plain": null
+    },
+    "verses": {
+      "bff857ac0bb7c0bc": "[Chorus] Reste avec moi",
+      "b92960d81011029c": "Jusqu'au matin",
+      "87395d55d401257c": "Où vas-tu ?"
+    }
+  },
+  {
+    "name": "no times: the plain text",
+    "lyrics": {
+      "synced": "",
+      "plain": "Gió đưa em về\n\n  Qua bao mùa mưa  \nGió đưa em về\n1999"
+    },
+    "verses": {
+      "508cca18ef16c02d": "Gió đưa em về",
+      "ea11a2c0d97c9c40": "Qua bao mùa mưa",
+      "ce8457d59078a699": "1999"
+    }
+  },
+  {
+    "name": "marks, combining letters and other numbers",
+    "lyrics": {
+      "synced": "[00:01.00] かが゙み — ①②③ ⅷ\n[00:05.00] हिन्दी में गाओ\n[00:09.00] 𠮷野家で 🍚",
+      "plain": null
+    },
+    "verses": {
+      "e3bf87eb5e641bd5": "かが゙み — ①②③ ⅷ",
+      "eb79bb2e430f4ab2": "हिन्दी में गाओ",
+      "e27ac9d0d22ab629": "𠮷野家で 🍚"
+    }
+  },
+  {
+    "name": "a file with nothing but credits, and the song in the plain text",
+    "lyrics": {
+      "synced": "[00:00.00] 作词 : 林内亚\n[00:01.00] 作曲 : 林内亚",
+      "plain": "作词 : 林内亚\n银行门口的雨还在下\n我们都已经长大了"
+    },
+    "verses": {
+      "8c13a596f67a86a9": "银行门口的雨还在下",
+      "b736323298817170": "我们都已经长大了"
+    }
+  },
+  {
+    "name": "a translation under most of the lines, in another writing, and a file not in the order it is sung",
+    "lyrics": {
+      "synced": "[00:05.00]遠い空\n[00:05.00] The far sky\n[00:01.00]青い海\n[00:01.00] The blue sea\n[00:09.00]la la",
+      "plain": null
+    },
+    "verses": {
+      "fc7605162d0ceb3a": "青い海",
+      "6e5657132ff8a260": "遠い空",
+      "494414ded24da13c": "la la"
+    }
+  },
+  {
+    "name": "two voices at once, in the same writing",
+    "lyrics": {
+      "synced": "[00:01.00]one voice\n[00:01.00]another voice\n[00:05.00]together",
+      "plain": null
+    },
+    "verses": {
+      "0d5b1f0059f239e6": "one voice",
+      "112b24adea623090": "another voice",
+      "0c24734d7bf5954f": "together"
+    }
+  },
+  {
+    "name": "one line alone with an answer in another writing",
+    "lyrics": {
+      "synced": "[00:01.00]青い海\n[00:01.00]blue sea\n[00:05.00]遠い空\n[00:09.00]白い雲",
+      "plain": null
+    },
+    "verses": {
+      "fc7605162d0ceb3a": "青い海",
+      "9bb8dd5daace0d96": "blue sea",
+      "6e5657132ff8a260": "遠い空",
+      "83a537db3a53b06d": "白い雲"
+    }
+  },
+  {
+    "name": "which writing a line is in goes by its words, whatever the letters are drawn like",
+    "lyrics": {
+      "synced": "[00:01.00]Tu sais, ２０２６\n[00:01.00]你知道的\n[00:03.00]Ça ｖａ, l'été\n[00:03.00]没关系，夏天\n[00:06.00]Naïve ﾊｰﾄ tonight\n[00:06.00]今晚的心",
+      "plain": null
+    },
+    "verses": {
+      "858ba7a13b2713ff": "Tu sais, ２０２６",
+      "fed1d15259f35c65": "Ça ｖａ, l'été",
+      "2871cd9d9d884d5d": "Naïve ﾊｰﾄ tonight"
+    }
+  }
+]

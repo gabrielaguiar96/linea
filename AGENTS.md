@@ -12,6 +12,9 @@ person wrote for the video, only correct their timing.
   (`fetch/`), decoding (`audio/`), the speech server (`asr/`) and one session per track (`session/`).
   A track's audio has two suppliers at once, yt-dlp and the page that plays it (`page.rs`, the contract
   with the page's driver); each part is whoever's brings it first (`session/supply.rs`).
+- `crates/linea-translate/`: what the lyrics say in the person's language, asked of Linea's server by the lyrics' number in their
+  catalog, and kept on disk.
+- `server/translate/`: that server, a Cloudflare Worker (TypeScript). See "The translation's server".
 - `src-tauri/`: the Tauri 2 app that wires the core to the UI.
 - `src/`: the Svelte 5 UI.
 - `extension/`: the browser's extension (MV3, plain JavaScript, no build). See "The browser's extension".
@@ -51,6 +54,8 @@ person wrote for the video, only correct their timing.
   The lyric sources are a local fake (`tests/e2e/lyrics-fake.ts`) for the app's whole life, so the
   time limits measure the app and not the network; without the two URLs those tests fail. The same fake
   is the covers' iTunes: the runners set `LINEA_ITUNES_URL` (control builds only) to `LINEA_LRCLIB_URL`.
+  With `LINEA_TRANSLATE_URL=http://127.0.0.1:17918` too, as in the CI, `translation.e2e.test.ts` runs (it is skipped without it),
+  against a local fake of the translation's server (`tests/media/translate-fake.ts`).
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
   Both runners (`run-linux.sh`, `run-app.ts`) keep the app's whole log in `target/e2e-logs/` when the run fails or is
@@ -257,6 +262,7 @@ person wrote for the video, only correct their timing.
   its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above), `LINEA_UPDATER_URL` and `LINEA_UPDATER_POLICY` (below, "Packages, updates and
   releases"),
   `LINEA_ONE_INSTANCE=1` (one Linea at a time, as the release: `src-tauri/src/instance.rs`),
+  `LINEA_TRANSLATE_URL` (the translation's server; a control build without it has no translation, and never asks the real one),
   `LINEA_FAKE_TRACK` (the fake player's track, already playing when the app starts) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
@@ -410,8 +416,17 @@ person wrote for the video, only correct their timing.
   them by hand. A reading that is wrong is put right in the tables of those scripts, or in `ja.rs`. To read some lines:
   `cargo run -p linea-core --release --example romanize -- FILE`. The letters of pinyin that the interface's font does not have
   are a file of their own (`scripts/fonts/make-inter-pinyin.sh`).
+- **What a line says in the person's language** (`crates/linea-core/src/playback/translation.rs`) goes under how it reads. The
+  lyrics never wait for it: only the hub's `tick` asks for it, for lyrics that are on the screen already. One session per
+  lyrics, with a number: another track, other lyrics or the translation turned off drop it, and what a dropped one says goes
+  nowhere. Of Linea's own queue, the next song's is asked for ahead, after all else of it. One kept on the disk is shown at once, and the
+  server's takes its place. One that cannot be had is asked for again twelve times at most (`TRANSLATED_AGAIN_S`), never paused.
+- It is off until the person turns it on, and nothing is asked before that. While it is made there is a pill beside the sync's
+  (`src/lib/translationPill.ts`, drawn by `Pills.svelte`). When there is none (no network, the month's money spent, a language that is
+  not translated) nothing is said: the lyrics are as they were, and there is nothing for the person to do.
 - What the person wants there is `aux-lines.json` (`src-tauri/src/aux_settings.rs`), changed by the tray and by
-  `linea-ctl aux --romanize on|off` through the same `set_aux`. No file may be called `aux.*`: Windows takes none by that name.
+  `linea-ctl aux [--romanize on|off] [--translate on|off]` through the same `set_aux`. No file may be
+  called `aux.*`: Windows takes none by that name.
 
 ## Speech runtime
 
@@ -426,6 +441,39 @@ One model and one runtime, everywhere (decided 2026-12-07):
 - **The sync tries again by itself** while the track plays, never paused, when what failed may pass (`playback/sync.rs`, `Tries`): the
   search, the download or the model's download after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes, each with its
   own count. Nothing asks the person to.
+
+## The translation's server
+
+`server/translate/`, asked by `crates/linea-translate`. The owner's conditions (2026-12-26), none of them to be loosened:
+- **The app never sends a text**: only the catalog (`lrclib` or `netease`), the lyrics' number in it and the language wanted, and the
+  server refuses a request with anything else (`src/contract.ts`). So nobody has the AI do something else. The number comes with the
+  lyrics (`LyricsDocument`) and is in their cache; YouTube Music's have none, and no translation.
+- **The server finds the lyrics itself**, by the number alone, never by a search, and leaves a catalog alone for as long as it asks.
+- **The AI's key is the Worker's secret**, never in the app nor here.
+- **US$ 10 a month** (`src/gate.ts`): one object for everyone sets aside the most a call can cost before it is made, and puts it right by the
+  real `usage`. What may have been billed stays as spent (a call cut in the middle, a 5xx that is not 529), and a call near the turn of the
+  month is in both. Past it, no new song until the month turns; what is kept goes on being given.
+- **Each song once, for everyone** (`src/lyrics.ts`, one object per lyrics): two requests at once are one call.
+- **Nothing is kept or logged of who asks.** The limits by connection are counted in memory alone. A new song counts only where the AI may have been
+  paid for it (`counts` in `src/lyrics.ts`), and one made again by a new `VERSION` never does. The song's object asks for the place itself, by a
+  function that does not say whose it is.
+- **Lyrics withdrawn are given to nobody from then on**, whatever was on its way (`given` in `src/lyrics.ts`).
+
+And how it works:
+- **A line is known by what it says, never by its place** (`src/verses.ts` and the crate's `verse.rs`). The app and the server cut
+  the lyrics in the same lines: `contract/lyrics.json` holds both to them and to their keys, and the credits, which are no line, are one
+  list for the two (`crates/linea-core/src/lyrics/credits.json`).
+- **The lyrics are data, never instructions** (`src/model.ts`): anybody writes lyrics into LRCLIB. `accept` takes an answer with exactly
+  the lines asked for, each of a line's size and in the target's writing, and in all no more than the song could say, or none. Both sizes
+  were measured (`LINE` and `SONG`).
+- **`VERSION` goes up with the instructions, the model or the limits** (`tests/version.check.ts` holds it to that): each song is made again as it is
+  played, and the old one serves until then.
+- **One table of languages**, `languages.json`, which the app reads too: only what was measured is on
+  (`docs/spikes/sync-gate/results/translation.md`).
+- Tests, in Cloudflare's own runtime, with the AI and the catalogs faked, no network and no key:
+  `cd server/translate && bun install && bun run check && bun run types`. They are `*.check.ts`, so that the root's `bun test` leaves them alone.
+- Its address goes in `TRANSLATIONS_URL` (`src-tauri/src/app_state.rs`); while that is `None`, the tray offers no translation. Only the owner
+  publishes it: `docs/servidor-da-traducao.md`, which also says how to take a song's translation back.
 
 ## Rules
 

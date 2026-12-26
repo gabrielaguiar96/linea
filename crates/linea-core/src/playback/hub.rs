@@ -11,6 +11,7 @@ use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::bell::Bell;
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, Tries};
+use super::translation::{Target, Translated, TranslationProvider, TranslationRequest, TranslationState, TranslationStatus};
 use crate::artwork::{song_art, ArtworkProvider, PictureAhead};
 use crate::browser::{BrowserCell, BrowserState};
 use crate::lang::romanize::{romanize_lines, Romanization};
@@ -46,6 +47,9 @@ pub struct LyricsState {
     /// How the lines read in Latin letters, by the line's id; `None` when none needs it or the person has it off. It comes
     /// with the lyrics, in the same state.
     pub romanization: Option<Romanization>,
+    /// What the lines say in the person's language; `None` when they do not want it, or nothing is known of it yet. It comes
+    /// after the lyrics, which never wait for it.
+    pub translation: Option<TranslationState>,
     /// `Loading`, but the track has lyrics: a source has them, and not all answered yet (`Resolver::resolve_foreseen`).
     #[serde(skip)]
     foreseen: bool,
@@ -53,7 +57,7 @@ pub struct LyricsState {
 
 impl LyricsState {
     pub fn idle() -> Self {
-        Self { status: LyricsStatus::Idle, origin: None, document: None, sync: None, romanization: None, foreseen: false }
+        Self { status: LyricsStatus::Idle, origin: None, document: None, sync: None, romanization: None, translation: None, foreseen: false }
     }
     fn loading() -> Self {
         Self { status: LyricsStatus::Loading, ..Self::idle() }
@@ -143,6 +147,8 @@ pub struct HubOptions {
     pub sync: Option<Arc<dyn SyncProvider>>,
     /// Times the found lyrics by the captions of the video that plays, until the audio does.
     pub captions: Option<Arc<dyn CaptionTimes>>,
+    /// Translates the found lyrics, while the person wants it.
+    pub translation: Option<Arc<dyn TranslationProvider>>,
     /// Linea's own YouTube player, whose state goes in `AppState.player`.
     pub player: Option<Arc<YouTubePlayer>>,
     /// What the browser's extension says, whose state goes in `AppState.browser`.
@@ -160,6 +166,14 @@ pub const DURATION_WAIT_MS: u64 = 5_000;
 /// How long a song of Linea's player with no artist is still loading its lyrics, before there are none to be found: a
 /// card of YouTube Music's Home may name none, and the page says it ~0.7 s after the song is asked for (measured).
 pub const ARTIST_WAIT: Duration = Duration::from_millis(DURATION_WAIT_MS);
+
+/// A translation says it is on its way only when it takes this long: one made before is there at once, and a word that comes
+/// and goes in a blink says nothing.
+pub(crate) const TRANSLATING_AFTER: Duration = Duration::from_millis(500);
+
+/// A translation that could not be had is asked for again while its song plays, after so many seconds each time, and then no
+/// more: ten minutes in all, more than a song has, so that one whose network comes back has its own within a minute.
+const TRANSLATED_AGAIN_S: [u64; 12] = [5, 15, 30, 60, 60, 60, 60, 60, 60, 60, 60, 60];
 
 /// A line on the screen is not put out by times that would light it again this soon.
 const LIT_MS: u64 = 1_000;
@@ -216,6 +230,10 @@ struct Current {
     /// How those read, whatever the person has on (`aux`).
     reading: Reading,
     aux: AuxPrefs,
+    /// The translation of those, under way or over; replacing it stops the session.
+    translation: Option<Translation>,
+    /// Goes up with every translation that starts: what one says only lands while it is the current one.
+    translations: u64,
     /// The audio sync of this track; replacing it stops a running session.
     sync: TrackSync,
     /// The times the sync of a recording was started again, and which recording.
@@ -404,6 +422,17 @@ impl Current {
     }
 }
 
+/// One translation, by its number (`Current::translations`).
+struct Translation {
+    number: u64,
+    /// How many were asked for before it, of the same lyrics.
+    tries: usize,
+    /// It could not be had, and the wait is over: the next tick asks for another, if the song plays.
+    again: bool,
+    /// Held for its `Drop`, which stops it.
+    _task: SyncTask,
+}
+
 /// The recording the times of some lyrics are of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TimesOf {
@@ -469,8 +498,8 @@ fn adopt_id(current: &mut Current, np: &NowPlaying) -> bool {
     true
 }
 
-/// The task that applies one session's updates, or a recording's captions. Dropping it (track change, hub gone) aborts the
-/// task, which drops the session's receiver, which stops the session, or what the captions are read with.
+/// The task that applies one session's updates, or a recording's captions, or a translation. Dropping it (track change, hub
+/// gone) aborts the task, which drops the session's receiver, which stops the session, or what the captions are read with.
 pub(super) struct SyncTask(tokio::task::AbortHandle);
 
 impl SyncTask {
@@ -492,6 +521,7 @@ struct Shared {
     pictures: Option<Arc<dyn PictureAhead>>,
     sync: Option<Arc<dyn SyncProvider>>,
     captions: Option<Arc<dyn CaptionTimes>>,
+    translation: Option<Arc<dyn TranslationProvider>>,
     player: Option<Arc<YouTubePlayer>>,
     browser: Option<BrowserCell>,
     reader: Reader,
@@ -521,13 +551,13 @@ impl PlaybackHub {
     }
 
     pub(super) fn with_reader(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions, reader: Reader) -> Self {
-        let HubOptions { artwork, pictures, sync, captions, player, browser } = options;
-        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, playing_ms: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None, sync_tries: (0, Tries::default()) };
+        let HubOptions { artwork, pictures, sync, captions, translation, player, browser } = options;
+        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, playing_ms: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), translation: None, translations: 0, sync: TrackSync::None, sync_tries: (0, Tries::default()) };
         let bell = Bell::default();
         if let Some(player) = &player {
             player.rings(bell.clone());
         }
-        Self { shared: Arc::new(Shared { source, resolver, artwork, pictures, sync, captions, player, browser, reader, bell, current: Mutex::new(current), ahead: Mutex::default() }) }
+        Self { shared: Arc::new(Shared { source, resolver, artwork, pictures, sync, captions, translation, player, browser, reader, bell, current: Mutex::new(current), ahead: Mutex::default() }) }
     }
 
     /// Returns when there is something new to show: a track's lyrics or cover landed, or Linea's player went to another song.
@@ -546,8 +576,9 @@ impl PlaybackHub {
     /// other time what was on its way for it stops, so that nothing is asked for beside what the song that plays needs.
     fn look_ahead(&self, np: Option<&NowPlaying>) {
         let player = self.shared.player.as_ref().filter(|_| np.is_some_and(|np| np.source == crate::player::SOURCE));
-        let next = player.filter(|_| self.shared.current().has_all_it_needs()).and_then(|player| player.next_up()).and_then(Wanted::of);
-        let givers = Givers { resolver: self.shared.resolver.clone(), artwork: self.shared.artwork.clone(), pictures: self.shared.pictures.clone() };
+        let next = player.filter(|_| self.shared.current().has_all_it_needs()).and_then(|player| player.next_up());
+        let next = next.and_then(|next| Wanted::of(next, self.shared.current().aux.translate));
+        let givers = Givers { resolver: self.shared.resolver.clone(), artwork: self.shared.artwork.clone(), pictures: self.shared.pictures.clone(), translation: self.shared.translation.clone() };
         self.shared.ahead.lock().unwrap_or_else(|e| e.into_inner()).wants(next, &givers);
     }
 
@@ -621,6 +652,7 @@ impl PlaybackHub {
                 start_pending_sync(&self.shared, &mut current, np.as_ref(), Some(now_ms));
                 start_background_sync(&self.shared, &mut current, np.as_ref());
                 start_reading(&self.shared, &mut current);
+                start_translation(&self.shared, &mut current, np.as_ref().is_some_and(|np| np.playing));
                 // YouTube Music's own recording of a song has a picture for a video, and nobody writes captions for it. Its clip,
                 // which has the same cover, is told by the song it is of.
                 let is_clip = current.pair.as_ref().is_some_and(|pair| pair.kind == ResultKind::Song);
@@ -664,6 +696,7 @@ impl PlaybackHub {
                 current.artwork = self.pending_artwork(owner.as_ref());
                 current.original = None;
                 current.reading = Reading::Unread;
+                current.translation = None;
                 current.sync = TrackSync::None; // stops the previous track's session, or drops its pending one
                 request.map(|request| (current.epoch, current.next_lookup(), request))
             }
@@ -708,10 +741,15 @@ impl PlaybackHub {
         AppState { now_playing, position_ms, lyrics, active_line, artwork, player, browser }
     }
 
-    /// What the person wants under the lyrics, from now on. It holds at once for lyrics that were read; others are read at
-    /// the next tick. Never waits, on any thread.
+    /// What the person wants under the lyrics, from now on. What they no longer want goes at once, and so does its work;
+    /// lyrics that were read show it at once too. Others are read, and any are translated, from the next tick on. Never
+    /// waits, on any thread, with a runtime or not.
     pub fn set_aux_prefs(&self, prefs: AuxPrefs) {
         let mut current = self.shared.current();
+        if current.aux.translate != prefs.translate {
+            current.translation = None;
+            current.lyrics.translation = None;
+        }
         current.aux = prefs;
         current.lyrics.romanization = current.romanization();
     }
@@ -828,6 +866,7 @@ fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolut
     if let Some(document) = &resolution.document {
         current.original = Some(document.clone());
         current.reading = reading;
+        current.translation = None; // it is of the ones they replace
         current.captions.clear();
         current.text += 1;
         if let Some(np) = live {
@@ -884,6 +923,77 @@ fn start_reading(shared: &Arc<Shared>, current: &mut Current) {
             current.lyrics.romanization = current.romanization();
         }
     });
+}
+
+/// Starts the translation of the lyrics on the screen, if the person wants one and it has not started, or could not be had
+/// and is worth another try: paused, that one waits for who hears it. Only a tick does it, so the lyrics are shown first, and
+/// whoever changes the preference needs no runtime.
+fn start_translation(shared: &Arc<Shared>, current: &mut Current, playing: bool) {
+    let (Some(provider), Some(target)) = (&shared.translation, current.aux.translate) else { return };
+    let tries = match &current.translation {
+        None => 0,
+        Some(last) if last.again && playing => last.tries + 1,
+        Some(_) => return,
+    };
+    let Some(document) = current.lyrics.document.clone() else { return };
+    current.translations += 1;
+    let number = current.translations;
+    let task = tokio::spawn(translate(Arc::downgrade(shared), provider.clone(), number, tries, document, target));
+    current.translation = Some(Translation { number, tries, again: false, _task: SyncTask::of(task) });
+}
+
+/// Asks for the translation `number`, once, and shows what comes; one that was kept is shown meanwhile. The hub aborts it as
+/// the track, the lyrics or the preference changes. Of a failure the person sees nothing: the lyrics are there.
+async fn translate(shared: Weak<Shared>, provider: Arc<dyn TranslationProvider>, number: u64, tries: usize, document: LyricDocument, target: Target) {
+    let with_own = |change: &dyn Fn(&mut Current)| {
+        let Some(shared) = shared.upgrade() else { return };
+        let mut current = shared.current();
+        if current.translation.as_ref().map(|translation| translation.number) == Some(number) {
+            change(&mut current);
+            shared.bell.ring();
+        }
+    };
+    let tell = |status: TranslationStatus, lines: &HashMap<String, String>| {
+        with_own(&|current| {
+            tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), ?target, ?status, tries, lines = lines.len(), "translation");
+            current.lyrics.translation = Some(TranslationState { status: status.clone(), target, lines: lines.clone() });
+        });
+    };
+    let without = |reason: &'static str| tell(TranslationStatus::Unavailable { reason }, &HashMap::new());
+    let request = match TranslationRequest::of(&document, target) {
+        Ok(request) if provider.speaks(request.language, target) => request,
+        Ok(_) => return without("language"),
+        Err(reason) => return without(reason),
+    };
+    let kept = provider.kept(&request).await;
+    if let Some(lines) = &kept {
+        tell(TranslationStatus::Done, lines);
+    }
+    let mut asked = provider.translate(&request);
+    let answer = match tokio::time::timeout(TRANSLATING_AFTER, &mut asked).await {
+        Ok(answer) => answer,
+        Err(_) => {
+            // Once: a wait that starts again says nothing new.
+            if tries == 0 && kept.is_none() {
+                tell(TranslationStatus::Translating, &HashMap::new());
+            }
+            asked.await
+        }
+    };
+    match answer {
+        Translated::Lines(lines) if kept.as_ref() == Some(&lines) => {}
+        Translated::Lines(lines) => tell(TranslationStatus::Done, &lines),
+        Translated::Never => without("none"),
+        Translated::Later { .. } if kept.is_some() => {}
+        Translated::Later { after } => {
+            if tries == 0 {
+                without("later");
+            }
+            let Some(wait) = TRANSLATED_AGAIN_S.get(tries) else { return };
+            tokio::time::sleep(after.max(Duration::from_secs(*wait))).await;
+            with_own(&|current| current.translation.iter_mut().for_each(|translation| translation.again = true));
+        }
+    }
 }
 
 /// Find the cover of the track at `epoch`, or `or` when the catalog has none; on a failed lookup, show the no-cover design

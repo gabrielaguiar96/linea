@@ -2,22 +2,22 @@
 //! (`hub.rs`) says when.
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
-
+use super::translation::Target;
 use crate::lang::romanize::{applies, Romanization};
 use crate::types::LyricLine;
 
-/// Which auxiliary lines the person wants. One that a file or a caller leaves out is as nobody chose it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// Which auxiliary lines the person wants (the app keeps the choice: its `aux_settings`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuxPrefs {
     /// How a line in Japanese, Chinese or Korean reads, in Latin letters.
     pub romanize: bool,
+    /// The language the lines are translated into; `None`, they are not, and nobody is asked for it.
+    pub translate: Option<Target>,
 }
 
 impl Default for AuxPrefs {
     fn default() -> Self {
-        Self { romanize: true }
+        Self { romanize: true, translate: None }
     }
 }
 

@@ -27,84 +27,23 @@ fn netease_client() -> &'static reqwest::Client {
 /// Production NetEase.
 pub const NETEASE_BASE_URL: &str = "https://music.163.com";
 
-const METADATA_PREFIXES: &[&str] = &[
-    // Chinese credit tags
-    "\u{4f5c}\u{8bcd}",         // 作词 (lyricist)
-    "\u{4f5c}\u{66f2}",         // 作曲 (composer)
-    "\u{7f16}\u{66f2}",         // 编曲 (arranger)
-    "\u{5236}\u{4f5c}\u{4eba}", // 制作人 (producer)
-    // 艺人制作统筹 — end-credit on NetEase/LRCLIB English tracks
-    // (owner log: "艺人制作统筹 : Ricky Reed" on Back to You).
-    "\u{827a}\u{4eba}\u{5236}\u{4f5c}\u{7edf}\u{7b79}", // 艺人制作统筹
-    "\u{5236}\u{4f5c}\u{7edf}\u{7b79}",                 // 制作统筹
-    "\u{827a}\u{4eba}\u{7edf}\u{7b79}",                 // 艺人统筹
-    "\u{97f3}\u{4e50}\u{5236}\u{4f5c}",                 // 音乐制作
-    "\u{6267}\u{884c}\u{5236}\u{4f5c}",                 // 执行制作
-    "\u{539f}\u{66f2}",                                 // 原曲 (original composition)
-    "\u{8bcd}\u{ff1a}",                                 // 词：(lyricist short)
-    "\u{8bcd}:",                                        // 词:
-    "\u{66f2}\u{ff1a}",                                 // 曲：(composer short)
-    "\u{66f2}:",                                        // 曲:
-    "\u{6df7}\u{97f3}",                                 // 混音 (mixing)
-    "\u{6bcd}\u{5e26}",                                 // 母带 (mastering)
-    "\u{5f55}\u{97f3}",                                 // 录音 (recording)
-    "\u{5409}\u{4ed6}",                                 // 吉他 (guitar)
-    "\u{548c}\u{58f0}",                                 // 和声 (harmony)
-    "\u{540e}\u{671f}",                                 // 后期 (post-production)
-    "\u{6587}\u{6848}",                                 // 文案 (copywriting)
-    "\u{4f01}\u{5212}",                                 // 企划 (A&R)
-    "\u{51fa}\u{54c1}",                                 // 出品 (presented by)
-    "\u{76d1}\u{5236}",                                 // 监制 (executive producer)
-    "\u{6b4c}\u{66f2}\u{540d}",                         // 歌曲名 (song name)
-    "\u{6b4c}\u{624b}",                                 // 歌手 (singer)
-    "\u{4e13}\u{8f91}",                                 // 专辑 (album)
-    "\u{97f3}\u{9891}\u{52a9}\u{7406}",                 // 音频助理 (audio assistant)
-    "\u{8d1d}\u{65af}",                                 // 贝斯 (bass)
-    "\u{4eba}\u{58f0}",                                 // 人声 (vocals)
-    "\u{9f13}\u{7f16}\u{7a0b}",                         // 鼓编程 (drum programming)
-    "\u{9644}\u{52a0}\u{5236}\u{4f5c}",                 // 附加制作 (additional production)
-    "\u{5409}\u{4ed6}\u{624b}",                         // 吉他手 (guitarist)
-    "\u{9524}\u{7434}",                                 // 键盘 (keyboards)
-    "\u{5f26}\u{4e50}",                                 // 弦乐 (strings)
-    "\u{6df7}\u{97f3}\u{5e08}",                         // 混音师 (mixing engineer)
-    "\u{6bcd}\u{5e26}\u{5e08}",                         // 母带工程师 (mastering engineer)
-    "\u{53d1}\u{884c}",                                 // 发行 (distribution)
-    // English credit tags
-    "Lyrics by",
-    "Lyricist:",
-    "Composed by",
-    "Music by",
-    "Arranged by",
-    "Arrangement:",
-    "Produced by",
-    "Mixed by",
-    "Mastered by",
-    "Written by",
-    "Copyright",
-    "All rights reserved",
-    // Structural
-    "OP:",
-    "SP:",
-    "歌曲名：",
-    "歌手：",
-    "专辑：",
-];
+/// How the lines of credits begin, in Chinese and in English (owner log: "艺人制作统筹 : Ricky Reed" on Back to You). The
+/// translation's server reads the same file (`server/translate/src/verses.ts`).
+fn metadata_prefixes() -> &'static [String] {
+    static PREFIXES: OnceLock<Vec<String>> = OnceLock::new();
+    PREFIXES.get_or_init(|| serde_json::from_str(include_str!("credits.json")).expect("the list is in the binary"))
+}
 
 fn is_metadata_line(text: &str) -> bool {
     let trimmed = text.trim();
-    if METADATA_PREFIXES
-        .iter()
-        .any(|prefix| trimmed.starts_with(prefix))
-    {
+    if metadata_prefixes().iter().any(|prefix| trimmed.starts_with(prefix)) {
         return true;
     }
     // Credits sometimes embed the role after a thin space / fullwidth colon
     // without being the absolute first scalar — strip common bullet/noise.
     let stripped = trimmed.trim_start_matches(['•', '·', '-', '–', '—', '*', '★', '☆', ' ']);
     stripped != trimmed
-        && METADATA_PREFIXES
-            .iter()
-            .any(|prefix| stripped.starts_with(prefix))
+        && metadata_prefixes().iter().any(|prefix| stripped.starts_with(prefix))
 }
 
 pub(crate) fn filter_metadata_lines(lines: Vec<LyricLine>) -> Vec<LyricLine> {

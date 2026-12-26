@@ -9,6 +9,7 @@ mod hub;
 mod now_playing;
 mod router;
 mod sync;
+mod translation;
 #[cfg(test)]
 mod tests;
 
@@ -20,3 +21,4 @@ pub use hub::{AppState, ArtworkState, ArtworkStatus, HubOptions, LyricsState, Ly
 pub use now_playing::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 pub use router::SourceRouter;
 pub use sync::{CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+pub use translation::{Target, Translated, TranslationProvider, TranslationRequest, TranslationState, TranslationStatus};

@@ -201,7 +201,7 @@ export function aboveLineFailures(read: LyricsRead, rows?: number): string[] {
 /**
  * No hole over the lyrics (spec 10.4; the owner's, 2026-12-23), side by side and in the YouTube mode: with a line
  * before the ones that show, the first ink (a row the mask draws at `FADED_OUT` or more, the current line's
- * included) starts within a row and a gap of the top of the lyrics' area, which is all a row cut by the edge, and so
+ * included, and an aux row as any other: the line above's show alone when its text does not fit, spec 5.1) starts within a row and a gap of the top of the lyrics' area, which is all a row cut by the edge, and so
  * not drawn, can leave.
  */
 export function topGapFailures(read: LyricsRead): string[] {
@@ -214,7 +214,7 @@ export function topGapFailures(read: LyricsRead): string[] {
   const shown = lines
     .slice(0, at + 1)
     .filter((line) => line.drawn)
-    .flatMap((line) => line.rows.filter((row) => row.y >= scroller.y - CUT_TOLERANCE && ink(row)));
+    .flatMap((line) => [...line.rows, ...(line.auxRows ?? [])].filter((row) => row.y >= scroller.y - CUT_TOLERANCE && ink(row)));
   const gap = Math.min(...shown.map((row) => row.y)) - top;
   const most = (first.height * (LYRICS.lineHeight + LYRICS.gapEm)) / LYRICS.lineHeight + CUT_TOLERANCE;
   return gap > most ? [`lines above: ${round(gap)} px empty over the first one that shows (at most ${round(most)})`] : [];

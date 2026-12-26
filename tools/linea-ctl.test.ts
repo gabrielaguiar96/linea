@@ -56,6 +56,8 @@ describe("buildRequest", () => {
     expect(buildRequest(["aux", "--romanize", "on"]).body).toEqual({ romanize: true });
     expect(() => buildRequest(["aux"])).toThrow();
     expect(() => buildRequest(["aux", "--romanize", "maybe"])).toThrow();
+    expect(buildRequest(["aux", "--romanize", "off", "--translate", "on"]).body).toEqual({ romanize: false, translate: true });
+    expect(() => buildRequest(["aux", "--translation", "on"])).toThrow();
   });
 
   test("extension report sends the file as it is", async () => {

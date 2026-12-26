@@ -40,6 +40,7 @@
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
   import { syncPillKind, syncPillLabel, syncPillPercent } from "./lib/syncPill";
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
+  import { type Pill, translationPill } from "./lib/translationPill";
   import { currentWordIndex } from "./lib/wordHighlight";
   import { near } from "./player/fit";
   import { playerMinSize } from "./player/layout";
@@ -159,6 +160,7 @@
   const durationMs = $derived(fixture ? fixture.durationMs : (view.clock?.durationMs ?? 0));
   const synced = $derived(fixture ? (fixture.synced ?? true) : view.synced);
   const sync = $derived(fixture ? (fixture.sync ?? null) : view.sync);
+  const translation = $derived(fixture ? (fixture.translation ?? null) : view.translation);
   const offsetMs = $derived(fixture ? 0 : view.calibrationOffsetMs);
   const lines = $derived<LyricLine[]>(fixture ? fixture.lines : view.lines);
   // The surfaces add instrumental rows; the active line is resolved over that same list.
@@ -171,12 +173,13 @@
     lit = seekShownAt ? activeLineId(displayLines, positionMs, offsetMs, synced) : steadyLineId(displayLines, lit, positionMs, offsetMs, synced);
     return lit;
   });
-  // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces. The
+  // The pills over the lyrics: one rule each (`syncPill` with its cue, `translationPill`) and one owner, for every form. The
   // gallery holds an ended sync's cue, so its shot never depends on the clock.
-  const pill = cuedSyncPill(() => ({ lines, synced, sync }), { hold: fixture !== null });
-  const pillShown = $derived(
-    pill.text === null ? null : { text: pill.text, kind: syncPillKind(synced, sync), label: syncPillLabel(synced, sync), percent: syncPillPercent(sync) },
-  );
+  const syncWord = cuedSyncPill(() => ({ lines, synced, sync }), { hold: fixture !== null });
+  const pills = $derived<Pill[]>([
+    ...(syncWord.text === null ? [] : [{ of: "sync" as const, text: syncWord.text, kind: syncPillKind(synced, sync), label: syncPillLabel(synced, sync), percent: syncPillPercent(sync) }]),
+    ...[translationPill(lines.length > 0 ? translation : null)].filter((pill) => pill !== null),
+  ]);
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
 
   const coverUrl = $derived(view.artwork.status === "found" ? view.artwork.url : null);
@@ -190,7 +193,7 @@
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
   });
-  /** The lines' auxiliary lines (the romanization, and the translation of plan 6). */
+  /** The lines' auxiliary lines (the romanization, then the translation). */
   const aux = $derived(fixture ? (fixture.aux ?? null) : view.aux);
 
   /** The person's own jumps in this window: the lyrics go straight to where one lands. */
@@ -1015,7 +1018,7 @@
       nextLine={nextLyricLine(displayLines, currentIndex)}
       lineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
       wordIndex={surface === "bar" ? currentWordIndex(displayLines, currentLineId, positionMs - offsetMs) : null}
-      pill={pillShown}
+      {pills}
       {aux}
       phase={lyrics.phase}
       cause={lyrics.cause}

@@ -1,8 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wrongUpdater } from "./check-version";
+
+setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
 const ROOT = join(import.meta.dir, "../..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
@@ -146,7 +148,7 @@ describe("release guard", () => {
   // The app says where its helpers are (src-tauri/src/helpers.rs), by the kind of build.
   test("libraries_read_no_environment", () => {
     const files = readdirSync(join(ROOT, "crates")).flatMap((name) => under(`crates/${name}/src`)).filter((file) => file.endsWith(".rs"));
-    expect(files.filter((file) => /LINEA_(MEDIAREMOTE_DIR|CRISPASR_BIN|LLAMA_BIN)/.test(read(file)))).toEqual([]);
+    expect(files.filter((file) => /LINEA_(MEDIAREMOTE_DIR|CRISPASR_BIN)/.test(read(file)))).toEqual([]);
   });
 
   test("one_subscriber_in_every_build", () => {

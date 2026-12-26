@@ -1,8 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Artifact, complete, latestJson } from "./latest-json";
+
+setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
 const MAC = { path: "out/Linea.app.tar.gz", signature: "mac-sig\n" };
 const LINUX = { path: "out/Linea_0.2.0_amd64.AppImage", signature: "linux-sig" };

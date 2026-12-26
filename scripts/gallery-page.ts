@@ -67,6 +67,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-syncing": COLUMN,
   "playing-sync-done": SYNC_DONE,
   "playing-aux": COLUMN,
+  "playing-two-pills": COLUMN,
   "playing-nocover": COLUMN,
   "playing-long": COLUMN,
   "playing-rtl": COLUMN,

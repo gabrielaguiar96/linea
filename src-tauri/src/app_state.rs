@@ -12,7 +12,7 @@ use linea_core::lyrics::{LrclibProvider, LyricsCache, LyricsProvider, NetEasePro
 use crate::control::local_audio::{audio_source, sync_fetcher, video_subtitles, AudioSlot, AudioSource, CaptionSlot};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
-use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, TranslationProvider};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
 use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
@@ -22,6 +22,7 @@ use linea_sync::fetch::SearchedAudio;
 use linea_sync::fetch::{AudioFetcher, OnDemandYtDlp, Subtitles};
 use linea_sync::page::{NoPage, PageAudio, PagePart};
 use linea_sync::session::{self, SyncRequest, SyncUpdate};
+use linea_translate::Remote;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 
@@ -40,6 +41,10 @@ pub const STATE_EVENT: &str = "linea://state";
 /// How often the state reaches the UI, at least: what is new reaches it at once (`PlaybackHub::news`). Mirrored by `STATE_TICK_MS` in `src/lib/autoCompact.ts`, whose
 /// mini-player debounce is two ticks plus a margin.
 const TICK: Duration = Duration::from_millis(250);
+
+/// Linea's translations (`server/translate`). `None` until the server is published: with nowhere to ask, the tray offers none.
+#[cfg(not(feature = "control"))]
+const TRANSLATIONS_URL: Option<&str> = None;
 
 /// Shared app objects: the hub follows the router, which picks the clock owner by its one rule
 /// (spec 4.2, `SourceRouter`): the fake source (control builds only), Linea's YouTube player and
@@ -62,6 +67,8 @@ pub struct AppContext {
     speech: Arc<OnDemandServer>,
     /// What the person wants under the lyrics; changed by `aux_settings::set_aux` alone.
     pub aux: AuxStore,
+    /// There is a server to have the translation from.
+    pub translates: bool,
     /// What the browser's extension says, and what it may ask (`crate::bridge`).
     pub bridge: Arc<Served>,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
@@ -225,6 +232,9 @@ impl AppContext {
             Some(engine) => Arc::new(PlayersPage { player: player.clone(), engine: engine.clone() }),
             None => Arc::new(NoPage),
         };
+        let translations = cache.join("translations");
+        let translation = translations_url().map(|url| Arc::new(Remote::new(&url, translations)) as Arc<dyn TranslationProvider>);
+        let translates = translation.is_some();
         let speech = Arc::new(OnDemandServer::new(cache.clone(), crate::helpers::mac_crispasr()));
         let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, page, speech.clone(), cache));
         #[cfg(feature = "control")]
@@ -233,16 +243,17 @@ impl AppContext {
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
         let browser = BrowserCell::default();
         let pictures = Arc::new(Pictures::default());
-        let options = HubOptions { artwork: Some(artwork), pictures: Some(pictures.clone()), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), player: Some(player.clone()), browser: Some(browser.clone()) };
+        let options = HubOptions { artwork: Some(artwork), pictures: Some(pictures.clone()), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), translation, player: Some(player.clone()), browser: Some(browser.clone()) };
         // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
         let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
         let (hub, aux) = (PlaybackHub::with_options(followed, Arc::new(resolver), options), AuxStore::open(config));
-        hub.set_aux_prefs(aux.get());
+        hub.set_aux_prefs(aux.prefs());
         Self {
             hub,
             pictures,
             speech,
             aux,
+            translates,
             router,
             player,
             engine,
@@ -283,6 +294,14 @@ fn provider_base_url(env: Option<&str>, default: &str) -> String {
         Some(url) if !url.is_empty() => url.to_string(),
         _ => default.to_string(),
     }
+}
+
+/// Where the translations are asked for. A control build never asks the real server: it has the one `LINEA_TRANSLATE_URL` names, or none.
+fn translations_url() -> Option<String> {
+    #[cfg(not(feature = "control"))]
+    return TRANSLATIONS_URL.map(str::to_string);
+    #[cfg(feature = "control")]
+    Some(provider_base_url(std::env::var("LINEA_TRANSLATE_URL").ok().as_deref(), "")).filter(|url| !url.is_empty())
 }
 
 /// `LINEA_ITUNES_URL` (control builds only; release builds always ask Apple): the base of a local

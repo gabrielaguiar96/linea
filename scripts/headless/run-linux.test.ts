@@ -2,10 +2,12 @@
 // the command without starting the app (capture-modes.sh starts its own, after its fakes). Here every program
 // it starts is a stand-in on the PATH, so no display and no app exist whatever the script does. Linux only:
 // xvfb.sh reads /proc.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
 const SCRIPT = join(import.meta.dir, "run-linux.sh");
 

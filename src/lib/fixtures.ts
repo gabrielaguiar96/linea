@@ -10,7 +10,7 @@ import type { HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
 import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
 import { instrumentalDisplayLines } from "./instrumental";
-import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
+import type { PlayerStatus, QueueItem, SearchResult, SyncStatus, TranslationStatus } from "./state";
 
 export type FixtureLine = {
   id: string;
@@ -260,6 +260,8 @@ export type PfbFixture = {
   coverIsImage?: boolean;
   /** As linhas auxiliares (romanização e tradução, plano 6) por id de linha. */
   aux?: Record<string, string[]>;
+  /** O que a tradução está fazendo (o selo dela, ao lado do da sincronia). */
+  translation?: TranslationStatus;
   /** The line that leads to the browser's extension. */
   invited?: boolean;
   /** A casa na barra de cima, como no app: sem ela a barra tem um botão a menos. */
@@ -490,6 +492,15 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-first": { ...BASE, ...FIRST, name: "playing-first", cover: COVERS.dark },
   /** O começo com a primeira linha em quatro fileiras: começa no fim do esmaecimento, a segunda abaixo da âncora. */
   "playing-first-long": { ...BASE, ...FIRST, name: "playing-first-long", cover: COVERS.dark, lines: FIRST_LONG_LINES },
+  /** A sincronia e a tradução trabalhando ao mesmo tempo: os dois selos na mesma faixa, na coluna. */
+  "playing-two-pills": {
+    ...BASE,
+    name: "playing-two-pills",
+    cover: COVERS.dark,
+    sync: { status: "transcribing" },
+    translation: { status: "translating" },
+    aux: AUX_LINES,
+  },
   /** O começo com linhas auxiliares na primeira e na segunda linha. */
   "playing-first-aux": { ...BASE, ...FIRST, name: "playing-first-aux", cover: COVERS.dark, aux: FIRST_AUX },
   /** O começo de uma letra da direita para a esquerda, a primeira linha numa fileira. */

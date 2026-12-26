@@ -9,7 +9,7 @@ type Workflow = { concurrency: { group: string }; on: Record<string, { types?: s
 /** What no pull request waits for: GitHub's Macs are few, so these run on `main`, and before the merge on a Mac of ours. */
 const ON_MAIN = ["asr/asr-macos", "player/build-macos"];
 /** What every push runs. The rest waits for a pull request marked ready, which is the only kind that can be merged. */
-const EVERY_PUSH = ["ci/web", "ci/types", "ci/core", "ci/app-lint", "ci/app-tests", "extension/extension-package"];
+const EVERY_PUSH = ["ci/web", "ci/types", "ci/server", "ci/core", "ci/app-lint", "ci/app-tests", "extension/extension-package"];
 
 test("a_draft_runs_only_what_is_quick_and_one_marked_ready_runs_it_all", () => {
   const always: string[] = [];
