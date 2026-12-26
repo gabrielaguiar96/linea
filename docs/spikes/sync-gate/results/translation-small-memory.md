@@ -111,13 +111,13 @@ a RAM que a placa reserva e a memória do processo. O arquivo mapeado (mmap) fic
 | Hy-MT3 7B IQ3_M, sem mmap | 3,6 GB | 4,3 | 0,6 | **4,9 GB** | nada | 1,9 a 2,1 s | 24 a 28 s |
 | o mesmo, no mínimo que se conseguiu (com mmap) | 3,6 GB | 3,8 | 0,6 | **4,3 GB** | até o arquivo inteiro | 2,7 s | 25 s |
 | Gemma 4 E4B QAT, sem mmap | 5,2 GB | 3,1 | 3,8 | **6,9 GB** | nada | 1,0 s | 14 s |
-| Gemma 4 E4B QAT, com mmap | 5,2 GB | 3,1 | 0,8 a 0,9 | **3,9 a 4,0 GB** | 5,2 GB | 1,0 a 1,3 s | 14 a 19 s |
+| Gemma 4 E4B QAT, com mmap | 5,2 GB | 3,1 | 0,8 a 0,9 | **3,9 a 4,0 GB** | 5,2 GB | 0,9 a 1,3 s | 14 a 19 s |
 | Gemma 4 E4B Q3_K_M, com mmap | 4,1 GB | 2,7 | 0,6 | **3,3 GB** | 4,1 GB | 1,2 a 1,5 s | 14 a 24 s |
-| Gemma 4 E2B QAT, com mmap | 3,4 GB | 1,6 | 0,6 | **2,1 GB** | 3,4 GB | 0,9 a 1,1 s | 8 a 21 s |
+| Gemma 4 E2B QAT, com mmap | 3,4 GB | 1,6 | 0,6 | **2,1 GB** | 3,4 GB | 0,6 a 1,1 s | 8 a 21 s |
 
 Com mmap, o arquivo inteiro aparece na memória do processo quando a máquina tem RAM livre. É cache: o sistema pode tirá-lo sem gravar nada.
 
-**Com pouca RAM livre, na placa, nada se perde.** O mesmo servidor num cgroup com limite de RAM e sem swap, carga do disco e a letra de 88 versos, o PC com carga de 6 a 8:
+**Com pouca RAM livre, na placa, quase nada se perde até 1,2 GB**; com 0,8 GB o E4B leva 29 s na letra, em vez de 17. O mesmo servidor num cgroup com limite de RAM e sem swap, carga do disco e a letra de 88 versos, o PC com carga de 6 a 8:
 
 | Limite de RAM | E2B: carga, primeiros versos, letra | E4B oficial: carga, primeiros versos, letra |
 |---|---|---|
@@ -128,9 +128,10 @@ Com mmap, o arquivo inteiro aparece na memória do processo quando a máquina te
 | 0,8 GB | 8,3 s, 0,6 s, 12,2 s | 16,4 s, 1,3 s, 28,8 s |
 | 0,5 GB | 7,6 s, 0,6 s, 10,5 s | não medido |
 
-O limite conta a memória do processo e o cache do arquivo, mas não a RAM que a placa reserva (0,4 GB no E2B e 0,6 no E4B), que vai por cima.
+O limite conta a memória do processo e o cache do arquivo, mas não a RAM que a placa reserva (0,4 GB no E2B e 0,6 no E4B), que vai por cima. O que sai do cache é lido de novo do disco: num disco mais lento
+que o SSD do teste, o resultado pode ser outro.
 
-O formato limpo do pedido não muda a memória do Gemma. Os tempos maiores são de uma volta com o PC ocupado por outros trabalhos.
+O formato limpo do pedido não muda a memória do Gemma. Os tempos maiores, e os do 7B em 4 bits, são de uma volta com o PC ocupado por outros trabalhos.
 
 - **Por que o Gemma prende tão menos que o arquivo:** uma tabela de consulta (`per_layer_token_embd`), de 1,9 GB no E2B, 2,3 no E4B oficial e 1,6 no
   de 3 bits, só é lida nas linhas das palavras que aparecem. Com mmap ela fica em cache que o sistema pode descartar, em vez de presa. O app usa hoje `--load-mode none`, que a prende inteira: trocar
@@ -144,30 +145,33 @@ O formato limpo do pedido não muda a memória do Gemma. Os tempos maiores são 
 e descarregar dá, então, uns 10 a 25 s por música com o E2B, 17 a 30 s com o E4B e 26 a 33 s com o 7B de 3 bits, com o arquivo no cache. Do disco, o 7B ocupou a memória por 45 s em 3 bits e 48 s em 4. Hoje o motor espera 5 minutos parado antes de sair. Sair logo depois da
 letra custa só a carga na música seguinte, e a primeira linha dela em 3 a 8 s com o arquivo no cache.
 
-**Só com CPU** (Ryzen 5 5600, 6 threads, 4 versos por vez, mmap e `--no-repack`, 18 versos). Os tempos são das voltas em que o PC ficou calmo; com outros trabalhos no meio, chegaram a mais que o dobro.
+**Só com CPU** (Ryzen 5 5600, 6 threads, 4 versos por vez, mmap e `--no-repack`, 18 versos). O PC tinha outros trabalhos: "calmo" é carga de até uns 11 nos 12 threads.
 
-| | Preso | RAM necessária ao todo | Primeiros versos | Por verso | Letra de 40 versos (conta) | Sentido certo em ko, ja e zh |
+| | Preso | RAM necessária ao todo | Primeiro pedido depois da carga | Os seguintes, PC calmo | Letra de 40 versos, PC calmo (conta) | Sentido certo em ko, ja e zh |
 |---|---|---|---|---|---|---|
-| Gemma 4 E2B | 0,25 GB | cerca de 2 GB | 2,5 a 3 s | 0,6 a 0,7 s | uns 30 s | 86 / 81 % (324 versos) |
-| Gemma 4 E4B oficial | 0,33 GB | uns 3,2 GB (conta, não medida) | 7 a 10 s | 1,7 a 2,4 s | 70 a 100 s | 94 / 88 % (162 versos; na placa, 94 / 89 %) |
+| Gemma 4 E2B | 0,25 GB | cerca de 2 GB | 3 a 6 s | 2,5 a 3 s | uns 30 s | 86 / 81 % (324 versos) |
+| Gemma 4 E4B oficial | 0,33 GB | uns 3,2 GB (conta, não medida) | 10 a 21 s | 7 a 10 s | 70 a 100 s | 94 / 88 % (162 versos; na placa, 94 / 89 %) |
+
+Com o processador disputado os tempos desabam: na pior volta (carga de até 34), o E2B levou 85 s até os primeiros versos e 243 s em 18.
 
 - **A qualidade é a da placa:** 426 de 504 respostas saíram idênticas, e as outras foram julgadas às cegas pelos dois avaliadores.
 - **Pouca RAM na CPU dói:** aqui os pesos são lidos a cada palavra. O E2B com limite de 2 GB fez 32 versos em 29 s, contra 21 s sem limite; com 1,6 GB não terminou em 110 s.
 - **`--no-repack` vale a pena:** sem ele o servidor prende uma cópia dos pesos, 1,3 GB no E2B e 2,5 no E4B, e o ganho de tempo não se distingue do ruído.
-- **Quais línguas passam de 85 % com os dois avaliadores:** no E4B, ko, ja, zh, en, es e fr; vi não. No E2B, só en. O que mais melhora a CPU é, então, usar o E4B e traduzir a próxima da fila adiantado, já que ele
+- **Quais línguas passam de 85 % com os dois avaliadores:** no E4B, ko, ja, zh, en, es e fr; vi não. No E2B, só en. Na CPU mediram-se só ko, ja e zh; as outras são da placa. O que mais melhora a CPU é, então, usar o E4B e traduzir a próxima da fila adiantado, já que ele
   leva de 1 a 2 minutos por letra. Passar pelo inglês ou escolher entre dois rascunhos não foi medido.
 
 ## Recomendação
 
-**Gemma 4 E4B oficial, com ou sem placa, onde houver memória; o E2B só onde o E4B não couber.** A escolha é pela memória livre, antes de baixar: na placa, 3,1 GB livres além do que a fala usa; só com
-CPU, uns 4 GB de RAM livres. O E2B ainda é melhor que o Qwen em ko, ja, zh, en, es e fr, com 1,6 GB a menos presos. O 7B é o melhor em qualidade, por 2 a 3 pontos, mas os 6,7 GB passam do teto de 5 GB.
+**Gemma 4 E4B oficial onde houver memória; o E2B só onde o E4B não couber.** Sem placa, o E4B é provisório: vale para uma CPU como a do teste. A escolha é pela memória livre, antes de baixar: na placa, 3,1 GB livres além do que a fala usa; só com
+CPU, uns 4 GB de RAM livres. O E2B prende 1,6 GB a menos que o Qwen e é melhor que o motor de hoje em ko, ja, en, es e fr, empata em zh e **piora o vietnamita** (52 / 46 % contra 67 / 57 %). O 7B é o melhor em qualidade, por 2 a 3 pontos, mas os 6,7 GB passam do teto de 5 GB.
 
 O que ainda é incerto:
 
 - **Letra real:** as de teste são inventadas. O resultado em músicas de verdade pode ser pior, para todos os modelos.
 - **O vietnamita**, fraco no E4B, e de, it, nl, pl, el e ar, não medidos. **Para o inglês** também nada foi medido com o Gemma.
 - **O Mac e o Windows:** nada disto foi medido neles. No Mac a memória é uma só, e o Metal pode prender o arquivo inteiro que aqui é descartável: é preciso olhar a memória presa (wired) além da do processo.
-- **CPU mais fraca** que a do teste: o E4B pode não acompanhar a música.
+- **CPU mais fraca** que a do teste: o E4B pode não acompanhar a música. E, sem placa, a sincronia e a tradução disputam o mesmo processador: ninguém mediu as duas juntas.
+- **Os dois avaliadores são modelos de IA.** Nenhuma pessoa fluente nas línguas conferiu as notas.
 - **Ao lado da sincronia,** a soma é de medidas separadas; os dois não rodaram juntos com o Gemma.
 - **O app:** hoje ele usa `--load-mode none` e a gramática numa linha só; o Gemma precisa das duas coisas mudadas, de recusar a resposta igual ao original e de `--ctx-checkpoints 2`.
 
