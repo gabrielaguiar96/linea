@@ -2,9 +2,9 @@
 
 Investigação pedida depois de [translation.md](translation.md): o Hy-MT3 7B traduz bem, mas prende quase 7 GB. O modelo do app não mudou.
 
-**Resultado:** o **Gemma 4 E4B** empata com o 7B (96 a 98 % dos versos com o sentido certo, contra 97 %) e prende 3,3 a 4,0 GB no lugar de 6,7. O **Gemma 4 E2B**
-fica uns 4 pontos abaixo (93 %) com 2,1 GB, menos que os 3,7 GB do Qwen de hoje. As notas são de um avaliador só, em 2 letras por língua, e só de ko, ja e zh para o
-português: dizem quem vale medir a fundo, ainda não a certeza.
+**Resultado:** o **Gemma 4 E4B** oficial é a melhor tradução que cabe em 4 GB. Em letras novas, com dois avaliadores às cegas, acerta o sentido de 93 % e 90 % dos versos de ko, ja e zh, contra
+95 % e 92 % do Hy-MT3 7B e 80 % e 68 % do Qwen de hoje. Prende 3,9 GB no lugar de 6,7. O **Gemma 4 E2B** prende 2,1 GB, mas fica 10 pontos abaixo do 7B (85 % e 81 %). O ponto fraco do E4B é o
+vietnamita (78 % e 69 %).
 
 ## Quem entrou e quem saiu, antes de baixar
 
@@ -28,7 +28,36 @@ português: dizem quem vale medir a fundo, ainda não a certeza.
 
 ## Notas
 
-### Os cinco finalistas
+### Letras novas, dois avaliadores
+
+30 letras que nenhum modelo tinha visto nesta bancada, 18 versos cada: 6 em ko, 6 em ja, 6 em zh e 3 em en, es, fr e vi, todas para o português. Foram inventadas uma a uma em cada língua (rap, idol, trot,
+enka, city pop, rock, indie, estilo antigo chinês, country, reggaeton, chanson, bolero vietnamita), e não a mesma traduzida. Os pedidos ficaram congelados antes: os mesmos da tabela seguinte. A régua também foi
+escrita antes. O primeiro avaliador é o Claude; o segundo, um GPT, de outra família que não a do Gemma. Os dois viram as mesmas respostas embaralhadas, sem o nome do modelo e sem a nota do outro.
+
+Versos com o **sentido certo**, mesmo duros: primeiro avaliador / segundo. O intervalo é de 95 %, sorteando letras inteiras.
+
+| | Gemma 4 E4B | Gemma 4 E2B | Hy-MT3 7B Q4 | Motor de hoje no app |
+|---|---|---|---|---|
+| ko (108) | 91 / 88 % | 81 / 81 % | 94 / 94 % | Qwen 72 / 63 % |
+| ja (108) | 94 / 93 % | 88 / 81 % | 95 / 92 % | Qwen 80 / 65 % |
+| zh (108) | 94 / 88 % | 87 / 81 % | 95 / 91 % | Qwen 88 / 76 % |
+| **ko, ja e zh (324)** | **93** [90, 95] / **90** [87, 92] % | **85** [81, 90] / **81** [76, 85] % | **95** [93, 97] / **92** [90, 94] % | Qwen **80** [73, 86] / **68** [61, 75] % |
+| diferença para o 7B | −2,5 [−5, 0] / −2,5 [−6, +1] | −10 [−14, −6] / −11 [−15, −6] | | −15 [−22, −9] / −24 [−31, −17] |
+| **também natural** (324) | 72 / 66 % | 61 / 52 % | 78 / 70 % | Qwen 40 / 31 % |
+| en (54) | 96 / 93 % | 94 / 93 % | 98 / 93 % | Opus-MT 81 / 81 % |
+| es (54) | 96 / 96 % | 85 / 78 % | 98 / 96 % | Opus-MT 74 / 74 % |
+| fr (54) | 91 / 87 % | 85 / 81 % | 96 / 91 % | Qwen 78 / 67 % |
+| vi (54) | 78 / 69 % | 52 / 46 % | 96 / 85 % | Qwen 67 / 57 % |
+
+- **Concordância:** em 1.945 respostas, os avaliadores concordam em 92 % sobre haver ou não erro de sentido (kappa 0,73). O GPT é mais rigoroso: 389 erros contra 276, e 258 são os mesmos. Num segundo pacote ele
+  reviu 69 respostas que já tinha julgado, e em 64 manteve a opinião sobre o sentido. A ordem dos modelos é a mesma para os dois em ko, ja e zh juntos.
+- **O empate das letras antigas não se confirmou por inteiro:** lá o pedido tinha sido escolhido nas mesmas letras. O E4B fica uns 2 a 3 pontos abaixo do 7B, no limite do que 324 versos distinguem; o E2B, claramente abaixo.
+- **Fora do asiático** o ganho sobre o motor de hoje é parecido: 11 a 22 pontos nas quatro línguas. São 3 letras por língua: serve para o sentido da diferença, não para o tamanho.
+- **O vietnamita** diz quem fala pelos pronomes (anh, em), e os dois Gemma trocam quem fez o quê. O E2B ainda devolveu uma das três letras quase inteira em vietnamita. Um app com ele teria de recusar a resposta igual ao original.
+- **Nenhum verso no lugar do vizinho** entre os erros do E4B que os dois avaliadores apontaram.
+- **O que estas letras não provam:** são inventadas pelo primeiro avaliador, e letra real tem mais gíria, elipse e nome próprio.
+
+### Os cinco finalistas, nas letras antigas
 
 Versos de ko, ja e zh para o português, 168 por modelo (56 por língua, 2 letras de cada). Todos julgados de uma vez e do zero, com as respostas embaralhadas e sem o nome do modelo.
 **Sentido** conta os versos que dizem o que o original diz, mesmo duros; **sem dureza**, só os que também soam naturais. O intervalo é de 95 %, sorteando
@@ -36,18 +65,17 @@ versos; como eles são de só duas letras por língua, o verdadeiro é mais larg
 
 | Modelo | ko | ja | zh | **Sentido** | Diferença para o 7B Q4 | Sem dureza |
 |---|---|---|---|---|---|---|
-| Gemma 4 E4B QAT Q4_0 (oficial) | 100 % | 95 % | 100 % | **98 %** [96, 100] | +1 [−2, +4] | 89 % |
+| Gemma 4 E4B QAT Q4_0 (oficial) | 100 % | 95 % | 98 % | **98 %** [95, 99] | +1 [−2, +4] | 89 % |
 | Hy-MT3 7B Q4_K_M | 98 % | 96 % | 96 % | **97 %** [94, 99] | | 89 % |
 | Hy-MT3 7B IQ3_M | 95 % | 96 % | 96 % | **96 %** [93, 99] | −1 [−4, +1] | 89 % |
-| Gemma 4 E4B Q3_K_M | 100 % | 95 % | 95 % | **96 %** [93, 99] | −1 [−5, +4] | 90 % |
+| Gemma 4 E4B Q3_K_M | 100 % | 95 % | 93 % | **96 %** [93, 99] | −1 [−5, +4] | 90 % |
 | Gemma 4 E2B QAT Q4_0 (oficial) | 96 % | 93 % | 91 % | **93 %** [89, 97] | −4 [−7, 0] | 83 % |
 
 Os quatro primeiros estão empatados: 168 versos não separam diferenças de 1 a 3 pontos. O E2B fica um pouco abaixo, e soa duro mais vezes.
 
 - **Pedido de cada um:** o Hy-MT3, um verso por vez com a letra de fundo e o pedido oficial em chinês; o Gemma, 4 versos por vez. Os dois
   pedidos foram escolhidos nestas mesmas letras, o que pode inflar as notas de ambos; só letras novas corrigem isso.
-- **Uma nota desigual:** no primeiro verso em chinês, "saguão" no lugar de plataforma contou como duro e "pátio" como erro de sentido. Vale no máximo um verso por modelo, não desfaz o
-  empate, e fica para o segundo avaliador.
+- **Uma nota corrigida:** no primeiro verso em chinês, "saguão" no lugar de plataforma contava como duro e "pátio" como erro. Os dois agora são erro, para os dois avaliadores: um verso a menos em cada E4B.
 - **O formato do pedido decide se o Gemma serve.** Ele quer responder com a lista em várias linhas, um verso em cada. A gramática que a bancada usava, e que o app usa com o
   Qwen, só aceita a lista numa linha: o modelo começava então o verso por `>>` ou `">`, em até 168 de 168 respostas. Com a gramática na forma dele, 0 respostas
   sujas, vazias ou longas em 2.520. Um app com o Gemma precisa dessa gramática.
@@ -87,8 +115,20 @@ a RAM que a placa reserva e a memória do processo. O arquivo mapeado (mmap) fic
 | Gemma 4 E4B Q3_K_M, com mmap | 4,1 GB | 2,7 | 0,6 | **3,3 GB** | 4,1 GB | 1,2 a 1,5 s | 14 a 24 s |
 | Gemma 4 E2B QAT, com mmap | 3,4 GB | 1,6 | 0,6 | **2,1 GB** | 3,4 GB | 0,9 a 1,1 s | 8 a 21 s |
 
-Com mmap, o arquivo inteiro aparece na memória do processo, porque a máquina tinha RAM livre. É cache: o sistema pode tirá-lo sem gravar nada. **Não foi medido** o que acontece com
-pouca RAM livre, nem a velocidade depois que ele é tirado.
+Com mmap, o arquivo inteiro aparece na memória do processo quando a máquina tem RAM livre. É cache: o sistema pode tirá-lo sem gravar nada.
+
+**Com pouca RAM livre, na placa, nada se perde.** O mesmo servidor num cgroup com limite de RAM e sem swap, carga do disco e a letra de 88 versos, o PC com carga de 6 a 8:
+
+| Limite de RAM | E2B: carga, primeiros versos, letra | E4B oficial: carga, primeiros versos, letra |
+|---|---|---|
+| 8 GB (sem efeito) | 6,9 s, 0,6 s, 11,5 s | 12,3 s, 0,9 s, 16,9 s |
+| 3 GB | | 10,9 s, 1,4 s, 19,1 s |
+| 2 GB | 5,3 s, 0,6 s, 11,0 s | 17,9 s, 0,9 s, 18,3 s |
+| 1,2 GB | 8,0 s, 0,6 s, 11,0 s | 11,1 s, 0,9 s, 17,7 s |
+| 0,8 GB | 8,3 s, 0,6 s, 12,2 s | 16,4 s, 1,3 s, 28,8 s |
+| 0,5 GB | 7,6 s, 0,6 s, 10,5 s | não medido |
+
+O limite conta a memória do processo e o cache do arquivo, mas não a RAM que a placa reserva (0,4 GB no E2B e 0,6 no E4B), que vai por cima.
 
 O formato limpo do pedido não muda a memória do Gemma. Os tempos maiores são de uma volta com o PC ocupado por outros trabalhos.
 
@@ -104,27 +144,35 @@ O formato limpo do pedido não muda a memória do Gemma. Os tempos maiores são 
 e descarregar dá, então, uns 10 a 25 s por música com o E2B, 17 a 30 s com o E4B e 26 a 33 s com o 7B de 3 bits, com o arquivo no cache. Do disco, o 7B ocupou a memória por 45 s em 3 bits e 48 s em 4. Hoje o motor espera 5 minutos parado antes de sair. Sair logo depois da
 letra custa só a carga na música seguinte, e a primeira linha dela em 3 a 8 s com o arquivo no cache.
 
-**Só com CPU** (6 threads, máquina dividida com outros trabalhos; 4 versos por vez, medido antes do formato limpo):
+**Só com CPU** (Ryzen 5 5600, 6 threads, 4 versos por vez, mmap e `--no-repack`, 18 versos). Os tempos são das voltas em que o PC ficou calmo; com outros trabalhos no meio, chegaram a mais que o dobro.
 
-| | Preso | Memória necessária ao todo | Primeiros versos | Por verso |
-|---|---|---|---|---|
-| Gemma 4 E2B, mmap, `--no-repack` | 0,25 GB | uns 1,7 GB | 3,3 s | 0,8 s |
-| o mesmo, com a reordenação dos pesos | 1,3 GB | a mesma ordem: os pesos usados são a cópia reordenada | 23 s, com a máquina carregada | 1,2 s |
-| Gemma 4 E4B QAT, com a reordenação | 2,6 GB | não separada | 15 s | 2,2 s |
+| | Preso | RAM necessária ao todo | Primeiros versos | Por verso | Letra de 40 versos (conta) | Sentido certo em ko, ja e zh |
+|---|---|---|---|---|---|---|
+| Gemma 4 E2B | 0,25 GB | cerca de 2 GB | 2,5 a 3 s | 0,6 a 0,7 s | uns 30 s | 86 / 81 % (324 versos) |
+| Gemma 4 E4B oficial | 0,33 GB | uns 3,2 GB (conta, não medida) | 7 a 10 s | 1,7 a 2,4 s | 70 a 100 s | 94 / 88 % (162 versos; na placa, 94 / 89 %) |
 
-"Ao todo" conta os pesos lidos a cada palavra, que o sistema pode descartar mas teria de reler. O E2B tem a velocidade do Hy-MT3 1.8B (0,8 s por verso). A nota dele vem da placa: na CPU, as respostas não foram julgadas.
+- **A qualidade é a da placa:** 426 de 504 respostas saíram idênticas, e as outras foram julgadas às cegas pelos dois avaliadores.
+- **Pouca RAM na CPU dói:** aqui os pesos são lidos a cada palavra. O E2B com limite de 2 GB fez 32 versos em 29 s, contra 21 s sem limite; com 1,6 GB não terminou em 110 s.
+- **`--no-repack` vale a pena:** sem ele o servidor prende uma cópia dos pesos, 1,3 GB no E2B e 2,5 no E4B, e o ganho de tempo não se distingue do ruído.
+- **Quais línguas passam de 85 % com os dois avaliadores:** no E4B, ko, ja, zh, en, es e fr; vi não. No E2B, só en. O que mais melhora a CPU é, então, usar o E4B e traduzir a próxima da fila adiantado, já que ele
+  leva de 1 a 2 minutos por letra. Passar pelo inglês ou escolher entre dois rascunhos não foi medido.
 
-## Recomendação provisória
+## Recomendação
 
-**Gemma 4: o E4B oficial onde há placa com memória livre, o E2B só com CPU ou com pouca memória de vídeo.** Uma família só, com a mesma licença. O E4B oficial empata com o de 3 bits na
-nota e custa 0,6 GB a mais, mas vem pronto da Google e foi, com o pedido final, o único dos dois sem verso trocado de lugar. Antes de trocar, falta:
+**Gemma 4 E4B oficial, com ou sem placa, onde houver memória; o E2B só onde o E4B não couber.** A escolha é pela memória livre, antes de baixar: na placa, 3,1 GB livres além do que a fala usa; só com
+CPU, uns 4 GB de RAM livres. O E2B ainda é melhor que o Qwen em ko, ja, zh, en, es e fr, com 1,6 GB a menos presos. O 7B é o melhor em qualidade, por 2 a 3 pontos, mas os 6,7 GB passam do teto de 5 GB.
 
-- **Certeza da nota:** 6 letras novas por língua em ko, ja e zh, 3 nas outras, e um segundo avaliador, também às cegas. Nada foi medido com o Gemma para o inglês, nem de it, fr, es, de, nl, pl, vi, el e ar.
-- **Pouca RAM livre:** se o Gemma continua rápido quando o sistema tira o arquivo do cache.
-- **A qualidade na CPU:** as respostas da CPU não foram julgadas.
-- **O Mac e o Windows:** nada disto foi medido neles, e por isso o Mac fica fora da recomendação. Lá a memória é uma só, e o Metal pode prender o arquivo inteiro que aqui é
-  descartável: é preciso olhar a memória presa (wired) além da do processo.
-- **O app:** hoje ele usa `--load-mode none` e a gramática numa linha só; o Gemma precisa das duas coisas mudadas.
+O que ainda é incerto:
+
+- **Letra real:** as de teste são inventadas. O resultado em músicas de verdade pode ser pior, para todos os modelos.
+- **O vietnamita**, fraco no E4B, e de, it, nl, pl, el e ar, não medidos. **Para o inglês** também nada foi medido com o Gemma.
+- **O Mac e o Windows:** nada disto foi medido neles. No Mac a memória é uma só, e o Metal pode prender o arquivo inteiro que aqui é descartável: é preciso olhar a memória presa (wired) além da do processo.
+- **CPU mais fraca** que a do teste: o E4B pode não acompanhar a música.
+- **Ao lado da sincronia,** a soma é de medidas separadas; os dois não rodaram juntos com o Gemma.
+- **O app:** hoje ele usa `--load-mode none` e a gramática numa linha só; o Gemma precisa das duas coisas mudadas, de recusar a resposta igual ao original e de `--ctx-checkpoints 2`.
+
+**Licença:** Apache-2.0 sem cláusula a mais, lida em <https://ai.google.dev/gemma/docs/gemma_4_license>; os repositórios não pedem aceite, e o próprio arquivo GGUF diz `apache-2.0`. Os termos antigos do Gemma e a política de usos
+proibidos não se aplicam: o apêndice deles não lista o Gemma 4. Para distribuir basta levar o texto da licença junto.
 
 ## Arquivos medidos
 
@@ -140,3 +188,6 @@ nota e custa 0,6 GB a mais, mas vem pronto da Google e foi, com o pedido final, 
 | IndexTeam `Index-Translate-2B.Q8_0.gguf` | `3a0eca6ce931d88d00614d427ab3ed8ff0743902` | `a09d287f41d297206947a2e51acc29dd03c8b22356111fdb1e289c0c97c173f3` |
 | IndexTeam `Index-Translate-9B.Q3_K_M.gguf` | `645939fbab839a656f1bc39975a872bc8ad749f8` | `7144b4aeb76febd2d6295bbade0f8fa5eb047bb20c11f94bc03ad5fa9a5071c0` |
 | mradermacher `MiLMMT-46-4B-v1.0.Q4_K_M.gguf` | `3d05b58ace3d89a89af0574cdc49c84567f33969` | `25424cbb5423afaa22b1b53bfb3d8aa116cfd84b5f8dcfa82363bfb3c4221ddf` |
+
+As letras novas não estão no repositório; o sha256 das 30, em ordem, é `615b660e6ab73460df458ce5890aba55206dc7370fd084b57a9bd274c9cc3905`, e o da régua, `1f5d4c8d9a8f22e17458130eeb33c05ce8a4b5060c3a3dc388825d3dd359ebdc`. O Opus-MT foi
+convertido dos mesmos pesos que `scripts/translate/convert-opus.sh` fixa.
