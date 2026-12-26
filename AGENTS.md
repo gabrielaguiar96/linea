@@ -464,7 +464,7 @@ whole life, which starts and ends the engines; what is on the screen is in "Unde
   ```
   `translate-gate.yml` runs it on the three systems with made-up lyrics; no real song's go to git or the CI. The numbers are in
   `docs/spikes/sync-gate/results/translation.md`. `translate-app.yml` runs the app itself with the real models
-  (`tests/e2e/translate.e2e.test.ts`, `LINEA_E2E_TRANSLATE=alone|beside`): a song by each, and the sync's time with and
+  (`tests/e2e/translate.e2e.test.ts`, `LINEA_E2E_TRANSLATE=1`): a song by each, and the sync's time with and
   without the translation on the same processor. On a person's Mac, only when they choose to: `scripts/translate/measure-mac.sh`.
 
 ## Rules
