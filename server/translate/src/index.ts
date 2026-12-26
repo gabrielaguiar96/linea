@@ -19,6 +19,8 @@ export function connectionOf(address: string | null): string {
   return groups.slice(0, 4).map((group) => Number.parseInt(group, 16).toString(16)).join(":");
 }
 
+const given = (what: { lines: Answered["lines"] } | { later: number }) => ("lines" in what ? reply(200, { lines: what.lines }) : later(503, what.later));
+
 async function translation(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   // A page of the web may only send this with a leave (CORS) that nobody gives it: no visitor of one asks without knowing.
   if (!/^application\/json\b/i.test(request.headers.get("Content-Type") ?? "")) return reply(415);
@@ -28,17 +30,29 @@ async function translation(request: Request, env: Env, ctx: ExecutionContext): P
   if (asked === null) return reply(400);
   const { source, id, target } = asked;
   const lyrics = env.LYRICS.getByName(`${source}:${id}`);
-  // What is kept is anyone's, whatever was spent and whoever asks: it comes before every limit but the first.
-  const kept = await lyrics.kept(target);
-  if (kept?.current) return reply(200, { lines: kept.lines });
-  const wait = await env.GATE.getByName("gate").admit(connection);
-  if (wait > 0) return kept ? reply(200, { lines: kept.lines }) : later(429, wait);
-  const made = lyrics.translate(source, id, target);
+  const gate = env.GATE.getByName("gate");
+  // What is there is anyone's, whatever was spent and whoever asks: it comes before every limit but the first.
+  const there = await lyrics.standing(target);
+  if (there && ("later" in there || there.current)) return given(there);
+  let day: string | null = null;
+  // Lyrics that are kept are no new song of anybody's, though a new version makes them again: only the month's money holds that.
+  if (there === null) {
+    const admitted = await gate.admit(connection);
+    if ("later" in admitted) {
+      // Another request of theirs may have been let in for the same song at this moment.
+      const since = await lyrics.standing(target);
+      return since ? given(since) : later(429, admitted.later);
+    }
+    day = admitted.day;
+  }
+  const made = lyrics.translate(source, id, target).then(async (answer) => {
+    if (day !== null && !answer.counts) await gate.giveBack(connection, day);
+    return answer;
+  });
   // Who skips the song leaves in the middle: it is made all the same, and there the next time.
   ctx.waitUntil(made.then(() => {}, () => {}));
   const answer = await made;
-  if ("lines" in answer) return reply(200, { lines: answer.lines });
-  return kept ? reply(200, { lines: kept.lines }) : later(503, answer.later);
+  return given("later" in answer && there ? there : answer);
 }
 
 /** `DELETE /v1/translations/{source}/{id}`, with the owner's token. */

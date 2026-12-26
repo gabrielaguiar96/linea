@@ -90,8 +90,8 @@ export type Said = { cost: number | null } & (
   | { other: true }
   /** An answer that is none, or that breaks the rules. */
   | { rejected: true }
-  /** The API did not answer it: in how many seconds to ask again. */
-  | { later: number }
+  /** The API did not answer it: in how many seconds to ask again. `busy`: whatever the song, not for this one alone. */
+  | { later: number; busy: boolean }
 );
 
 export async function translate(verses: string[], target: string, apiKey: string): Promise<Said> {
@@ -108,9 +108,10 @@ export async function translate(verses: string[], target: string, apiKey: string
     // Refused with a status, it was not billed. Cut in the middle, it may have been.
     if (error instanceof Anthropic.APIError && typeof error.status === "number") {
       const wait = Number(error.headers?.get("retry-after") ?? NaN);
-      return { cost: 0, later: Number.isFinite(wait) && wait > 0 ? Math.min(Math.ceil(wait), 86_400) : 60 };
+      const busy = ![400, 413, 422].includes(error.status);
+      return { cost: 0, busy, later: Number.isFinite(wait) && wait > 0 ? Math.min(Math.ceil(wait), 86_400) : 60 };
     }
-    return { cost: null, later: 60 };
+    return { cost: null, busy: !(error instanceof Anthropic.APIConnectionTimeoutError), later: 60 };
   }
 }
 

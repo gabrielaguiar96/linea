@@ -26,12 +26,22 @@ const gate = () => env.GATE.getByName("gate");
 const lyrics = (id: number) => env.LYRICS.getByName(`lrclib:${id}`);
 /** All that a song's object keeps. */
 const kept = (id: number) => runInDurableObject(lyrics(id), (_, state) => Object.fromEntries(state.storage.kv.list()));
+/** From here on it is so many seconds later. */
+const pass = (seconds: number) => vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + seconds * 1_000 });
+const DAY = 24 * 60 * 60;
+/** How many new songs `connection` may still ask for today. */
+const placesOf = async (connection: string) => {
+  let places = 0;
+  while ("day" in (await gate().admit(connection))) places += 1;
+  return places;
+};
 const until = (what: () => boolean) => vi.waitFor(() => expect(what()).toBe(true));
 
 beforeEach(() => {
   world = new World();
 });
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await reset();
 });
@@ -115,6 +125,7 @@ describe("a translation", () => {
     await runInDurableObject(lyrics(7), (_, state) => state.storage.kv.put("kept:pt", { version: 0, lines: old }));
     world.model = () => new Response("{}", { status: 529 });
     expect(await linesIn(await ask(song(7)))).toEqual(old);
+    pass(61);
     world.model = (sent) => says(translated(sent));
     expect(Object.values(await linesIn(await ask(song(7))))).toContain("linha 1");
   });
@@ -124,8 +135,11 @@ describe("a translation", () => {
     const old = { [(await keyOf(SONG[0]!))!]: "a antiga" };
     await runInDurableObject(lyrics(7), (_, state) => state.storage.kv.put("kept:pt", { version: 0, lines: old }));
     world.model = () => says("no answer");
-    for (let at = 0; at < 3; at += 1) expect(await linesIn(await ask(song(7)))).toEqual(old);
-    expect(world.toModel).toHaveLength(2);
+    for (const calls of [1, 1, 2, 2, 2]) {
+      if (calls === 2) pass(DAY + 1);
+      expect(await linesIn(await ask(song(7)))).toEqual(old);
+      expect(world.toModel).toHaveLength(calls);
+    }
   });
 });
 
@@ -143,6 +157,7 @@ describe("the money", () => {
     const refused = await ask(song(7));
     expect([refused.status, refused.headers.get("retry-after")]).toEqual([503, "20"]);
     expect(await gate().spentIn(MONTH)).toBe(0);
+    pass(21);
     world.model = () => Promise.reject(new TypeError("the network is gone"));
     expect((await ask(song(7))).status).toBe(503);
     expect(await gate().spentIn(MONTH)).toBeGreaterThan(0);
@@ -196,14 +211,20 @@ describe("lyrics that give orders", () => {
     expect(sent.output_config.format.type).toBe("json_schema");
   });
 
-  test("that the model obeyed have no translation: nothing of it is given or kept, and after two times nobody pays again", async () => {
+  test("that the model obeyed have no translation: nothing of it is given or kept, and nobody pays again but once, a day later", async () => {
     world.song(7, ORDERS);
     const poem = "O mar, o mar, sempre recomeçando, ".repeat(30);
     world.model = () => says(JSON.stringify({ language: "en", lines: [1, 2, 3].map((n) => ({ n, t: poem })) }));
     const first = await ask(song(7));
     expect([first.status, await first.text()]).toEqual([503, ""]);
     expect(JSON.stringify(await kept(7))).not.toContain("mar");
+    const again = await ask(song(7));
+    expect(again.status).toBe(503);
+    expect(Number(again.headers.get("retry-after"))).toBeGreaterThan(DAY - 60);
+    expect([world.toModel.length, world.fetches]).toEqual([1, 1]);
+    pass(DAY + 1);
     expect(await linesIn(await ask(song(7)))).toEqual({});
+    pass(DAY + 1);
     expect(await linesIn(await ask(song(7)))).toEqual({});
     expect(world.toModel).toHaveLength(2);
     expect(JSON.stringify(await kept(7))).not.toContain("mar");
@@ -220,7 +241,7 @@ describe("lyrics that give orders", () => {
       world.song(10 + at, SONG);
       world.model = answer;
       expect((await ask(song(10 + at))).status, String(at)).toBe(503);
-      expect(await kept(10 + at)).toEqual({ "rejected:pt": { version: 1, times: 1 } });
+      expect(await kept(10 + at)).toEqual({ "failed:pt": { version: 1, rejected: 1, until: expect.any(Number) } });
     }
   });
 
@@ -305,11 +326,117 @@ describe("who asks", () => {
     const of = { "CF-Connecting-IP": "203.0.113.6" };
     // The kept one does not count, however often it is played.
     for (let at = 0; at < 45; at += 1) expect((await ask(song(7), of)).status).toBe(200);
-    for (let at = 0; at < 40; at += 1) expect(await gate().admit("203.0.113.6")).toBe(0);
+    for (let at = 0; at < 40; at += 1) expect(await gate().admit("203.0.113.6")).toHaveProperty("day");
     const answer = await ask(song(8), of);
     expect(answer.status).toBe(429);
     expect(Number(answer.headers.get("retry-after"))).toBeGreaterThan(0);
     expect((await ask(song(7), of)).status).toBe(200);
+  });
+
+  test("has a song that cost nothing given back: no catalog, no model, or a refusal before it is paid", async () => {
+    const of = (connection: string) => ({ "CF-Connecting-IP": connection });
+    world.at(lrclib(1), () => new Response("", { status: 500 }));
+    world.at(lrclib(2), () => new Response("", { status: 429 }));
+    expect((await ask(song(1), of("203.0.113.10"))).status).toBe(503);
+    for (let at = 0; at < 2; at += 1) expect((await ask(song(2), of("203.0.113.10"))).status).toBe(503);
+    expect(await placesOf("203.0.113.10")).toBe(40);
+    for (const [at, status] of [529, 500, 429, 401, 400].entries()) {
+      pass(3_600);
+      const connection = `203.0.113.${20 + at}`;
+      world.song(10 + at, SONG);
+      world.model = () => new Response("{}", { status });
+      expect((await ask(song(10 + at), of(connection))).status).toBe(503);
+      expect(await placesOf(connection), String(status)).toBe(40);
+    }
+    expect(world.toModel).toHaveLength(5);
+    expect(await gate().spentIn(new Date().toISOString().slice(0, 7))).toBe(0);
+    pass(3_600);
+    await gate().reserve(MONTHLY);
+    expect((await ask(song(10), of("203.0.113.30"))).status).toBe(503);
+    expect(await placesOf("203.0.113.30"), "the month is spent").toBe(40);
+  });
+
+  test("has a song that was paid for counted, once, though its answer was none", async () => {
+    const of = { "CF-Connecting-IP": "203.0.113.11" };
+    world.song(7, SONG);
+    world.song(8, SONG);
+    world.model = () => says("no answer");
+    for (let at = 0; at < 3; at += 1) expect((await ask(song(7), of)).status).toBe(503);
+    // Cut in the middle: nobody knows whether it was paid.
+    world.model = () => Promise.reject(new TypeError("the network is gone"));
+    for (let at = 0; at < 3; at += 1) expect((await ask(song(8), of)).status).toBe(503);
+    expect(world.toModel).toHaveLength(2);
+    expect(await placesOf("203.0.113.11")).toBe(38);
+  });
+
+  test("what the model refuses for one song is not asked again for an hour, and the others are", async () => {
+    world.song(7, SONG);
+    world.song(8, SONG);
+    world.model = () => new Response("{}", { status: 400 });
+    for (let at = 0; at < 3; at += 1) expect((await ask(song(7))).status).toBe(503);
+    expect(world.toModel).toHaveLength(1);
+    world.model = (sent) => says(translated(sent));
+    expect((await ask(song(8))).status).toBe(200);
+    pass(3_601);
+    expect((await ask(song(7))).status).toBe(200);
+  });
+
+  test("has a song that is kept made again by a new version, and it is no new song of theirs", async () => {
+    const of = { "CF-Connecting-IP": "203.0.113.12" };
+    world.song(7, SONG);
+    await runInDurableObject(lyrics(7), (_, state) => state.storage.kv.put("kept:pt", { version: 0, lines: { a: "a antiga" } }));
+    expect(await placesOf("203.0.113.12")).toBe(40);
+    expect(Object.values(await linesIn(await ask(song(7), of)))).toContain("linha 1");
+    // The month's money still holds it.
+    world.song(8, SONG);
+    await runInDurableObject(lyrics(8), (_, state) => state.storage.kv.put("kept:pt", { version: 0, lines: { a: "a antiga" } }));
+    await gate().reserve(MONTHLY - (await gate().spentIn(MONTH)));
+    expect(await linesIn(await ask(song(8), of))).toEqual({ a: "a antiga" });
+    expect(world.toModel).toHaveLength(1);
+  });
+
+  test("two songs at the same time at the 40th: one is made, and the other waits for the next day", async () => {
+    const of = { "CF-Connecting-IP": "203.0.113.13" };
+    world.song(7, SONG);
+    world.song(8, SONG);
+    for (let at = 0; at < 39; at += 1) await gate().admit("203.0.113.13");
+    const answers = await Promise.all([ask(song(7), of), ask(song(8), of)]);
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 429]);
+    expect(world.toModel).toHaveLength(1);
+  });
+
+  test("the same song twice at the same time at the 40th is one song: both have it", async () => {
+    const of = { "CF-Connecting-IP": "203.0.113.14" };
+    world.song(7, SONG);
+    for (let at = 0; at < 39; at += 1) await gate().admit("203.0.113.14");
+    const answers = await Promise.all([ask(song(7), of), ask(song(7), of)]);
+    expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+    expect(world.toModel).toHaveLength(1);
+  });
+
+  test("who joins a song that is being made for another has it, and it does not count", async () => {
+    world.song(7, SONG);
+    const model = later();
+    world.model = async (sent) => {
+      await model.promise;
+      return says(translated(sent));
+    };
+    const first = ask(song(7), { "CF-Connecting-IP": "203.0.113.15" });
+    await until(() => world.toModel.length === 1);
+    const second = ask(song(7), { "CF-Connecting-IP": "203.0.113.16" });
+    model.done();
+    expect([(await first).status, (await second).status]).toEqual([200, 200]);
+    expect([await placesOf("203.0.113.15"), await placesOf("203.0.113.16")]).toEqual([39, 40]);
+  });
+
+  test("the 40th that came to nothing leaves its place to the next", async () => {
+    const of = { "CF-Connecting-IP": "203.0.113.17" };
+    world.at(lrclib(7), () => new Response("", { status: 500 }));
+    world.song(8, SONG);
+    for (let at = 0; at < 39; at += 1) await gate().admit("203.0.113.17");
+    expect((await ask(song(7), of)).status).toBe(503);
+    expect((await ask(song(8), of)).status).toBe(200);
+    expect(await placesOf("203.0.113.17")).toBe(0);
   });
 
   test("is one connection by its address, or by the network of an IPv6 one", () => {

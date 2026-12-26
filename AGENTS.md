@@ -452,7 +452,8 @@ One model and one runtime, everywhere (decided 2026-12-07):
 - **US$ 10 a month** (`src/gate.ts`): one object for everyone sets aside the most a call can cost before it is made, and puts it right by the
   real `usage`. Past it, no new song until the month turns; what is kept goes on being given.
 - **Each song once, for everyone** (`src/lyrics.ts`, one object per lyrics): two requests at once are one call.
-- **Nothing is kept or logged of who asks.** The limits by connection are counted in memory alone.
+- **Nothing is kept or logged of who asks.** The limits by connection are counted in memory alone. A new song counts only where the AI may have been
+  paid for it (`counts` in `src/lyrics.ts`), and one made again by a new `VERSION` never does.
 
 And how it works:
 - **A line is known by what it says, never by its place** (`src/verses.ts` and the crate's `verse.rs`): the app and the server cut

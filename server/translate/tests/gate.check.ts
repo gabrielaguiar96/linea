@@ -4,6 +4,11 @@ import { MONTHLY, type Gate } from "../src/gate";
 
 const CENT = 10_000_000;
 const gate = () => env.GATE.getByName("gate");
+/** 0: let in. Otherwise the seconds to wait. */
+const admit = async (connection: string) => {
+  const admitted = await gate().admit(connection);
+  return "later" in admitted ? admitted.later : 0;
+};
 const reserved = async (most: number) => ((await gate().reserve(most)) as { id: number }).id;
 
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-31T23:00:00Z") }));
@@ -55,26 +60,43 @@ describe("the money of the month", () => {
 describe("the new songs of a connection", () => {
   test("are 40 a day, each connection its own", async () => {
     const admitted = [];
-    for (let at = 0; at < 40; at += 1) admitted.push(await gate().admit("203.0.113.7"));
+    for (let at = 0; at < 40; at += 1) admitted.push(await admit("203.0.113.7"));
     expect(admitted.every((wait) => wait === 0)).toBe(true);
-    expect(await gate().admit("203.0.113.7")).toBe(3_600);
-    expect(await gate().admit("203.0.113.8")).toBe(0);
+    expect(await admit("203.0.113.7")).toBe(3_600);
+    expect(await admit("203.0.113.8")).toBe(0);
     vi.setSystemTime(new Date("2027-02-01T00:00:01Z"));
-    expect(await gate().admit("203.0.113.7")).toBe(0);
+    expect(await admit("203.0.113.7")).toBe(0);
   });
 
   test("are as many as the server's configuration says, and none if it says no number", async () => {
     const most = (value: unknown) => runInDurableObject(gate(), (object: Gate) => void ((object as unknown as { env: unknown }).env = { ...env, NEW_SONGS_A_DAY: value }));
     await most(2);
-    for (const wait of [0, 0, 3_600]) expect(await gate().admit("203.0.113.7")).toBe(wait);
+    for (const wait of [0, 0, 3_600]) expect(await admit("203.0.113.7")).toBe(wait);
     await most(3);
-    for (const wait of [0, 3_600]) expect(await gate().admit("203.0.113.7")).toBe(wait);
+    for (const wait of [0, 3_600]) expect(await admit("203.0.113.7")).toBe(wait);
     await most(undefined);
-    expect(await gate().admit("203.0.113.8")).toBe(3_600);
+    expect(await admit("203.0.113.8")).toBe(3_600);
+  });
+
+  test("one that came to nothing is given back, and only on its own day", async () => {
+    for (let at = 0; at < 40; at += 1) await admit("203.0.113.7");
+    await gate().giveBack("203.0.113.8", "2027-01-31");
+    expect(await admit("203.0.113.7")).toBe(3_600);
+    await gate().giveBack("203.0.113.7", "2027-01-31");
+    expect([await admit("203.0.113.7"), await admit("203.0.113.7")]).toEqual([0, 3_600]);
+    vi.setSystemTime(new Date("2027-02-01T00:00:01Z"));
+    for (let at = 0; at < 40; at += 1) await admit("203.0.113.7");
+    await gate().giveBack("203.0.113.7", "2027-01-31");
+    expect(await admit("203.0.113.7")).toBeGreaterThan(0);
+  });
+
+  test("two at the same time have one place, where there is one", async () => {
+    for (let at = 0; at < 39; at += 1) await admit("203.0.113.7");
+    expect((await Promise.all([admit("203.0.113.7"), admit("203.0.113.7")])).sort((a, b) => a - b)).toEqual([0, 3_600]);
   });
 
   test("are never written, and what is held of the connection is not its address", async () => {
-    await gate().admit("203.0.113.7");
+    await admit("203.0.113.7");
     await runInDurableObject(gate(), async (object: Gate, state) => {
       const held = [...(object as unknown as { today: { asked: Map<string, number> } }).today.asked.keys()];
       expect(held).toHaveLength(1);
@@ -85,6 +107,11 @@ describe("the new songs of a connection", () => {
       expect(rows).toEqual([]);
     });
   });
+});
+
+test("while the model is to be left alone no catalog is asked for lyrics that could not be translated", async () => {
+  await gate().leaveAlone("model", 30);
+  expect([await gate().waitFor("lrclib"), await gate().waitFor("netease")]).toEqual([30, 30]);
 });
 
 test("a catalog that asked for a wait is left alone for it, and the other is not", async () => {

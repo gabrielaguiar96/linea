@@ -40,7 +40,8 @@ Precisa de uma conta da Cloudflare (o plano gratuito basta para começar), de um
 - **O limite por conexão** é `NEW_SONGS_A_DAY` em `wrangler.jsonc`: quantas músicas que o servidor ainda não tem uma conexão pode
   pedir por dia. Mude o número e publique com `bun run deploy`; não precisa de versão nova do app.
 - **Mudar o pedido, o modelo ou os limites:** suba `VERSION` em `src/model.ts` (um teste cobra) e publique com `bun run deploy`.
-  Cada letra guardada é refeita, e paga de novo, quando for tocada; a antiga serve até lá.
+  Cada letra guardada é refeita, e paga de novo, quando for tocada; a antiga serve até lá. Isso não gasta as músicas novas de
+  ninguém, só o teto do mês.
 - **Ligar uma língua:** `languages.json`, depois de medir a qualidade, e suba `VERSION` como acima: a lista faz parte do pedido, e
   cada letra guardada é refeita, e paga de novo, quando for tocada. O arquivo é o mesmo que o app lê, então a língua nova só
   aparece na versão do app que sair com ele: publique o servidor antes.

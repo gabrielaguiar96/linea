@@ -1,5 +1,5 @@
-// The one door to all that costs: the money of the month, how many new songs a connection may ask for, and the waits the
-// catalogs ask for. One object for everyone, so that no two requests see the same money.
+// The one door to all that costs: the money of the month, how many new songs a connection may ask for, and the waits that
+// the catalogs and the model ask for. One object for everyone, so that no two requests see the same money.
 import { DurableObject } from "cloudflare:workers";
 import type { Source } from "./contract";
 
@@ -23,18 +23,35 @@ export class Gate extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS reserved (id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, amount INTEGER NOT NULL)");
   }
 
-  /** 0: `connection` may ask for one more new song. Otherwise, the seconds until it may. It is not told which song. */
-  async admit(connection: string): Promise<number> {
+  /** Whose count is `connection`'s today. */
+  private async counted(connection: string): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(this.today.salt + connection));
+    return String.fromCharCode(...new Uint8Array(digest));
+  }
+
+  /** Counts one more new song of `connection`, on the day given, or says in how many seconds it may ask for one. It is not
+   *  told which song. */
+  async admit(connection: string): Promise<{ day: string } | { later: number }> {
     const day = new Date().toISOString().slice(0, 10);
     if (this.today.day !== day) this.today = { day, salt: crypto.randomUUID(), asked: new Map() };
     const today = this.today;
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(today.salt + connection));
-    const who = String.fromCharCode(...new Uint8Array(digest));
+    const who = await this.counted(connection);
+    // Nothing waits from here on, so two requests at once are two songs.
     const asked = today.asked.get(who) ?? 0;
     // Said so that a limit that is no number lets nobody in, instead of everybody.
-    if (!(asked < this.env.NEW_SONGS_A_DAY)) return secondsUntil(Date.parse(day) + 86_400_000);
+    if (!(asked < this.env.NEW_SONGS_A_DAY)) return { later: secondsUntil(Date.parse(day) + 86_400_000) };
     today.asked.set(who, asked + 1);
-    return 0;
+    return { day };
+  }
+
+  /** The song that `admit` counted on `day` came to nothing, and cost nothing: it is as if it had not been asked for. */
+  async giveBack(connection: string, day: string): Promise<void> {
+    if (this.today.day !== day) return;
+    const today = this.today;
+    const who = await this.counted(connection);
+    const asked = today.asked.get(who) ?? 0;
+    if (asked > 1) today.asked.set(who, asked - 1);
+    else today.asked.delete(who);
   }
 
   /** Sets `most` aside of this month's money, or says in how many seconds there is more. No other request runs in between. */
@@ -62,15 +79,15 @@ export class Gate extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT INTO months (month, spent) VALUES (?1, ?2) ON CONFLICT (month) DO UPDATE SET spent = spent + ?2", month, amount);
   }
 
-  /** The seconds until new lyrics may be asked of `source`: until there is money, or for as long as it asked to be left alone. */
+  /** The seconds until new lyrics may be asked of `source`: until there is money, or for as long as it, or the model, is to be left alone. */
   waitFor(source: Source): number {
     const now = new Date();
     if (this.spentIn(monthOf(now)) + LEAST > MONTHLY) return untilNextMonth(now);
-    const until = this.ctx.storage.kv.get<number>(`wait:${source}`) ?? 0;
+    const until = Math.max(...[source, "model"].map((whose) => this.ctx.storage.kv.get<number>(`wait:${whose}`) ?? 0));
     return until > Date.now() ? secondsUntil(until) : 0;
   }
 
-  leaveAlone(source: Source, seconds: number): void {
-    this.ctx.storage.kv.put(`wait:${source}`, Date.now() + seconds * 1_000);
+  leaveAlone(whose: Source | "model", seconds: number): void {
+    this.ctx.storage.kv.put(`wait:${whose}`, Date.now() + seconds * 1_000);
   }
 }
