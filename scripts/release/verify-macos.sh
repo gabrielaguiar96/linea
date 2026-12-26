@@ -69,5 +69,13 @@ if [ -n "$DMG" ]; then
   look "$MOUNT/$(basename "$APP")"
   [ "$(sealed "$APP")" = "$(sealed "$MOUNT/$(basename "$APP")")" ] || fail "the .dmg holds another app"
 fi
+# What the installed app takes to replace itself (made when the build is given a key).
+if [ -f "$APP.tar.gz" ]; then
+  UNPACKED="$(mktemp -d)"
+  tar -xzf "$APP.tar.gz" -C "$UNPACKED"
+  look "$UNPACKED/$(basename "$APP")"
+  [ "$(sealed "$APP")" = "$(sealed "$UNPACKED/$(basename "$APP")")" ] || fail "the .app.tar.gz holds another app"
+  find "$UNPACKED" -delete
+fi
 du -sh "$APP" "$APP/Contents/MacOS/linea" "$APP/Contents/MacOS/crispasr" ${DMG:+"$DMG"}
 echo "verify-macos: ok"
