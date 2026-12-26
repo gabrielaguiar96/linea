@@ -253,8 +253,7 @@ na União Europeia, no Reino Unido e na Coreia do Sul, que a licença do HY-MT1.
 | `Hy-MT3-7B-Q4_K_M.gguf` (5,1 GB) | `4447cb3fa166b0a9b7219fe942a7fa979ac46423` | `e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9` |
 | `Hy-MT3-7B-IQ2.gguf` (3,9 GB) | a mesma | `78a1aea29301d7aab917ce9fe29ed22f37713ea4c2a61bd0459d307930977e50` |
 
-Ficaram fora: TranslateGemma 4B (termos próprios, e o download pede conta), PLaMo 3 Translate e VoxNexus-MT (licença própria), Index-Translate-2B
-e Qwen3.5-4B (sem GGUF oficial), Gemma 4 E4B (5,2 GB e de uso geral).
+Outros modelos, e versões menores do 7B, estão em [translation-small-memory.md](translation-small-memory.md), que é posterior e muda a recomendação abaixo.
 
 **Versos certos.** O pedido de cada um é o melhor dos que o app pode fazer, a partir da linha cantada:
 
@@ -301,6 +300,8 @@ Com o pedido em português, o Qwen de 1 linha dá 36 % em ko, 46 % em ja, 59 % e
 
 ## Recomendação
 
+(De antes de [translation-small-memory.md](translation-small-memory.md).)
+
 **Trocar o Qwen3 4B pelo Hy-MT3, no tamanho que a máquina aguenta:** o **7B Q4** onde há placa com uns 6 GB livres, além do que a fala usa, e no Mac, e o **1.8B Q8** só com CPU.
 A regra de hoje só pergunta se há placa; falta-lhe o limite de memória, que o `llama-server --list-devices` já diz.
 
@@ -331,6 +332,6 @@ O Qwen às vezes deixa uma palavra como estava: "At坐 na parada, o último ôni
 - **Na chegada:** a mesma regra confere a linha, de qualquer motor. A que falha fica sem tradução, e não serve de exemplo para as seguintes. O
   motor escreveria o mesmo de novo, e por isso a letra é guardada sem ela.
 - **Depois:** nenhuma, contando também as linhas vazias, onde a conferência esconderia uma falha da gramática. Pelo caminho do app: PC com placa, todas as línguas e
-  os dois destinos, 0 de 1.056; GitHub (rodada 51888433772), 0 de 1.376 no Linux e no Windows, com os dois motores. O Mac do GitHub ainda não tinha dado máquina a essa rodada quando isto foi escrito. As únicas vazias, antes e depois, são os dois versos que já estavam em inglês, com destino
+  os dois destinos, 0 de 1.056; GitHub (rodada 51888433772), 0 de 1.376 no Linux e no Windows, com os dois motores. No Mac do GitHub, 12 de 1.024: 8 são os dois versos já em inglês, e 4 são um lote que passou dos 180 s do pedido (a VM fazia 3 tokens por segundo), não a escrita. As únicas vazias, antes e depois, são os dois versos que já estavam em inglês, com destino
   inglês. As duas linhas que falhavam: "Sentado na parada, o último ônibus já partiu" e "That raincoat you left at my house". A escrita está certa; o sentido
   da segunda, não (é guarda-chuva), e isso é da qualidade do modelo. Na bancada desta página, 0 de 8.656.
