@@ -56,6 +56,13 @@ pub(crate) fn song_art(picture: &str) -> Option<String> {
     square.then(|| format!("{image}=w{SONG_ART_PX}-h{SONG_ART_PX}{shape}"))
 }
 
+/// Has a picture at hand before the page asks for it.
+#[async_trait]
+pub trait PictureAhead: Send + Sync {
+    /// Returns once the page would have the picture at `url` with no wait, or it did not come. Dropped, it stops.
+    async fn get_ready(&self, url: &str);
+}
+
 /// Where covers come from: the iTunes catalog, for any track but a song of Linea's own player, which has its own
 /// ([`song_art`]).
 #[async_trait]

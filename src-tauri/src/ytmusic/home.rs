@@ -1,6 +1,7 @@
 //! Linea's Home: the shelves YouTube Music gives the page, as the screen shows them. The last ones are kept on disk, so the
 //! screen has them at once (`fresh: false`), and new ones are asked for as it opens. What is said of it in the log never
 //! has a title.
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -13,7 +14,8 @@ use linea_core::youtube::{radio, SearchResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
+use tokio::time::MissedTickBehavior;
 
 use super::{Engine, Order};
 use crate::app_state::AppContext;
@@ -24,9 +26,12 @@ pub const HOME_EVENT: &str = "linea://music-home";
 const STALE_MS: u64 = 30 * 60 * 1000;
 /// Shelves this old give their place to new ones even on the screen (`outdated`).
 const OLD_MS: u64 = 12 * 60 * 60 * 1000;
-/// The page's first asks with an account may be left with no answer (measured): each is waited for this long, this many times.
-pub(super) const ONE_ANSWER: Duration = Duration::from_secs(3);
-pub(super) const ASKS: u32 = 5;
+/// The most the first shelves are waited for, whatever becomes of each ask: the page came with them 1.2 to 3.4 s after it
+/// opened (measured), and asks for them again by itself while there are none (`HOME_AGAIN_MS` in `page.js`): three times in
+/// this wait, since with an account the first ones may get no answer.
+const FIRST_SHELVES: Duration = Duration::from_secs(10);
+/// One that is no use, or an ask that failed at once, is not asked for again sooner than this after the ask before.
+const HOME_AGAIN: Duration = Duration::from_secs(3);
 /// The next shelves are the page's own next ask, which it makes once.
 const MORE_ANSWER: Duration = Duration::from_secs(10);
 
@@ -120,8 +125,9 @@ struct Inner {
     sections: Vec<Section>,
     /// An ask is on its way: one at a time.
     asking: bool,
-    /// Whose Home it is: it goes up as the account changes, and what was asked for before then is not taken.
-    turn: u64,
+    /// Whose Home it is: it goes up as the account changes, and what was asked for before then is given up
+    /// ([`Home::while_of`]).
+    turn: watch::Sender<u64>,
     /// How many times in a row the next shelves did not come, and when they may be asked for again.
     failures: u32,
     more_from_ms: u64,
@@ -186,13 +192,25 @@ impl Home {
             return None;
         }
         inner.asking = true;
-        Some(inner.turn)
+        let turn = *inner.turn.borrow();
+        Some(turn)
     }
 
-    /// The account may be another: new shelves are due, and none that are on their way count.
+    /// What comes of `asks`, of this `turn`; `None` as soon as the turn is another. The page has one place for each kind of
+    /// ask: one of an old turn would take it from the new one's.
+    async fn while_of<T>(&self, turn: u64, asks: impl Future<Output = T>) -> Option<T> {
+        let mut turns = self.inner().turn.subscribe();
+        tokio::select! {
+            biased;
+            _ = turns.wait_for(|now| *now != turn) => None,
+            came = asks => Some(came),
+        }
+    }
+
+    /// The account may be another: new shelves are due, and the asks on their way end.
     fn renew(&self) {
         let mut inner = self.inner();
-        inner.turn += 1;
+        inner.turn.send_modify(|turn| *turn += 1);
         (inner.came_ms, inner.asking) = (None, false);
     }
 
@@ -213,19 +231,33 @@ impl Home {
         let mut inner = self.inner();
         let wants = !inner.asking && inner.state.fresh && inner.state.more && now_ms >= inner.more_from_ms;
         inner.asking |= wants;
-        wants.then_some((inner.turn, inner.state.signed_in))
+        let turn = *inner.turn.borrow();
+        wants.then_some((turn, inner.state.signed_in))
     }
 
     /// Whose page it is, to the ask of this `turn`. What is there of somebody else goes at once, from the disk too.
     fn is_of(&self, turn: u64, signed_in: bool) -> bool {
         let mut inner = self.inner();
-        let another = inner.turn == turn && inner.state.signed_in != signed_in;
+        let another = *inner.turn.borrow() == turn && inner.state.signed_in != signed_in;
         if another {
             self.unkept();
             inner.state = HomeState { signed_in, still_in: signed_in && inner.state.still_in, ..HomeState::default() };
             (inner.shown, inner.next) = Default::default();
         }
         another
+    }
+
+    /// New shelves are asked for in this `turn`. `told` at every change.
+    async fn asked(&self, engine: &Engine, turn: u64, told: impl Fn()) {
+        let asks = engine.home(|signed_in| {
+            if self.is_of(turn, signed_in) {
+                told();
+            }
+        });
+        if let Some(came) = self.while_of(turn, asks).await {
+            self.came(turn, came, linea_core::playback::now_ms());
+            told();
+        }
     }
 
     fn unkept(&self) {
@@ -240,7 +272,7 @@ impl Home {
     /// stays, and it waits (`next`).
     fn came(&self, turn: u64, came: Result<Came, &'static str>, now_ms: u64) {
         let mut inner = self.inner();
-        if inner.turn != turn {
+        if *inner.turn.borrow() != turn {
             return;
         }
         inner.asking = false;
@@ -276,7 +308,7 @@ impl Home {
     /// The shelves after the ones that are there ([`Shelves::add`]), and after the ones that wait. With none, they may be asked for again after what is answered.
     fn more_came(&self, turn: u64, came: Result<Came, &'static str>, now_ms: u64) -> Option<Duration> {
         let mut inner = self.inner();
-        if inner.turn != turn {
+        if *inner.turn.borrow() != turn {
             return None;
         }
         inner.asking = false;
@@ -340,13 +372,7 @@ pub(super) fn asks(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let home = &app.state::<AppContext>().home;
-        let came = engine.home(|signed_in| {
-            if home.is_of(turn, signed_in) {
-                told(&app);
-            }
-        });
-        home.came(turn, came.await, linea_core::playback::now_ms());
-        told(&app);
+        home.asked(&engine, turn, || told(&app)).await;
     });
 }
 
@@ -358,14 +384,22 @@ pub fn music_home_more(app: AppHandle) {
     let Some((turn, signed_in)) = context.home.wants_more(linea_core::playback::now_ms()) else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let came = match engine.up().await {
+        let home = &app.state::<AppContext>().home;
+        let asks = async {
+            match engine.up().await {
+                Some(account) if account != signed_in => None,
+                Some(_) => Some(engine.more(signed_in).await),
+                None => Some(Err("network")),
+            }
+        };
+        let came = match home.while_of(turn, asks).await {
+            Some(Some(came)) => came,
             // The page came up with another account: none of what is there is theirs.
-            Some(account) if account != signed_in => return renew(&app),
-            Some(_) => engine.more(signed_in).await,
-            None => Err("network"),
+            Some(None) => return renew(&app),
+            None => return,
         };
         // The screen asks again as soon as it is told, for as long as the end is near.
-        if let Some(again) = app.state::<AppContext>().home.more_came(turn, came, linea_core::playback::now_ms()) {
+        if let Some(again) = home.more_came(turn, came, linea_core::playback::now_ms()) {
             tokio::time::sleep(again).await;
         }
         told(&app);
@@ -416,21 +450,26 @@ impl Engine {
     }
 
     async fn first(&self, account: bool) -> Result<Came, &'static str> {
-        // What the page came with is there without an ask, but it is only as new as the page.
-        let mut last = "network";
-        for ask in 0..ASKS {
-            let again = ask > 0 || self.gave_home.load(Ordering::SeqCst);
-            match self.home_part(&format!("home({again})"), ONE_ANSWER).await {
-                // A Home of nobody's is not the person's, however well it came.
-                Ok(came) if came.signed_in == account && !came.shelves.is_empty() => {
-                    self.gave_home.store(true, Ordering::SeqCst);
-                    return Ok(Came { first: true, ..came });
+        // The first the page has will do, but once given it is only as new as the page.
+        let (mut unusable, mut last) = (false, "network");
+        let mut asks = tokio::time::interval(HOME_AGAIN);
+        asks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let comes = async {
+            loop {
+                asks.tick().await;
+                let again = unusable || self.gave_home.load(Ordering::SeqCst);
+                match self.home_part(&format!("home({again})"), FIRST_SHELVES).await {
+                    // A Home of nobody's is not the person's, however well it came.
+                    Ok(came) if came.signed_in == account && !came.shelves.is_empty() => return came,
+                    // The page would give the same one: only a newer one may be another.
+                    Ok(_) | Err("changed") => (last, unusable) = ("changed", true),
+                    Err(error) => last = error,
                 }
-                Ok(_) => last = "changed",
-                Err(error) => last = error,
             }
-        }
-        Err(last)
+        };
+        let came = tokio::time::timeout(FIRST_SHELVES, comes).await.map_err(|_| last)?;
+        self.gave_home.store(true, Ordering::SeqCst);
+        Ok(Came { first: true, ..came })
     }
 
     async fn home_part(&self, call: &str, limit: Duration) -> Result<Came, &'static str> {
@@ -445,6 +484,98 @@ impl Engine {
 mod tests {
     use super::*;
     use linea_core::youtube::home::{HomeItem, Opens};
+
+    /// An engine whose page, somebody's, answers each ask for the Home with the next of `answers`: after how long, and of
+    /// whom, with how many shelves; `None`: never. As the real one, it knows only of the last ask. With it, what was asked for.
+    fn page_that(answers: Vec<Option<(u64, bool, usize)>>) -> (Engine, std::sync::Arc<Mutex<Vec<String>>>) {
+        let (orders, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+        let engine = Engine { orders, video_seen: Default::default(), gave_home: Default::default() };
+        let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let asks = asked.clone();
+        tokio::spawn(async move {
+            let mut answers = answers.into_iter();
+            let mut now = None;
+            while let Some(order) = inbox.recv().await {
+                let (what, tells) = match order {
+                    Order::Ask(what, tells) => (what, tells),
+                    Order::Wait(waits) => {
+                        let _ = waits.send(true);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let last = asks.lock().unwrap().len();
+                let said = if what.contains(".answers(") {
+                    match now {
+                        _ if !what.contains(&format!(".answers({last})")) => serde_json::json!({ "state": "failed" }),
+                        Some((at, signed_in, shelves)) if tokio::time::Instant::now() >= at => home_of(signed_in, shelves),
+                        _ => serde_json::json!({ "state": "waiting" }),
+                    }
+                } else {
+                    asks.lock().unwrap().push(if what.contains("home(true)") { "a newer one" } else { "any" }.into());
+                    now = answers.next().flatten().map(|(ms, signed_in, shelves)| (tokio::time::Instant::now() + Duration::from_millis(ms), signed_in, shelves));
+                    Value::from(last + 1)
+                };
+                let _ = tells.send(Value::from(said.to_string()).to_string());
+            }
+        });
+        (engine, asked)
+    }
+
+    fn home_of(signed_in: bool, shelves: usize) -> Value {
+        let title = |text: &str| serde_json::json!({ "runs": [{ "text": text }] });
+        let card = serde_json::json!({ "musicTwoRowItemRenderer": { "title": title("Mix"), "subtitle": title("Linea"), "navigationEndpoint": { "watchPlaylistEndpoint": { "playlistId": "RDlineamix" } } } });
+        let shelf = serde_json::json!({ "musicCarouselShelfRenderer": { "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": title("Mixes") } }, "contents": [card] } });
+        let contents = vec![shelf; shelves];
+        serde_json::json!({ "state": "done", "signedIn": signed_in, "more": true, "answer": { "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": { "content": { "sectionListRenderer": { "contents": contents } } } }] } } } })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_home_has_one_wait_and_one_that_comes_late_in_it_counts() {
+        let (engine, asked) = page_that(vec![Some((7_000, true, 2))]);
+        let came = engine.first(true).await.unwrap();
+        assert_eq!((came.first, came.shelves.len(), asked.lock().unwrap().clone()), (true, 2, vec!["any".to_string()]));
+        // From then on only a newer one will do.
+        let (from, _) = (tokio::time::Instant::now(), engine.first(true).await.unwrap_err());
+        assert_eq!(asked.lock().unwrap().last().unwrap(), "a newer one");
+        assert_eq!(from.elapsed(), FIRST_SHELVES, "nothing is waited for past it");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_home_of_another_or_with_no_shelves_is_not_the_persons_and_a_newer_one_is_asked_for() {
+        let (engine, asked) = page_that(vec![Some((0, false, 2)), Some((0, true, 0)), Some((0, true, 1))]);
+        let from = tokio::time::Instant::now();
+        assert_eq!(engine.first(true).await.unwrap().shelves.len(), 1);
+        assert_eq!(asked.lock().unwrap().clone(), ["any", "a newer one", "a newer one"]);
+        assert!(from.elapsed() >= 2 * HOME_AGAIN, "YouTube Music is not asked in a hurry");
+        // Nothing but those: what is said of it is not that the network failed.
+        let (engine, _) = page_that(vec![Some((0, false, 2)); 9]);
+        assert_eq!(engine.first(true).await.unwrap_err(), "changed");
+        assert!(!engine.gave_home.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ask_of_an_old_turn_ends_and_leaves_the_page_to_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path().join("home.json"));
+        let (engine, asked) = page_that(vec![None, Some((5_000, true, 2))]);
+        let old = home.opens(0).unwrap();
+        let ended = std::cell::Cell::new(None);
+        let from = tokio::time::Instant::now();
+        let old = async {
+            home.asked(&engine, old, || {}).await;
+            ended.set(Some(from.elapsed()));
+        };
+        let new = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            home.renew();
+            home.asked(&engine, home.opens(1).unwrap(), || {}).await;
+        };
+        tokio::join!(old, new);
+        assert_eq!((home.state().shelves.len(), home.state().error), (2, None));
+        assert!(ended.get().unwrap() < Duration::from_secs(2), "{ended:?}");
+        assert_eq!(asked.lock().unwrap().len(), 2);
+    }
 
     /// Past every time these tests give.
     const NOW: u64 = 100 * STALE_MS;

@@ -750,6 +750,10 @@ const FAKE_LOG_ENV: &str = "LINEA_FAKE_CRISPASR_LOG";
 #[cfg(unix)]
 const FAKE_TAIL_ENV: &str = "LINEA_FAKE_CRISPASR_TAIL";
 
+/// The fake does not go when it is asked to: only killed, 2 s later.
+#[cfg(unix)]
+const FAKE_STAYS_ENV: &str = "LINEA_FAKE_CRISPASR_STAYS";
+
 /// A `crispasr` stand-in in `dir`: a script that records each launch in `dir/launches`, then runs
 /// this test binary's `fake_crispasr_server` with the server arguments.
 #[cfg(unix)]
@@ -759,6 +763,9 @@ fn fake_crispasr(dir: &Path, env: &[(&str, &str)]) -> PathBuf {
     let mut script = format!("#!/bin/sh\necho launch >> '{}'\necho $$ >> '{}'\n", dir.join("launches").display(), dir.join("pids").display());
     for (key, value) in env {
         script += &format!("export {key}='{value}'\n");
+        if *key == FAKE_STAYS_ENV {
+            script += "trap '' TERM\n"; // what is ignored stays so across `exec`
+        }
     }
     script += &format!(
         "{FAKE_ARGS_ENV}=\"$*\" exec '{}' asr::tests::fake_crispasr_server --exact --ignored --nocapture\n",
@@ -945,6 +952,73 @@ async fn crispasr_restarts_after_a_crash() {
     assert!(eventually(|| reaped(pids[0])).await, "crashed server {} left behind", pids[0]);
     drop(server);
     assert!(eventually(|| reaped(pids[1])).await, "server {} left behind", pids[1]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_rests_is_gone_and_comes_back_for_the_next_session_or_chunk() {
+    let (dir, server) = start_fake(&[]).await;
+    assert!(!server.rest(|| false), "not due");
+    server.warm().await.unwrap();
+    assert_eq!(launches(dir.path()), 1, "there already");
+    for launched in [1, 2] {
+        assert!(server.rest(|| true));
+        assert!(!server.rest(|| panic!("nothing is there to stop")));
+        let pid = server_pids(dir.path())[launched - 1];
+        assert!(eventually(|| reaped(pid)).await, "server {pid} left behind");
+        // A session warms it; a chunk with no session before it does as well.
+        if launched == 1 {
+            server.warm().await.unwrap();
+            assert_eq!(launches(dir.path()), 2);
+        }
+        assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3);
+        assert_eq!((launches(dir.path()), server.crashes()), (launched + 1, 0), "no failure, and no wait for one");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_comes_back_only_once_the_one_that_rests_is_gone() {
+    let (dir, server) = start_fake(&[(FAKE_STAYS_ENV, "1")]).await;
+    let pids = || server_pids(dir.path());
+    assert!(server.rest(|| true));
+    assert!(!reaped(pids()[0]), "the app's clock does not wait for it to go");
+    // A session that ends as it waits leaves nothing behind, and the next one waits all the same.
+    assert!(tokio::time::timeout(Duration::from_millis(200), server.warm()).await.is_err());
+    assert_eq!((launches(dir.path()), reaped(pids()[0])), (1, false));
+    server.warm().await.unwrap();
+    assert_eq!((launches(dir.path()), reaped(pids()[0])), (2, true));
+    // So does the one after a start that was given up half way.
+    assert!(server.rest(|| true));
+    let started = async {
+        while pids().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = started => {}
+        ready = server.warm() => panic!("ready before it was seen to start: {ready:?}"),
+    }
+    server.warm().await.unwrap();
+    assert_eq!((launches(dir.path()), reaped(pids()[2]), server.crashes()), (4, true, 0));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_at_work_does_not_rest() {
+    let (_dir, server) = start_fake(&[]).await;
+    let chunk = server.transcribe(WAV.to_vec(), "en");
+    tokio::pin!(chunk);
+    // Once: far enough to be on its way.
+    tokio::select! {
+        biased;
+        _ = &mut chunk => panic!("answered before it was asked"),
+        () = std::future::ready(()) => {}
+    }
+    assert!(!server.rest(|| true));
+    assert_eq!(chunk.await.unwrap().len(), 3);
+    assert!(server.rest(|| true));
 }
 
 #[cfg(unix)]

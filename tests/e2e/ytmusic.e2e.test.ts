@@ -1738,6 +1738,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // The next song takes that place.
     await ctlOk("player", "play", "7");
     expect(await nowIs(7)).toBe(true);
+    // It has no lyrics: the list goes on to that screen (with the clip, it stays), and is scrolled once there.
+    expect(await until(async () => ["nolyrics", "youtube"].includes(await surface()))).toBe(true);
+    expect(await nowIs(7)).toBe(true);
     // Scrolled to the first ones played, the list is the person's: the next song does not take it away.
     await evaluate("(() => { document.querySelector('.queue').scrollTop = 0; return 'up'; })()");
     await Bun.sleep(300);

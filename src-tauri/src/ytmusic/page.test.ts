@@ -1179,6 +1179,28 @@ describe("what the page gives", () => {
     expect(page.requests).toEqual([]);
   });
 
+  test("the_first_home_is_whichever_comes_first_the_pages_or_one_it_is_answered", async () => {
+    // Drawn late, with every ask of the page's left with no answer meanwhile.
+    const late = await openPage({ signedIn: true, drawsAtMs: 4_000, silentMs: 60_000 });
+    const drawn = late.eval((l) => l.home(false));
+    await late.run(3_750);
+    expect(late.eval((l) => l.answers(drawn))).toEqual({ state: "waiting" });
+    expect(await answer(late, drawn, 1_000)).toMatchObject({ state: "done", signedIn: true });
+    // Never drawn: asked for every 3 s of the one wait, until it is answered.
+    const never = await openPage({ signedIn: true, drawsAtMs: 100_000, silentMs: 5_000 });
+    expect(await answer(never, never.eval((l) => l.home(false)), 7_000)).toMatchObject({ state: "done", signedIn: true });
+    expect(never.requests).toHaveLength(2);
+    // One given up on is no reason to wait again: the next ask is made at once.
+    const over = await openPage({ signedIn: true, drawsAtMs: 100_000, silentMs: 11_000 });
+    expect(await answer(over, over.eval((l) => l.home(false)), 11_000)).toEqual({ state: "failed" });
+    await over.run(5_000);
+    expect(await answer(over, over.eval((l) => l.home(false)), 1_000)).toMatchObject({ state: "done", signedIn: true });
+    // A new one is asked for at once, and then the same.
+    const again = await openPage({ signedIn: true, silentMs: 5_000 });
+    expect(await answer(again, again.eval((l) => l.home(true)), 7_000)).toMatchObject({ state: "done", signedIn: true });
+    expect(again.requests).toHaveLength(3);
+  });
+
   test("asked_again_it_is_the_pages_own_request_and_the_music_goes_on", async () => {
     const page = await settled({ silentMs: 0 });
     page.eval((l) => l.load(ONE, true, 0, 1));
