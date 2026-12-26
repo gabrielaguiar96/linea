@@ -16,7 +16,8 @@ From the [latest release](https://github.com/gabrielaguiar96/linea/releases/late
   anyway". It asks for the administrator only when the machine lacks Microsoft's Visual C++ runtime, which the audio
   sync needs. The "N" editions of Windows also need Microsoft's Media Feature Pack.
 - **Ubuntu 24.04 or later, Debian 13 or later:** `sudo apt install ./Linea_*_amd64.deb`.
-- **Any other Linux with glibc 2.39 or later:** the AppImage: `chmod +x Linea_*.AppImage`, and run it.
+- **Any other Linux with glibc 2.39 or later:** the AppImage: `chmod +x Linea_*.AppImage`, and run it. If it asks for FUSE,
+  install your system's `libfuse2`, or run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 **Updates.** Linea asks GitHub for the last version 30 seconds after it opens and every 6 hours, downloads a new one by itself,
 and puts it in place when you quit; "Restart now", in the tray, does it at once. Nothing interrupts what is playing.

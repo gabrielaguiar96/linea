@@ -53,6 +53,19 @@
     "macOS": {
       "entitlements": "Entitlements.plist",
       "minimumSystemVersion": "15.0"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFGQTdCNzFEMERENEQwQkIKUldTNzBOUU5IYmVuci9iVEE2Si9lN2R1TEhrdVIzdTQyUHpORDRPbnJxamxVdTlRLzF0SjViSUsK",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://github.com/gabrielaguiar96/linea/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

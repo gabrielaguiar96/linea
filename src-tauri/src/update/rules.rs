@@ -43,7 +43,9 @@ pub fn replaceable(exe: &Path, appimage: Option<&Path>) -> bool {
     match (mac_bundle(exe), appimage) {
         (Some(app), _) => writable(app) && app.parent().is_some_and(writable),
         (None, Some(file)) => file.parent().is_some_and(writable),
-        (None, None) => true,
+        // Windows' installer puts it in a folder of the person's. On Linux it is an AppImage somebody unpacked: the file it
+        // would write over is only the program inside.
+        (None, None) => cfg!(windows),
     }
 }
 
@@ -171,6 +173,8 @@ mod tests {
             mode(locked, 0o755);
         }
         assert_eq!(std::fs::read_dir(&macos).unwrap().count(), 0, "nothing was written in it");
+        // Unpacked by hand, an AppImage is no file to replace.
+        assert!(!replaceable(&dir.path().join("squashfs-root/usr/bin/linea"), None));
         // An AppImage: its folder alone.
         let file = dir.path().join("Linea.AppImage");
         assert!(replaceable(Path::new("/tmp/x/usr/bin/linea"), Some(&file)));

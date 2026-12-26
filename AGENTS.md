@@ -379,9 +379,11 @@ person wrote for the video, only correct their timing.
     sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"
   ```
   On macOS and Windows it installs the app and writes to the session's environment: CI machines only.
-- **Keys**: the public half of the owner's updater key goes in `tauri.conf.json` (not there yet: with none, no build looks for new
-  versions, and `release.yml` refuses to run); the private one and its password are the
-  repository's secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which only `release.yml` reads.
+- **Keys**: the public half of the owner's updater key is in `tauri.conf.json`, and `release-config.test.ts` holds it there
+  (`OWNER_KEY`): with another one, no installed Linea could take a new version. The private one and its password are the
+  repository's secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which only `release.yml` reads;
+  the owner made them with `bash scripts/release/owner-key.sh`. A `tauri build` of your own has no key: give it
+  `--config '{"bundle":{"createUpdaterArtifacts":false}}'`.
   Every other build signs with a key made for the run (`scripts/release/updater-key.sh`). Only the build itself is given
   one (`scripts/release/signed.sh`): no step after it finds it.
 - **A release**: the version is `src-tauri/Cargo.toml`'s (and `package.json`'s, the same), its notes are

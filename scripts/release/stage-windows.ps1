@@ -1,6 +1,6 @@
 # What the Windows installer carries besides the app: the Visual C++ runtime's own installer, and the config that puts it
 # and the hooks (src-tauri/windows/hooks.nsh) inside. Prints that config's path:
-#   bunx tauri build --bundles nsis --config "$(pwsh scripts/release/stage-windows.ps1 OUT)"
+#   bash scripts/release/signed.sh false KEYS bunx tauri build --bundles nsis --config "$(pwsh scripts/release/stage-windows.ps1 OUT)"
 param([Parameter(Mandatory = $true)][string]$Out)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
