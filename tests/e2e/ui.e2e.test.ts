@@ -761,14 +761,14 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await ctlOk("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused");
     await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
     expect(await windowAt({ width: 820, height: 560 })).toBe(true);
+    // Its own word: the sync that runs until then says "Syncing", for as long as it takes to end.
     let seen: Pill | null = null;
     expect(await until(async () => {
       const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
-      if (now !== null && now.text !== null) seen = now;
+      if (now !== null && now.text !== null && source.includes(now.text)) seen = now;
       return seen !== null;
     }, 15_000)).toBe(true);
     console.log(`MEASURE cue ${process.platform}: ${JSON.stringify(seen)}`);
-    expect(source).toContain(seen!.text ?? "");
     expect(clear(seen!)).toBe(true);
     let gone: Pill | null = null;
     expect(await until(async () => {
