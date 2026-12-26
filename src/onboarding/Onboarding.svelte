@@ -77,6 +77,8 @@
   /** How long the last scene is there before a song that already plays takes it. */
   const SAID_MS = 1_400;
   const OPENS_MS = 1_150;
+  /** The line that waited lies flat first. */
+  const FLAT_MS = 200;
 
   let scene = $state<Scene>(untrack(() => given?.scene ?? "mark"));
   let shown = $state<Shown>(untrack(() => given?.shown ?? "one"));
@@ -107,8 +109,8 @@
   // One form after another, until the person picks one.
   $effect(() => {
     if (still || straight || !active || scene !== "forms" || picked !== null) return;
-    const timer = setTimeout(() => (shown = after(forms, shown)), FORM_MS);
-    return () => clearTimeout(timer);
+    const timer = setInterval(() => (shown = after(forms, shown)), FORM_MS);
+    return () => clearInterval(timer);
   });
   const pick = (form: Shown) => ([picked, shown] = [form, form]);
   /** The strip is the extension's, and no form to leave the window in. */
@@ -134,15 +136,18 @@
     );
     return () => clearTimeout(wait);
   });
-  /** The line, higher as the song comes. */
+  /** The line, higher as the song comes, and flat again to open. */
   let lift = $state(1);
   $effect(() => {
     if (!heard || straight) return;
-    const step = setInterval(() => (lift = Math.min(5, lift + 0.35)), 40);
+    const step = setInterval(() => (lift = going ? lift * 0.6 : Math.min(5, lift + 0.35)), 40);
     return () => clearInterval(step);
   });
 
   let root: HTMLElement;
+  /** The line in two, on the edges of what opens. */
+  let above = $state<HTMLElement | null>(null);
+  let below = $state<HTMLElement | null>(null);
   let opening = $state(false);
   $effect(() => {
     if (!going) return;
@@ -157,16 +162,29 @@
       const line = waveIn(windowSize);
       const across = { ...line, x: 0, width: windowSize.width };
       const whole = { x: 0, y: 0, ...windowSize };
+      const timing = { duration: OPENS_MS, delay: FLAT_MS, fill: "both" } as const;
+      const stretches = "cubic-bezier(.65,0,.35,1)";
+      const opens = "cubic-bezier(.65,0,.15,1)";
+      const edge = (of: HTMLElement | null, y: number, to: number) =>
+        of?.animate(
+          [
+            { transform: `translate(${line.x}px, ${y}px) scaleX(${line.width / windowSize.width})`, opacity: 1, easing: stretches },
+            { transform: `translate(0, ${y}px)`, opacity: 1, offset: 0.38, easing: opens },
+            { transform: `translate(0, ${to}px)`, opacity: 0 },
+          ],
+          timing,
+        );
+      const edges = [edge(above, line.y - 1, -2), edge(below, line.y + line.height - 1, windowSize.height)];
       const way = root.animate(
         [
-          { clipPath: around(line, windowSize), easing: "cubic-bezier(.65,0,.35,1)" },
-          { clipPath: around(across, windowSize), offset: 0.38, easing: "cubic-bezier(.65,0,.15,1)" },
+          { clipPath: around(line, windowSize), easing: stretches },
+          { clipPath: around(across, windowSize), offset: 0.38, easing: opens },
           { clipPath: around(whole, windowSize) },
         ],
-        { duration: OPENS_MS, delay: 200, fill: "both" },
+        timing,
       );
       way.onfinish = onGone;
-      return () => way.cancel();
+      return () => [way, ...edges].forEach((one) => one?.cancel());
     });
   });
 
@@ -234,6 +252,8 @@
       </div>
     </div>
   </div>
+  <i class="edge" class:opening bind:this={above}></i>
+  <i class="edge" class:opening bind:this={below}></i>
 </div>
 
 <style>
@@ -380,8 +400,24 @@
     stroke-width: 3;
     stroke-linecap: round;
     stroke-linejoin: round;
-    transition: opacity 200ms;
+    transition: opacity 80ms 180ms;
     animation: comes 1000ms 400ms backwards;
+  }
+  .edge {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 2px;
+    background: #fff;
+    box-shadow:
+      0 0 18px rgba(127, 155, 255, 0.9),
+      0 0 46px rgba(91, 124, 250, 0.6);
+    transform-origin: 0 0;
+    visibility: hidden;
+  }
+  .edge.opening {
+    visibility: visible;
   }
   @keyframes comes {
     from {
