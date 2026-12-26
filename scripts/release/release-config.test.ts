@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wrongUpdater } from "./check-version";
 
 setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
@@ -66,16 +67,24 @@ describe("bundle config", () => {
 
 describe("updater", () => {
   const every = readdirSync(join(ROOT, "src-tauri")).filter((file) => /^tauri.*\.json(\.in)?$/.test(file));
-  /** What the test builds are given, until the owner's key is in `tauri.conf.json`. */
+  /** What the test builds are given, with a key of their own. */
   const given = json("src-tauri/tauri.updater-test.conf.json.in");
+
+  /** The public half of the owner's key (`scripts/release/owner-key.sh`), the same here and in `tauri.conf.json`. Another one
+   *  in its place would leave every installed Linea without a new version. */
+  const OWNER_KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFGQTdCNzFEMERENEQwQkIKUldTNzBOUU5IYmVuci9iVEE2Si9lN2R1TEhrdVIzdTQyUHpORDRPbnJxamxVdTlRLzF0SjViSUsK";
 
   // An app with no key to trust looks for no version (src-tauri/src/update/mod.rs).
   test("the_updater_trusts_only_the_owner_key", () => {
-    for (const config of CONFIGS) {
+    expect(given.plugins.updater.pubkey).toBe("@PUBKEY@");
+    for (const config of CONFIGS.filter((config) => config !== "tauri.conf.json")) {
       expect(json(`src-tauri/${config}`).plugins ?? {}).not.toHaveProperty("updater");
       expect(json(`src-tauri/${config}`).bundle ?? {}).not.toHaveProperty("createUpdaterArtifacts");
     }
-    expect(given.plugins.updater.pubkey).toBe("@PUBKEY@");
+    // All else is what the test builds have, which update-e2e.yml proves.
+    expect(conf.plugins.updater).toEqual({ ...given.plugins.updater, pubkey: OWNER_KEY });
+    expect(wrongUpdater(conf)).toBeNull();
+    expect(atob(OWNER_KEY)).toMatch(/^untrusted comment: minisign public key: [0-9A-F]+\nRW[\w+/]{54}\n?$/);
   });
 
   test("the_updater_is_told_to_doubt", () => {
@@ -182,7 +191,7 @@ describe("release workflow", () => {
       }
     }
     const { publish } = workflow("release").jobs;
-    expect(said(publish)).toContain('gh release create "$TAG" --draft --verify-tag');
+    expect(said(publish)).toMatch(/assemble\.sh packages release .*\n\s*bun scripts\/release\/trusted\.ts release "\$VERSION"\n\s*gh release create "\$TAG" --draft --verify-tag/);
     expect(publish.needs).toEqual(["check", "packages", "update"]);
   });
 

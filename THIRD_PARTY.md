@@ -152,8 +152,9 @@ version of each Ubuntu package it was built from. The complete source of each is
 ## Inside the Windows installer: Microsoft Visual C++ Redistributable
 
 The installer carries Microsoft's Visual C++ Redistributable (x64), unmodified, and runs it only where that runtime is
-missing. It is Microsoft's software, distributed under the Microsoft Software License Terms for Visual Studio, which
-allow it with an application, and it shows its own terms.
+missing, with no window of its own once the administrator allows it. It is Microsoft's software, distributed under the
+Microsoft Software License Terms for Visual Studio, which allow it with an application; its own terms are at
+https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/.
 
 ## whatlang
 
