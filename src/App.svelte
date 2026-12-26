@@ -530,7 +530,12 @@
     const { form, width } = homeFrom;
     const now = await windowNow();
     await unfix();
-    if (form === "bar") return change({ width, height: DOCK_DEFAULT_HEIGHT }, leftHome);
+    if (form === "bar") {
+      return change({ width, height: DOCK_DEFAULT_HEIGHT }, () => {
+        leftHome();
+        if (!settings.dockLocked) saveSettings({ ...settings, dockLocked: true }); // picked in the first opening
+      });
+    }
     await take(form, two, now.room);
   }
   function leftHome() {

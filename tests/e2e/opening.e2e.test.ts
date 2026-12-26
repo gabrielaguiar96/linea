@@ -347,6 +347,7 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await until(async () => (await app.ctl("click", "[data-action=backToSong]")).code === 0)).toBe(true);
     expect(await sizeIs(app, { width: TALL.width, height: DOCK_DEFAULT_HEIGHT })).toBe(true);
     expect(await surface(app)).toBe("bar");
+    expect(settingsOf(app).dockLocked).toBe(true);
   }, 2 * HANG);
 
   test("closed_as_a_bar_nothing_playing_opens_at_home_and_a_song_leads_to_the_bar", async () => {
