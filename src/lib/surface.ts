@@ -60,6 +60,10 @@ type Size = { width: number; height: number };
 /** The smallest window outside the mini-player (the bar and the mini-player must fit). */
 export const WINDOW_MIN_SIZE: Size = { width: 320, height: 54 };
 
+/** The window can have this size; the stub of a window minimized on Windows (160 × 28, or 0 × 0) is under the smallest,
+ *  and drawn as a size it made the window a bar for a moment when it came back. A pixel less is rounding, in a scaled one. */
+export const isWindowSize = (size: Size) => size.width >= WINDOW_MIN_SIZE.width - 1 && size.height >= WINDOW_MIN_SIZE.height - 1;
+
 /** The YouTube mode's size to remember: whole pixels, never below the mode's minimum (`playerMinSize`), the height as it is. */
 export function playerSizeToKeep(size: Size, min: Size): [number, number] {
   return [Math.max(min.width, Math.round(size.width)), Math.max(min.height, Math.round(size.height))];

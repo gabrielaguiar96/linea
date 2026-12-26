@@ -202,13 +202,14 @@
   };
   /** What is heard, from when to when: the tests ask for silence. */
   let heard = null;
+  let reported = 0; // two of the same millisecond, the end of one thing and the start of the next, arrive in any order
   const hear = () => {
     const now = (ad ? !ad.paused : state === S.PLAYING) ? { videoId: current.videoId, ad: ad !== null } : null;
     if (heard && now && heard.videoId === now.videoId && heard.ad === now.ad) return;
     if (heard) heard.toMs = Date.now();
     heard = now && { ...now, fromMs: Date.now(), toMs: null };
     if (heard) fake.sounds.push(heard);
-    if (fake.reports) void fetch("/fake/sound", { method: "POST", body: JSON.stringify({ now, atMs: Date.now() }) }).catch(() => {});
+    if (fake.reports) void fetch("/fake/sound", { method: "POST", body: JSON.stringify({ now, atMs: Date.now(), nth: reported++ }) }).catch(() => {});
   };
   const set = (next) => {
     if (state === next) return;
