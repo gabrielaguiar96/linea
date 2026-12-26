@@ -40,7 +40,38 @@ fn name_of(language: &str) -> &'static str {
     }
 }
 
-fn instructions(source: &str, target: Target) -> String {
+/// The same instructions in Portuguese, for one line at a time into it. Asked in English, Qwen answered a Chinese song's first line
+/// in English, and with it before them the 23 others; in Portuguese it had 47 % of the lines right, against 35 %. With 8
+/// lines at a time neither happens (docs/spikes/sync-gate/results/translation.md).
+fn instructions_in_portuguese(source: &str) -> String {
+    let from = match source {
+        "ar" => "árabe",
+        "de" => "alemão",
+        "el" => "grego",
+        "en" => "inglês",
+        "es" => "espanhol",
+        "fr" => "francês",
+        "it" => "italiano",
+        "ja" => "japonês",
+        "ko" => "coreano",
+        "nl" => "holandês",
+        "pl" => "polonês",
+        "vi" => "vietnamita",
+        "zh" => "chinês",
+        _ => "outra língua",
+    };
+    format!(
+        "Você traduz letras de música do {from} para o português do Brasil natural, para quem quer entender a música enquanto ela toca. \
+         Cada mensagem é uma lista JSON com versos seguidos da mesma música. Responda com uma lista JSON do mesmo tamanho: a tradução \
+         de cada verso, na mesma posição. Preserve o sentido e o tom, diga como um brasileiro diria, e nunca acrescente, explique, \
+         junte nem pule versos. Palavras em outras línguas também são traduzidas."
+    )
+}
+
+fn instructions(source: &str, target: Target, lines: usize) -> String {
+    if target == Target::Pt && lines == 1 {
+        return instructions_in_portuguese(source);
+    }
     let (from, to) = (name_of(source), match target {
         Target::Pt => "Brazilian Portuguese",
         Target::En => "English",
@@ -97,7 +128,7 @@ fn list_of(n: usize, target: Target) -> String {
 /// The body of `/v1/chat/completions` that translates `lines`. The batches before are the conversation so far: the model
 /// keeps its words for what comes back (a chorus, who speaks to whom), and the server has read most of it already.
 pub fn qwen_request(source: &str, target: Target, lines: &[String], before: &[Done]) -> Value {
-    let (instructions, now, most_tokens) = (instructions(source, target), asked(lines), TOKENS_PER_LINE * lines.len());
+    let (instructions, now, most_tokens) = (instructions(source, target, lines.len()), asked(lines), TOKENS_PER_LINE * lines.len());
     // The answer has its place in the context before what was said does, or it would be cut in the middle.
     let taken = instructions.len() + now.len() + 2 * AROUND_MESSAGE;
     let room = (CONTEXT.saturating_sub(most_tokens) * BYTES_PER_TOKEN).saturating_sub(taken);

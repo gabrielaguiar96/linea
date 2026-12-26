@@ -70,7 +70,18 @@ fn the_grammar_asks_for_exactly_n_lines() {
         assert_eq!(messages.len(), 2);
         assert_eq!(serde_json::from_str::<Vec<String>>(messages[1]["content"].as_str().unwrap()).unwrap(), lines);
         let instructions = messages[0]["content"].as_str().unwrap();
-        assert!(instructions.contains("Korean") && instructions.contains("Brazilian Portuguese"), "{instructions}");
+        let named = if n == 1 { ["do coreano", "português do Brasil"] } else { ["from Korean", "Brazilian Portuguese"] };
+        assert!(named.iter().all(|name| instructions.contains(name)), "{instructions}");
+    }
+}
+
+/// Into English there is one instruction, whatever the batch.
+#[test]
+fn into_english_it_is_asked_in_english() {
+    for n in [1, 8] {
+        let request = qwen_request("ko", Target::En, &vec!["line".into(); n], &[]);
+        let instructions = request["messages"][0]["content"].as_str().unwrap();
+        assert!(instructions.contains("from Korean into natural English"), "{instructions}");
     }
 }
 
