@@ -11,29 +11,30 @@
   let root: HTMLElement;
   let item = $state<HTMLButtonElement>();
   $effect(() => item?.focus());
+  function onKey(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !open) return;
+    open = false;
+    root.querySelector("button")?.focus();
+  }
 </script>
 
 <svelte:window
   onpointerdown={(event) => {
     if (!root.contains(event.target as Node)) open = false;
   }}
+  onkeydown={onKey}
 />
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="account"
   class:unsaid={account === null}
+  data-account={account}
   style:--btn="{TOP_BAR.button}px"
   style:--btn-color={TOP_BAR.color}
   style:--btn-lit-color={TOP_BAR.activeColor}
   style:--btn-lit-fill={TOP_BAR.activeFill}
   style:--btn-radius="{TOP_BAR.activeRadius}px"
   bind:this={root}
-  onkeydown={(event) => {
-    if (event.key !== "Escape" || !open) return;
-    open = false;
-    root.querySelector("button")?.focus();
-  }}
 >
   <button class="more" class:open type="button" aria-label={t("account")} title={t("account")} aria-haspopup="menu" aria-expanded={open} data-action="account" onclick={() => (open = !open)}>
     {#if account === "in"}
@@ -45,7 +46,7 @@
       {#if account === "in"}
         <button bind:this={item} type="button" role="menuitem" data-action="signOut" onclick={() => ((open = false), onSignOut())}>{t("signOut")}</button>
       {:else}
-        <button bind:this={item} type="button" role="menuitem" data-action="signIn" disabled={account !== "out"} onclick={() => ((open = false), onSignIn())}>{t("signInTitle")}</button>
+        <button bind:this={item} type="button" role="menuitem" data-action="signIn" aria-disabled={account !== "out"} onclick={() => account === "out" && ((open = false), onSignIn())}>{t("signInTitle")}</button>
       {/if}
     </div>
   {/if}
@@ -107,11 +108,11 @@
     font-weight: 550;
     white-space: nowrap;
   }
-  .menu button:disabled {
+  .menu button[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
-  .menu button:enabled:hover {
+  .menu button:not([aria-disabled="true"]):hover {
     background: rgba(255, 255, 255, 0.12);
   }
 </style>

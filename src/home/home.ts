@@ -87,9 +87,10 @@ export function invitation(home: HomeState | null, update: UpdateNotice | null, 
   return busy || home?.stillIn ? null : (update?.kind ?? null);
 }
 
-/** Whose Home it is, for the account's button in the window's bar: `unknown` is nobody's as far as is kept, until YouTube Music says so. */
+/** Whose Home it is, for the account's button in the window's bar: `unknown` is nobody's as far as is kept, until
+ *  YouTube Music says so, or does not open: signing in may be what it wants. */
 export type Account = "in" | "out" | "unknown";
-export const accountOf = (home: HomeState): Account => (home.signedIn ? "in" : home.fresh ? "out" : "unknown");
+export const accountOf = (home: HomeState): Account => (home.signedIn ? "in" : home.fresh || home.error ? "out" : "unknown");
 /** That button: nothing in its place until the Home says whose it is. */
 export interface AccountButton {
   account: Account | null;
