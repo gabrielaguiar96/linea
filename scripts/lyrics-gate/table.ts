@@ -2,14 +2,14 @@
 export type Row = {
   id: string; kind: string; holdout: boolean; title: string; artist: string; song: string | null; by: string | null;
   verdict: string; like: number | null; origin: string; foundTitle: string | null; foundArtist: string | null;
-  synced: boolean | null; timing: string | null; sameLength: boolean | null; lengthMs: number; catalogMs: number | null;
+  synced: boolean | null; timing: string | null; sameLength: boolean | null; lit?: boolean | null; lengthMs: number; catalogMs: number | null;
   identity: string; failed: boolean; elapsedMs: number;
 };
 
 /** What the person sees of the lyrics of a track. */
 export function outcome(row: Row): string {
   if (row.verdict !== "certa") return row.verdict;
-  if (!row.synced) return "certa, sem destacar verso";
+  if (!row.synced || row.lit === false) return "certa, sem destacar verso";
   return row.sameLength ? "certa, tempo da mesma gravação" : "certa, tempo de outra gravação";
 }
 

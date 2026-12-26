@@ -33,6 +33,7 @@ mod cross_validation_tests {
                 })
                 .collect(),
             calibration_offset_ms: 0,
+            length_ms: None,
         }
     }
 
@@ -136,6 +137,7 @@ mod wrong_track_guard_tests {
             current_line_id: None,
             lines: lines(texts),
             calibration_offset_ms: 0,
+            length_ms: None,
         }
     }
 
@@ -287,6 +289,7 @@ mod wrong_track_guard_tests {
             current_line_id: None,
             lines: vec![],
             calibration_offset_ms: 0,
+            length_ms: None,
         };
         assert!(
             !matches!(
@@ -616,6 +619,7 @@ mod lrclib_content_recall_bypass {
                 })
                 .collect(),
             calibration_offset_ms: 0,
+            length_ms: None,
         }
     }
 
@@ -964,6 +968,27 @@ mod resolver_tests {
         ] {
             let (r, _dir) = resolver(StaticProvider("lrclib", other_lyrics("lrclib", 4, false, exact)), StaticProvider("netease", other_lyrics("netease", longer, true, netease_exact)));
             assert_eq!(r.resolve(&request()).await.origin, origin, "{exact} {netease_exact} {longer}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn of_one_text_the_one_with_the_times_of_what_plays_wins() {
+        let of_length = |source: &str, length_ms, exact| {
+            let mut hit = hit(source).unwrap();
+            hit.document.length_ms = length_ms;
+            hit.exact = exact;
+            Some(hit)
+        };
+        // The track is of 214 s.
+        for (lrclib, netease, exact, origin) in [
+            (Some(214_000), Some(214_000), true, ResolutionOrigin::Lrclib),
+            (Some(198_000), Some(215_000), true, ResolutionOrigin::NetEase),
+            (Some(198_000), Some(215_000), false, ResolutionOrigin::Lrclib), // it only resembles the track
+            (Some(198_000), Some(240_000), true, ResolutionOrigin::Lrclib),
+            (None, Some(214_000), true, ResolutionOrigin::Lrclib),
+        ] {
+            let (r, _dir) = resolver(StaticProvider("lrclib", of_length("lrclib", lrclib, true)), StaticProvider("netease", of_length("netease", netease, exact)));
+            assert_eq!(r.resolve(&request()).await.origin, origin, "{lrclib:?} {netease:?} {exact}");
         }
     }
 

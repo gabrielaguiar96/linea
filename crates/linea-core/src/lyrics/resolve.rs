@@ -18,6 +18,9 @@ use crate::types::{doc_relevance_score, song_title_recall, LyricDocument, Lyrics
 /// Per-provider budget: lyrics must reach the screen in < 3 s (spec goal 1).
 pub const PROVIDER_BUDGET: Duration = Duration::from_millis(2800);
 
+/// Two texts that share this much of their words are of one song, whoever wrote them down.
+const SAME_TEXT: f64 = 0.5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ResolutionOrigin {
@@ -156,11 +159,13 @@ impl Resolver {
 
         let selected = match (netease_hit.filter(|_| !instrumental).and_then(stands), lrclib_doc) {
             (Some((netease, netease_sure)), Some((lrclib, lrclib_sure))) => {
-                let disagree = lyrics_text_overlap_score(&netease, &lrclib) < 0.3;
+                let alike = lyrics_text_overlap_score(&netease, &lrclib);
                 // Two texts: the surer one, and between two as sure the more complete.
-                let netease_wins = (netease_sure, netease.lines.len()) > (lrclib_sure, lrclib.lines.len());
-                // One text: LRCLIB has the better timing.
-                Some(if disagree && netease_wins { netease } else { lrclib })
+                let better_text = alike < 0.3 && (netease_sure, netease.lines.len()) > (lrclib_sure, lrclib.lines.len());
+                // One text, as sure: the one with the times of the recording that plays. The length chooses between two clocks,
+                // never between two songs. Otherwise LRCLIB's times are the better ones.
+                let better_times = alike >= SAME_TEXT && netease_sure >= lrclib_sure && netease.times_are_of(track.duration_ms) && !lrclib.times_are_of(track.duration_ms);
+                Some(if better_text || better_times { netease } else { lrclib })
             }
             (netease, lrclib) => lrclib.or(netease).map(|(document, _)| document),
         };

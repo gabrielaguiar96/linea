@@ -15,7 +15,7 @@ pub fn normalize_cache_part(value: &str) -> String {
 /// v6 drops the lyrics of the version for one voice kept for a duet (`crate::guests`); v7 drops
 /// what was chosen before names were compared in every script (`crate::text`), and v8 before two artists with a word in common
 /// were told apart (`crate::artist`): a song may have another's.
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 8;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 9;
 
 pub fn cache_key_for_track(track: &LyricsTrackRequest) -> String {
     let featured_artists = track
