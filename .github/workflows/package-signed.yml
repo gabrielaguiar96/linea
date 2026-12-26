@@ -1,0 +1,20 @@
+# The packages signed as a release's are, with the repository's keys, to look at them with no tag. By hand, and never for a
+# pull request, which has none of those keys. Nothing is published.
+name: package-signed
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: package-signed-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    uses: ./.github/workflows/packages.yml
+    with:
+      release: true
+    secrets: inherit
