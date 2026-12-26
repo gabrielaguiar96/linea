@@ -19,7 +19,6 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import Welcome from "./Welcome.svelte";
   import { type Account, accountOf, adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, type UpdateNotice } from "./home";
 
   /**
@@ -42,8 +41,6 @@
     onPlayed,
     onSong,
     onAccount,
-    welcome = false,
-    onWelcomed,
     onSignOut,
     onPlayPause,
     onPrevious,
@@ -70,7 +67,6 @@
     onAccount: (account: Account) => void;
     /** How Linea is used is still to be said. */
     welcome?: boolean;
-    onWelcomed: () => void;
     onSignOut: () => void;
     onPlayPause: () => void;
     onPrevious: () => void;
@@ -268,9 +264,8 @@
   data-home={shows}
   data-tauri-drag-region
 >
-  {#if welcome && !song && shows !== "failed"}<Welcome onClose={onWelcomed} />{/if}
   {#if shows === "failed"}
-    <div class="failed"><StateMessage title={t("homeFailed")} detail={song ? null : t("playSomething")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
+    <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
   {:else if shows === "loading"}
     <div class="wait" role="status" aria-label={t("homeLoading")}>
       {#each [0, 1] as shelf (shelf)}

@@ -22,7 +22,7 @@ type Size = { width: number; height: number };
  * queue) or for the "Try again" pill.
  */
 export const COMPACT_SIZES = {
-  idle: { width: 320, height: 300 },
+  idle: { width: 320, height: 252 },
   nolyrics: { width: 320, height: 488 },
   open: { width: 320, height: 528 },
 } as const;

@@ -235,8 +235,6 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home" | "attached";
   /** O Início, sem rede. */
   home?: HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice };
-  /** O Início ainda diz como se usa o Linea (primeira abertura). */
-  welcome?: boolean;
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -589,8 +587,6 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** Nada tocando (tela 5, 320×528): a capa vazia, os dois textos e o botão do YouTube. */
   /** O Início: as prateleiras, com uma música tocando, entrando, falhou e ainda sem nada. */
   home: { ...HOME_BASE, name: "home" },
-  "home-welcome": { ...HOME_BASE, name: "home-welcome", welcome: true },
-  "home-welcome-loading": { ...HOME_BASE, name: "home-welcome-loading", welcome: true, home: { ...HOME_SHELVES, shelves: [], fresh: false } },
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
   "home-song-account": { ...HOME_BASE, name: "home-song-account", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true } },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
@@ -626,7 +622,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "idle-extension": { ...BASE, name: "idle-extension", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle", invited: true },
   /** Sem letra (tela 6, 320×528): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */
   nolyrics: { ...BASE, name: "nolyrics", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none" },
-  /** A letra não carregou: "A letra não carregou · Verifique sua conexão" e a pílula "Tentar de novo". */
+  /** A letra não carregou: "A letra não carregou" e a pílula "Tentar de novo". */
   "nolyrics-stalled": {
     ...BASE,
     name: "nolyrics-stalled",

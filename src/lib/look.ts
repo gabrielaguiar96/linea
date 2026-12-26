@@ -507,7 +507,6 @@ export const IDLE = {
   background: `radial-gradient(275px 232px at 64px 0, #334598, ${IDLE_BASE}) ${IDLE_BASE}`,
   /** Below the top bar, before the note. */
   top: 14,
-  /** The Portuguese sentence breaks before "e a letra", as drawn: "… player e" is 267 px. */
   sideX: 28,
   /** The note, an outline with no box round it, and the white of its strokes. */
   note: 44,
@@ -516,10 +515,7 @@ export const IDLE = {
   noteGap: 13,
   titlePx: 20,
   titleWeight: 700,
-  detailGap: 10,
-  detailPx: 14,
-  detailAlpha: 0.6,
-  /** The pill under the text; 48 px stay under it at 320 × 300, as drawn. */
+  /** The pill under the text; 48 px stay under it at 320 × 252. */
   buttonGap: 20,
   button: 40,
   /** The way to the browser's extension, a quiet line under the pill. */

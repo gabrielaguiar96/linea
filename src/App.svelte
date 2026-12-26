@@ -374,8 +374,6 @@
     void invoke("set_settings", { settings: next });
   }
 
-  const welcomed = () => void (fixture || settings.welcomed || saveSettings({ ...settings, welcomed: true }));
-
   /** The sizes to go back to from a mini-player or from Home, the window's own then among them, whoever gave it. Never
    *  saved: only a drag of the border chooses a size to remember (`look`). */
   let away: Settings | null = null;
@@ -897,8 +895,6 @@
     const [silent, away] = [!began, !view.player?.shown || view.player.current === null];
     view = applyState(view, next);
     began = begins(began, view);
-    // Another player's song: how Linea is used needs no saying any more.
-    if (began && view.title !== null && !view.player?.shown) welcomed();
     // Linea's player takes over, from a cover or the tray: on to its own song, which the state may not have yet, never to
     // what was left paused elsewhere. Or another player began, and its lyrics are what the window is for.
     if (view.player?.shown) {
@@ -1080,8 +1076,6 @@
               onPlayed={goOn}
               onSong={() => goOn(null)}
               onAccount={(is) => (account = is)}
-              welcome={fixture ? fixture.welcome === true : settingsLoaded && !settings.welcomed}
-              onWelcomed={welcomed}
               onSignOut={signOut}
               onPlayPause={() => act({ kind: "playPause" })}
               onPrevious={() => act({ kind: "previous" })}

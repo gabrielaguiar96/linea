@@ -313,34 +313,6 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await surface(app)).toBe("bar");
   }, 2 * HANG);
 
-  const welcomes = async (app: ReturnType<typeof start>) => ((await app.ctl("eval", "String(document.querySelector('[data-home-welcome]') !== null)")).output as { value: string } | null)?.value;
-  const welcomed = (app: ReturnType<typeof start>) => {
-    try {
-      return (JSON.parse(readFileSync(join(app.config, "settings.json"), "utf8")) as { welcomed?: boolean }).welcomed === true;
-    } catch {
-      return false; // none yet
-    }
-  };
-
-  test("the_first_home_says_how_linea_is_used_until_it_is_closed", async () => {
-    const app = start();
-    await opensAt(app, "the first time", HOME_SIZE);
-    expect([await surface(app), await welcomes(app), welcomed(app)]).toEqual(["home", "true", false]);
-    expect((await app.ctl("click", "[data-action=closeWelcome]")).code).toBe(0);
-    expect(await until(async () => (await welcomes(app)) === "false" && welcomed(app))).toBe(true);
-    const again = start({ settings: { welcomed: true } });
-    await opensAt(again, "the second time", HOME_SIZE);
-    expect([await surface(again), await welcomes(again)]).toEqual(["home", "false"]);
-  }, 2 * HANG);
-
-  test("a_song_of_another_player_leaves_nothing_to_say_at_home", async () => {
-    const app = start();
-    await opensAt(app, "the first time, then a song", HOME_SIZE);
-    expect([await welcomes(app), welcomed(app)]).toEqual(["true", false]);
-    await plays(app, THE_CURE);
-    expect(await until(async () => (await surface(app)) === "column" && welcomed(app))).toBe(true);
-  }, 2 * HANG);
-
   test("a_track_with_lyrics_opens_at_the_tall_size", async () => {
     const app = start({ playing: THE_CURE });
     await opensAt(app, "with lyrics", TALL);

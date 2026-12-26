@@ -139,12 +139,12 @@ done
 waitSize 712 470
 shoot home
 # Another player's track takes the window from Home, and gone, it leaves "nothing playing": the mini-player at its
-# smallest (320 × 300, `COMPACT_SIZES`).
+# smallest (320 × 252, `COMPACT_SIZES`).
 ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null
 ctl wait --state found --timeout 10000 >/dev/null
 waitSize 600 600
 ctl fake --clear >/dev/null
-waitSize 320 300
+waitSize 320 252
 shoot idle 1
 # The search over the idle screen: it takes the idle text's place (never drawn under it).
 typeSearch() {
@@ -159,7 +159,7 @@ waitSize 320 528
 typeSearch
 shoot idle-search
 ctl click "[data-player-tab=search]" >/dev/null
-waitSize 320 300
+waitSize 320 252
 # A dark cover, then a light one: the lyrics must stay legible on both.
 for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; do
   title="${track%%|*}"; rest="${track#*|}"; artist="${rest%%|*}"; tone="${rest#*|}"
@@ -221,7 +221,7 @@ shoot nolyrics 3
 # the right of the panel off the screen) nor taller than 660. 760 × 423 is the narrowest with the clip beside, where the
 # video is at its 480 × 270 minimum. The items carry the fake's pictures (its `i.ytimg.com`-shaped frames).
 ctl fake --clear >/dev/null
-waitSize 320 300
+waitSize 320 252
 ctl player add --id lineaplong1 --title "Linea player long" --channel "Linea E2E" --duration 120000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" --pair lineasong01 --pair-duration 20000 --pair-thumbnail "$LINEA_INNERTUBE_URL/yt3/lineasong01=w544-h544-l90-rj" >/dev/null
 ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay02/hq720.jpg" >/dev/null
 # The first item is a song with its clip, which starts with the song (the first choice) and goes on in the clip once asked
