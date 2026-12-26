@@ -118,7 +118,9 @@ export const MARKED_BOXES = `(() => {
     const color = colorOf(el);
     for (let a = el; a; a = a.parentElement) color.a *= +getComputedStyle(a).opacity;
     const text = el.getAttribute("aria-label") || el.textContent.trim().replace(/\\s+/g, " ").slice(0, 40) || el.tagName.toLowerCase();
-    const topBar = document.querySelector("[data-optic=top-bar]");
+    // The one in use: the first opening has its own, over the Home's.
+    const topBars = [...document.querySelectorAll("[data-optic=top-bar]")];
+    const topBar = topBars.find((bar) => !bar.closest("[inert]")) ?? topBars[0];
     const scroller = el.closest("[data-fade-top]");
     const sr = scroller && scroller.getBoundingClientRect();
     out.push({

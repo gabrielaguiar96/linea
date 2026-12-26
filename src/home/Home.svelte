@@ -41,6 +41,7 @@
     onPlayed,
     onSong,
     onAccount,
+    onCovers,
     onSignOut,
     onPlayPause,
     onPrevious,
@@ -65,8 +66,8 @@
     onSong: () => void;
     /** Whose Home it is, whenever that changes: the way in or out is in the window's bar. */
     onAccount: (account: Account) => void;
-    /** How Linea is used is still to be said. */
-    welcome?: boolean;
+    /** The first covers there are, whenever they change. */
+    onCovers?: (urls: readonly string[]) => void;
     onSignOut: () => void;
     onPlayPause: () => void;
     onPrevious: () => void;
@@ -109,6 +110,10 @@
     return () => {
       cancelled = true;
     };
+  });
+  $effect(() => {
+    const urls = (home?.shelves ?? []).flatMap((shelf) => shelf.items.flatMap((item) => item.thumbnailUrl ?? []));
+    onCovers?.(urls.slice(0, 3));
   });
   /** The list whose songs are on their way, and the one that did not open. */
   let opening = $state<string | null>(null);

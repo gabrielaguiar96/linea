@@ -6,7 +6,8 @@
  * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
 
-import type { HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
+import type { Account, HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
+import type { Offer, Scene, Shown } from "../onboarding/onboarding";
 import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
 import { instrumentalDisplayLines } from "./instrumental";
@@ -235,6 +236,8 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home" | "attached";
   /** O Início, sem rede. */
   home?: HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice };
+  /** A primeira abertura sobre o Início: uma cena dela, parada, no instante `ms` da música. */
+  onboarding?: { scene: Scene; shown?: Shown; ms?: number; offer?: Offer; account?: Account };
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -618,6 +621,16 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
   "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },
   "home-loading": { ...HOME_BASE, name: "home-loading", home: { ...HOME_SHELVES, shelves: [] } },
+  "onboarding-mark": { ...HOME_BASE, name: "onboarding-mark", onboarding: { scene: "mark" } },
+  "onboarding-lyric": { ...HOME_BASE, name: "onboarding-lyric", onboarding: { scene: "lyric", ms: 8_900 } },
+  "onboarding-one": { ...HOME_BASE, name: "onboarding-one", onboarding: { scene: "forms", shown: "one", ms: 8_900 } },
+  "onboarding-two": { ...HOME_BASE, name: "onboarding-two", onboarding: { scene: "forms", shown: "two", ms: 8_900 } },
+  "onboarding-bar": { ...HOME_BASE, name: "onboarding-bar", onboarding: { scene: "forms", shown: "bar", ms: 8_900 } },
+  "onboarding-strip": { ...HOME_BASE, name: "onboarding-strip", onboarding: { scene: "forms", shown: "strip", ms: 8_900, offer: "new" } },
+  "onboarding-places": { ...HOME_BASE, name: "onboarding-places", onboarding: { scene: "places" } },
+  /** Com a extensão na loja, e a conta já conectada. */
+  "onboarding-places-store": { ...HOME_BASE, name: "onboarding-places-store", onboarding: { scene: "places", offer: "new", account: "in" } },
+  "onboarding-play": { ...HOME_BASE, name: "onboarding-play", onboarding: { scene: "play", ms: 700 } },
   idle: { ...BASE, name: "idle", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle" },
   "idle-extension": { ...BASE, name: "idle-extension", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle", invited: true },
   /** Sem letra (tela 6, 320×528): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */

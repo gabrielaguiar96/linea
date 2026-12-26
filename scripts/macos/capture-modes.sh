@@ -31,6 +31,7 @@ mkdir -p "$OUT"
 # The lyrics come from a local LRCLIB and NetEase (tests/e2e/lyrics-fake.ts, `CAPTURE_TRACKS`) for the
 # app's whole life, so the waits below measure the app, never the network (AGENTS.md).
 export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1
+echo '{"onboarded":true}' >"$LINEA_CONFIG_DIR/settings.json" # not on the first opening (`src/onboarding/`)
 export LINEA_YTMUSIC_URL=http://127.0.0.1:17916
 export LINEA_INNERTUBE_URL=http://127.0.0.1:17914
 export LINEA_LRCLIB_URL=http://127.0.0.1:17915 LINEA_NETEASE_URL=http://127.0.0.1:17915 LINEA_ITUNES_URL=http://127.0.0.1:17915

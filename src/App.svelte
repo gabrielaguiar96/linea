@@ -49,6 +49,8 @@
   import Home from "./home/Home.svelte";
   import { type Account, begins, HOME_MIN, HOME_SIZE, SHEET, type SignIn } from "./home/home";
   import SignInSheet from "./home/SignInSheet.svelte";
+  import Onboarding from "./onboarding/Onboarding.svelte";
+  import { type Offer, type Scene, untouched } from "./onboarding/onboarding";
   import RegularWindow from "./player/RegularWindow.svelte";
   import { createSearchSession } from "./player/search";
 
@@ -123,6 +125,8 @@
   const onHome = !fixture || fixture.surface === "home" || fixture.withHome ? goHome : undefined;
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
+  /** The first opening, over Home, until the person goes on; then on its way out, over what is next. */
+  let onboarding = $state<"on" | "leaving" | null>(fixture?.onboarding ? "on" : null);
   /** The sheet of Google's sign-in, over Home and over nothing else. */
   let signIn = $state<SignIn>(fixture?.signIn ?? "closed");
   /** The window is on the browser's video, or on its way there or back (`strip`): Rust has it, and nothing here sizes it. */
@@ -478,14 +482,45 @@
       atHome = true;
       if (panels.panel === "search") panels.panel = "lyrics"; // Home has its own, and no 🔍 to close this one
     });
-    await getCurrentWindow().setMinSize(new LogicalSize(HOME_MIN.width, HOME_MIN.height));
+    await leastHome();
+  }
+  /** The least the window may be there; the first opening is never drawn smaller than it is. */
+  function leastHome() {
+    const least = onboarding === "on" ? HOME_SIZE : HOME_MIN;
+    return getCurrentWindow().setMinSize(new LogicalSize(least.width, least.height));
+  }
+
+  // --- The first opening (`onboarding/`): over Home, which is the window's screen all along ---
+  let onboardingScene = $state<Scene>("mark");
+  /** Its last word: it is not seen again. */
+  const saidOnce = (sizes: Settings = settings) => saveSettings({ ...sizes, onboarded: true });
+  /** On to Home, to pick a song. `form`: the one the person picked for the window, if any. */
+  function onboardingHome(form: Form | null) {
+    if (fixture || onboarding !== "on") return;
+    if (homeFrom !== null && form !== null) homeFrom.form = form;
+    [going, wentHome, onboarding] = [null, true, null];
+    saidOnce();
+    inWindow(async () => atHome && (await leastHome()));
+  }
+  /** On to the song that plays. Who never had a form of their own sees it in two columns, in the window as it is. */
+  function onboardingSong(form: Form | null) {
+    if (fixture || onboarding !== "on" || homeFrom === null) return;
+    homeFrom.form = form ?? (untouched(settings) ? "two" : homeFrom.form);
+    if (homeFrom.form === "two" && settings.lastWideSize === null) away = { ...settings, lastWideSize: [size.width, size.height] };
+    saidOnce();
+    onboarding = "leaving";
+    going = { to: null, before: view.videoId };
+  }
+  function onboardingGone() {
+    onboarding = null;
+    inWindow(async () => atHome && (await leastHome())); // the song ended before it had the window
   }
 
   /** On to a song's own screen, once the state has it: nothing playing is never seen on the way. */
   function goOn(to: string | null) {
     if (atHome && !fixture) going = { to, before: view.videoId };
   }
-  const goesOn = $derived(atHome && going !== null && hasTrack && (going.to === null || view.videoId === going.to || view.videoId !== going.before));
+  const goesOn = $derived(atHome && onboarding !== "on" && going !== null && hasTrack && (going.to === null || view.videoId === going.to || view.videoId !== going.before));
   $effect(() => {
     if (goesOn && opened) inWindow(leaveHome);
   });
@@ -670,7 +705,7 @@
   /** The window goes to the video, stays while it is wanted there, and comes back as it was. Every other change of the window
    *  waits for all of it (`inWindow`). */
   async function strip() {
-    if (!stripWanted || atHome) return;
+    if (!stripWanted || atHome || onboarding !== null) return;
     lent = true;
     try {
       await veil(true);
@@ -707,19 +742,29 @@
   /** Rust is told from the start, once the page can hear it back. */
   let hears = $state(false);
   $effect(() => {
-    if (hears) void invoke("strip_home", { atHome }).catch(() => {});
+    if (hears) void invoke("strip_home", { atHome: atHome || onboarding !== null }).catch(() => {});
   });
 
-  /** Who never had the browser's extension is told of it, where nothing plays: Rust says who. */
-  let invited = $state(fixture?.invited ?? false);
+  /** Who never had the browser's extension is told of it, where nothing plays and as Linea first opens: Rust says who. */
+  let offer = $state<Offer>(fixture?.onboarding?.offer ?? (fixture?.invited ? "new" : "none"));
+  const askOffer = () => void invoke<Offer>("extension_offer").then((is) => (offer = is), () => {});
   $effect(() => {
-    if (!fixture && surface === "idle") void invoke<boolean>("extension_invited").then((is) => (invited = is), () => {});
+    if (!fixture && (surface === "idle" || onboarding === "on")) askOffer();
   });
+  // Installed meanwhile, in the browser: its card says so by itself.
+  $effect(() => {
+    if (fixture || onboarding !== "on" || onboardingScene !== "places" || offer !== "new") return;
+    const again = setInterval(askOffer, 1_500);
+    return () => clearInterval(again);
+  });
+  const openExtension = () => void (fixture || invoke("open_extension_page"));
 
   /** Whose Home is on the screen, once it says. */
-  let account = $state<Account | null>(null);
+  let account = $state<Account | null>(fixture?.onboarding?.account ?? null);
+  /** Its first covers. */
+  let homeCovers = $state.raw<readonly string[]>([]);
   $effect(() => {
-    if (surface !== "home") account = null; // it may change meanwhile, from the tray
+    if (surface !== "home" && !fixture) account = null; // it may change meanwhile, from the tray
   });
   const onSignIn = () => void (fixture || invoke("music_sign_in"));
   const signOut = () => void (fixture || invoke("music_sign_out"));
@@ -751,7 +796,7 @@
     }
     const { before: old, asked } = sheetWindow!;
     sheetWindow = null;
-    await setMinSize(HOME_MIN);
+    await leastHome();
     if (restoreStillValid(before, asked)) await resize(old);
   }
 
@@ -774,7 +819,9 @@
       settings = { ...FIRST_SETTINGS, ...saved };
       size = tall;
       held = first;
-      const home = first !== null && !first.player?.shown && !begins(false, applyState(initialView, first));
+      // The first time of all, whatever plays; but Linea's own player, opened by the tray, has something to show already.
+      if (!settings.onboarded && !first?.player?.shown) onboarding = "on";
+      const home = onboarding === "on" || (first !== null && !first.player?.shown && !begins(false, applyState(initialView, first)));
       settingsLoaded = true;
       // As it was closed: the bar, or a tall form at its size. With nothing playing, at Home, which leads there.
       const form: Form = settings.dockLocked ? "bar" : settings.twoColumns ? "two" : "one";
@@ -1040,7 +1087,7 @@
       {onHome}
     />
   {:else}
-    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined} inert={sheetShown}>
+    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined} inert={sheetShown || onboarding === "on"}>
       <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
            the lyrics' place. -->
       <RegularWindow
@@ -1063,19 +1110,20 @@
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
-            <IdleScreen onOpenHome={goHome} onOpenExtension={invited ? () => void (fixture || invoke("open_extension_page")) : undefined} />
+            <IdleScreen onOpenHome={goHome} onOpenExtension={offer === "new" ? openExtension : undefined} />
           {:else if surface === "home"}
             <Home
               width={size.width}
               height={size.height}
               ad={player?.shown === true && player.ad}
-              covered={sheetShown}
+              covered={sheetShown || onboarding === "on"}
               given={fixture?.home ?? null}
               {panel}
               song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
-              onAccount={(is) => (account = is)}
+              onAccount={(is) => (account = fixture?.onboarding?.account ?? is)}
+              onCovers={(urls) => (homeCovers = urls)}
               onSignOut={signOut}
               onPlayPause={() => act({ kind: "playPause" })}
               onPrevious={() => act({ kind: "previous" })}
@@ -1118,6 +1166,30 @@
       </div>
     {/if}
   {/if}
+  <!-- Over whatever screen the window has: it opens onto the song's. -->
+  {#if onboarding !== null}
+    <Onboarding
+      windowSize={size}
+      active={opened && !hidden}
+      covered={sheetShown}
+      {account}
+      {signIn}
+      {offer}
+      covers={homeCovers}
+      playing={!fixture && hasTrack && transportPlaying(view)}
+      lyricsKnown={lyricsPhase === "found" || lyricsPhase === "none"}
+      revealed={onboarding === "leaving" && still && surface !== "home"}
+      given={fixture?.onboarding ?? null}
+      {onSignIn}
+      onExtension={openExtension}
+      onHide={hideWindow}
+      onMinimize={minimizeWindow}
+      onScene={(scene) => (onboardingScene = scene)}
+      onHome={onboardingHome}
+      onSong={onboardingSong}
+      onGone={onboardingGone}
+    />
+  {/if}
 </main>
 
 <style>
@@ -1136,6 +1208,7 @@
   }
   .over {
     position: absolute;
+    z-index: 40;
     inset: 0;
   }
 </style>
