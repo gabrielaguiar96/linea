@@ -77,6 +77,13 @@ const PILL_PERCENT: DomFact[] = [
   { selector: "[data-sync-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
 ];
 
+/** The sync's pill, then the translation's, both whole. */
+const TWO_PILLS: DomFact[] = [
+  { selector: "[data-sync-status], [data-translation-status]", count: 2 },
+  { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
+  { selector: "[data-sync-status] + [data-translation-status] .pill__text", count: 1, text: "Traduzindo" },
+];
+
 /** No lyrics in the YouTube mode, with three items to come: the sentence, one section's heading and its rows. */
 const UP_NEXT_IN_PLACE: DomFact[] = [
   { selector: "[data-queue-intro]", count: 1, text: "Sem letra para esta música" },
@@ -113,6 +120,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-syncing", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-sync-done", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-two-pills", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: TWO_PILLS },
   { fixture: "playing-nocover", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   // A current line on six rows.
   { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },

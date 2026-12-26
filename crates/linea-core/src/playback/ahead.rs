@@ -1,5 +1,5 @@
 //! The next song of Linea's own player, made ready before it begins: its lyrics, which go in the cache they are always looked
-//! for in, and its cover. Only that: its audio and its words are its session's, once it plays. No other player says what
+//! for in, its cover, and what the lyrics say in the person's language. Only that: its audio and its words are its session's, once it plays. No other player says what
 //! comes next, so nothing is made ready of theirs.
 //!
 //! It never changes what is on the screen: the track's change has one owner ([`super::PlaybackHub::tick`]), which finds here
@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::hub::{request_of, since, CoverOwner, SyncTask};
+use super::translation::{Target, TranslationProvider, TranslationRequest};
 use crate::artwork::{ArtworkProvider, PictureAhead};
 use crate::lyrics::Resolver;
 use crate::player::NextUp;
@@ -24,18 +25,19 @@ pub(super) struct Wanted {
     title: String,
     artist: String,
     cover: CoverOwner,
+    translate: Option<Target>,
 }
 
 impl Wanted {
     /// `None` for a song that does not say yet all its lyrics are looked for with: without its length, nothing says whether the
     /// times found are its own, and what is kept is never asked for again.
-    pub(super) fn of(next: NextUp) -> Option<Self> {
+    pub(super) fn of(next: NextUp, translate: Option<Target>) -> Option<Self> {
         let NextUp { track, pair, picture } = next;
         let request = request_of(&track, pair.as_ref());
         if track.artist.trim().is_empty() || request.duration_ms.is_none_or(|length| length == 0) {
             return None;
         }
-        Some(Self { request, title: track.title, artist: track.artist, cover: CoverOwner::of(picture) })
+        Some(Self { request, title: track.title, artist: track.artist, cover: CoverOwner::of(picture), translate })
     }
 }
 
@@ -45,6 +47,7 @@ pub(super) struct Givers {
     pub(super) resolver: Arc<Resolver>,
     pub(super) artwork: Option<Arc<dyn ArtworkProvider>>,
     pub(super) pictures: Option<Arc<dyn PictureAhead>>,
+    pub(super) translation: Option<Arc<dyn TranslationProvider>>,
 }
 
 /// The one song that is made ready, or was.
@@ -82,4 +85,10 @@ async fn get_ready(wanted: Wanted, givers: Givers) {
         pictures.get_ready(url).await;
     }
     tracing::info!(ms = since(started), lyrics = ?lyrics.origin, cover = url.is_some(), "the next song was looked for");
+    // The last: it may take seconds, and the song has all it needs to begin without it.
+    if let (Some(provider), Some(target), Some(document)) = (&givers.translation, wanted.translate, &lyrics.document) {
+        if let Some(request) = TranslationRequest::of(document, target).ok().filter(|request| provider.speaks(request.language, target)) {
+            provider.translate(&request).await;
+        }
+    }
 }

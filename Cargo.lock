@@ -2215,6 +2215,7 @@ dependencies = [
  "linea-core",
  "linea-media",
  "linea-sync",
+ "linea-translate",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -2310,6 +2311,21 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "zip",
+]
+
+[[package]]
+name = "linea-translate"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "linea-core",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

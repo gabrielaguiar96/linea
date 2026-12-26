@@ -21,6 +21,8 @@
 #      page is: a local fake, tests/media/ytmusic-fake.ts; not given, a local address where nothing answers).
 #      LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL: the lyrics fake answers the cover searches
 #      too (tests/media/lrclib-fake.ts).
+#      LINEA_TRANSLATE_URL is where the translations are asked for (a local fake, tests/media/translate-fake.ts); without it a
+#      control build has none.
 #      LINEA_HEADLESS_WM=1 adds a window manager to the Xvfb (openbox, xvfb.sh).
 #      LINEA_HEADLESS_ONLY=1 prepares the Xvfb, the D-Bus session and the environment and runs the command
 #      without starting the app (scripts/macos/capture-modes.sh starts its own, after its fakes).

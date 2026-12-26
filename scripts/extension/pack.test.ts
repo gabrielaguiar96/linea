@@ -1,8 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { files, zip } from "./pack";
+
+setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
 const root = join(import.meta.dir, "../..");
 const json = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8"));

@@ -116,11 +116,11 @@ A retomada se sustenta. A letra sincronizada para qualquer música, em qualquer 
 
 11. **Tradução local** (`results/translation.md`):
    - O Opus-MT, previsto no plano, só serve para ES→PT (e, com ressalvas, EN→PT). Em KO e JA fica fraco.
-   - O Qwen3 4B Instruct (2,4 GB, Apache-2.0) traduz bem as cinco línguas. Na GPU leva 1,8–3,3 s por 16 linhas; só na CPU, 18–93 s.
+   - O Qwen3 4B Instruct (2,4 GB, Apache-2.0) traduz bem as cinco línguas (só nesta amostra: às cegas, em 2026-12-26, acerta 35 a 52 % dos versos em KO, JA e ZH; `results/translation.md`). Na GPU leva 1,8–3,3 s por 16 linhas; só na CPU, 18–93 s.
 
 ## Próximos passos
 
-- **Tradução, decidido pelo dono (2026-12-06):** híbrido por língua. Opus-MT para ES/EN→PT e Qwen3 4B para KO/JA/ZH→PT (spec 4.6).
+- **Tradução, decidido pelo dono (2026-12-26):** pela internet, por um servidor do Linea com o Claude Haiku 5.5 (spec 4.6). Antes (2026-12-06), híbrido local: Opus-MT para ES/EN→PT e Qwen3 4B para KO/JA/ZH→PT.
 - **Player oficial no WKWebView (Mac) e no WebView2 (Windows):** precisa de uma máquina que o YouTube não bloqueie, porque a máquina Windows de testes foi apagada.
 - **Lacunas:**
   - uma faixa PT-BR com LRCLIB errado;

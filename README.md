@@ -69,9 +69,9 @@ speech model, about 500 MB, once. The lyrics stay on screen meanwhile, with the 
 
 ## Privacy
 
-Linea has no telemetry, no analytics and no server of its own. It does not use the microphone or record your computer's sound.
+Linea has no telemetry and no analytics. Its one server translates lyrics, only once you turn that on in the tray, and keeps nothing about who asks. It does not use the microphone or record your computer's sound.
 
-**On your computer:** the speech recognition, the timing and the romanization. Lyrics, covers and the words heard in each
+**On your computer:** the speech recognition, the timing and the romanization. Lyrics, their translation, covers and the words heard in each
 song are kept in a local cache, and so are your queue, Home's last shelves and, if you sign in, YouTube Music's session. The
 audio downloaded to time a song is deleted once it is decoded.
 
@@ -80,6 +80,7 @@ audio downloaded to time a song is deleted once it is decoded.
 | What for | Who is asked | With what |
 |---|---|---|
 | Lyrics | [LRCLIB](https://lrclib.net), NetEase Cloud Music; YouTube Music when the song is a YouTube video they do not have | The title and artist, the length, or the video's id |
+| The translation, if you turn it on | Linea's own server, which has the lyrics translated by Anthropic's Claude and keeps the result for everyone | Which lyrics they are, by their number in LRCLIB or NetEase, and the language you want. Never a text, nor who you are |
 | Covers | Apple's iTunes Search; YouTube's pictures for what comes from there | The title and artist |
 | The audio that times the lyrics | YouTube: Linea searches it for the same recording and downloads it, or the captions written for it, with [yt-dlp](https://github.com/yt-dlp/yt-dlp). For a song Linea itself plays, the audio may come from its own YouTube Music page | The title and artist, or the video's id |
 | Home, search and playing | YouTube Music: its search, and its own page, opened inside Linea; Home is also what opens when nothing is playing | What you search for and do there. Google's terms and privacy policy apply |

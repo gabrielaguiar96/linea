@@ -54,7 +54,7 @@
     nextLine={nextLyricLine(lines, index)}
     lineEndsAtMs={instrumentalEndsAtMs(lines, index)}
     wordIndex={surface === "bar" ? currentWordIndex(lines, fixture.currentLineId, fixture.positionMs) : null}
-    pill={null}
+    pills={[]}
     aux={fixture.aux ?? null}
     phase="found"
     cause="track"

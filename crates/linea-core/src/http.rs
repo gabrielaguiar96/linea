@@ -22,7 +22,7 @@ impl From<reqwest::Error> for ReadError {
 }
 
 /// The body, read piece by piece and given up on once past `max`: one with no declared length never lands whole in memory.
-pub(crate) async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, ReadError> {
+pub async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, ReadError> {
     if let Some(declared) = response.content_length().filter(|declared| *declared > max as u64) {
         return Err(ReadError::TooBig(declared as usize));
     }

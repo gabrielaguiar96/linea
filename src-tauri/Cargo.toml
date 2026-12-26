@@ -22,6 +22,7 @@ serde_json = "1"
 linea-core = { path = "../crates/linea-core" }
 linea-media = { path = "../crates/linea-media" }
 linea-sync = { path = "../crates/linea-sync" }
+linea-translate = { path = "../crates/linea-translate" }
 async-trait = "0.1"
 # The page's audio comes as text (ytmusic::audio).
 base64 = "0.23"

@@ -1,8 +1,10 @@
 // When run-app.ts refuses to open the app: every case ends before anything starts.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+setDefaultTimeout(60_000); // for a program that hangs, not for a busy machine
 
 function refused(env: Record<string, string>): { code: number; said: string } {
   const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("LINEA_")));

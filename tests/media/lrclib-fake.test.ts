@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { startLrclibFake } from "./lrclib-fake";
 
-const PORT = 17931;
+// Not the bridge's (17931): a Linea may be open on this machine.
+const PORT = 17939;
 const fake = startLrclibFake(PORT, [
   { title: "Plain", artist: "A", durationMs: 1000, lrc: "" },
   { title: "Photo", artist: "B", durationMs: 1000, lrc: "", coverFile: "tests/fixtures/covers/dirty-wings.jpg" },

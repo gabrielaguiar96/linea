@@ -66,9 +66,11 @@ mod tests {
 
     #[test]
     fn routes_what_goes_under_the_lyrics() {
-        let change = |romanize| Ok(ControlRequest::Aux(crate::aux_settings::AuxChange { romanize }));
-        assert_eq!(route("POST", "/__linea_control/aux", r#"{"romanize":false}"#), change(Some(false)));
-        assert_eq!(route("POST", "/__linea_control/aux", "{}"), change(None));
+        use crate::aux_settings::AuxChange;
+        let change = |change| Ok(ControlRequest::Aux(change));
+        assert_eq!(route("POST", "/__linea_control/aux", r#"{"romanize":false}"#), change(AuxChange { romanize: Some(false), ..Default::default() }));
+        assert_eq!(route("POST", "/__linea_control/aux", r#"{"translate":true}"#), change(AuxChange { translate: Some(true), ..Default::default() }));
+        assert_eq!(route("POST", "/__linea_control/aux", "{}"), change(AuxChange::default()));
         assert!(route("POST", "/__linea_control/aux", r#"{"romanize":"no"}"#).is_err());
     }
 

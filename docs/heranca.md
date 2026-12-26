@@ -64,6 +64,8 @@ O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` do repo
 | `asr/` (`crisp.rs`, `provision.rs`, `system.rs`, `mod.rs`) | novos: servidor CrispASR residente e supervisionado, download conferido do modelo e do binário, regra Vulkan/CPU | `asr/tests.rs` |
 | `session/` (`mod.rs`, `coverage.rs`, `cache.rs`, `lang.rs`) | novos: a sessão por faixa, os pedaços a partir do playhead, as palavras guardadas por upload, a língua da letra | `session/tests.rs` |
 | `on_demand.rs` | novo: recurso iniciado no primeiro uso | `on_demand::tests` |
+| `crates/linea-translate/`, `server/translate/` | novos (plano 6): o pedido ao servidor da tradução, com o cache em disco, e o servidor. A regra de esconder a tradução igual à linha vem do LyricFever (MIT), só a ideia | `linea-translate` `tests.rs`, `server/translate/tests/` |
+| `crates/linea-core/src/playback/translation.rs`, `src/lib/translationPill.ts` | novos (plano 6): a tradução no hub e a pílula dela. `src/lib/Pills.svelte` é o antigo `SyncPill.svelte` | `playback/tests/translation.rs`, `translationPill.test.ts`, `translation.e2e.test.ts` |
 | `crates/linea-proc/` | `src/unix.rs` vem de `linea ff4859c:crates/linea-media/src/mediaremote/stream.rs` (o vigia em `sh` do plano 2); `windows.rs` (Job Object) é novo | `linea-proc` `tests.rs` |
 | `src-tauri/src/control/local_audio.rs`, `tests/e2e/sync.e2e.test.ts`, `tests/media/lrclib-fake.ts`, `scripts/fixtures/make-sync-fixture.sh`, `scripts/headless/provision-sync-runtime.sh`, `examples/anchors.rs` | novos: o áudio local do build `control` (`fake --audio`), o LRCLIB e o NetEase falsos e o e2e da sincronia | `local_audio::tests`, `sync.e2e.test.ts` (1) |
 

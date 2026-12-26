@@ -32,8 +32,9 @@
   import { pictureAt } from "../player/thumb";
   import { type Stamp, stamped } from "./stamp";
   import StrokeIcon from "./StrokeIcon.svelte";
-  import SyncPill from "./SyncPill.svelte";
+  import Pills from "./Pills.svelte";
   import Transport from "./Transport.svelte";
+  import type { Pill } from "./translationPill";
   import { lyricSeekFraction } from "./transport";
   import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
 
@@ -75,7 +76,7 @@
     nextLine,
     lineEndsAtMs,
     wordIndex,
-    pill,
+    pills,
     aux = null,
     phase,
     cause,
@@ -128,8 +129,8 @@
     nextLine: string | null;
     lineEndsAtMs: number | null;
     wordIndex: number | null;
-    /** The pill over the lyrics (`cuedSyncPill`, App's, drawn by `syncPillKind`), or `null`. */
-    pill: { text: string; kind: "working" | "done" | "plain"; label?: string | null; percent?: number | null } | null;
+    /** The pills over the lyrics (App's): the audio sync's and the translation's, none, one or both. */
+    pills: Pill[];
     aux?: Record<string, string[]> | null;
     phase: LyricsPhase;
     cause: NoLyricsCause;
@@ -470,7 +471,7 @@
     const melts = 45 * Math.min(1, 4 * bar * (1 - bar));
     return `linear-gradient(to right, #000 ${100 - melts}%, transparent), linear-gradient(to bottom, #000 ${100 - melts}%, transparent)`;
   });
-  const pillShown = $derived(pill !== null && lines.length > 0 && !panelOpen && listShown);
+  const pillsShown = $derived(pills.length > 0 && lines.length > 0 && !panelOpen && listShown);
   const expandLabel = $derived(expandTo === "twoColumn" ? t("expandWide") : t("expandColumn"));
   const progressLook = $derived(shown === "column" ? COLUMN_BLOCK.progress : PROGRESS);
 </script>
@@ -580,7 +581,7 @@
             backdrop={shown === "column" ? "sharp" : "blurred"}
             anchor={lay.anchor}
             anchorEdge={lay.anchorEdge}
-            pill={pill !== null}
+            pill={pills.length > 0}
             reserveBand
             above={beyond.above}
             below={beyond.below}
@@ -600,9 +601,9 @@
         <LyricsStates {phase} {hasTrack} />
       {/if}
     </div>
-    {#if pillShown && pill !== null}
+    {#if pillsShown}
       <div class="lyrics__pill" style={boxOf(at.lyricsX, at.lyricsY, at.lyricsW, at.lyricsH)} style:opacity={listOpacity} style:visibility={listOpacity === 0 ? "hidden" : undefined}>
-        <SyncPill text={pill.text} label={pill.label ?? null} percent={pill.percent ?? null} kind={pill.kind} top={at.pillY - at.lyricsY} left={at.pillX - at.lyricsX} right={lay.right} centre={at.centre} measure={at.textW} sync />
+        <Pills {pills} top={at.pillY - at.lyricsY} left={at.pillX - at.lyricsX} right={lay.right} centre={at.centre} measure={at.textW} />
       </div>
     {/if}
   {/if}
@@ -808,9 +809,6 @@
   }
   .lyrics__pill {
     pointer-events: none;
-  }
-  .lyrics__pill > :global(*) {
-    pointer-events: auto;
   }
   .text,
   .bar-line {
