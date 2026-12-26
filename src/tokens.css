@@ -17,6 +17,16 @@
   font-display: block;
 }
 
+/* As vogais com tom do pinyin e as longas do japonês, que o arquivo de cima não tem: do latin-ext da mesma versão da
+   Inter. Um arquivo à parte, porque a extensão guarda uma cópia idêntica do outro. */
+@font-face {
+  font-family: "Linea Sans";
+  src: url("/fonts/inter-variable-pinyin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range: U+0101, U+0113, U+011B, U+012B, U+0144, U+0148, U+014D, U+016B, U+01CE, U+01D0, U+01D2, U+01D4, U+01D6, U+01D8, U+01DA, U+01DC, U+01F9, U+1E3F;
+}
+
 :root {
   /* `LineaDesign.Layout.panelRadius` */
   --panel-radius: 18px;

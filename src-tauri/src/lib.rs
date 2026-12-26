@@ -1,6 +1,7 @@
 mod app_exit;
 mod app_state;
 mod attached;
+mod aux_settings;
 mod bridge;
 mod captions;
 mod helpers;
