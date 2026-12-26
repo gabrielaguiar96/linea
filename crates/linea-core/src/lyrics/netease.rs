@@ -358,6 +358,7 @@ pub async fn fetch_lyrics(
             artist,
             synced: true,
             lines,
+            length_ms: song.duration,
             ..Default::default()
         },
     }))

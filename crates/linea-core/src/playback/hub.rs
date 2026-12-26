@@ -178,6 +178,8 @@ struct Current {
     /// The video that plays, when the source knows it, and the song's other recording.
     video_id: Option<String>,
     pair: Option<Pair>,
+    /// How long the recording that plays is, once the player says it.
+    playing_ms: Option<u64>,
     /// The times heard in each recording of this track, by its video (or by [`UNKNOWN`]), and the ones whose session ended.
     heard: HashMap<String, Vec<Option<u64>>>,
     done: HashSet<String>,
@@ -259,12 +261,27 @@ impl Current {
         self.stand_in && self.heard.is_empty()
     }
 
-    /// The lyrics as found, whose times are of the recording they were asked for (`request`), in the one that plays: by the
-    /// map, when it is the other one and there is a map.
+    /// Which recording the times of the lyrics as found are of. They were asked for one of the two (`request`), and may have
+    /// come with the times of the other, or of a third one: their length says it.
+    fn times_of(&self) -> TimesOf {
+        let Some(original) = &self.original else { return TimesOf::Another };
+        let mapped = self.pair.as_ref().filter(|pair| !pair.segments.is_empty());
+        let asked = self.request.as_ref().filter(|request| request.video_id.is_some() && request.video_id.as_ref() == mapped.map(|pair| &pair.video_id));
+        let other_ms = mapped.and_then(|pair| pair.duration_ms).or_else(|| asked?.duration_ms);
+        let of_other = original.times_are_of(other_ms);
+        match () {
+            _ if asked.is_some() && of_other => TimesOf::Other,
+            _ if original.times_are_of(self.playing_ms) => TimesOf::Playing,
+            _ if other_ms.is_some() && of_other => TimesOf::Other,
+            _ => TimesOf::Another,
+        }
+    }
+
+    /// The lyrics as found, with their times in the recording that plays: by the map, when they are of the other one. Times of
+    /// neither are kept: the audio starts from them.
     fn base(&self) -> Option<LyricDocument> {
         let original = self.original.as_ref()?;
-        let asked_for = self.request.as_ref().and_then(|request| request.video_id.as_ref());
-        let mapped = self.pair.as_ref().filter(|pair| original.synced && !pair.segments.is_empty() && Some(&pair.video_id) == asked_for);
+        let mapped = self.pair.as_ref().filter(|_| self.times_of() == TimesOf::Other);
         let moved = mapped.and_then(|pair| {
             let times = original.lines.iter().map(|line| pair.line_in_own(line.timestamp_ms?.saturating_add_signed(original.calibration_offset_ms)));
             timed(original, &times.collect::<Vec<_>>())
@@ -272,10 +289,26 @@ impl Current {
         Some(moved.unwrap_or_else(|| original.clone()))
     }
 
-    /// The lyrics with the best times there are of the recording that plays, or as found.
+    /// The lyrics with the best times there are of the recording that plays. With times of another one alone they are shown with
+    /// none, until its captions or its audio say them: a line lit at the wrong time is worse than no line lit.
     fn shown(&self) -> Option<LyricDocument> {
         let original = self.original.as_ref()?;
-        self.times().and_then(|times| with_times(original, &times)).or_else(|| self.base())
+        self.times().and_then(|times| with_times(original, &times)).or_else(|| {
+            let base = self.base()?;
+            Some(if self.times_of() == TimesOf::Another { base.untimed() } else { base })
+        })
+    }
+
+    /// What may come after the song: its other recording, and the length of the one that plays, which may change too. The
+    /// lyrics are shown again when that changes whose their times are.
+    fn learn(&mut self, np: Option<&NowPlaying>, pair: Option<Pair>, position_ms: Option<u64>) {
+        let before = self.times_of();
+        self.pair = pair;
+        self.playing_ms = np.and_then(known_length).or(self.playing_ms);
+        if self.lyrics.status == LyricsStatus::Found && self.times_of() != before {
+            tracing::info!(epoch = self.epoch, at_ms = since(self.detected_at), duration_ms = ?self.playing_ms, times_of = ?self.times_of(), "the lyrics have the times of another recording now");
+            self.show(position_ms);
+        }
     }
 
     /// The times heard in the recording that plays, else the ones heard in the other one and taken here by the map. The
@@ -334,6 +367,22 @@ impl Current {
         let (times, pair_times) = (self.heard.get(&video_id)?.clone(), self.heard.get(&pair.video_id)?.clone());
         Some(HeardLines { video_id, times, pair_id: pair.video_id.clone(), pair_times })
     }
+}
+
+/// The recording the times of some lyrics are of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TimesOf {
+    /// The one that plays, or nothing says otherwise.
+    Playing,
+    /// The song's other one, whose times a map takes to the one that plays.
+    Other,
+    /// None of the two.
+    Another,
+}
+
+/// The length of what plays. A player that reports 0 has not read it yet.
+fn known_length(np: &NowPlaying) -> Option<u64> {
+    np.duration_ms.filter(|&length| length > 0)
 }
 
 enum TrackSync {
@@ -427,7 +476,7 @@ impl PlaybackHub {
 
     pub(super) fn with_reader(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions, reader: Reader) -> Self {
         let HubOptions { artwork, sync, captions, player, browser } = options;
-        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None };
+        let current = Current { key: None, source: None, identity: None, epoch: 0, lookup: 0, asking_again: false, stand_in: false, recording: 0, video_id: None, pair: None, playing_ms: None, heard: HashMap::new(), done: HashSet::new(), captions: HashMap::new(), text: 0, background: None, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, reading: Reading::Unread, aux: AuxPrefs::default(), sync: TrackSync::None };
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, captions, player, browser, reader, current: Mutex::new(current) }) }
     }
 
@@ -456,6 +505,7 @@ impl PlaybackHub {
         current.detected_at = Instant::now();
         current.video_id = np.video_id.clone();
         current.pair = Some(pair.clone());
+        current.playing_ms = known_length(np);
         current.background = None; // its audio may come from the page now
         current.lyrics.sync = current.known_sync();
         current.lyrics.document = current.shown();
@@ -505,7 +555,7 @@ impl PlaybackHub {
         let changed = {
             let mut current = self.shared.current();
             if same_track(&current, np.as_ref()) || np.as_ref().is_some_and(|np| self.turn(&mut current, np, pair.as_ref())) {
-                current.pair = pair; // it may come after its song
+                current.learn(np.as_ref(), pair, np.as_ref().map(|np| np.position_now(now_ms)));
                 let again = np.as_ref().is_some_and(|np| adopt_id(&mut current, np)).then(|| self.start_over_with_the_id(&mut current)).flatten();
                 start_pending_sync(&self.shared, &mut current, np.as_ref(), Some(now_ms));
                 start_background_sync(&self.shared, &mut current, np.as_ref());
@@ -529,6 +579,7 @@ impl PlaybackHub {
                 current.recording += 1;
                 current.video_id = np.as_ref().and_then(|np| np.video_id.clone());
                 current.pair = pair;
+                current.playing_ms = np.as_ref().and_then(known_length);
                 current.heard.clear();
                 current.done.clear();
                 current.captions.clear();
@@ -719,6 +770,9 @@ fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolut
         current.text += 1;
         if let Some(np) = live {
             adopt_id(&mut current, np); // the session is to start with it
+            if same_track(&current, Some(np)) {
+                current.playing_ms = known_length(np).or(current.playing_ms);
+            }
         }
         if shared.sync.is_some() {
             current.sync = current.sync_to_start();
@@ -816,8 +870,7 @@ fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&N
     }
     let TrackSync::Pending { lines, waiting_since } = &mut current.sync else { return };
     let video_id = np.video_id.clone().or_else(|| current.video_id.clone());
-    // A player that reports 0 has not read the duration yet.
-    let Some(duration_ms) = np.duration_ms.filter(|&d| d > 0) else {
+    let Some(duration_ms) = known_length(np) else {
         let Some(now_ms) = now_ms else { return };
         let waiting = *waiting_since.get_or_insert(now_ms);
         if now_ms.saturating_sub(waiting) >= DURATION_WAIT_MS && current.lyrics.sync.is_none() {

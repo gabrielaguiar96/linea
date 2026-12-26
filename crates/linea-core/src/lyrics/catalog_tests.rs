@@ -417,3 +417,42 @@ async fn a_track_longer_than_lrclib_takes_is_asked_for_without_its_length() {
     assert_eq!(first_line(&resolver.resolve(&playing("Paper Boat", "Mara Vale", 4000)).await), Some("row row"));
     assert!(asked.lock().unwrap().iter().all(|asked| !asked.contains("duration=")));
 }
+
+/// The length of the recording the times of what is found for `track` are of.
+async fn length_of_the_times(track: LyricsTrackRequest, songs: &[Song]) -> Option<u64> {
+    let (url, _) = serve(lrclib_of(songs.to_vec())).await;
+    LrclibProvider::with_base_url(url).fetch(&track).await.unwrap().unwrap().document.length_ms
+}
+
+/// Of 7294 pairs of LRCLIB's with one name and two lengths, 4931 have the same times (2026-12-26): "TQG" is there as long as its
+/// clip, with the times of the song.
+#[tokio::test]
+async fn lyrics_sent_again_with_the_length_of_a_clip_have_the_times_of_the_song() {
+    let line = "walking down the road";
+    let (own, clips) = (song("Glass Bee", "Mara Vale", 198, line), song("Glass Bee", "Mara Vale", 217, line));
+    // Every song here has the same times, the last at 55 s.
+    assert_eq!(length_of_the_times(playing("Glass Bee", "Mara Vale", 217), &[own, clips]).await, Some(198_000));
+    assert_eq!(length_of_the_times(playing("Glass Bee", "Mara Vale", 198), &[own, clips]).await, Some(198_000));
+    assert_eq!(length_of_the_times(playing("Glass Bee", "Mara Vale", 217), &[clips]).await, Some(217_000), "nothing says otherwise");
+    let cut = song("Glass Bee", "Mara Vale", 40, line);
+    assert_eq!(length_of_the_times(playing("Glass Bee", "Mara Vale", 217), &[cut, clips]).await, Some(217_000), "too short for its own times");
+}
+
+/// Lyrics kept are never asked for again: with whose times they have still to be told, they would light the wrong line for ever.
+#[tokio::test]
+async fn lyrics_whose_times_are_not_told_yet_are_shown_and_asked_for_again() {
+    let songs = vec![song("Glass Bee", "Mara Vale", 198, "walking down the road"), song("Glass Bee", "Mara Vale", 217, "walking down the road")];
+    let (failing, kept) = (Arc::new(std::sync::atomic::AtomicBool::new(true)), lrclib_of(songs));
+    let fails = failing.clone();
+    let any_length = move |target: &str| target.starts_with("/api/get?") && param(target, "duration").is_none();
+    let (url, _) = serve(Box::new(move |target| if any_length(target) && fails.load(std::sync::atomic::Ordering::SeqCst) { (503, String::new()) } else { kept(target) })).await;
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(url)), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let mut told = vec![];
+    for _ in 0..3 {
+        let out = resolver.resolve(&playing("Glass Bee", "Mara Vale", 217)).await;
+        told.push((out.origin, out.document.unwrap().length_ms.unwrap()));
+        failing.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    assert_eq!(told, [(ResolutionOrigin::Lrclib, 217_000), (ResolutionOrigin::Lrclib, 198_000), (ResolutionOrigin::Cache, 198_000)]);
+}

@@ -70,9 +70,30 @@ pub struct LyricDocument {
     /// `positionMs` to find the active line.
     #[serde(default)]
     pub calibration_offset_ms: i64,
+    /// The length of the recording its times are of, as far as its catalog says.
+    #[serde(default)]
+    pub length_ms: Option<u64>,
 }
 
+/// Times are of a recording whose length differs from theirs by this much at most.
+const SAME_RECORDING_MS: u64 = 3_000;
+
 impl LyricDocument {
+    /// Whether it has times, and they may be of a recording of `duration_ms`. A length nobody knows says nothing against them.
+    pub fn times_are_of(&self, duration_ms: Option<u64>) -> bool {
+        let known = self.length_ms.zip(duration_ms).filter(|_| self.timing_quality == LyricTimingQuality::Provider);
+        self.synced && known.is_none_or(|(own, playing)| own.abs_diff(playing) <= SAME_RECORDING_MS)
+    }
+
+    /// The same lyrics with no times: they are read, and no line is lit.
+    pub fn untimed(mut self) -> Self {
+        for line in &mut self.lines {
+            line.timestamp_ms = None;
+            line.words.clear();
+        }
+        Self { synced: false, calibration_offset_ms: 0, ..self }
+    }
+
     /// All of its lines, one on each line.
     pub fn text(&self) -> String {
         self.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n")
@@ -123,6 +144,8 @@ impl Serialize for LyricDocument {
             lines: &'a [LyricLine],
             #[serde(skip_serializing_if = "is_zero_offset")]
             calibration_offset_ms: i64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            length_ms: Option<u64>,
         }
         Wire {
             timing_quality: self.timing_quality,
@@ -134,6 +157,7 @@ impl Serialize for LyricDocument {
             current_line_id: self.current_line_id.as_deref(),
             lines: &self.lines,
             calibration_offset_ms: self.calibration_offset_ms,
+            length_ms: self.length_ms,
         }
         .serialize(serializer)
     }
@@ -367,6 +391,7 @@ mod tests {
                 })
                 .collect(),
             calibration_offset_ms: 0,
+            length_ms: None,
         };
 
         // doc_relevance (used in get_lyrics + prefetch inner checks)
@@ -438,6 +463,7 @@ mod tests {
                 })
                 .collect(),
             calibration_offset_ms: 0,
+            length_ms: None,
         };
 
         let rel = doc_relevance_score(video_title, artist, &doc);
@@ -484,6 +510,7 @@ mod tests {
                 })
                 .collect(),
             calibration_offset_ms: 0,
+            length_ms: None,
         }
     }
 
@@ -598,6 +625,18 @@ mod timing_quality_tests {
             serde_json::from_value::<LyricDocument>(wire).unwrap(),
             document
         );
+    }
+
+    #[test]
+    fn times_are_of_a_recording_as_long_as_their_own() {
+        let of = |length_ms| LyricDocument { synced: true, length_ms, ..Default::default() };
+        for (own, playing, theirs) in [(Some(198_000), Some(201_000), true), (Some(198_000), Some(216_480), false), (Some(244_000), Some(220_000), false), (None, Some(1), true), (Some(1), None, true)] {
+            assert_eq!(of(own).times_are_of(playing), theirs, "{own:?} {playing:?}");
+        }
+        assert!(LyricDocument { timing_quality: LyricTimingQuality::Calibrated, ..of(Some(198_000)) }.times_are_of(Some(216_480)), "times of the video itself");
+        assert!(!LyricDocument { synced: false, ..of(None) }.times_are_of(None), "no times");
+        let wire = serde_json::to_value(of(Some(198_000))).unwrap();
+        assert_eq!(serde_json::from_value::<LyricDocument>(wire).unwrap().length_ms, Some(198_000), "kept in the cache");
     }
 }
 

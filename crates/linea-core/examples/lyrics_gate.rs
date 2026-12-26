@@ -7,7 +7,7 @@ use std::error::Error;
 use std::io::Write;
 use std::sync::Arc;
 
-use linea_core::lyrics::{LrclibProvider, LyricDocument, LyricsCache, LyricsProvider, NetEaseProvider, Resolution, Resolver, YtmLyrics};
+use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolution, Resolver, YtmLyrics};
 use linea_core::playback::NowPlaying;
 use linea_core::text;
 use linea_core::youtube::YouTubeMusic;
@@ -56,7 +56,7 @@ impl Track {
 const SAME: f64 = 0.5;
 const ANOTHER: f64 = 0.3;
 /// Two recordings this near in length are taken for one.
-const SAME_LENGTH_MS: u64 = 2_500;
+const SAME_LENGTH_MS: u64 = 3_000;
 
 async fn reference(url: &str, id: i64) -> Result<String, Box<dyn Error + Send + Sync>> {
     let song: Value = reqwest::get(format!("{url}/api/get/{id}")).await?.error_for_status()?.json().await?;
@@ -124,23 +124,16 @@ async fn measured(sources: Arc<Sources>, track: Track) -> Result<Value, Box<dyn 
         (Some(document), Some(id)) => Some(text::overlap(&document.text(), &reference(&sources.url, id).await?)),
         (found, _) => found.as_ref().map(|_| 0.0),
     };
-    // The length of the song whose lyrics these are, in its catalog.
-    let catalog_ms = match &document {
-        Some(document) => catalog_ms(document, &request, &[sources.lrclib.as_ref(), sources.netease.as_ref()]).await,
-        None => None,
-    };
+    // The length of the recording their times are of, and whether a line is lit by them as this one plays.
+    let catalog_ms = document.as_ref().and_then(|document| document.length_ms);
     let same_length = catalog_ms.map(|ms| ms.abs_diff(track.duration_ms) <= SAME_LENGTH_MS);
+    let lit = document.as_ref().map(|document| document.times_are_of(Some(track.duration_ms)));
     Ok(json!({
         "id": track.id, "kind": track.kind, "source": track.source, "holdout": track.holdout, "title": track.title, "artist": track.artist,
         "song": track.song, "by": track.by, "verdict": verdict(like, track.song.is_some()), "like": like.map(|like| (like * 100.0).round()),
         "origin": origin, "foundTitle": document.as_ref().map(|d| &d.track_title), "foundArtist": document.as_ref().map(|d| &d.artist),
         "synced": document.as_ref().map(|d| d.synced), "lines": document.as_ref().map(|d| d.lines.len()), "timing": document.as_ref().map(|d| d.timing_quality),
-        "lengthMs": track.duration_ms, "catalogMs": catalog_ms, "sameLength": same_length,
+        "lengthMs": track.duration_ms, "catalogMs": catalog_ms, "sameLength": same_length, "lit": lit,
         "identity": NowPlaying { video_id: None, ..playing }.track_key(), "failed": provider_failed, "elapsedMs": elapsed_ms,
     }))
-}
-
-async fn catalog_ms(document: &LyricDocument, request: &linea_core::lyrics::LyricsTrackRequest, sources: &[&dyn LyricsProvider]) -> Option<u64> {
-    let source = sources.iter().find(|source| source.name() == document.source)?;
-    source.fetch(request).await.ok()??.duration_ms
 }
