@@ -10,7 +10,7 @@
   import QueuePanel from "../player/QueuePanel.svelte";
   import SearchPanel from "../player/SearchPanel.svelte";
   import { PagePlace } from "../player/pagePlace.svelte";
-  import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead } from "../player/queue";
+  import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead, shownText } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
   import { artworkFor } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
@@ -186,16 +186,20 @@
     if (item?.unplayable) return { text: t(UNPLAYABLE_REASONS[item.unplayable]), spinner: false, alert: true };
     return null;
   });
-  const shownTitle = $derived(clip ? (fixture && item ? (item.title ?? t("youtubeVideo")) : title || item?.title || t("nothingPlaying")) : title);
-  const shownDetail = $derived(note?.text ?? (clip && fixture && item ? (item.channel ?? "") : detail));
+  const shownTitle = $derived(clip ? ((!fixture && title) || (item ? (shownText(item, item.title) ?? t("youtubeVideo")) : t("nothingPlaying"))) : title);
+  const shownDetail = $derived(note?.text ?? (clip && fixture && item ? (shownText(item, item.channel) ?? "") : detail));
 
   const adTold = $derived(player?.shown === true && player.ad);
   // svelte-ignore state_referenced_locally
   const page = new PagePlace(() => player?.shown === true && player.ad, fixture);
 
   const currentLine = $derived(currentIndex >= 0 ? (lines[currentIndex] ?? null) : null);
-  /** The bar's middle: the current line, the title with none, or that nothing plays. What the player has to say goes there too. */
-  const barNote = $derived(surface === "bar" && item !== null && (item.unplayable || status.status === "failed" || adTold) ? detail : null);
+  /** The way between two forms, while the window is on it. */
+  let flight = $state.raw<Flight | null>(null);
+  /** The bar's middle: the current line, the title with none, or that nothing plays. What the player has to say goes there too,
+   *  and stays as the bar leaves for another form. */
+  let barSaid: string | null = null;
+  const barNote = $derived(surface === "bar" ? (barSaid = item !== null && (item.unplayable || status.status === "failed" || adTold) ? detail : null) : flight === null ? null : barSaid);
   const center = $derived(dockCenter({ hasTrack, title, currentLine: barNote ?? currentLine?.text ?? null }));
   const barLine = $derived(barNote === null && center === "line" ? currentLine : null);
   const barNext = $derived(barNote === null ? nextLine : null);
@@ -243,12 +247,14 @@
     }),
   );
   const shown = $derived(placed.shown);
+  /** The bar's second row is there: as it was in the bar, on the way to another form, which has no such row. */
+  let barHadNext = false;
+  const barHasNext = $derived(surface === "bar" ? (barHadNext = placed.next) : barHadNext);
   /** Where the bar's line is cut, in a bar with room for its end; `[]`: it is whole in its row, with "…" in one too low. */
-  const barBreaks = $derived(placed.next && cut !== null && cut.at !== null ? [cut.at] : []);
+  const barBreaks = $derived(barHasNext && cut !== null && cut.at !== null ? [cut.at] : []);
   const barRows = $derived({ text: cutAt(barText, barBreaks), pieces: piecesAt(pieces, barBreaks) });
 
   // --- The way between two forms ---
-  let flight = $state.raw<Flight | null>(null);
   /** With no video's place to say it in, a failure is said in the artist's, with its way to try again. */
   const retries = $derived(onTryAgain !== undefined && !clip && (shown === "column" || shown === "wide") && flight === null);
   /** The time the flight is drawn at: the clock's, but for frames held up. */
@@ -675,7 +681,7 @@
         {/if}
       </div>
     {/if}
-    {#if placed.next && (barBreaks.length > 0 || barNext !== null)}
+    {#if barHasNext && (barBreaks.length > 0 || barNext !== null)}
       {@const scale = at.textPx / DOCK.linePx}
       {@const ends = barBreaks.length > 0}
       <!-- The current line's end, in its own ink; or the next lyric line, which recedes as every line off the current one
