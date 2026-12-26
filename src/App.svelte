@@ -518,7 +518,7 @@
   /** It is not seen again, and the window is the person's. */
   function endDemo() {
     if (demo === null) return;
-    const next = seen(demo.own, demo.picked);
+    const next = seen(demo.own, demo.picked, settings);
     demo = null;
     saveSettings(next);
   }
@@ -581,7 +581,7 @@
   const DEMO_LEAVES_MS = 600;
   /** The form Linea is in from the demonstration on. */
   const formAfter = (): Form => {
-    const { dockLocked, twoColumns } = seen(demo!.own, demo!.picked);
+    const { dockLocked, twoColumns } = seen(demo!.own, demo!.picked, settings);
     return dockLocked ? "bar" : twoColumns ? "two" : "one";
   };
   // A song plays, in any player: the window is for its lyrics, and there is nothing left to show.
@@ -592,11 +592,14 @@
     if (demo === null || !began || sheetShown) return;
     const form = formAfter();
     const now = await windowNow();
-    const from = formAt(placeNow(now));
+    const at = placeNow(now);
+    const from = formAt(at);
     // A tall window is no locked bar: the bar's settings come with its size.
     if (form === "bar" && from !== "bar") return change({ width: DEMO_SIZES.bar, height: DOCK_DEFAULT_HEIGHT }, endDemo);
     endDemo();
-    if (form !== from) await take(form as TallForm, two, now.room);
+    // Their own size too: the demonstration's is not it.
+    const to = form === "bar" ? null : sizeOf(form, two, settings, now.room);
+    if (to !== null && (form !== from || to.width !== at.width || to.height !== at.height)) await take(form as TallForm, two, now.room);
   }
 
   /** On to a song's own screen, once the state has it: nothing playing is never seen on the way. */
@@ -970,7 +973,11 @@
       saveSettings({ ...settings, dockLocked: false });
       await look(); // the same drag gave the form it came to its size
     }
-    else if (asked !== null && surface !== "youtube") saveSettings(kept(settings, now.size, twoShown));
+    else if (asked !== null && surface !== "youtube") {
+      saveSettings(kept(settings, now.size, twoShown));
+      // The form the person gave it by the border is theirs, as one picked: no verse takes it away.
+      if (demo !== null) demo = { ...demo, picked: formOf(now.size, false) };
+    }
     else if (asked !== null) {
       // Left meanwhile, the window goes back instead. The size to remember is the one it really has.
       const size = asked.fit !== null && surface === "youtube" ? await resize(asked.fit).catch(() => now.size) : now.size;

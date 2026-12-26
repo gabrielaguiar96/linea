@@ -65,6 +65,13 @@ describe("the settings after the first opening", () => {
     expect(demoSettings(sized)).toMatchObject({ dockLocked: false, twoColumns: true, lastColumnSize: [332, 528], onboarded: false });
   });
 
+  test("a_size_given_to_the_window_there_stays", () => {
+    const sized = own({ twoColumns: true, lastColumnSize: [400, 640], lastWideSize: [900, 560] });
+    expect(seen(sized, null, demoSettings(sized))).toMatchObject({ lastColumnSize: [400, 640], lastWideSize: [900, 560] });
+    expect(seen(sized, "two", { ...demoSettings(sized), lastWideSize: [800, 500] })).toMatchObject({ lastColumnSize: [400, 640], lastWideSize: [800, 500] });
+    expect(seen(FIRST_SETTINGS, "two", { ...demoSettings(FIRST_SETTINGS), lastWideSize: [800, 500] })).toMatchObject({ lastColumnSize: [332, 528], lastWideSize: [800, 500] });
+  });
+
   test("the_form_picked_there_stays", () => {
     expect(seen(FIRST_SETTINGS, "bar")).toMatchObject({ dockLocked: true, twoColumns: true });
     expect(seen(FIRST_SETTINGS, "one")).toMatchObject({ dockLocked: false, twoColumns: false });

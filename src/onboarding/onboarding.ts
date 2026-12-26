@@ -90,18 +90,21 @@ const untouched = (own: WindowSettings): boolean =>
   !own.dockLocked && !own.twoColumns && own.lastColumnSize === null && own.lastWideSize === null && own.lastPlayerSize === null;
 
 /**
- * The settings from the first opening on: the person's own, but for the form they picked there, if any. Who never had a
- * window has the ones they saw, and starts in two columns.
+ * The settings from the first opening on: the person's own, but for what they did there, a form picked or a size given to
+ * the window (`shown`, the demonstration's settings by its end). Who never had a window has the ones they saw, and starts
+ * in two columns.
  */
-export function seen(own: WindowSettings, picked: Form | null): WindowSettings {
+export function seen(own: WindowSettings, picked: Form | null, shown: WindowSettings = demoSettings(own)): WindowSettings {
+  const given = demoSettings(own);
+  const size = (of: "lastColumnSize" | "lastWideSize") => (own[of] !== null && String(shown[of]) === String(given[of]) ? own[of] : shown[of]);
   const form: Form = picked ?? (own.dockLocked ? "bar" : own.twoColumns || untouched(own) ? "two" : "one");
   return {
     ...own,
     onboarded: true,
     dockLocked: form === "bar",
     twoColumns: form === "bar" ? own.twoColumns || untouched(own) : form === "two",
-    lastColumnSize: own.lastColumnSize ?? pair(DEMO_SIZES.one),
-    lastWideSize: own.lastWideSize ?? pair(DEMO_SIZES.two),
+    lastColumnSize: size("lastColumnSize"),
+    lastWideSize: size("lastWideSize"),
   };
 }
 
