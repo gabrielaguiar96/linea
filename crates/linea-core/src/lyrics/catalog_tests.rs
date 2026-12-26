@@ -403,11 +403,35 @@ async fn an_instrumental_never_gets_the_words_of_its_sung_version() {
     let sung = r#"[{"id":2,"trackName":"Paper Boat","artistName":"Mara Vale feat. Ana Luz","duration":210.0,"instrumental":false,"plainLyrics":"row my paper boat","syncedLyrics":null}]"#;
     let answer = |target: &str| if target.starts_with("/api/get") { (200, instrumental.to_string()) } else { (200, sung.to_string()) };
     let (lrclib, _) = serve(Box::new(answer)).await;
-    let (netease, _) = netease_with("Paper Boat", "Mara Vale", 200_000, "row my paper boat").await;
-    let dir = tempfile::tempdir().unwrap();
-    let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(lrclib)), Arc::new(NetEaseProvider::with_base_url(netease)), LyricsCache::open(dir.path().to_path_buf()));
-    let out = resolver.resolve(&playing("Paper Boat", "Mara Vale", 200)).await;
-    assert_eq!((out.document, out.origin, out.provider_failed), (None, ResolutionOrigin::NotFound, false));
+    // The mark is a person's, and is wrong on some sung songs ("한 페이지가 될 수 있게" by DAY6): the very song, which sings its title,
+    // says so.
+    let (own, label) = (playing("Paper Boat", "Mara Vale", 200), playing("Mara Vale - Paper Boat", "Big Label", 200));
+    for (track, artist, length, line, origin) in [
+        (&own, "Mara Vale", 200_000, "somebody wrote this", ResolutionOrigin::NotFound),
+        (&own, "Mara Vale", 230_000, "row my paper boat", ResolutionOrigin::NotFound),
+        (&own, "Mara Vale, Ana Luz", 200_000, "row my paper boat", ResolutionOrigin::NotFound),
+        (&own, "Mara Vale", 200_000, "row my paper boat", ResolutionOrigin::NetEase),
+        (&label, "Mara Vale", 200_000, "row my paper boat", ResolutionOrigin::NetEase),
+        (&label, "Mara Vale, Ana Luz", 200_000, "row my paper boat", ResolutionOrigin::NotFound),
+    ] {
+        let (netease, _) = netease_with("Paper Boat", artist, length, line).await;
+        let dir = tempfile::tempdir().unwrap();
+        let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(lrclib.clone())), Arc::new(NetEaseProvider::with_base_url(netease)), LyricsCache::open(dir.path().to_path_buf()));
+        let out = resolver.resolve(track).await;
+        assert_eq!((out.document.is_some(), out.origin, out.provider_failed), (origin == ResolutionOrigin::NetEase, origin, false), "{} {artist} {length} {line}", track.title);
+    }
+}
+
+/// Under the same names, how it reads has the player's length, and what is sung another.
+#[tokio::test]
+async fn of_two_scripts_under_the_same_names_the_one_most_people_sent_is_sung() {
+    let (sung, reads) = ("海まで歩いた glass の道", "umi made aruita glass no michi");
+    let of = |line, seconds| song("Glass Bee", "Mara Vale", seconds, line);
+    let more = [song("Glass Bee (a)", "Mara Vale", 230, sung), song("Glass Bee (b)", "Mara Vale", 230, sung)];
+    assert_eq!(found(playing("Glass Bee", "Mara Vale", 200), &[of(sung, 230), of(reads, 200), more[0], more[1]]).await.as_deref(), Some(sung));
+    // Sung in English, with a translation that is not what most people sent.
+    let more = [song("Glass Bee (a)", "Mara Vale", 230, reads), song("Glass Bee (b)", "Mara Vale", 230, reads)];
+    assert_eq!(found(playing("Glass Bee", "Mara Vale", 200), &[of(reads, 230), of(sung, 200), more[0], more[1]]).await.as_deref(), Some(reads));
 }
 
 #[tokio::test]

@@ -76,14 +76,14 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
             });
             let mut round = Round::new(asked.collect());
             match round.first(&mut failure, &mut instrumental).await {
-                // Its title says the song is not in English: the search may have what is sung.
-                Some(found) if has_other_letters(&found.track_name) && may_be_translated(&found) => {
-                    let (own_ms, told) = round.own_length(&found, &lengths, started).await;
-                    translated = Some((found, own_ms, told));
-                    break;
-                }
                 Some(found) => {
                     let (own_ms, told) = round.own_length(&found, &lengths, started).await;
+                    // Its title says the song is not in English, or it is there in two scripts under these names: the search
+                    // knows what is sung.
+                    if has_other_letters(&found.track_name) && may_be_translated(&found) || round.disputes(&found) {
+                        translated = Some((found, own_ms, told));
+                        break;
+                    }
                     return Ok(hit(found, own_ms, true, failure.is_some() || !told));
                 }
                 None => continue,
@@ -111,7 +111,7 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
         let exact = same_title(&track.title, &song.track_name, &[&track.artist, &song.artist_name]) && artist_verdict(&track.artist, &song.artist_name) != Verdict::Different;
         hit(song, own_ms, exact, failure.is_some())
     });
-    if let Some((found, own_ms, told)) = translated.filter(|_| best.as_ref().is_none_or(|hit| main_script(&hit.document.text()) == main_script("a"))) {
+    if let Some((found, own_ms, told)) = translated.filter(|(found, ..)| best.as_ref().is_none_or(|hit| !hit.exact || main_script(&hit.document.text()) == script_of(found))) {
         return Ok(hit(found, own_ms, true, failure.is_some() || !told));
     }
     // Under the very title and artist, it has no words: what else has some is another version, with who sings it.
@@ -201,6 +201,14 @@ impl<'a> Round<'a> {
         self.answers.iter().flatten().filter_map(|answer| answer.as_ref().ok()?.as_ref())
     }
 
+    /// Whether the song `found` is there in another script too, under the same names: one of the two is a translation, or how it
+    /// reads ("Zenzenzense" by RADWIMPS). What a title in another alphabet has in that alphabet is what is sung.
+    fn disputes(&self, found: &LrcLibLyricsResponse) -> bool {
+        let sung = has_other_letters(&found.track_name) && script_of(found) != main_script("a");
+        let artists = [found.artist_name.as_str()];
+        !sung && self.songs().any(|other| has_lyrics(other) && script_of(other) != script_of(found) && same_title(&found.track_name, &other.track_name, &artists))
+    }
+
     /// [`own_length`] of `found` against the same song asked for without its length, and whether that was answered: in
     /// [`OTHER_WAIT`], or it is as `found` says, for now. Lyrics that came late do not wait: past [`PROVIDER_BUDGET`] since
     /// `started` they would be lost.
@@ -244,8 +252,12 @@ fn times_of(song: &LrcLibLyricsResponse) -> Option<Vec<u64>> {
 /// Lyrics in the Latin alphabet of a song whose title or artist is written in another: people send its translation, or how it
 /// reads, under the same names ("Pretender" by "Official髭男dism"). It may also be a song they sing in English.
 fn may_be_translated(song: &LrcLibLyricsResponse) -> bool {
-    let lyrics = song.synced_lyrics.as_deref().or(song.plain_lyrics.as_deref()).unwrap_or_default();
-    (has_other_letters(&song.track_name) || has_other_letters(&song.artist_name)) && main_script(lyrics) == main_script("a")
+    (has_other_letters(&song.track_name) || has_other_letters(&song.artist_name)) && script_of(song) == main_script("a")
+}
+
+/// The script most of its lyrics are in.
+fn script_of(song: &LrcLibLyricsResponse) -> Option<u32> {
+    main_script(song.synced_lyrics.as_deref().or(song.plain_lyrics.as_deref()).unwrap_or_default())
 }
 
 fn has_lyrics(song: &LrcLibLyricsResponse) -> bool {
