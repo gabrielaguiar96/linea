@@ -9,6 +9,7 @@ mod instance;
 mod log;
 mod media_commands;
 mod opening;
+mod pictures;
 mod player;
 mod pointer;
 mod port;

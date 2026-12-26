@@ -1,14 +1,19 @@
 //! The other recording of the queue's songs that came with none: a radio is asked for with no account, and so is the search,
 //! and YouTube Music gives a song with its clip to accounts alone. The player says which it lacks
 //! (`YouTubePlayer::take_pairs_request`), and the page asks for them with its session: they are described, never played.
+use std::time::Duration;
+
 use linea_core::player::QueueItem;
 use linea_core::youtube::{radio, SearchResult};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
-use super::home::{ASKS, ONE_ANSWER};
 use super::Engine;
 use crate::app_state::AppContext;
+
+/// The page's first asks with an account may be left with no answer (measured): each is waited for this long, this many times.
+const ONE_ANSWER: Duration = Duration::from_secs(3);
+const ASKS: u32 = 5;
 
 /// At every tick of a page with an account; without one nothing is asked.
 pub fn keep(app: &AppHandle, engine: &Engine) {

@@ -10,6 +10,7 @@ mod tests;
 
 use serde::{Deserialize, Serialize};
 
+use crate::playback::NowPlaying;
 use crate::youtube::{Pair, ResultKind};
 
 pub use queue::{Queue, HISTORY_MAX};
@@ -118,6 +119,28 @@ impl QueueItem {
         self.has(kind) && self.turn()
     }
 
+    /// It as the track that plays, at its start.
+    fn track(&self) -> NowPlaying {
+        NowPlaying {
+            source: SOURCE.into(),
+            title: self.title.clone().unwrap_or_else(|| self.video_id.clone()),
+            artist: self.channel.clone().unwrap_or_default(),
+            album: None,
+            duration_ms: self.duration_ms,
+            position_ms: 0,
+            position_at_ms: 0,
+            playing: false,
+            video_id: Some(self.video_id.clone()),
+            rate_permille: None,
+        }
+    }
+
+    /// The picture YouTube Music gives it: of a song's clip, the song's.
+    fn picture(&self) -> Option<String> {
+        let song = self.pair.as_ref().filter(|pair| pair.kind == ResultKind::Song);
+        song.and_then(|song| song.thumbnail_url.clone()).or_else(|| self.thumbnail_url.clone())
+    }
+
     /// The videos it is, one at a time.
     fn ids(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.video_id.as_str()).chain(self.pair.as_ref().map(|pair| pair.video_id.as_str()))
@@ -126,6 +149,14 @@ impl QueueItem {
     fn is(&self, video_id: &str) -> bool {
         self.ids().any(|id| id == video_id)
     }
+}
+
+/// The song that plays after this one if nobody touches the queue, as it will be once it does ([`YouTubePlayer::next_up`]).
+pub(crate) struct NextUp {
+    pub(crate) track: NowPlaying,
+    /// Its other recording.
+    pub(crate) pair: Option<Pair>,
+    pub(crate) picture: Option<String>,
 }
 
 /// A change to the queue, as the UI and the control CLI send it. Adding is not one: only
