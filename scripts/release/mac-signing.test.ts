@@ -139,7 +139,7 @@ case "$*" in "notarytool submit"*) echo '${answer}' ;; "notarytool log"*) echo "
       expect(owner(...certificate("Apple Development: x")).said).toContain("not a Developer ID Application");
       expect(owner(...certificate(NAME, "other")).said).toContain("not given by Apple's Developer ID authority");
       const words = certificate(NAME);
-      expect(owner(...words.with(2, join(dir, "apple/developer-id.key"))).said).toContain("not the key App Store Connect gives");
+      expect(owner(...words.map((word) => (word.endsWith(".p8") ? join(dir, "apple/developer-id.key") : word))).said).toContain("not the key App Store Connect gives");
       stub("xcrun", "exit 1");
       expect(owner(...words).said).toContain("Apple does not take that key");
       expect(changed()).toEqual([]);
