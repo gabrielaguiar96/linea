@@ -1407,9 +1407,9 @@ async fn another_track_while_one_is_missing_changes_at_once() {
 
 // --- a song in its two recordings ---
 
-/// Lyrics for any song, which take 10 ms, and what each was asked with.
+/// Lyrics for any song, which take 10 ms, and what each was asked with; and the length of the recording their times are of.
 #[derive(Default)]
-struct Asked(std::sync::Mutex<Vec<LyricsTrackRequest>>);
+struct Asked(std::sync::Mutex<Vec<LyricsTrackRequest>>, Option<u64>);
 
 #[async_trait]
 impl LyricsProvider for Asked {
@@ -1418,7 +1418,8 @@ impl LyricsProvider for Asked {
     }
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         self.0.lock().unwrap().push(track.clone());
-        LyricsAt { times: LRC.to_vec(), synced: true }.fetch(track).await
+        let hit = LyricsAt { times: LRC.to_vec(), synced: true }.fetch(track).await?;
+        Ok(hit.map(|hit| ProviderHit { document: LyricDocument { length_ms: self.1, ..hit.document }, ..hit }))
     }
 }
 
@@ -1446,6 +1447,11 @@ impl Duet {
     }
 
     fn with_captions(title: &str, map: bool, clip_ms: u64, captions: Option<Arc<dyn CaptionTimes>>) -> Self {
+        Self::with_times_of(title, map, clip_ms, captions, None, Some(167_000))
+    }
+
+    /// The times found are of a recording of `length_ms`, and the song is of `song_ms`.
+    fn with_times_of(title: &str, map: bool, clip_ms: u64, captions: Option<Arc<dyn CaptionTimes>>, length_ms: Option<u64>, song_ms: Option<u64>) -> Self {
         use crate::player::{ItemSource, Queue, QueueItem, QueueOp, YouTubePlayer};
         use crate::youtube::{Pair, ResultKind, Segment};
         let segments = if map { vec![Segment { own_ms: 0, pair_ms: OPENING, length_ms: 167_000 }] } else { vec![] };
@@ -1454,7 +1460,7 @@ impl Duet {
             video_id: "song".into(),
             title: Some(title.into()),
             channel: Some("Olivia Rodrigo".into()),
-            duration_ms: Some(167_000),
+            duration_ms: song_ms,
             thumbnail_url: Some(SONG_PICTURE.into()),
             unplayable: None,
             from: ItemSource::Innertube,
@@ -1465,7 +1471,7 @@ impl Duet {
         player.queue(QueueOp::Play { index: 0 });
         player.frame_ready(player.state().session);
         let dir = tempfile::tempdir().unwrap();
-        let (sync, asked) = (Arc::new(FakeSync::default()), Arc::new(Asked::default()));
+        let (sync, asked) = (Arc::new(FakeSync::default()), Arc::new(Asked(Default::default(), length_ms)));
         let resolver = Resolver::new(asked.clone(), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
         let options = HubOptions { sync: Some(sync.clone()), captions, player: Some(player.clone()), artwork: Some(Arc::new(FakeArtwork { failures: 0, calls: Default::default() })), ..HubOptions::default() };
         let duet = Self { hub: PlaybackHub::with_options(player.clone(), Arc::new(resolver), options), player, sync, asked, _dir: dir };
@@ -1837,7 +1843,7 @@ impl LyricsProvider for ByVideo {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
         let document = LyricDocument { source: "lrclib".into(), track_title: track.title.clone(), artist: track.artist.clone(), ..synced_doc(&LRC) };
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -1909,6 +1915,8 @@ enum Says {
     None,
     Plain,
     Timed,
+    /// With the times of a recording of this length.
+    TimedOf(u64),
 }
 
 /// LRCLIB that says each of these in turn, and the last one from then on.
@@ -1931,8 +1939,9 @@ impl LyricsProvider for InTurn {
             Says::None => return Ok(None),
             Says::Plain => untimed(&mut document),
             Says::Timed => {}
+            Says::TimedOf(length_ms) => document.length_ms = Some(length_ms),
         }
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -1952,7 +1961,7 @@ impl LyricsProvider for Ytm {
     async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         let mut document = LyricDocument { source: "ytm".into(), ..synced_doc(&LRC[..2]) };
         untimed(&mut document);
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
     }
 }
 
@@ -2109,7 +2118,7 @@ fn a_line_nobody_heard_stays_between_the_ones_that_were() {
 #[tokio::test(start_paused = true)]
 async fn captions_never_end_the_retries_and_are_read_again_for_the_lyrics_that_come() {
     let captions = Written::of(CLIP, 40_000);
-    let (hub, _, sync, calls, _dir) = captioned(&[Says::Fails, Says::Timed], Some(captions.clone())).await;
+    let (hub, _, sync, calls, _dir) = captioned(&[Says::Fails, Says::TimedOf(in_browser(None).duration_ms.unwrap())], Some(captions.clone())).await;
     let seen = ticked(&hub, 1_500).await;
     assert_eq!((origin(seen.last().unwrap()), calls()), ((LyricsStatus::Found, Some(ResolutionOrigin::Ytm), true), 1));
     let seen = ticked(&hub, 3_000).await;
@@ -2219,4 +2228,220 @@ async fn a_line_on_the_screen_is_not_put_out_to_be_lit_again_at_once() {
         deliver(&sync.sessions()[0], SyncEvent::Times(vec![Some(57_000), Some(heard)])).await;
         assert_eq!(hub.state(0).active_line, Some(lit), "sung at {heard}");
     }
+}
+
+#[test]
+fn two_songs_with_the_same_recording_in_their_names_are_two_tracks() {
+    for recording in ["Remastered 2011", "Live at the Hall", "Acoustic"] {
+        let (one, other) = (now_playing(&format!("the cure - {recording}"), 0, 0, true), now_playing(&format!("vampire - {recording}"), 0, 0, true));
+        assert_ne!(one.track_key(), other.track_key(), "{recording}");
+    }
+}
+
+// Times of another recording: the lyrics are shown, and no line is lit until the video's own times are known.
+
+/// `the cure`, in a browser, for `length_ms`; the lyrics found have the times of a recording of 198 s.
+async fn of_198_s(length_ms: Option<u64>) -> (PlaybackHub, Arc<FakeSource>, AppState, Arc<FakeSync>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(Asked(Default::default(), Some(198_000))), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let (fake, sync) = (Arc::new(FakeSource::default()), Arc::new(FakeSync::default()));
+    let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { sync: Some(sync.clone()), ..HubOptions::default() });
+    fake.set(Some(NowPlaying { duration_ms: length_ms, ..now_playing("the cure", 63_000, 0, false) }));
+    let state = found(&hub).await;
+    (hub, fake, state, sync, dir)
+}
+
+/// Whether the lyrics are said to be synced, their times, and the line lit.
+fn lit(state: &AppState) -> (bool, Vec<Option<u64>>, Option<usize>) {
+    let document = state.lyrics.document.as_ref().expect("the lyrics never go");
+    (document.synced, times_of(document), state.active_line)
+}
+
+fn unlit() -> (bool, Vec<Option<u64>>, Option<usize>) {
+    (false, vec![None; 3], None)
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_line_is_lit_by_the_times_of_another_recording_until_the_audio_says_them() {
+    let (hub, _fake, state, sync, _dir) = of_198_s(Some(217_000)).await;
+    assert_eq!((state.lyrics.status, lit(&state)), (LyricsStatus::Found, unlit()), "there at once, to be read");
+    let session = sync.sessions()[0].clone();
+    assert_eq!(session.request.lines.iter().map(|line| line.timestamp_ms).collect::<Vec<_>>(), LRC.map(Some), "the audio starts from them");
+    deliver(&session, SyncEvent::Times(vec![Some(62_000), Some(70_000), Some(80_000)])).await;
+    assert_eq!(lit(&hub.state(0)), (true, vec![Some(62_000), Some(70_000), Some(80_000)], Some(0)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_line_is_lit_by_the_times_of_another_recording_when_the_audio_says_none() {
+    let (hub, _fake, _, sync, _dir) = of_198_s(Some(217_000)).await;
+    deliver(&sync.sessions()[0], SyncEvent::Status(SyncStatus::Unavailable { reason: "no-equivalent".into() })).await;
+    assert_eq!(lit(&hub.tick(0).await), unlit());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_length_that_comes_after_the_lyrics_says_whose_the_times_are() {
+    let as_found = (true, LRC.map(Some).to_vec(), Some(0));
+    let (hub, fake, state, _sync, _dir) = of_198_s(None).await;
+    assert_eq!(lit(&state), as_found, "nothing says otherwise yet");
+    let says = |length| NowPlaying { duration_ms: Some(length), ..now_playing("the cure", 63_000, 0, false) };
+    for (length, shown) in [(217_000, unlit()), (0, unlit()), (199_000, as_found.clone()), (217_000, unlit())] {
+        fake.set(Some(says(length)));
+        assert_eq!(lit(&hub.tick(0).await), shown, "{length}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn between_a_song_and_its_clip_the_length_says_whose_the_times_are() {
+    use crate::youtube::ResultKind::{Song, Video};
+    let as_found = LRC.map(Some).to_vec();
+    // The song is of 167 s and the clip of 185 s. The times are the song's, the clip's, and of neither.
+    for (length, map, song, clip) in [
+        (167_000, true, Some(as_found.clone()), Some(moved(FOUND, 18_000))),
+        (185_000, true, Some(moved(FOUND, -18_000)), Some(as_found.clone())),
+        (240_000, true, None, None),
+        (167_000, false, Some(as_found.clone()), None),
+        (185_000, false, None, Some(as_found.clone())),
+    ] {
+        let duet = Duet::with_times_of("the cure", map, 185_000, None, Some(length), Some(167_000));
+        let state = found(&duet.hub).await;
+        for (state, times) in [(state, &song), (duet.turn(Video), &clip), (duet.turn(Song), &song)] {
+            let (synced, shown, _) = lit(&state);
+            assert_eq!((synced, &shown), (times.is_some(), times.as_ref().unwrap_or(&vec![None; 3])), "{length} {map}");
+        }
+    }
+}
+
+/// The captions lit YouTube Music's lyrics; LRCLIB is back, with the song as another recording sings it.
+#[tokio::test(start_paused = true)]
+async fn a_lit_line_is_not_put_out_by_the_times_of_another_recording() {
+    let length_ms = in_browser(Some(CLIP)).duration_ms.unwrap();
+    for (says, origin_then) in [(Says::TimedOf(length_ms + 40_000), ResolutionOrigin::Ytm), (Says::Timed, ResolutionOrigin::Ytm), (Says::TimedOf(length_ms), ResolutionOrigin::Lrclib)] {
+        let (hub, _, _sync, calls, _dir) = captioned(&[Says::Fails, says], Some(Written::of(CLIP, 40_000))).await;
+        for state in ticked(&hub, 120_000).await.iter().skip(20) {
+            assert!(state.lyrics.document.as_ref().unwrap().synced, "never put out");
+        }
+        assert_eq!((hub.state(0).lyrics.origin, calls()), (Some(origin_then), 2), "and asked no more");
+    }
+}
+
+#[test]
+fn a_failure_that_passes_is_tried_again_a_few_times() {
+    use super::sync::Tries;
+    let waits = |reasons: &[&str]| {
+        let mut tries = Tries::default();
+        reasons.iter().map(|reason| tries.again(reason).map(|wait| wait.as_secs())).collect::<Vec<_>>()
+    };
+    for reason in ["search", "download", "model"] {
+        assert_eq!(waits(&[reason; 5]), [Some(15), Some(60), Some(180), None, None], "{reason}");
+    }
+    assert_eq!(waits(&["robot"; 3]), [Some(1805), None, None], "after the pause of the downloads");
+    for reason in ["language", "too-long", "no-equivalent", "no-match", "windows-runtime", "install", "decode", "asr", "no-duration"] {
+        assert_eq!(waits(&[reason; 2]), [None, None], "{reason}");
+    }
+    // Each has its own count, and one never gives the other more.
+    assert_eq!(waits(&["download", "robot", "robot"]), [Some(15), Some(1805), None]);
+    assert_eq!(waits(&["search", "robot", "download", "robot", "model", "robot", "search", "download"]), [Some(15), Some(1805), Some(60), None, Some(180), None, None, None]);
+}
+
+fn failed_by(reason: &str) -> SyncStatus {
+    SyncStatus::Unavailable { reason: reason.into() }
+}
+
+/// The session `index` says it looks for the audio, and then why it has none.
+async fn fails(hub: &PlaybackHub, sync: &FakeSync, index: usize, reason: &str) {
+    let before = hub.state(0).lyrics.sync;
+    deliver(&sync.sessions()[index], SyncEvent::Status(SyncStatus::FindingAudio)).await;
+    let told = if index == 0 { Some(SyncStatus::FindingAudio) } else { before };
+    assert_eq!(hub.state(0).lyrics.sync, told, "started again, it is not told step by step");
+    deliver(&sync.sessions()[index], SyncEvent::Status(failed_by(reason))).await;
+    sync.end(index);
+}
+
+fn cure(playing: bool) -> Option<NowPlaying> {
+    Some(NowPlaying { duration_ms: Some(217_000), ..now_playing("the cure", 63_000, 0, playing) })
+}
+
+/// The network fails and comes back: the lyrics are synced by themselves, and nothing flickers meanwhile.
+#[tokio::test(start_paused = true)]
+async fn a_sync_that_failed_by_the_network_starts_again_by_itself() {
+    let (hub, fake, _, sync, _dir) = of_198_s(Some(217_000)).await;
+    fake.set(cure(true));
+    fails(&hub, &sync, 0, "download").await;
+    let says = |state: &AppState| state.lyrics.sync.clone();
+    let unavailable = Some(failed_by("download"));
+    let seen = ticked(&hub, 14_000).await;
+    assert!(seen.iter().all(|state| says(state) == unavailable) && sync.sessions().len() == 1);
+    ticked(&hub, 2_000).await;
+    assert_eq!(sync.sessions().len(), 2);
+    fails(&hub, &sync, 1, "download").await;
+    ticked(&hub, 61_000).await;
+    let again = sync.sessions()[2].clone();
+    assert_eq!(says(&hub.state(0)), unavailable);
+    deliver(&again, SyncEvent::Times(vec![Some(62_000), Some(70_000), Some(80_000)])).await;
+    deliver(&again, SyncEvent::Status(SyncStatus::Corrected)).await;
+    assert_eq!((lit(&hub.state(0)).0, says(&hub.state(0))), (true, Some(SyncStatus::Corrected)));
+    drop(again);
+    sync.end(2);
+    seconds(&hub, 600).await;
+    assert_eq!(sync.sessions().len(), 3);
+
+    // Another track: what was to be tried again is not.
+    let (hub, other, _, sync, _dir) = of_198_s(Some(217_000)).await;
+    other.set(cure(true));
+    fails(&hub, &sync, 0, "download").await;
+    other.set(None);
+    ticked(&hub, 60_000).await;
+    assert_eq!(sync.sessions().len(), 1);
+}
+
+/// A long while, one tick a second.
+async fn seconds(hub: &PlaybackHub, seconds: u64) {
+    for _ in 0..seconds {
+        hub.tick(0).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Nobody hears it: the audio is not looked for again until it plays.
+#[tokio::test(start_paused = true)]
+async fn a_paused_track_waits_to_play_for_its_sync_to_start_again() {
+    let (hub, fake, _, sync, _dir) = of_198_s(Some(217_000)).await;
+    fake.set(cure(true));
+    fails(&hub, &sync, 0, "download").await;
+    ticked(&hub, 5_000).await;
+    fake.set(cure(false));
+    seconds(&hub, 600).await;
+    assert_eq!(sync.sessions().len(), 1, "paused");
+    fake.set(cure(true));
+    ticked(&hub, 100).await;
+    assert_eq!(sync.sessions().len(), 2, "it plays again");
+}
+
+/// The network's failures do not take the robot's turn, and no order of the two goes on for ever.
+#[tokio::test(start_paused = true)]
+async fn the_robots_turn_is_its_own() {
+    let (hub, fake, _, sync, _dir) = of_198_s(Some(217_000)).await;
+    fake.set(cure(true));
+    for (index, (reason, wait_s)) in [("download", 15), ("robot", 1_805), ("search", 60), ("model", 180)].into_iter().enumerate() {
+        fails(&hub, &sync, index, reason).await;
+        seconds(&hub, wait_s - 1).await;
+        assert_eq!(sync.sessions().len(), index + 1, "{reason}: not yet");
+        seconds(&hub, 3).await;
+        assert_eq!(sync.sessions().len(), index + 2, "{reason}");
+    }
+    fails(&hub, &sync, 4, "robot").await;
+    seconds(&hub, 4_000).await;
+    assert_eq!(sync.sessions().len(), 5);
+}
+
+/// The song's own length is not known, and the times are of a recording that says its own.
+#[tokio::test(start_paused = true)]
+async fn times_of_a_known_length_are_not_the_songs_when_its_own_is_not_known() {
+    use crate::youtube::ResultKind::Video;
+    let duet = Duet::with_times_of("the cure", true, 185_000, None, Some(198_000), None);
+    found(&duet.hub).await;
+    assert_eq!(lit(&duet.turn(Video)), unlit(), "nobody says they are of the song");
+    let duet = Duet::with_times_of("the cure", true, 185_000, None, Some(185_000), None);
+    found(&duet.hub).await;
+    assert_eq!(lit(&duet.turn(Video)).1, LRC.map(Some), "they are the clip's");
 }

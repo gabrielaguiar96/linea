@@ -13,8 +13,10 @@ pub fn normalize_cache_part(value: &str) -> String {
 /// Bump when the cached content contract or the key scheme changes, so stale entries miss.
 /// v4 persists trusted timing provenance (`timingQuality`); v5 has the lines in the order they are sung;
 /// v6 drops the lyrics of the version for one voice kept for a duet (`crate::guests`); v7 drops
-/// what was chosen before names were compared in every script (`crate::text`): a song may have another's.
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 7;
+/// what was chosen before names were compared in every script (`crate::text`), and v8 before two artists with a word in common
+/// were told apart (`crate::artist`): a song may have another's; v10 drops the sung words kept for an instrumental, and the times
+/// kept as of the recording that plays when nobody had said so.
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 10;
 
 pub fn cache_key_for_track(track: &LyricsTrackRequest) -> String {
     let featured_artists = track

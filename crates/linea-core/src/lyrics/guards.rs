@@ -1,6 +1,7 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/mod.rs (linhas 59-63, 84-136, 852-870, 2887-3074)
 //! Content guards shared by the resolver: cross-validation overlap, wrong-track and
 //! artist-mismatch checks, title recall, and the serve-or-evict decision for cached docs.
+use crate::artist::same_artist;
 use crate::text::{comparable, has_name, names_overlap};
 use crate::track_normalization::same_title;
 use crate::types::*;
@@ -19,9 +20,10 @@ pub(crate) fn lyrics_text_overlap_score(left: &LyricDocument, right: &LyricDocum
 }
 
 /// What is in the cache passed [`document_has_clear_artist_mismatch`] when it was kept: an artist in another script is no
-/// reason to look for it again, and nor is a long silence in its lines.
+/// reason to look for it again, nor is one that only the title names, on somebody else's channel, nor a long silence in its lines.
 pub(crate) fn cached_document_matches_track(track: &LyricsTrackRequest, document: &LyricDocument) -> bool {
-    names_overlap(&track.title, &document.track_title) && artist_verdict(&track.artist, &document.artist) != Verdict::Different
+    let artist = artist_verdict(&track.artist, &document.artist) != Verdict::Different || request_title_vouches_for_doc_artist(&track.title, &document.artist);
+    names_overlap(&track.title, &document.track_title) && artist
 }
 
 /// Content-recall gate for an LRCLIB document. `song_title_recall` checks that
@@ -41,7 +43,7 @@ pub(crate) fn lrclib_doc_fails_content_recall(
     if was_exact_lrclib {
         return false;
     }
-    crate::types::song_title_recall(&track.title, doc) < 0.5
+    crate::types::song_title_recall(&track.title, &track.artist, doc) < 0.5
 }
 
 /// Clear request-vs-doc artist mismatch (and title does not vouch for the doc
@@ -51,18 +53,30 @@ pub(crate) fn document_has_clear_artist_mismatch(track: &LyricsTrackRequest, doc
     !document.lines.is_empty() && is_another_artists(track, &document.track_title, &document.artist, duration_ms)
 }
 
+/// How sure lyrics are the track's, by the names alone: 2 under its title and its artist, 1 with somebody the track does not
+/// name beside the artist (a remix, a cover), and 0 when they only resemble.
+pub(crate) fn evidence(track: &LyricsTrackRequest, artist: &str, exact: bool) -> u8 {
+    let known: Vec<&str> = [track.artist.as_str()].into_iter().chain(track.featured_artists.iter().map(String::as_str)).collect();
+    match exact {
+        true if crate::artist::credits_another(artist, &track.title, &known) => 1,
+        true => 2,
+        false => 0,
+    }
+}
+
 /// How far a song's length in a catalog may be from the player's and be the same recording.
 const SAME_LENGTH_MS: u64 = 3_000;
 
 /// Whether a catalog's song is another artist's. Two artists in different scripts ("IU" and "아이유") may be one, and their
-/// names cannot say it: then it is the track's only with its title and its length, and another's without the two.
+/// names cannot say it: then it is the track's only with its title and its length, and another's without the two. The track's
+/// own title may name the song's artist, whoever's channel it is on.
 pub(crate) fn is_another_artists(track: &LyricsTrackRequest, title: &str, artist: &str, duration_ms: Option<u64>) -> bool {
     match artist_verdict(&track.artist, artist) {
         Verdict::Same => false,
         Verdict::Different => !request_title_vouches_for_doc_artist(&track.title, artist),
         Verdict::OtherScript => {
             let same_length = track.duration_ms.zip(duration_ms).is_some_and(|(own, other)| own.abs_diff(other) <= SAME_LENGTH_MS);
-            !(same_length && same_title(&track.title, title))
+            !request_title_vouches_for_doc_artist(&track.title, artist) && !(same_length && same_title(&track.title, title, &[&track.artist, artist]))
         }
     }
 }
@@ -78,14 +92,14 @@ pub(crate) enum Verdict {
 
 /// [`Verdict`] on the request's artist and a document's. Deliberately permissive, so benign churn keeps serving:
 /// - polluted channel names are normalized on BOTH sides (`MadonnaVEVO`, `Madonna - Topic` → `Madonna`);
-/// - a substantial overlap or a subset is the same (`Madonna, Sabrina Carpenter` and `Madonna`);
+/// - an artist in common is the same (`Madonna, Sabrina Carpenter` and `Madonna`: [`same_artist`]);
 /// - an empty or placeholder name cannot be judged, and is the same: the caller's lyric-content checks decide.
 pub(crate) fn artist_verdict(request_artist: &str, cached_artist: &str) -> Verdict {
     use crate::types::normalize_youtube_artist;
     let req = normalize_youtube_artist(request_artist).unwrap_or_else(|| request_artist.to_string());
     let cached = normalize_youtube_artist(cached_artist).unwrap_or_else(|| cached_artist.to_string());
     let unknown = |name: &str| name.trim().is_empty() || artist_is_placeholder(name);
-    if unknown(&req) || unknown(&cached) || names_overlap(&req, &cached) {
+    if unknown(&req) || unknown(&cached) || same_artist(&req, &cached) {
         Verdict::Same
     } else if comparable(&req, &cached) {
         Verdict::Different
@@ -115,7 +129,8 @@ pub(crate) fn request_title_vouches_for_doc_artist(request_title: &str, doc_arti
     if doc.is_empty() || artist_is_placeholder(doc) {
         return false;
     }
-    has_name(request_title, doc)
+    // "NewJeans" is written so, and is no channel's "New Jeans".
+    has_name(request_title, doc) || has_name(request_title, doc_artist)
 }
 
 /// Whether a cached document found under the *same video id* but mismatched
@@ -146,7 +161,7 @@ pub(crate) fn same_video_cache_doc_is_trustworthy(
         return true;
     }
     let relevance = doc_relevance_score(&track.title, &track.artist, document);
-    let title_recall = crate::types::song_title_recall(&track.title, document);
+    let title_recall = crate::types::song_title_recall(&track.title, &track.artist, document);
     if artist_verdict(&track.artist, &document.artist) == Verdict::Different
         && !request_title_vouches_for_doc_artist(&track.title, &document.artist)
     {
@@ -196,7 +211,7 @@ pub(crate) fn cache_serve_decision(
         // cada vez que a música voltava (medido 2026-12-24).
         if !cached.lines.is_empty()
             && cached.lines.len() < LYRICS_MIN_LINES
-            && crate::types::song_title_recall(&track.title, cached) < 0.5
+            && crate::types::song_title_recall(&track.title, &track.artist, cached) < 0.5
         {
             return CacheServeDecision::Evict {
                 content_mismatch: true,

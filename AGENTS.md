@@ -38,6 +38,8 @@ person wrote for the video, only correct their timing.
   10 GB GitHub keeps; and a pull request's release builds go without LTO, which `main` and a release have.
 - A workflow installs Ubuntu's packages by `bash scripts/ci/apt.sh PACKAGE...` alone: it leaves out Azure's mirror where that one is slow.
 - Core: `cargo test -p linea-core`
+- Core: how many tracks of a sample get their own lyrics, `docs/spikes/lyrics-gate/README.md`: run it before and after a change to how the
+  lyrics are looked up or judged.
 - Web and scripts: `bun test`
 - App, in the background (Linux, invisible and silent):
   ```sh
@@ -417,6 +419,9 @@ One model and one runtime, everywhere (decided 2026-12-07):
 - **Runtime:** CrispASR v0.8.57 (MIT), a resident local server. Linux and Windows use the pinned release
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
+- **The sync tries again by itself** while the track plays, never paused, when what failed may pass (`playback/sync.rs`, `Tries`): the
+  search, the download or the model's download after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes, each with its
+  own count. Nothing asks the person to.
 
 ## Rules
 

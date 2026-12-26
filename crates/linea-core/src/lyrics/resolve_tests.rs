@@ -33,6 +33,7 @@ mod cross_validation_tests {
                 })
                 .collect(),
             calibration_offset_ms: 0,
+            length_ms: None,
         }
     }
 
@@ -136,6 +137,7 @@ mod wrong_track_guard_tests {
             current_line_id: None,
             lines: lines(texts),
             calibration_offset_ms: 0,
+            length_ms: None,
         }
     }
 
@@ -229,7 +231,7 @@ mod wrong_track_guard_tests {
         assert_eq!(
             cache_serve_decision(&track, &cache_key, &correct),
             CacheServeDecision::Serve {
-                same_video_metadata_diff: true
+                same_video_metadata_diff: false
             },
             "a stale request artist must not veto a doc whose artist the title contains"
         );
@@ -287,6 +289,7 @@ mod wrong_track_guard_tests {
             current_line_id: None,
             lines: vec![],
             calibration_offset_ms: 0,
+            length_ms: None,
         };
         assert!(
             !matches!(
@@ -616,6 +619,7 @@ mod lrclib_content_recall_bypass {
                 })
                 .collect(),
             calibration_offset_ms: 0,
+            length_ms: None,
         }
     }
 
@@ -631,7 +635,7 @@ mod lrclib_content_recall_bypass {
 
         // Precondition: the raw recall gate WOULD discard this correct doc.
         assert!(
-            crate::types::song_title_recall("honeybee", &document) < 0.5,
+            crate::types::song_title_recall("honeybee", "", &document) < 0.5,
             "title not sung => raw recall below the 0.5 gate"
         );
 
@@ -825,6 +829,23 @@ mod resolver_tests {
         assert_eq!((out.origin, asked), (ResolutionOrigin::NotFound, 0));
     }
 
+    /// LRCLIB has it, and nothing is sung in it: what the video's page shows is of its sung version.
+    #[tokio::test(start_paused = true)]
+    async fn an_instrumental_never_gets_youtube_musics_words() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let silent = Some(ProviderHit { exact: true, instrumental: true, ..Default::default() });
+        for (lrclib_ms, ytm_ms) in [(100, 0), (0, 100)] {
+            let dir = tempfile::tempdir().unwrap();
+            let after = |hit, ms| Arc::new(After(hit, Duration::from_millis(ms), Default::default()));
+            let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+            let r = Resolver::with_ytm(after(silent.clone(), lrclib_ms), Arc::new(StaticProvider("netease", None)), cache, Some(after(from_ytm(), ytm_ms)));
+            let foreseen = AtomicBool::new(false);
+            let out = r.resolve_foreseen(&LyricsTrackRequest { video_id: Some("lineaTest01".into()), ..request() }, || foreseen.store(true, Ordering::SeqCst)).await;
+            assert_eq!((out.document, out.origin, out.provider_failed), (None, ResolutionOrigin::NotFound, false));
+            assert!(!foreseen.load(Ordering::SeqCst), "no lyrics were promised");
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_ytm_failure_never_retries() {
         let dir = tempfile::tempdir().unwrap();
@@ -955,10 +976,37 @@ mod resolver_tests {
         // The other way round: LRCLIB's are a guess of a search, and NetEase has the track's.
         let (r, _dir) = resolver(StaticProvider("lrclib", other_lyrics("lrclib", 9, false, false)), StaticProvider("netease", hit("netease")));
         assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::NetEase);
-        // Both are the track's: the choice is as it was.
-        for (longer, origin) in [(9, ResolutionOrigin::NetEase), (3, ResolutionOrigin::Lrclib)] {
-            let (r, _dir) = resolver(StaticProvider("lrclib", other_lyrics("lrclib", 4, false, true)), StaticProvider("netease", other_lyrics("netease", longer, true, false)));
-            assert_eq!(r.resolve(&request()).await.origin, origin);
+        // Two texts that may both be the track's: the one of the title and the artist asked for, however long the other is; and the
+        // more complete of two as good.
+        for (exact, netease_exact, longer, origin) in [
+            (true, false, 9, ResolutionOrigin::Lrclib),
+            (true, true, 9, ResolutionOrigin::NetEase),
+            (true, true, 3, ResolutionOrigin::Lrclib),
+        ] {
+            let (r, _dir) = resolver(StaticProvider("lrclib", other_lyrics("lrclib", 4, false, exact)), StaticProvider("netease", other_lyrics("netease", longer, true, netease_exact)));
+            assert_eq!(r.resolve(&request()).await.origin, origin, "{exact} {netease_exact} {longer}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn of_one_text_the_one_with_the_times_of_what_plays_wins() {
+        let of_length = |source: &str, length_ms, exact| {
+            let mut hit = hit(source).unwrap();
+            hit.document.length_ms = length_ms;
+            hit.exact = exact;
+            Some(hit)
+        };
+        // The track is of 214 s.
+        for (lrclib, netease, exact, origin) in [
+            (Some(214_000), Some(214_000), true, ResolutionOrigin::Lrclib),
+            (Some(198_000), Some(215_000), true, ResolutionOrigin::NetEase),
+            (Some(198_000), Some(215_000), false, ResolutionOrigin::Lrclib), // it only resembles the track
+            (Some(198_000), Some(240_000), true, ResolutionOrigin::Lrclib),
+            (None, Some(214_000), true, ResolutionOrigin::Lrclib),
+            (Some(198_000), None, true, ResolutionOrigin::Lrclib), // nobody says whose its times are
+        ] {
+            let (r, _dir) = resolver(StaticProvider("lrclib", of_length("lrclib", lrclib, true)), StaticProvider("netease", of_length("netease", netease, exact)));
+            assert_eq!(r.resolve(&request()).await.origin, origin, "{lrclib:?} {netease:?} {exact}");
         }
     }
 
