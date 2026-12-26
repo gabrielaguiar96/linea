@@ -34,6 +34,7 @@ mod cross_validation_tests {
                 .collect(),
             calibration_offset_ms: 0,
             length_ms: None,
+            catalog_id: None,
         }
     }
 
@@ -138,6 +139,7 @@ mod wrong_track_guard_tests {
             lines: lines(texts),
             calibration_offset_ms: 0,
             length_ms: None,
+            catalog_id: None,
         }
     }
 
@@ -290,6 +292,7 @@ mod wrong_track_guard_tests {
             lines: vec![],
             calibration_offset_ms: 0,
             length_ms: None,
+            catalog_id: None,
         };
         assert!(
             !matches!(
@@ -620,6 +623,7 @@ mod lrclib_content_recall_bypass {
                 .collect(),
             calibration_offset_ms: 0,
             length_ms: None,
+            catalog_id: None,
         }
     }
 

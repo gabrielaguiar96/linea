@@ -73,6 +73,9 @@ pub struct LyricDocument {
     /// The length of the recording its times are of, as far as its catalog says.
     #[serde(default)]
     pub length_ms: Option<u64>,
+    /// These lyrics in the catalog of their `source` (LRCLIB's or NetEase's own number); `None` where it has none.
+    #[serde(default)]
+    pub catalog_id: Option<i64>,
 }
 
 /// Times are of a recording whose length differs from theirs by this much at most.
@@ -147,6 +150,8 @@ impl Serialize for LyricDocument {
             calibration_offset_ms: i64,
             #[serde(skip_serializing_if = "Option::is_none")]
             length_ms: Option<u64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            catalog_id: Option<i64>,
         }
         Wire {
             timing_quality: self.timing_quality,
@@ -159,6 +164,7 @@ impl Serialize for LyricDocument {
             lines: &self.lines,
             calibration_offset_ms: self.calibration_offset_ms,
             length_ms: self.length_ms,
+            catalog_id: self.catalog_id,
         }
         .serialize(serializer)
     }
@@ -401,6 +407,7 @@ mod tests {
                 .collect(),
             calibration_offset_ms: 0,
             length_ms: None,
+            catalog_id: None,
         };
 
         // doc_relevance (used in get_lyrics + prefetch inner checks)
@@ -473,6 +480,7 @@ mod tests {
                 .collect(),
             calibration_offset_ms: 0,
             length_ms: None,
+            catalog_id: None,
         };
 
         let rel = doc_relevance_score(video_title, artist, &doc);
@@ -520,6 +528,7 @@ mod tests {
                 .collect(),
             calibration_offset_ms: 0,
             length_ms: None,
+            catalog_id: None,
         }
     }
 
@@ -656,6 +665,15 @@ mod timing_quality_tests {
         assert!(!LyricDocument { synced: false, ..of(None) }.times_are_of(None), "no times");
         let wire = serde_json::to_value(of(Some(198_000))).unwrap();
         assert_eq!(serde_json::from_value::<LyricDocument>(wire).unwrap().length_ms, Some(198_000), "kept in the cache");
+    }
+
+    #[test]
+    fn its_number_in_the_catalog_goes_on_the_wire_only_where_it_has_one() {
+        let document = LyricDocument { catalog_id: Some(3_396_226), ..Default::default() };
+        let wire = serde_json::to_value(&document).unwrap();
+        assert_eq!(wire["catalogId"], 3_396_226);
+        assert_eq!(serde_json::from_value::<LyricDocument>(wire).unwrap(), document);
+        assert!(serde_json::to_value(LyricDocument::default()).unwrap().get("catalogId").is_none());
     }
 }
 
