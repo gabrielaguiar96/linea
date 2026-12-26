@@ -63,7 +63,7 @@ const CURRENT_ROW: DomFact[] = [
   { selector: ".row.is-current .row__now", count: 1, attrs: { role: "img" } },
   { selector: ".row.is-current [data-action=queueUp], .row.is-current [data-action=queueDown], .row.is-current [data-action=queueRemove]", count: 0 },
 ];
-/** The pill of a sync preparing the model at 42%: "Sincronizando", the step whole in its name and title, the ring at 42. */
+/** The pill of a sync preparing the model at 42%: the first time's download, the step whole in its name and title, the ring at 42. */
 const PILL_AT_42 = "Sincronizando pelo áudio · preparando o modelo 42%";
 /** The retry running (spec 5.2, item 6): its state on one row, `NO_LYRICS.statusRow` high, over the pill, still `NO_LYRICS.retry`. */
 const RETRYING_ROW: DomFact[] = [
@@ -73,7 +73,7 @@ const RETRYING_ROW: DomFact[] = [
 
 const PILL_PERCENT: DomFact[] = [
   { selector: "[data-sync-status]", count: 1, attrs: { role: "status", "aria-label": PILL_AT_42, title: PILL_AT_42 } },
-  { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
+  { selector: "[data-sync-status] .pill__text", count: 1, text: "Primeira vez: baixando 500 MB" },
   { selector: "[data-sync-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
 ];
 
