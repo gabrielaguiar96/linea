@@ -143,21 +143,29 @@ describe.if(selected)("the real translators, in the background", () => {
     await play(SONGS.find(({ language }) => language === "en")!);
     await ctlOk("wait", "--state", "found", "--timeout", "3000");
     await idle("llama-server");
-    forget("translations");
+    forget("translations", "sync/words");
   }
 
-  // The song goes on as it is translated, on a processor alone and with the server already up: what a person sees as each line
-  // comes to be sung.
+  // The song goes on as it is translated, and the sync hears all of it on the same processor meanwhile: what a person sees as
+  // each line comes to be sung. The audio is a Spanish voice, over and over, which never gives these lyrics their times: no song
+  // takes more of the translation's turns.
   for (const { every, ...track } of LIVE) {
     test(`as_it_plays_with_a_line_every_${every}_s`, async () => {
       await ctlOk("aux", "--translate", "on", "--target", "pt");
       await elsewhere();
-      await start(track);
+      const audio = join(process.env.LINEA_CACHE_DIR!, `plays-${every}.m4a`);
+      const made = Bun.spawnSync(["ffmpeg", "-nostdin", "-v", "error", "-y", "-stream_loop", "-1", "-i", join(FIXTURES, "sync-fixture-es.m4a"), "-t", String(track.durationMs / 1000), "-c", "copy", audio]);
+      expect(made.stderr.toString()).toBe("");
+      await start(track, "--audio", audio);
       const sungAt: number[] = [];
       const saidAt: number[] = [];
       const from = Date.now();
+      let heard = "";
       while (Date.now() - from < track.durationMs) {
-        const { activeLine, lyrics: { document, translation } } = await state();
+        const { activeLine, lyrics: { document, translation, sync } } = await state();
+        const step = `${sync?.status ?? "none"} ${sync?.reason ?? ""}`;
+        if (heard !== step) console.log(`the sync, ${Date.now() - from} ms after the song: ${step}`);
+        heard = step;
         if (document?.trackTitle === track.title) {
           if (activeLine !== null) sungAt[activeLine] ??= Date.now();
           document.lines.forEach(({ id }, i) => {
