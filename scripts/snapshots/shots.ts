@@ -77,12 +77,11 @@ const PILL_PERCENT: DomFact[] = [
   { selector: "[data-sync-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
 ];
 
-/** The sync's pill, then the translation's with the download in its ring, both whole. */
+/** The sync's pill, then the translation's, both whole. */
 const TWO_PILLS: DomFact[] = [
   { selector: "[data-sync-status], [data-translation-status]", count: 2 },
   { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
-  { selector: "[data-sync-status] + [data-translation-status] .pill__text", count: 1, text: "Preparando tradução" },
-  { selector: "[data-translation-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
+  { selector: "[data-sync-status] + [data-translation-status] .pill__text", count: 1, text: "Traduzindo" },
 ];
 
 /** No lyrics in the YouTube mode, with three items to come: the sentence, one section's heading and its rows. */

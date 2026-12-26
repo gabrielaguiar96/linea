@@ -14,7 +14,7 @@ export type Lyrics = {
   status: string;
   document: { trackTitle?: string; lines: { id: string; text: string }[] } | null;
   romanization?: Record<string, string> | null;
-  translation?: { status: { status: string; percent?: number; done?: number }; target: string; lines: Record<string, string> } | null;
+  translation?: { status: { status: string; reason?: string }; target: string; lines: Record<string, string> } | null;
 };
 export const lyricsNow = async () => ((await ctl("state")).output as { lyrics: Lyrics }).lyrics;
 export const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";

@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "linea-translate",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Nothing of who asks, nor of what they ask for, is written anywhere: no logs, no traces, no copy to anyone else.
+  "observability": { "enabled": false },
+  "logpush": false,
+  "send_metrics": false,
+  "durable_objects": {
+    "bindings": [
+      { "name": "LYRICS", "class_name": "Lyrics" },
+      { "name": "GATE", "class_name": "Gate" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lyrics", "Gate"] }],
+  // Requests of one connection, counted by Cloudflare in memory for a minute: a person who skips songs is far from it.
+  "ratelimits": [{ "name": "REQUESTS", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }]
+  // Secrets, by `wrangler secret put`: ANTHROPIC_API_KEY and ADMIN_TOKEN.
+}

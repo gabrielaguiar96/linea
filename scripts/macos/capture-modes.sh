@@ -34,17 +34,18 @@ export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC
 export LINEA_YTMUSIC_URL=http://127.0.0.1:17916
 export LINEA_INNERTUBE_URL=http://127.0.0.1:17914
 export LINEA_LRCLIB_URL=http://127.0.0.1:17915 LINEA_NETEASE_URL=http://127.0.0.1:17915 LINEA_ITUNES_URL=http://127.0.0.1:17915
-# What the lyrics of the captures say in Portuguese: no model is downloaded here.
-export LINEA_TRANSLATE_FAKE=tests/media/fixtures/translations-pt.json
+# What the lyrics of the captures say in Portuguese, from a local server (tests/media/translate-fake.ts).
+export LINEA_TRANSLATE_URL=http://127.0.0.1:17918
 LAST=nothing
 APP=
 LOCALES=
 SEARCH=
 LYRICS=
 PAGE=
+TRANSLATIONS=
 TAB=
 # The app goes first, then the fakes, then the app's fresh cache and config.
-trap 'status=$?; [ "$status" = 0 ] || echo "capture-modes.sh: exit $status, after \"$LAST\" was captured" >&2; [ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; [ -z "$PAGE" ] || kill "$PAGE" 2>/dev/null || true; [ -z "$TAB" ] || kill "$TAB" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
+trap 'status=$?; [ "$status" = 0 ] || echo "capture-modes.sh: exit $status, after \"$LAST\" was captured" >&2; [ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; [ -z "$PAGE" ] || kill "$PAGE" 2>/dev/null || true; [ -z "$TRANSLATIONS" ] || kill "$TRANSLATIONS" 2>/dev/null || true; [ -z "$TAB" ] || kill "$TAB" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
 # The Linux run shows the real window in Brazilian Portuguese: the app and its webview read the system language,
 # which a machine without the pt_BR locale (a CI box) would not give. The locale is made for this run only,
 # in a directory of its own (LOCPATH), so nothing is installed.
@@ -63,6 +64,8 @@ bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts")
 LYRICS=$!
 bun -e 'const { startYtmusicFake } = await import("./tests/media/ytmusic-fake.ts"); startYtmusicFake(17916, {}, process.env.LINEA_INNERTUBE_URL); setInterval(() => {}, 1 << 30);' &
 PAGE=$!
+bun -e 'const { startTranslateFake } = await import("./tests/media/translate-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startTranslateFake(17918, CAPTURE_TRACKS, (await import("./tests/media/fixtures/translations-pt.json")).default); setInterval(() => {}, 1 << 30);' &
+TRANSLATIONS=$!
 # The lyrics fake and the page answer before the app starts.
 tries=0
 until curl -sf -o /dev/null http://127.0.0.1:17916/; do
@@ -187,7 +190,7 @@ for track in "夜の海|リネア|ja" "城市的雨|林内亚|zh" "밤바람|리
   ctl window --size 820x560 >/dev/null; shoot "wide-$lang"
   ctl window --size 600x600 >/dev/null
   # What they say too, under how they read; then only what they say.
-  ctl aux --translate on --target pt >/dev/null
+  ctl aux --translate on >/dev/null
   waitFor "[data-lyrics-scroller] [data-active=true] [data-aux] + [data-aux]"
   ctl window --size 380x600 >/dev/null; shoot "column-$lang-translated"
   ctl window --size 820x560 >/dev/null; shoot "wide-$lang-translated"
@@ -198,15 +201,6 @@ for track in "夜の海|リネア|ja" "城市的雨|林内亚|zh" "밤바람|리
   ctl window --size 600x600 >/dev/null
   ctl aux --romanize on --translate off >/dev/null
 done
-# While the translator is downloaded: the lyrics are there, and the pill says how far it is.
-ctl translate-fake --hold on >/dev/null
-ctl aux --translate on --target en >/dev/null
-waitFor "[data-translation-status] [data-pill-percent]"
-ctl window --size 380x600 >/dev/null; shoot column-translation-preparing 0.5
-ctl window --size 820x560 >/dev/null; shoot wide-translation-preparing 0.5
-ctl window --size 600x600 >/dev/null
-ctl translate-fake --hold off >/dev/null
-ctl aux --translate off --target system >/dev/null
 # The regular window's bar (✕, —, the dock; 🔍): its search, as a person types it, in the lyrics'
 # place, in one column and in two (where it owns the glass column and the cover darkens).
 ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null

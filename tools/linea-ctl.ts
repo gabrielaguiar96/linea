@@ -46,9 +46,8 @@
 //   linea-ctl player crash                 (ends the YouTube Music page's process)
 //   linea-ctl player autoplay on|off       (whether the queue goes on with similar songs)
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
-//   linea-ctl aux [--romanize on|off] [--translate on|off] [--target system|pt|en]
+//   linea-ctl aux [--romanize on|off] [--translate on|off]
 //                                          (what goes under the lyrics, as the tray's items; at least one of them)
-//   linea-ctl translate-fake --hold on|off (the fake translator's download stops at half, with LINEA_TRANSLATE_FAKE)
 //   linea-ctl captions VIDEO_ID LANG FILE   (the captions somebody wrote for that video, in YouTube's json3, likewise)
 //
 // Port: $LINEA_CONTROL_PORT (default 17900).
@@ -192,19 +191,14 @@ export function buildRequest(argv: string[]): ControlRequest {
     }
     case "aux": {
       const f = flags(rest);
-      const unknown = Object.keys(f).find((name) => !["romanize", "translate", "target"].includes(name));
-      if (unknown !== undefined || rest.length === 0) throw new Error("aux takes --romanize, --translate and --target, at least one");
-      const target = f.target;
-      if (target !== undefined && !["system", "pt", "en"].includes(String(target))) throw new Error("--target takes system, pt or en");
+      const unknown = Object.keys(f).find((name) => !["romanize", "translate"].includes(name));
+      if (unknown !== undefined || rest.length === 0) throw new Error("aux takes --romanize and --translate, at least one");
       const body = {
         ...("romanize" in f ? { romanize: onOff(f, "romanize") } : {}),
         ...("translate" in f ? { translate: onOff(f, "translate") } : {}),
-        ...(target === undefined ? {} : { target }),
       };
       return { method: "POST", path: `${PREFIX}aux`, body };
     }
-    case "translate-fake":
-      return { method: "POST", path: `${PREFIX}translate-fake`, body: { hold: onOff(flags(rest), "hold") } };
     case "update": {
       const [asked] = rest;
       if (asked === undefined) return { method: "GET", path: `${PREFIX}update` };

@@ -1,0 +1,109 @@
+[
+  {
+    "name": "timed lines, with tags and an empty one",
+    "lyrics": {
+      "synced": "[ar:Linea]\r\n[offset:+250]\r\n[00:05.00] 夜の海を歩いていた\r\n[00:09.10]\r\n[00:13.500] 君の声が聞こえるまで\r\n",
+      "plain": "another text, which nobody reads"
+    },
+    "verses": {
+      "fe89bbfbe9560914": "夜の海を歩いていた",
+      "fd9fa4178a181d78": "君の声が聞こえるまで"
+    }
+  },
+  {
+    "name": "a line with all its times, and one sung again on its own",
+    "lyrics": {
+      "synced": "[00:10.00][01:20.00] Come back, my love\n[00:14.00] The light is gone\n[01:24.00]The light is gone",
+      "plain": null
+    },
+    "verses": {
+      "a196011d58f1bd6d": "Come back, my love",
+      "58ec53559d3a36db": "The light is gone"
+    }
+  },
+  {
+    "name": "the same words in other marks and spaces are the same line",
+    "lyrics": {
+      "synced": "[00:01.00] Oh, tell me!\n[00:05.00] Oh tell me…\n[00:09.00] oh tell me",
+      "plain": null
+    },
+    "verses": {
+      "4e7623b3a78d4f5e": "Oh, tell me!",
+      "7c1189b49b003f4f": "oh tell me"
+    }
+  },
+  {
+    "name": "times inside a line stay in it, for both",
+    "lyrics": {
+      "synced": "[00:12.30] <00:12.30> Llévame <00:13.10> al <00:13.40> mar\n[00:16.00] ♪\n[00:20.00] (oh) y no volver",
+      "plain": null
+    },
+    "verses": {
+      "2685f0db84491569": "<00:12.30> Llévame <00:13.10> al <00:13.40> mar",
+      "23bb217869d51333": "(oh) y no volver"
+    }
+  },
+  {
+    "name": "credits, which the app hides",
+    "lyrics": {
+      "synced": "[00:00.00] 作词 : 林内亚\n[00:01.00] 作曲 : 林内亚\n[00:12.00] 银行门口的雨还在下\n[00:16.00] 我们都已经长大了\n[00:20.00] 音乐停在最后一个字",
+      "plain": null
+    },
+    "verses": {
+      "b21701a86f8455e6": "作词 : 林内亚",
+      "f77eefcd0a432f53": "作曲 : 林内亚",
+      "8c13a596f67a86a9": "银行门口的雨还在下",
+      "b736323298817170": "我们都已经长大了",
+      "6b762841f64c5faa": "音乐停在最后一个字"
+    }
+  },
+  {
+    "name": "a file with each line's reading under it at the same time",
+    "lyrics": {
+      "synced": "[00:10.00] 밤바람이 불어오면\n[00:10.00] bambarami bureoomyeon\n[00:14.00] 우리 같이 걸을까\n[00:14.00] uri gachi georeulkka",
+      "plain": null
+    },
+    "verses": {
+      "14231564802082a4": "밤바람이 불어오면",
+      "d4da312e331c597f": "bambarami bureoomyeon",
+      "001a05524f275206": "우리 같이 걸을까",
+      "90dc297f79a9550f": "uri gachi georeulkka"
+    }
+  },
+  {
+    "name": "a bracket that is no time, and a time that is none",
+    "lyrics": {
+      "synced": "[00:08.00] [Chorus] Reste avec moi\n[99999:00.00] jamais\n[aa:bb] rien\n[00:12] Jusqu'au matin\n[00:16.1] Où vas-tu ?",
+      "plain": null
+    },
+    "verses": {
+      "bff857ac0bb7c0bc": "[Chorus] Reste avec moi",
+      "b92960d81011029c": "Jusqu'au matin",
+      "87395d55d401257c": "Où vas-tu ?"
+    }
+  },
+  {
+    "name": "no times: the plain text",
+    "lyrics": {
+      "synced": "",
+      "plain": "Gió đưa em về\n\n  Qua bao mùa mưa  \nGió đưa em về\n1999"
+    },
+    "verses": {
+      "508cca18ef16c02d": "Gió đưa em về",
+      "ea11a2c0d97c9c40": "Qua bao mùa mưa",
+      "ce8457d59078a699": "1999"
+    }
+  },
+  {
+    "name": "marks, combining letters and other numbers",
+    "lyrics": {
+      "synced": "[00:01.00] かが゙み — ①②③ ⅷ\n[00:05.00] हिन्दी में गाओ\n[00:09.00] 𠮷野家で 🍚",
+      "plain": null
+    },
+    "verses": {
+      "e3bf87eb5e641bd5": "かが゙み — ①②③ ⅷ",
+      "eb79bb2e430f4ab2": "हिन्दी में गाओ",
+      "e27ac9d0d22ab629": "𠮷野家で 🍚"
+    }
+  }
+]

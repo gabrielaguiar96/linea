@@ -1,0 +1,85 @@
+import { env, evictDurableObject, reset, runInDurableObject } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { MONTHLY, NEW_SONGS_A_DAY, type Gate } from "../src/gate";
+
+const CENT = 10_000_000;
+const gate = () => env.GATE.getByName("gate");
+const reserved = async (most: number) => ((await gate().reserve(most)) as { id: number }).id;
+
+beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-31T23:00:00Z") }));
+afterEach(async () => {
+  vi.useRealTimers();
+  await reset();
+});
+
+describe("the money of the month", () => {
+  test("requests at the same time never take it past US$ 10", async () => {
+    const asked = await Promise.all(Array.from({ length: 30 }, () => gate().reserve(MONTHLY / 20)));
+    expect(asked.filter((one) => "id" in one)).toHaveLength(20);
+    expect(asked.filter((one) => "later" in one).every((one) => "later" in one && one.later === 3_600)).toBe(true);
+    expect(await gate().spentIn("2027-01")).toBe(MONTHLY);
+  });
+
+  test("what a call did not spend goes back, once", async () => {
+    const id = await reserved(5 * CENT);
+    await gate().settle(id, CENT);
+    await gate().settle(id, CENT);
+    await gate().settle(id + 7, 0);
+    expect(await gate().spentIn("2027-01")).toBe(CENT);
+  });
+
+  test("one that never said its cost stays as spent, and nothing of it is lost as the object goes", async () => {
+    await reserved(3 * CENT);
+    await evictDurableObject(gate());
+    expect(await gate().spentIn("2027-01")).toBe(3 * CENT);
+  });
+
+  test("a new month has all of it, and a call that crossed it is paid by the one it began in", async () => {
+    const id = await reserved(MONTHLY);
+    expect(await gate().waitFor("lrclib")).toBe(3_600);
+    vi.setSystemTime(new Date("2027-02-01T00:00:01Z"));
+    expect(await gate().waitFor("lrclib")).toBe(0);
+    expect(await gate().reserve(MONTHLY)).toHaveProperty("id");
+    await gate().settle(id, CENT);
+    expect([await gate().spentIn("2027-01"), await gate().spentIn("2027-02")]).toEqual([CENT, MONTHLY]);
+  });
+
+  test("with under a cent left no catalog is asked", async () => {
+    await reserved(MONTHLY - CENT);
+    expect(await gate().waitFor("netease")).toBe(0);
+    await reserved(1);
+    expect(await gate().waitFor("netease")).toBe(3_600);
+  });
+});
+
+describe("the new songs of a connection", () => {
+  test("have a limit a day, each connection its own", async () => {
+    const admitted = [];
+    for (let at = 0; at < NEW_SONGS_A_DAY; at += 1) admitted.push(await gate().admit("203.0.113.7"));
+    expect(admitted.every((wait) => wait === 0)).toBe(true);
+    expect(await gate().admit("203.0.113.7")).toBe(3_600);
+    expect(await gate().admit("203.0.113.8")).toBe(0);
+    vi.setSystemTime(new Date("2027-02-01T00:00:01Z"));
+    expect(await gate().admit("203.0.113.7")).toBe(0);
+  });
+
+  test("are never written, and what is held of the connection is not its address", async () => {
+    await gate().admit("203.0.113.7");
+    await runInDurableObject(gate(), async (object: Gate, state) => {
+      const held = [...(object as unknown as { today: { asked: Map<string, number> } }).today.asked.keys()];
+      expect(held).toHaveLength(1);
+      expect(held[0]).toHaveLength(32);
+      expect(held[0]).not.toContain("203");
+      expect([...state.storage.kv.list()]).toEqual([]);
+      const rows = ["months", "reserved"].flatMap((table) => state.storage.sql.exec(`SELECT * FROM ${table}`).toArray());
+      expect(rows).toEqual([]);
+    });
+  });
+});
+
+test("a catalog that asked for a wait is left alone for it, and the other is not", async () => {
+  await gate().leaveAlone("lrclib", 30);
+  expect([await gate().waitFor("lrclib"), await gate().waitFor("netease")]).toEqual([30, 0]);
+  vi.setSystemTime(Date.now() + 31_000);
+  expect(await gate().waitFor("lrclib")).toBe(0);
+});

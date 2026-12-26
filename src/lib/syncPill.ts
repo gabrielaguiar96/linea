@@ -1,4 +1,4 @@
-// The small pill over the lyrics that tells what the audio sync is doing.
+// The small glass pill over the lyrics that tells what the audio sync is doing.
 
 import { type Locale, locale, t } from "./i18n";
 import { APPROXIMATE_CUE_MS } from "./playhead";
@@ -31,7 +31,7 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
  * - lyrics without timing whose sync ended and left them so (`unavailable`, or a `corrected` whose
  *   times could not be applied): they have no timing, said plainly. Only an ended sync says it;
  * - timed lyrics whose sync ended: "Synced", or where their timing came from; a cue (`syncPillIsCue`).
- * App.svelte computes it once (`cued`) and hands the same text to both surfaces.
+ * App.svelte computes it once (`cuedSyncPill`) and hands the same text to both surfaces.
  */
 export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
   if (!hasLines || sync === null) return null;

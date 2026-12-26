@@ -1,10 +1,11 @@
 // What a line says in the person's language, under it and under how it reads: never before the lyrics, never of another
-// song, in every form but the bar, with a pill while it is made. The translator is the control build's
-// (`LINEA_TRANSLATE_FAKE=1`, `src-tauri/src/control/translate.rs`): it says "[pt] line", under the app's own session.
+// song, in every form but the bar, with a pill while it is made and no word when there is none. The server is a local fake
+// (`tests/media/translate-fake.ts`, at LINEA_TRANSLATE_URL): it says "[pt] line".
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AUX } from "../../src/lib/look";
+import { startTranslateFake } from "../media/translate-fake";
 import { FORMS, HANG, ctl, ctlOk, evaluate, kept, lit, lyricsNow, play, settled, stopOnce, until, windowAt } from "./aux-lines";
-import { CHINESE_SONG, JAPANESE_SONG, KOREAN_SONG, startLyricsFake, THE_CURE } from "./lyrics-fake";
+import { CHINESE_SONG, E2E_TRACKS, JAPANESE_SONG, KOREAN_SONG, PORTUGUESE_SONG, startLyricsFake, WRAP_SONG } from "./lyrics-fake";
 
 const JA = "君の声が聞こえるまで";
 const JA_READ = "kimi no koe ga kikoeru made";
@@ -26,29 +27,32 @@ const PILLS = `JSON.stringify((() => {
   return {
     texts: pills.map((one) => one.textContent.trim()),
     label: told?.getAttribute('aria-label') ?? null,
-    percent: told?.querySelector('[data-pill-percent]')?.dataset.pillPercent ?? null,
     crossing: boxes.some((box, at) => boxes.some((other, of) => of > at && crosses(box, other)) || lines.some((line) => crosses(box, line)) || chrome.some((button) => crosses(box, button))),
     inside: boxes.every((box) => box.left >= 0 && box.right <= innerWidth && box.top >= 0),
   };
 })())`;
-type Pills = { texts: string[]; label: string | null; percent: string | null; crossing: boolean; inside: boolean };
+type Pills = { texts: string[]; label: string | null; crossing: boolean; inside: boolean };
 const pills = async () => JSON.parse(await evaluate(PILLS)) as Pills;
 const aux = async () => (await lit())?.aux ?? null;
-const hold = (on: boolean) => ctlOk("translate-fake", "--hold", on ? "on" : "off");
+const WORKING = /^(Traduzindo a letra|Translating the lyrics)$/;
 
-describe.if(process.env.LINEA_E2E === "1" && process.env.LINEA_TRANSLATE_FAKE === "1")("what the lines say, in the background", () => {
+describe.if(process.env.LINEA_E2E === "1" && Boolean(process.env.LINEA_TRANSLATE_URL))("what the lines say, in the background", () => {
   let lyrics: { stop: () => void } | null = null;
+  let server: ReturnType<typeof startTranslateFake>;
+  const numberOf = (song: (typeof E2E_TRACKS)[number]) => E2E_TRACKS.indexOf(song) + 1;
   beforeAll(async () => {
     lyrics = startLyricsFake();
-    // The person has never asked for it: nothing is translated, so nothing is downloaded.
+    server = startTranslateFake(Number(new URL(process.env.LINEA_TRANSLATE_URL!).port), E2E_TRACKS);
+    // The person has never asked for it: nobody hears of the song.
     await play(JAPANESE_SONG);
     await stopOnce(async () => (await lit())?.text === JA);
     expect((await lyricsNow()).translation ?? null).toBeNull();
-    await ctlOk("aux", "--romanize", "on", "--translate", "on", "--target", "pt");
+    expect(server.bodies()).toEqual([]);
+    await ctlOk("aux", "--romanize", "on", "--translate", "on");
   });
   afterAll(async () => {
-    await ctl("translate-fake", "--hold", "off");
-    await ctl("aux", "--romanize", "on", "--translate", "off", "--target", "system");
+    await ctl("aux", "--romanize", "on", "--translate", "off");
+    server?.stop();
     lyrics?.stop();
   });
 
@@ -57,6 +61,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.env.LINEA_TRANSLATE_FAKE ==
     const { document, translation } = await lyricsNow();
     expect(translation!.target).toBe("pt");
     expect(document!.lines.map((line) => translation!.lines[line.id])).toEqual(document!.lines.map((line) => `[pt] ${line.text}`));
+    // All that left the app: which lyrics, and into what language.
+    expect(server.bodies().map((body) => JSON.parse(body))).toEqual([{ source: "lrclib", id: numberOf(JAPANESE_SONG), target: "pt" }]);
     for (const [surface, width, height] of FORMS) {
       await windowAt(surface, width, height);
       expect(await until(async () => (await aux())?.length === 2)).toBe(true);
@@ -69,28 +75,27 @@ describe.if(process.env.LINEA_E2E === "1" && process.env.LINEA_TRANSLATE_FAKE ==
     expect((await pills()).label).toBeNull();
   }, 4 * HANG);
 
-  test("the_lyrics_come_at_once_while_the_translator_is_prepared_and_the_pill_says_it", async () => {
+  test("the_lyrics_come_at_once_while_the_translation_is_made_and_the_pill_says_it", async () => {
     try {
-      await hold(true);
+      server.hold();
       await windowAt("column", 420, 640);
       const asked = Date.now();
       await play(KOREAN_SONG);
       expect(await until(async () => (await aux())?.[0] === KO_READ, 3_000)).toBe(true);
       const ms = Date.now() - asked;
       await ctlOk("action", "pause");
-      console.log(`MEASURE lyrics and reading on the screen in ${ms} ms, with the translator held`);
+      console.log(`MEASURE lyrics and reading on the screen in ${ms} ms, with the server held`);
       expect(ms).toBeLessThan(3_000);
-      expect(await until(async () => (await pills()).percent === "50")).toBe(true);
-      expect((await pills()).label).toMatch(/50%$/);
-      expect((await lyricsNow()).translation).toMatchObject({ status: { status: "preparing", percent: 50 }, lines: {} });
+      expect(await until(async () => WORKING.test((await pills()).label ?? ""))).toBe(true);
+      expect((await lyricsNow()).translation).toMatchObject({ status: { status: "translating" }, lines: {} });
       // Beside the sync's, at the least width of the column too.
       for (const [surface, width, height] of [["column", 420, 640], ["column", 320, 528], ["wide", 820, 480]] as const) {
         await windowAt(surface, width, height);
-        expect(await pills()).toMatchObject({ crossing: false, inside: true, percent: "50" });
+        expect(await pills()).toMatchObject({ crossing: false, inside: true, label: expect.stringMatching(WORKING) });
         expect(await aux()).toEqual([KO_READ]);
       }
     } finally {
-      await hold(false);
+      server.release();
     }
     expect(await until(async () => (await aux())?.[1] === `[pt] ${KO}`)).toBe(true);
     expect(await until(async () => (await pills()).label === null)).toBe(true);
@@ -101,20 +106,22 @@ describe.if(process.env.LINEA_E2E === "1" && process.env.LINEA_TRANSLATE_FAKE ==
     await windowAt("column", 600, 600);
     await play(KOREAN_SONG);
     await stopOnce(async () => (await aux())?.[1] === `[pt] ${KO}`);
+    const asked = server.bodies().length;
     try {
-      await hold(true);
+      server.hold();
       await play(CHINESE_SONG);
       expect(await until(async () => (await lit())?.text === ZH)).toBe(true);
       await ctlOk("action", "pause");
-      expect(await until(async () => (await lyricsNow()).translation?.status.status === "preparing")).toBe(true);
+      expect(await until(async () => (await lyricsNow()).translation?.status.status === "translating")).toBe(true);
       expect((await lyricsNow()).translation!.lines).toEqual({});
       expect(await aux()).toEqual([ZH_READ]);
       expect(await evaluate("document.body.innerText")).not.toContain("[pt]");
-      // And the one that was waiting for its translator is let go of: the song before it, translated already, has its own.
+      // And the one that was waiting is let go of: the song before it, translated already, has its own, with nobody asked.
       await play(KOREAN_SONG);
       await stopOnce(async () => (await aux())?.[1] === `[pt] ${KO}`);
+      expect(server.bodies()).toHaveLength(asked + 1);
     } finally {
-      await hold(false);
+      server.release();
     }
     expect((await lyricsNow()).translation).toMatchObject({ status: { status: "done" } });
     expect(await evaluate("document.body.innerText")).not.toContain(`[pt] ${ZH}`);
@@ -127,14 +134,12 @@ describe.if(process.env.LINEA_E2E === "1" && process.env.LINEA_TRANSLATE_FAKE ==
     expect(await until(async () => (await aux())?.length === 1)).toBe(true);
     expect(await aux()).toEqual([`[pt] ${JA}`]);
     expect(await settled()).toBe(true);
-    expect(kept()).toEqual({ romanize: false, translate: true, translationTarget: "pt" });
-    await ctlOk("aux", "--target", "en");
-    expect(await until(async () => (await aux())?.[0] === `[en] ${JA}`)).toBe(true);
+    expect(kept()).toEqual({ romanize: false, translate: true });
     await ctlOk("aux", "--translate", "off");
     expect((await lyricsNow()).translation ?? null).toBeNull();
     expect(await until(async () => (await lit())?.auxShown === 0)).toBe(true);
-    expect(kept()).toEqual({ romanize: false, translate: false, translationTarget: "en" });
-    await ctlOk("aux", "--romanize", "on", "--translate", "on", "--target", "pt");
+    expect(kept()).toEqual({ romanize: false, translate: false });
+    await ctlOk("aux", "--romanize", "on", "--translate", "on");
     expect(await until(async () => (await aux())?.[1] === `[pt] ${JA}`)).toBe(true);
   }, 4 * HANG);
 
@@ -151,15 +156,30 @@ describe.if(process.env.LINEA_E2E === "1" && process.env.LINEA_TRANSLATE_FAKE ==
     expect(await aux()).toEqual([JA_READ, `[pt] ${JA}`]);
   }, 4 * HANG);
 
-  test("lyrics_in_the_persons_language_have_none_and_no_word_of_it", async () => {
-    await play(JAPANESE_SONG);
-    await stopOnce(async () => (await aux())?.length === 2);
-    await ctlOk("aux", "--target", "en");
-    await play(THE_CURE);
-    expect(await until(async () => ((await lit())?.text ?? "").startsWith("the cure line"))).toBe(true);
+  test("lyrics_in_the_persons_language_have_none_and_nobody_is_asked", async () => {
+    const asked = server.bodies().length;
+    await play(PORTUGUESE_SONG);
+    await stopOnce(async () => (await lit())?.text === "até ouvir a sua voz");
     expect(await until(async () => (await lyricsNow()).translation?.status.status === "unavailable")).toBe(true);
+    expect((await lyricsNow()).translation!.status.reason).toBe("language");
     expect((await lit())?.auxShown).toBe(0);
     expect((await pills()).label).toBeNull();
-    await ctlOk("aux", "--target", "pt");
+    expect(server.bodies()).toHaveLength(asked);
+  }, 4 * HANG);
+
+  test("with_the_month_spent_a_new_song_goes_on_with_no_word_of_it_and_the_ones_of_before_have_theirs", async () => {
+    try {
+      server.spend(true);
+      await play(WRAP_SONG);
+      await stopOnce(async () => ((await lit())?.text ?? "").startsWith("wrap song line 8"));
+      expect(await until(async () => (await lyricsNow()).translation?.status.reason === "later")).toBe(true);
+      expect((await lit())?.auxShown).toBe(0);
+      expect((await pills()).label).toBeNull();
+      expect(JSON.parse(server.bodies().at(-1)!)).toEqual({ source: "lrclib", id: numberOf(WRAP_SONG), target: "pt" });
+      await play(JAPANESE_SONG);
+      await stopOnce(async () => (await aux())?.[1] === `[pt] ${JA}`);
+    } finally {
+      server.spend(false);
+    }
   }, 4 * HANG);
 });

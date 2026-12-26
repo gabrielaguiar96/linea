@@ -38,9 +38,9 @@
     WINDOW_MIN_SIZE,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
-  import { syncPill, syncPillIsCue, syncPillKind, syncPillLabel, syncPillPercent } from "./lib/syncPill";
-  import { cued } from "./lib/pillCue.svelte";
-  import { type Pill, translationPill, translationPillIsCue } from "./lib/translationPill";
+  import { syncPillKind, syncPillLabel, syncPillPercent } from "./lib/syncPill";
+  import { cuedSyncPill } from "./lib/syncPillCue.svelte";
+  import { type Pill, translationPill } from "./lib/translationPill";
   import { currentWordIndex } from "./lib/wordHighlight";
   import { near } from "./player/fit";
   import { playerMinSize } from "./player/layout";
@@ -173,17 +173,12 @@
     lit = seekShownAt ? activeLineId(displayLines, positionMs, offsetMs, synced) : steadyLineId(displayLines, lit, positionMs, offsetMs, synced);
     return lit;
   });
-  // The pills over the lyrics: one rule each (`syncPill`, `translationPill`, their cues) and one owner, for every form. The
-  // gallery holds a cue, so its shot never depends on the clock.
-  const hold = fixture !== null;
-  /** The lines are a new array per track and per change of their times (`applyState`), so an ended sync says so again for each. */
-  const syncWord = cued(() => ({ text: syncPill(lines.length > 0, synced, sync), cue: syncPillIsCue(synced, sync), key: lines }), { hold });
-  const translating = $derived(translationPill(lines.length > 0 ? translation : null));
-  /** Once per track: the sync's new times are no news of the translation. */
-  const translationWord = cued(() => ({ text: translating?.text ?? null, cue: translationPillIsCue(translation), key: `${view.title}\n${view.artist}` }), { hold });
+  // The pills over the lyrics: one rule each (`syncPill` with its cue, `translationPill`) and one owner, for every form. The
+  // gallery holds an ended sync's cue, so its shot never depends on the clock.
+  const syncWord = cuedSyncPill(() => ({ lines, synced, sync }), { hold: fixture !== null });
   const pills = $derived<Pill[]>([
     ...(syncWord.text === null ? [] : [{ of: "sync" as const, text: syncWord.text, kind: syncPillKind(synced, sync), label: syncPillLabel(synced, sync), percent: syncPillPercent(sync) }]),
-    ...(translating === null || translationWord.text === null ? [] : [translating]),
+    ...[translationPill(lines.length > 0 ? translation : null)].filter((pill) => pill !== null),
   ]);
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
 

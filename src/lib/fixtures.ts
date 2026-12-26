@@ -498,7 +498,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     name: "playing-two-pills",
     cover: COVERS.dark,
     sync: { status: "transcribing" },
-    translation: { status: "preparing", percent: 42 },
+    translation: { status: "translating" },
     aux: AUX_LINES,
   },
   /** O começo com linhas auxiliares na primeira e na segunda linha. */

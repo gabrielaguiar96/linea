@@ -141,6 +141,16 @@ export const KOREAN_SONG: FakeLyrics = readSong("밤바람", "리네아", [[44, 
   "내일도 너를 만나고 싶어",
 ]);
 
+/** In the person's own language: it has no translation. */
+export const PORTUGUESE_SONG: FakeLyrics = readSong("o mar da noite", "Linea", [[64, 84, 110], [18, 24, 40]], [
+  "eu andava pelo mar da noite",
+  "até ouvir a sua voz",
+  "não há estrelas no céu da cidade",
+  "mesmo assim eu estendo a mão",
+  "uma melodia que sai do rádio",
+  "porque amanhã a gente se vê",
+]);
+
 /** A test video of the YouTube player's fakes: a line every 2 s. */
 export function lineaE2ELyrics(title: string, durationS: number, artist = "Linea E2E"): FakeLyrics {
   const lines = [];
@@ -176,6 +186,9 @@ export const CAPTURE_TRACKS: FakeLyrics[] = [
   KOREAN_SONG,
 ];
 
+/** The songs of the base and ui e2e. The translation's fake finds each by its place here, as this one numbers them. */
+export const E2E_TRACKS: FakeLyrics[] = [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG, INTERLUDE_SONG, JAPANESE_SONG, CHINESE_SONG, KOREAN_SONG, PORTUGUESE_SONG];
+
 /** Starts the fake where the app reads its lyrics; throws when the app was not pointed at one. */
 export function startLyricsFake(): { hits: () => number; release: (title: string) => void; stop: () => void } {
   const lrclib = process.env.LINEA_LRCLIB_URL;
@@ -183,5 +196,5 @@ export function startLyricsFake(): { hits: () => number; release: (title: string
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG, INTERLUDE_SONG, JAPANESE_SONG, CHINESE_SONG, KOREAN_SONG]);
+  return startLrclibFake(Number(new URL(lrclib).port), E2E_TRACKS);
 }

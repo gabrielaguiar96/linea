@@ -61,7 +61,7 @@ describe("applyState", () => {
   });
 
   test("the translation goes under the reading, says where it is, and goes with the lyrics", () => {
-    const translation = { status: { status: "translating", done: 1, total: 2 }, target: "pt", lines: { l0: "o mar da noite" } } as const;
+    const translation = { status: { status: "done" }, target: "pt", lines: { l0: "o mar da noite" } } as const;
     const lyrics = { ...wire().lyrics, romanization: { l0: "yoru no umi" }, translation };
     const view = applyState(initialView, wire({ lyrics }));
     expect(view.aux).toEqual({ l0: ["yoru no umi", "o mar da noite"] });

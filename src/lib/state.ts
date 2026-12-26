@@ -18,8 +18,7 @@ export type SyncStatus =
 
 /** The translation of the shown lyrics (Rust `TranslationStatus`). */
 export type TranslationStatus =
-  | { status: "preparing"; percent: number }
-  | { status: "translating"; done: number; total: number }
+  | { status: "translating" }
   | { status: "done" }
   | { status: "unavailable"; reason: string };
 
@@ -135,15 +134,15 @@ export interface WireState {
   nowPlaying: WireNowPlaying | null;
   positionMs: number | null;
   /** `sync` is absent or null while no sync session runs for this track; `romanization`, how each line reads by its id,
-   *  when no line needs it or the person has it off; `translation`, what the lines say in the person's language so far,
-   *  until it starts or while they do not want it. */
+   *  when no line needs it or the person has it off; `translation`, what the lines say in the person's language, or
+   *  that it is being made; absent while they do not want it. */
   lyrics: {
     status: LyricsStatus;
     origin: string | null;
     document: WireDocument | null;
     sync?: SyncStatus | null;
     romanization?: Record<string, string> | null;
-    translation?: { status: TranslationStatus; target: "pt" | "en"; lines: Record<string, string> } | null;
+    translation?: { status: TranslationStatus; target: "pt"; lines: Record<string, string> } | null;
   };
   activeLine: number | null;
   artwork?: { status: ArtworkStatus; url: string | null };

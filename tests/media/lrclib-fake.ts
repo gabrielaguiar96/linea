@@ -91,7 +91,7 @@ export function startLrclibFake(
         if (lookup <= (track.failures ?? 0) || (track.down && !released.has(track))) return new Response("Service Unavailable", { status: 503 });
         hits += 1;
         return Response.json({
-          id: 1,
+          id: tracks.indexOf(track) + 1,
           trackName: track.title,
           artistName: track.artist,
           albumName: null,
