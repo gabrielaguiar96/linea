@@ -1044,3 +1044,16 @@ fn the_script_of_the_artist_is_not_the_songs() {
         assert_eq!(super::scoring::best_search_response_for_test(&track, responses).unwrap().id, 2, "{title}");
     }
 }
+
+/// The song may come first, and the artist's name in other letters after it.
+#[test]
+fn the_song_is_read_in_any_order_to_know_its_script() {
+    let song = |id: i64, line: &str| -> LrcLibLyricsResponse {
+        serde_json::from_value(serde_json::json!({ "id": id, "trackName": "ガラスの蜂", "artistName": "BLUE", "syncedLyrics": format!("[00:01.00]{line}") })).unwrap()
+    };
+    for (title, artist) in [("ガラスの蜂 - BLUE", "BIG LABELS"), ("BLUE - ガラスの蜂", "BIG LABELS"), ("ガラスの蜂", "BLUE")] {
+        let track = LyricsTrackRequest { title: title.into(), artist: artist.into(), featured_artists: Vec::new(), album: None, duration_ms: None, video_id: None, source_url: None };
+        let responses = vec![song(1, "garasu no hachi ga tonde iku"), song(2, "garasu no hachi ga tonde iku"), song(3, "garasu no hachi ga tonde iku"), song(4, "ガラスの蜂が飛んでいく")];
+        assert_eq!(super::scoring::best_search_response_for_test(&track, responses).unwrap().id, 4, "{title}");
+    }
+}

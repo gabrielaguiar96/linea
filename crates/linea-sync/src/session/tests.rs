@@ -1286,6 +1286,8 @@ async fn a_speech_failure_ends_the_session_without_waiting_for_the_audio() {
     for (error, reason) in [
         (AsrError::Start("the server cannot start".into()), "asr"),
         (AsrError::WindowsRuntimeMissing(vec!["VCRUNTIME140.dll".into()]), "windows-runtime"),
+        // The network's, whoever says it: worth trying again.
+        (AsrError::Download("the network is gone".into()), "model"),
     ] {
         // The download never ends: only the speech side's failure can end this session.
         let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), hang: Some(Hold::default()), ..Default::default() });
