@@ -7,7 +7,7 @@
 //     LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/sound.e2e.test.ts"
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYtmusicFake } from "../media/ytmusic-fake";
@@ -111,12 +111,20 @@ function stops(ms: number): number {
   return Date.now() + ms;
 }
 
+/** How many times the app's thread that asks the server (output.rs) went to sleep and woke. */
+function turns(): number {
+  const tasks = `/proc/${process.env.LINEA_APP_PID}/task`;
+  const [task] = readdirSync(tasks).filter((id) => readFileSync(`${tasks}/${id}/comm`, "utf8").trim() === "linea-output");
+  return Number(/^voluntary_ctxt_switches:\s*(\d+)$/m.exec(readFileSync(`${tasks}/${task}/status`, "utf8"))![1]);
+}
+
 /** The song from its start, heard, with its seeks counted. */
 async function plays() {
   const since = Date.now();
   await ctlOk("player", "clear");
   await ctlOk("player", "add", "--id", SONG, "--title", "Linea sounds", "--channel", "Linea Sounds", "--duration", String(SECONDS * 1000));
   await ctlOk("player", "play", "0");
+  await ctlOk("volume", "100"); // a test that failed may have left it at 0
   await hears(since + 500);
   await page(`(() => { if (window.seeks === undefined) ${VIDEO}.addEventListener("seeking", () => (window.seeks += 1)); window.seeks = 0; return 0; })()`);
   await Bun.sleep(1_000);
@@ -207,6 +215,44 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     const since = Date.now();
     await hears(since + 500, BACK_MS);
   }, 4 * HANG);
+
+  test("at_the_volume_0_the_server_is_let_be_and_a_song_it_lost_is_heard_once_turned_up", async () => {
+    await plays();
+    await ctlOk("volume", "0");
+    await Bun.sleep(1_500);
+    const asked = turns();
+    await Bun.sleep(3_000);
+    // Once a second: two or three rests each, for the wait and for the answer.
+    expect(turns() - asked).toBeLessThan(15);
+    const back = stops(STOP_MS);
+    await Bun.sleep(back - Date.now() + 2_500);
+    expect([loudest(back, back + 2_000), await seeks()]).toEqual([0, 0]);
+    const up = Date.now();
+    await ctlOk("volume", "100");
+    await hears(up, BACK_MS);
+    console.log(`heard ${heard.find(({ atMs, peak }) => atMs >= up && peak > 0)!.atMs - up} ms after it is turned up`);
+  }, 3 * HANG);
+
+  test("a_song_at_the_volume_0_goes_on_with_another_server_and_is_heard_once_turned_up", async () => {
+    await plays();
+    await ctlOk("volume", "0");
+    await Bun.sleep(1_500);
+    const [before, asked] = [await position(), (await loads()).length];
+    await serverGoes();
+    await Bun.sleep(1_000);
+    const back = Date.now();
+    serverComes();
+    // Silent, it goes on from there by itself.
+    expect(await until(async () => (await loads()).length > asked && (await position()) > before + 1, BACK_MS)).toBe(true);
+    console.log(`it goes on ${Date.now() - back} ms after another server is started`);
+    expect(Math.abs((await loads()).at(-1)!.startSeconds - before)).toBeLessThan(2);
+    expect(loudest(back, Date.now())).toBe(0);
+    const up = Date.now();
+    await ctlOk("volume", "100");
+    await hears(up, BACK_MS);
+    console.log(`heard ${heard.find(({ atMs, peak }) => atMs >= up && peak > 0)!.atMs - up} ms after it is turned up`);
+    expect(await loads()).toHaveLength(asked + 1);
+  }, 3 * HANG);
 
   test("a_song_whose_server_was_started_again_goes_on_by_itself_from_where_it_was", async () => {
     await plays();
