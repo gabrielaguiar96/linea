@@ -40,12 +40,13 @@ impl NowPlayingSource for FakeSource {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn volume(&self) -> Option<Loudness> {
-        match *self.volume.lock().unwrap_or_else(|e| e.into_inner()) {
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        let volume = match *self.volume.lock().unwrap_or_else(|e| e.into_inner()) {
             FakeVolume::None => None,
             FakeVolume::At(percent) => Some(Loudness::At(percent)),
             FakeVolume::Unasked { .. } => Some(Loudness::Unasked),
-        }
+        };
+        (self.current(), volume)
     }
 
     fn ask_volume(&self) -> Option<u8> {

@@ -37,6 +37,13 @@ struct Shared {
     rechecks: RecheckGate,
 }
 
+impl Shared {
+    /// The process whose volume is that of `track`'s player, of an app that takes one.
+    fn turns(&self, track: &NowPlaying) -> Option<i32> {
+        takes_a_volume(&track.source).then(|| self.feed.pid_of(track))??.try_into().ok()
+    }
+}
+
 /// Re-read with `get` after a seek. A newer recheck replaces this one; a stop ends it.
 fn spawn_recheck(shared: Arc<Shared>) {
     let generation = shared.rechecks.begin();
@@ -90,10 +97,7 @@ impl MediaRemoteSource {
             return None;
         }
         let plays = shared.clone();
-        let who = move || {
-            let track = plays.feed.current(now_ms()).filter(|track| takes_a_volume(&track.source))?;
-            Some((i32::try_from(plays.feed.pid_of(&track)?).ok()?, track.playing))
-        };
+        let who = move || plays.feed.current(now_ms()).and_then(|track| Some((plays.turns(&track)?, track.playing)));
         let kept = Kept::start(MacMixer { may_ask }, Box::new(who));
         Some(Arc::new(Self { shared, kept }))
     }
@@ -122,8 +126,10 @@ impl NowPlayingSource for MediaRemoteSource {
         self.shared.feed.latest.release()
     }
 
-    fn volume(&self) -> Option<Loudness> {
-        self.kept.volume.get()
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        let track = self.current();
+        let volume = track.as_ref().and_then(|track| self.kept.volume.of(&self.shared.turns(track)?));
+        (track, volume)
     }
 
     fn ask_volume(&self) -> Option<u8> {

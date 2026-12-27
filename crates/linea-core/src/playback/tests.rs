@@ -518,6 +518,41 @@ fn the_volume_is_the_one_of_whoever_has_the_clock() {
     assert_eq!((router.ask_volume(), router.set_volume(80), router.volume(), player.volume()), (Some(10), true, Some(At(80)), Some(At(50))));
 }
 
+/// A player that has a volume, and plays only the first times it is looked at.
+struct PlaysFor {
+    track: NowPlaying,
+    looks: std::sync::Mutex<u32>,
+    volume: u8,
+}
+
+impl NowPlayingSource for PlaysFor {
+    fn name(&self) -> &'static str {
+        "plays for"
+    }
+    fn current(&self) -> Option<NowPlaying> {
+        let mut left = self.looks.lock().unwrap();
+        let playing = *left > 0;
+        *left = left.saturating_sub(1);
+        Some(NowPlaying { playing, ..self.track.clone() })
+    }
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        (self.current(), Some(Loudness::At(self.volume)))
+    }
+}
+
+/// Linea's player pauses and the system's plays: between two questions, the clock is another's.
+#[tokio::test]
+async fn a_state_never_has_the_track_of_one_player_and_the_volume_of_another() {
+    let plays_for = |title: &str, looks: u32, volume| Arc::new(PlaysFor { track: now_playing(title, 0, 0, true), looks: looks.into(), volume });
+    let router = SourceRouter::new(None, Some(plays_for("the cure", 1, 30)), Some(plays_for("drivers license", 9, 80)));
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let hub = PlaybackHub::with_options(Arc::new(router), Arc::new(resolver), HubOptions::default());
+    let said = |state: AppState| (state.now_playing.unwrap().title, state.volume);
+    assert_eq!(said(hub.state(0)), ("the cure".to_string(), Some(Loudness::At(30))));
+    assert_eq!(said(hub.state(0)), ("drivers license".to_string(), Some(Loudness::At(80))));
+}
+
 #[test]
 fn a_volume_nobody_was_asked_about_is_known_only_once_the_person_uses_it() {
     let fake = Arc::new(FakeSource::default());

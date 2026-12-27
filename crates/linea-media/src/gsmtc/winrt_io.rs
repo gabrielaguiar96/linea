@@ -120,8 +120,10 @@ impl NowPlayingSource for GsmtcSource {
         self.latest.release()
     }
 
-    fn volume(&self) -> Option<Loudness> {
-        self.kept.volume.get()
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        let track = self.current();
+        let volume = track.as_ref().and_then(|track| self.kept.volume.of(&app_of(&track.source)?));
+        (track, volume)
     }
 
     fn set_volume(&self, percent: u8) -> bool {
