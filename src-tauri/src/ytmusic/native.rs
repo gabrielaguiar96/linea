@@ -2,7 +2,7 @@
 use gtk::cairo::{Context, Format, ImageSurface};
 use gtk::glib::translate::{from_glib_none, IntoGlib, ToGlibPtr};
 use gtk::glib::{gobject_ffi, Propagation};
-use gtk::prelude::{Cast, StaticType, WidgetExt};
+use gtk::prelude::{Cast, ContainerExt, StaticType, WidgetExt};
 use tauri::{Position, Size, Webview, WebviewBuilder, Window, Wry};
 use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
 
@@ -72,13 +72,33 @@ unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, 
 /// WebKitGTK clears a transparent webview's place before it draws: the desktop would show there, not the webview under
 /// it. So it draws on a surface of its own, painted over what is there (a cairo group is not enough: accelerated, it draws
 /// that one 50 px off). `radius` rounds its corners: a CSS `clip-path` stops an accelerated video.
+///
+/// The surface is the processor's: an accelerated webview brings its whole picture back from the graphics card for it, at
+/// every frame. Linea's own page is that one, and it is only drawn so while another webview is over it ([`is_under`]).
 pub fn draw_apart(webview: &Webview, radius: f64) -> tauri::Result<()> {
     webview.with_webview(move |webview| {
         // GTK undoes after each handler what it did to the context, so all of it is done in this one, and the widget's own
         // drawing does not run again.
-        webview.inner().connect_draw(move |view, context| if draw(view, context, radius).is_ok() { Propagation::Stop } else { Propagation::Proceed });
+        webview.inner().connect_draw(move |view, context| {
+            if is_bottom(view) && !is_under(view) {
+                return Propagation::Proceed;
+            }
+            if draw(view, context, radius).is_ok() { Propagation::Stop } else { Propagation::Proceed }
+        });
         webview.inner().queue_draw();
     })
+}
+
+/// Linea's own page: the first webview of its window, with the others put over it.
+fn is_bottom(view: &webkit2gtk::WebView) -> bool {
+    view.parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()).and_then(|parent| parent.children().into_iter().next()).is_some_and(|first| &first == view.upcast_ref::<gtk::Widget>())
+}
+
+/// Whether another webview is seen over `view`, by where GTK has them as it draws: one out of the window is not.
+fn is_under(view: &webkit2gtk::WebView) -> bool {
+    let Some(parent) = view.parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()) else { return false };
+    let here = view.allocation();
+    parent.children().iter().any(|other| other != view.upcast_ref::<gtk::Widget>() && other.is_mapped() && here.intersect(&other.allocation()).is_some())
 }
 
 fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64) -> Result<(), gtk::cairo::Error> {
