@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::webview::{Webview, WebviewBuilder};
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, Position, Size, Url, WebviewUrl};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Size, Url, WebviewUrl};
 
 use super::forget::{forget, Theirs};
 use super::place::{bounds, Bounds, Rect};
@@ -25,6 +25,9 @@ const LEAVING: &str = "music-sign-out";
 const LABEL: &str = "music-sign-in-";
 /// What its webviews have out of sight: nobody sees it.
 const SIZE_AWAY: PhysicalSize<u32> = PhysicalSize::new(480, 270);
+/// What the sheet's page loads at: the most its place ever is (`sheetBox` in `home.ts`). Google's page takes the keyboard to
+/// its field as it loads, and in a lower one it scrolls to it: the logo and the title were then past the top of the sheet.
+const SHEET_AWAY: LogicalSize<f64> = LogicalSize::new(400.0, 554.0);
 /// Google's page takes 2.4 to 14.6 s to come (measured).
 const COMES: Duration = Duration::from_secs(30);
 
@@ -325,7 +328,7 @@ impl Worker {
             None => builder,
         };
         let builder = self.site.storage.give(builder);
-        let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SIZE_AWAY)?;
+        let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SHEET_AWAY)?;
         #[cfg(not(target_os = "macos"))]
         self.app.state::<Links>().watch(&webview);
         #[cfg(target_os = "linux")]

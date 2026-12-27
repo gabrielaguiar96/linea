@@ -384,6 +384,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       const head = JSON.parse(await evaluate("(() => { const r = document.querySelector('[data-sign-in] header').getBoundingClientRect(); return JSON.stringify([r.left, r.bottom, r.width]); })()")) as number[];
       return at.height >= 419 && [at.x, at.y, at.width].every((side, i) => Math.abs(side - head[i]) <= 1.5);
     }, 5_000);
+    // From its top, whatever its field did as it loaded.
+    const scrolled = (await ctlOk("player", "sheet", "[document.documentElement.scrollHeight > innerHeight, scrollY]")) as { value: string };
+    expect(JSON.parse(scrolled.value)).toEqual([true, 0]);
   }
 
   test("the_sign_in_is_a_sheet_that_cancel_closes", async () => {
