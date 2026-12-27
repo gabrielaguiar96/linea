@@ -488,16 +488,19 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await is(40);
       // Dragged from a quarter of it to three, and a notch of the wheel. The pointer is the test's: no system captures it.
       await over("pointerenter");
-      // Open, and done opening: a quarter of a track that still grows is another place by the time the press lands.
-      expect(await until(async () => (await evaluate("String((() => { const pill = document.querySelector('[data-volume-open] .pill'); return !!pill && pill.getAnimations({ subtree: true }).length === 0 && pill.querySelector('.track').getBoundingClientRect().width > 40; })())")) === "true")).toBe(true);
-      const drag = (name: string, share: number) => evaluate(`(() => { const slider = document.querySelector('[data-volume] [role=slider]'); slider.setPointerCapture = () => {}; const r = slider.firstElementChild.getBoundingClientRect(); slider.dispatchEvent(new PointerEvent('${name}', { bubbles: true, button: 0, clientX: r.left + r.width * ${share} })); return ''; })()`);
-      await drag("pointerdown", 0.25);
-      await is(25);
-      await drag("pointermove", 0.75);
-      await is(75);
+      expect(await until(async () => Number(await evaluate("String(document.querySelector('.track').getBoundingClientRect().width)")) > 40)).toBe(true);
+      // On a whole pixel, as a pointer is: some WebKits cut the rest off, and a pixel of the track is about one percent. What it is of the track is what is asked for.
+      const drag = async (name: string, share: number) => {
+        const asked = Number(await evaluate(`(() => { const slider = document.querySelector('[data-volume] [role=slider]'); slider.setPointerCapture = () => {}; const r = slider.firstElementChild.getBoundingClientRect(); const x = Math.round(r.left + r.width * ${share}); slider.dispatchEvent(new PointerEvent('${name}', { bubbles: true, button: 0, clientX: x })); return String(Math.round(((x - r.left) / r.width) * 100)); })()`));
+        expect(Math.abs(asked - share * 100)).toBeLessThanOrEqual(1);
+        return asked;
+      };
+      await is(await drag("pointerdown", 0.25));
+      const loud = await drag("pointermove", 0.75);
+      await is(loud);
       await drag("pointerup", 0.75);
       await evaluate("(() => { document.querySelector('[data-volume]').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); return ''; })()");
-      await is(80);
+      await is(loud + 5);
       await over("pointerleave");
       await ctlOk("volume", "40");
       await is(40);
