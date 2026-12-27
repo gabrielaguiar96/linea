@@ -379,9 +379,9 @@ const COOKIES = { consent: "fake-consent=1", signin: "fake-account=1" };
 export interface YtmusicFake {
   url: string;
   /** What the next page to open is like; `signedIn` is the cookie's, not this. `signInLost`: the sign-in leaves no cookie.
-   *  `documentMs`, `listMs`: how long the page's document, and the songs of a list, take to be answered. `noMore`: the
-   *  Home's next part never is. */
-  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; noMore: boolean };
+   *  `documentMs`, `listMs`, `signInMs`: how long the page's document, the songs of a list, and Google's page take to be
+   *  answered. `noMore`: the Home's next part never is. */
+  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; signInMs: number; noMore: boolean };
   /** Every sound the page made, in order. */
   sounds: () => Sound[];
   /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
@@ -398,7 +398,7 @@ export interface YtmusicFake {
 /** `pictures`: where the thumbnails come from, when the app only takes them from there; else from this page. */
 export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}, pictures: string | null = null): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
-  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, noMore: false, ...given };
+  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, signInMs: 0, noMore: false, ...given };
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
   const said: { now: { videoId: string; ad: boolean } | null; atMs: number; nth: number }[] = [];
   const sounds = (): Sound[] => {
@@ -437,7 +437,9 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/tone.wav") return waveAnswer(req, tone);
         if (url.pathname === "/frame") return html("<p>A frame</p>");
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);
-        if (url.pathname === "/signin") return html(`<h1>Fazer login</h1><form method="post" action="/signin"><input name="who"><button>Avançar</button></form>`);
+        if (url.pathname === "/signin") await Bun.sleep(options.signInMs);
+        // `bornWidth`: the width it had before it was seen.
+        if (url.pathname === "/signin") return html(`<script>window.bornWidth = innerWidth</script><h1>Fazer login</h1><form method="post" action="/signin"><input name="who"><button>Avançar</button></form>`);
         if (url.pathname === "/back") {
           return new Response(null, { status: 303, headers: { Location: "/", "Set-Cookie": `${COOKIES.consent}; Path=/; Max-Age=86400` } });
         }

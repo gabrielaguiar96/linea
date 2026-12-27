@@ -23,7 +23,7 @@ pub const SIGN_IN_EVENT: &str = "linea://music-sign-in";
 const LEAVING: &str = "music-sign-out";
 /// The label of the sheet's webview, with its number: a prefix no capability names.
 const LABEL: &str = "music-sign-in-";
-/// What its webviews have out of sight: nobody sees it.
+/// What its webviews are born with, out of sight.
 const SIZE_AWAY: PhysicalSize<u32> = PhysicalSize::new(480, 270);
 /// Google's page takes 2.4 to 14.6 s to come (measured).
 const COMES: Duration = Duration::from_secs(30);
@@ -207,12 +207,15 @@ pub struct Sheet {
 
 impl Sheet {
     /// Where it goes, on a monitor of this `scale`, and whether it takes the keyboard there: once, as it is first seen.
+    /// Google's page loads out of sight with the size it is seen at: one that got it as it came in would be seen for some
+    /// frames as it was drawn before, small, in a corner of its place.
     fn goes(&mut self, scale: f64) -> Option<(Bounds, bool)> {
-        if self.at != At::Open {
-            return None;
-        }
         let at = bounds(self.rect?, scale)?;
-        Some((at, std::mem::take(&mut self.owes_focus)))
+        match self.at {
+            At::Open => Some((at, std::mem::take(&mut self.owes_focus))),
+            At::Opening => Some((Bounds { x: (AWAY_X * scale) as i32, ..at }, false)),
+            At::Closed | At::Checking | At::Failed => None,
+        }
     }
 }
 
@@ -232,6 +235,8 @@ impl Worker {
                     tracing::warn!(%error, "Google's sign-in did not open");
                     return self.sheet_happens(None, Happens::Loaded(false));
                 }
+                // The place may have come before the webview.
+                self.sheet_moves();
             }
             Do::Show => {
                 self.sheet.owes_focus = true;
@@ -254,7 +259,7 @@ impl Worker {
         self.sheet_moves();
     }
 
-    /// To its place, while it is seen: also as the window goes to a monitor of another scale.
+    /// To its place, or to that size out of sight until it is seen: also as the window goes to a monitor of another scale.
     pub(super) fn sheet_moves(&mut self) {
         let scale = self.window_scale();
         let Some((at, focus)) = self.sheet.goes(scale) else { return };
@@ -525,6 +530,13 @@ mod tests {
         // Or after it.
         let mut sheet = Sheet { rect: Some(rect), ..shown() };
         assert_eq!(sheet.goes(1.0), Some((at(1.0), true)));
-        assert_eq!(Sheet { at: At::Opening, rect: Some(rect), ..Sheet::default() }.goes(1.0), None, "out of sight");
+        // While it loads it has that size already, out of sight, and the keyboard is not its own.
+        let mut sheet = Sheet { at: At::Opening, rect: Some(rect), owes_focus: true, ..Sheet::default() };
+        assert_eq!(sheet.goes(2.0), Some((Bounds { x: -8000, ..at(2.0) }, false)));
+        sheet.at = At::Open;
+        assert_eq!(sheet.goes(2.0), Some((at(2.0), true)));
+        for at in [At::Closed, At::Checking, At::Failed] {
+            assert_eq!(Sheet { at, rect: Some(rect), ..Sheet::default() }.goes(1.0), None, "{at:?}");
+        }
     }
 }

@@ -391,7 +391,14 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
     const before = (await ctlOk("window")) as { width: number; height: number };
     const from = (await state()).positionMs ?? 0;
-    await sheetOpens();
+    ytmusic.options.signInMs = 1_000; // its place is known before it comes
+    try {
+      await sheetOpens();
+    } finally {
+      ytmusic.options.signInMs = 0;
+    }
+    // It loaded out of sight at the size it is seen at: no frame of it is of another.
+    expect(await ctlOk("player", "sheet", "String(window.bornWidth === innerWidth)")).toMatchObject({ value: "true" });
     expect(((await ctlOk("window")) as typeof before).height).toBeGreaterThanOrEqual(538);
     await ctlOk("click", "[data-action=signInCancel]");
     await until("closed", async () => (await signIn()) === "closed");
