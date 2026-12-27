@@ -248,9 +248,9 @@ fn is_due(stream: &protocol::SinkInputInfo) -> bool {
 fn hears(stream: u32, until: Duration) -> Said<Heard> {
     let (mut server, _) = Server::connect()?;
     let _: protocol::CreateRecordStreamReply = server.ask(&Command::CreateRecordStream(protocol::RecordStreamParams {
-        sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::S16Le, channels: 1, sample_rate: 8_000 },
+        sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 1, sample_rate: 8_000 },
         channel_map: protocol::ChannelMap::mono(),
-        buffer_attr: protocol::stream::BufferAttr { max_length: u32::MAX, fragment_size: 1_600, ..Default::default() },
+        buffer_attr: protocol::stream::BufferAttr { max_length: u32::MAX, fragment_size: 3_200, ..Default::default() },
         flags: protocol::stream::StreamFlags { adjust_latency: true, ..Default::default() },
         direct_on_input_index: Some(stream),
         cvolume: Some(protocol::ChannelVolume::norm(1)),
@@ -271,11 +271,16 @@ fn hears(stream: u32, until: Duration) -> Said<Heard> {
         if part.channel == u32::MAX {
             continue;
         }
-        if bytes.iter().any(|byte| *byte != 0) {
+        if has_sound(&bytes) {
             return Ok(Heard::Something);
         }
     }
     Ok(Heard::Nothing)
+}
+
+/// Any sample at all, in floats: at a low volume whole numbers would have none. A stream with nothing to play gives zeros alone.
+fn has_sound(bytes: &[u8]) -> bool {
+    bytes.as_chunks().0.iter().any(|sample| f32::from_le_bytes(*sample) != 0.0)
 }
 
 fn process_of(stream: &protocol::SinkInputInfo) -> Option<u32> {
@@ -374,6 +379,13 @@ mod tests {
         ] {
             assert!(!is_due(&quiet), "{quiet:?}");
         }
+    }
+
+    #[test]
+    fn the_faintest_sound_is_a_sound() {
+        let bytes = |samples: &[f32]| samples.iter().flat_map(|sample| sample.to_le_bytes()).collect::<Vec<_>>();
+        assert!(has_sound(&bytes(&[0.0, 1e-7])));
+        assert!(!has_sound(&bytes(&[0.0, -0.0])) && !has_sound(&[]));
     }
 
     #[test]
