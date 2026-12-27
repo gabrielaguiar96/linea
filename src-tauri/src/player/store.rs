@@ -77,8 +77,9 @@ impl QueueFile {
                 if let Some(queue) = last {
                     write(&queue);
                 }
-                // (Who no longer waits is no matter.)
-                settles.into_iter().for_each(|done| drop(done.send(())));
+                for done in settles {
+                    let _ = done.send(()); // who no longer waits is no matter
+                }
             }
         });
         Self(work)
