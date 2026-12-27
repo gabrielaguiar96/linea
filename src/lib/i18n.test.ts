@@ -40,7 +40,7 @@ describe("i18n", () => {
   // Owner, 2026-12-26: the screens explain nothing. One short line each, never a second sentence.
   test("every_text_is_one_short_line", () => {
     for (const locale of ["en", "pt-BR"] as const) {
-      expect(Object.values(STRINGS[locale]).filter((text) => text.length > 42 || /[.:!?] /.test(text.replace("Primeira vez: ", "").replace("First time: ", "")))).toEqual([]);
+      expect(Object.values(STRINGS[locale]).filter((text) => text.length > 42 || /[.:!?] /.test(text))).toEqual([]);
     }
   });
 
