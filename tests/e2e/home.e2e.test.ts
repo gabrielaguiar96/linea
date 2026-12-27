@@ -398,7 +398,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       ytmusic.options.signInMs = 0;
     }
     // It loaded out of sight at the size it is seen at: no frame of it is of another.
-    expect(await ctlOk("player", "sheet", "String(window.bornWidth === innerWidth)")).toMatchObject({ value: "true" });
+    const born = (await ctlOk("player", "sheet", "String(window.bornWidth === innerWidth)")) as { value: string };
+    expect(born.value).toContain("true");
     expect(((await ctlOk("window")) as typeof before).height).toBeGreaterThanOrEqual(538);
     await ctlOk("click", "[data-action=signInCancel]");
     await until("closed", async () => (await signIn()) === "closed");
