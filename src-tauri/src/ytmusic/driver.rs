@@ -597,7 +597,7 @@ impl Driver {
         (self.silent, self.strange) = (0, 0);
         self.playing_since = None;
         self.ends_at = None;
-        if page != Page::Called {
+        if !matches!(page, Page::Ready | Page::Called) {
             self.told.clear(); // what it had ready went with its document
         }
     }

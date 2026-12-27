@@ -784,6 +784,34 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(oneAtATime()).toBe(true);
   }, TEST_LIMIT);
 
+  test("the_next_song_is_ready_before_its_turn_and_asked_for_ahead_once", async () => {
+    await reset();
+    const from = (await page<number>("window.ytmusicFake.calls.length")).value;
+    /** What the page's player was asked for since then: the songs ahead, and the loads. */
+    const asked = async (name: string) =>
+      (await page<string[]>(`window.ytmusicFake.calls.slice(${from}).filter((c) => c.name === "${name}").map((c) => c.videoId)`)).value;
+    const AHEAD = "preloadVideoByPlayerVars";
+    await play("lineaplay01", "lineaplay02", "lineasong01", "lineasong02", "lineasonglg");
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect(await until(async () => (await asked(AHEAD)).includes("lineaplay02"))).toBe(true);
+    // Its natural end: the next one follows, and what was heard is the two of them, whole.
+    await ctlOk("action", "seek", "17000");
+    expect(await playerIs("playing", "lineaplay02")).toBe(true);
+    const [first, second] = sounds().slice(-2);
+    expect([first.videoId, second.videoId]).toEqual(["lineaplay01", "lineaplay02"]);
+    console.log(`MEASURE change ${process.platform}: ${second.fromMs - first.toMs!} ms from the end of a song to the next one's sound`);
+    expect(await asked(AHEAD)).toEqual(["lineaplay02"]);
+    // From song to song with no stop: the last one plays, and none of the ones in between was asked for ahead.
+    expect(await until(async () => (await asked(AHEAD)).length === 2)).toBe(true);
+    for (let i = 0; i < 3; i++) await ctlOk("action", "next");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    await Bun.sleep(2_000);
+    expect(sounds().at(-1)).toMatchObject({ videoId: "lineasonglg", toMs: null });
+    expect(oneAtATime()).toBe(true);
+    expect(await asked(AHEAD)).toEqual(["lineaplay02", "lineasong01"]);
+    expect((await asked("loadVideoById")).at(-1)).toBe("lineasonglg");
+  }, TEST_LIMIT);
+
   test("pause_and_seek_and_play_again", async () => {
     await reset();
     await play("lineaplay01");
