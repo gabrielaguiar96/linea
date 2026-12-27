@@ -76,6 +76,12 @@ fn work_area(monitor: &Monitor) -> Option<Frame> {
     real_area(frame_in(desktop_unit(monitor.scale_factor()), area.position, area.size))
 }
 
+/// The work area of the screen `window` is on, which a size the program gives never puts it past. `None` where the desktop puts no
+/// window where it asks to be (`Desktop::places`): nothing could bring it back, so nothing is asked.
+fn kept_in(window: &Window) -> tauri::Result<Option<Frame>> {
+    Ok(if places() { window.current_monitor()?.as_ref().and_then(work_area) } else { None })
+}
+
 /// Every screen there is, each with its scale.
 pub fn screens(window: &Window) -> Vec<Screen> {
     let screen = |monitor: &Monitor| {
@@ -215,7 +221,7 @@ async fn land(window: &Window, size: Size, content: Size) -> tauri::Result<(Size
 
 async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     let before = window_frame(window)?;
-    let on = window.current_monitor()?.as_ref().and_then(work_area);
+    let on = kept_in(window)?;
     let (landed, after) = land(window, size, size).await?;
     // All of it, whatever size it has.
     outline(window, None)?;
@@ -245,7 +251,7 @@ pub struct Way {
 /// The window made big enough to hold what it shows now (`content`) and what it goes to (`to`), at the same top left
 /// corner: between the two only the page moves, and what it does not cover is transparent. It never shrinks here: the
 /// page asks for the exact size at the end (`resize_window`). Past its screen's edge, it says how far the window goes
-/// back on the way, by the resize's own rule (`place_window`).
+/// back on the way, by the resize's own rule (`place_window`), where windows can go back ([`kept_in`]).
 #[tauri::command]
 pub async fn stretch_window(window: Window, content: Size, to: Size) -> Result<Way, String> {
     #[cfg(feature = "control")]
@@ -265,7 +271,7 @@ async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way>
     let unit = if cfg!(windows) { window.scale_factor()? } else { 1.0 };
     let place = window_frame(window)?;
     let sized = |size: Size| Frame { width: size.width * unit, height: size.height * unit, ..place };
-    let on = window.current_monitor()?.as_ref().and_then(work_area);
+    let on = kept_in(window)?;
     let end = on.and_then(|area| pulled_back(sized(content), sized(to), area)).unwrap_or((place.x, place.y));
     let now = inner(window)?;
     let both = Size { width: now.width.max(to.width), height: now.height.max(to.height) };
@@ -286,6 +292,14 @@ fn framed() -> bool {
     return crate::desktop::desktop().frames;
     #[cfg(not(target_os = "linux"))]
     false
+}
+
+/// Whether a window goes where it asks to be (`Desktop::places`): everywhere but on some of Linux's desktops.
+fn places() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::desktop::desktop().places;
+    #[cfg(not(target_os = "linux"))]
+    true
 }
 
 fn outline(_window: &Window, _content: Option<Size>) -> tauri::Result<()> {
