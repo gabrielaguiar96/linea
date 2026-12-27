@@ -41,7 +41,17 @@ impl App {
     }
 }
 
-/// One audio session of the app: an app may have several, on one device or more.
+/// Whether a session in this state (`AudioSessionState`) sounds now, or would. `None` of one that is over (2, expired): Windows
+/// still lists it, with the level it had, and nothing will ever sound in it.
+pub(crate) fn sounds(state: i32) -> Option<bool> {
+    match state {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// One audio session of the app, which is not over: an app may have several, on one device or more.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Session {
     /// It sounds now, or would.
@@ -116,6 +126,11 @@ mod tests {
         assert_eq!(loudness(&[session(true, 0.8, true)]), Some(0));
         assert_eq!(loudness(&[session(true, 0.2, false), session(false, 1.0, false), session(true, 0.5, false), session(true, 0.9, true)]), Some(50));
         assert_eq!(loudness(&[session(false, 0.7, false), session(false, 0.6, false)]), Some(70), "paused");
+    }
+
+    #[test]
+    fn a_session_that_is_over_is_none() {
+        assert_eq!([0, 1, 2, 3].map(sounds), [Some(false), Some(true), None, None]);
     }
 
     #[test]
