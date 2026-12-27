@@ -16,7 +16,8 @@
 # The quantum is 256 (5.3 ms). The smaller it is, the shorter the stop that pipewire-pulse does not get over
 # (src-tauri/src/ytmusic/output.rs): some 0.3 s with 64, as a synthesizer asks for, and 1.1 s with this one, which a busy
 # machine keeps up with.
-# Needs pipewire, wireplumber 0.4, pipewire-pulse, pactl and cc: as in Ubuntu 24.04.
+# Needs pipewire, wireplumber 0.4, pipewire-pulse, pactl and cc: as in Ubuntu 24.04. And, for the page to have any sound,
+# gstreamer1.0-plugins-good and -bad.
 sound_start() {
   _sound_dir="$1"
   LINEA_SOUND_DIR="$_sound_dir/run"

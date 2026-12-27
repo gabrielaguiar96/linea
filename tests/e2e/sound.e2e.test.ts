@@ -30,6 +30,8 @@ const BACK_MS = STOP_MS + 4_000;
 const PART_MS = 50;
 const heard: { atMs: number; peak: number }[] = [];
 const isHeardSince = (sinceMs: number) => heard.some(({ atMs, peak }) => atMs >= sinceMs && peak > 0);
+/** Who listens: pw-record, on the output itself. */
+let ear: Bun.Subprocess<"ignore", "pipe", "inherit"> | null = null;
 /** The loudest of that time, which is over, and of which half at least came. */
 function loudest(fromMs: number, toMs: number) {
   const parts = heard.filter(({ atMs }) => atMs >= fromMs && atMs < toMs);
@@ -48,6 +50,38 @@ const position = () => page<number>(`${VIDEO}.currentTime`);
 type Load = { name: string; videoId: string; startSeconds: number };
 /** What the page was told to load, or to have waiting. */
 const loads = () => page<Load[]>("window.ytmusicFake.calls.filter(({ name }) => name.endsWith('VideoById'))");
+
+/** What a command of the run's own sound says, or why it says nothing. */
+async function says(...argv: string[]) {
+  const { PIPEWIRE_REMOTE: _, ...env } = process.env;
+  const asked = Bun.spawn(argv, { env: { ...env, XDG_RUNTIME_DIR: process.env.LINEA_SOUND_DIR! }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 5_000 });
+  const [out, wrong] = await Promise.all([new Response(asked.stdout).text(), new Response(asked.stderr).text()]);
+  return (await asked.exited) === 0 ? out.trim() : `${argv[0]} failed: ${wrong.trim() || asked.signalCode}`;
+}
+
+/** Why nothing was heard since then: what is wrong with who listens, with the page's media, or with the way between them. */
+async function whyNothing(sinceMs: number) {
+  const parts = heard.filter(({ atMs }) => atMs >= sinceMs);
+  const [streams, links] = [await says("pactl", "list", "sink-inputs"), await says("pw-link", "-l")];
+  const media = await page<{ paused: boolean; muted: boolean; timeS: number; ready: number; error: string | null }>(
+    `(({ paused, muted, currentTime, readyState, error }) => ({ paused, muted, timeS: currentTime, ready: readyState, error: error && error.code + ": " + error.message }))(${VIDEO})`,
+  ).catch((error) => String(error));
+  const why =
+    parts.length === 0
+      ? `the test's own ear got not one sample: pw-record ${ear?.exitCode === null ? "runs, and is given nothing" : `ended with ${ear?.exitCode}`}`
+      : streams.startsWith("pactl failed")
+        ? "the sound server does not answer"
+        : streams === ""
+          ? `the page has no stream in the sound server${typeof media === "object" && media.ready === 0 && !media.error ? ": its media never loaded, with no error, as without GStreamer's opusparse (gstreamer1.0-plugins-bad)" : ""}`
+          : /Corked: yes|Mute: yes/.test(streams)
+            ? "the page's stream is there, paused or muted"
+            : "the page's stream is there, to be heard, and gives silence alone";
+  return `nothing was heard: ${why}\n${parts.length} parts of ${PART_MS} ms came in ${Date.now() - sinceMs} ms, all of them silent\nthe page's media: ${JSON.stringify(media)}\n--- sink inputs\n${streams || "none"}\n--- links\n${links || "none"}`;
+}
+/** Something was heard since then, or is within this long. */
+async function hears(sinceMs: number, limitMs = HANG) {
+  if (!isHeardSince(sinceMs) && !(await until(() => isHeardSince(sinceMs), limitMs))) throw new Error(await whyNothing(sinceMs));
+}
 
 async function until(condition: () => boolean | Promise<boolean>, limitMs = HANG): Promise<boolean> {
   const deadline = Date.now() + limitMs;
@@ -83,7 +117,7 @@ async function plays() {
   await ctlOk("player", "clear");
   await ctlOk("player", "add", "--id", SONG, "--title", "Linea sounds", "--channel", "Linea Sounds", "--duration", String(SECONDS * 1000));
   await ctlOk("player", "play", "0");
-  expect(await until(() => isHeardSince(since + 500))).toBe(true);
+  await hears(since + 500);
   await page(`(() => { if (window.seeks === undefined) ${VIDEO}.addEventListener("seeking", () => (window.seeks += 1)); window.seeks = 0; return 0; })()`);
   await Bun.sleep(1_000);
 }
@@ -91,7 +125,6 @@ async function plays() {
 describe.skipIf(!enabled)("what comes out of the computer", () => {
   let fakes: { stop: () => void }[] = [];
   let ytmusic: ReturnType<typeof startYtmusicFake>;
-  let ear: Bun.Subprocess<"ignore", "pipe", "inherit">;
 
   beforeAll(async () => {
     for (const name of ["LINEA_SOUND_DIR", "LINEA_SOUND_OUTPUT", "LINEA_SOUND_PULSE", "LINEA_SOUND_PULSE_START", "LINEA_SOUND_STOP", "LINEA_YTMUSIC_URL", "LINEA_LRCLIB_URL"]) {
@@ -133,7 +166,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     const back = stops(STOP_MS);
     await Bun.sleep(back - Date.now());
     expect(loudest(back - 1_500, back)).toBe(0);
-    expect(await until(() => isHeardSince(back), BACK_MS)).toBe(true);
+    await hears(back, BACK_MS);
     console.log(`heard again ${heard.find(({ atMs, peak }) => atMs >= back && peak > 0)!.atMs - back} ms after the server is back`);
     expect(await seeks()).toBeGreaterThan(0);
     // The same load of the same song, from about there: never from its start, nor further than the time that went by.
@@ -143,14 +176,14 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     // And it stays.
     const since = Date.now();
     await Bun.sleep(2_500);
-    expect(isHeardSince(since + 2_000)).toBe(true);
+    await hears(since + 2_000, 0);
   }, 3 * HANG);
 
   test("a_stop_that_the_song_gets_over_is_let_be", async () => {
     await plays();
     const back = stops(250);
     await Bun.sleep(3_000);
-    expect(isHeardSince(back + 2_000)).toBe(true);
+    await hears(back + 2_000, 0);
     expect(await seeks()).toBe(0);
   }, 3 * HANG);
 
@@ -162,7 +195,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     expect(await seeks()).toBe(0);
 
     await ctlOk("action", "play");
-    expect(await until(() => isHeardSince(Date.now() - 100))).toBe(true);
+    await hears(Date.now());
     await Bun.sleep(1_500);
     await page(`(${VIDEO}.muted = true, 0)`);
     await Bun.sleep(500);
@@ -172,7 +205,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     expect(await seeks()).toBe(0);
     await page(`(${VIDEO}.muted = false, 0)`);
     const since = Date.now();
-    expect(await until(() => isHeardSince(since + 500), BACK_MS)).toBe(true);
+    await hears(since + 500, BACK_MS);
   }, 4 * HANG);
 
   test("a_song_whose_server_was_started_again_goes_on_by_itself_from_where_it_was", async () => {
@@ -182,7 +215,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     await Bun.sleep(1_000);
     const back = Date.now();
     serverComes();
-    expect(await until(() => isHeardSince(back), BACK_MS)).toBe(true);
+    await hears(back, BACK_MS);
     console.log(`heard again ${heard.find(({ atMs, peak }) => atMs >= back && peak > 0)!.atMs - back} ms after another server is started`);
     // Once, and from there.
     await Bun.sleep(3_000);
@@ -191,7 +224,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     // Of the page's last reading, of which there are four a second.
     expect(again.startSeconds).toBeGreaterThan(before - 0.5);
     expect(again.startSeconds).toBeLessThan(before + 2);
-    expect(isHeardSince(Date.now() - 500)).toBe(true);
+    await hears(Date.now() - 500, 0);
   }, 3 * HANG);
 
   test("paused_as_the_server_is_started_again_it_stays_so_and_is_heard_from_there_once_played", async () => {
@@ -205,7 +238,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     expect([await loads(), await page<boolean>(`${VIDEO}.paused`)]).toEqual([expect.objectContaining({ length: asked }), true]);
     const played = Date.now();
     await ctlOk("action", "play");
-    expect(await until(() => isHeardSince(played), BACK_MS)).toBe(true);
+    await hears(played, BACK_MS);
     expect(Math.abs((await loads()).at(-1)!.startSeconds - at)).toBeLessThan(1);
   }, 3 * HANG);
 
@@ -219,7 +252,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     expect(await until(async () => (await position()) > 1)).toBe(true);
     const back = Date.now();
     serverComes();
-    expect(await until(() => isHeardSince(back), BACK_MS)).toBe(true);
+    await hears(back, BACK_MS);
     expect(await position()).toBeGreaterThan(1);
   }, 5 * HANG);
 });
