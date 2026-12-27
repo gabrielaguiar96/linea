@@ -103,7 +103,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] apart: false, #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move || engine.event(Event::Unheard) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] apart: false, #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -356,7 +356,7 @@ impl Worker {
                 self.act(effect, &context);
             }
             #[cfg(target_os = "linux")]
-            self.output.plays(self.driver.plays());
+            self.output.sounds(self.driver.is_to_sound(now));
             if leaves {
                 self.signs_out().await;
             }

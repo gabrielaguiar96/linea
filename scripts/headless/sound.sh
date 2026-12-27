@@ -12,6 +12,7 @@
 #   LINEA_SOUND_OUTPUT   the output's name
 #   LINEA_SOUND_PULSE    pipewire-pulse's pid: SIGUSR2 stops its main loop, and nothing else of it, for as many ms as the
 #                        file LINEA_SOUND_STOP says (stop-main-loop.c)
+#   LINEA_SOUND_PULSE_START  the script that starts another one, once that one ended
 # The quantum is 256 (5.3 ms). The smaller it is, the shorter the stop that pipewire-pulse does not get over
 # (src-tauri/src/ytmusic/output.rs): some 0.3 s with 64, as a synthesizer asks for, and 1.1 s with this one, which a busy
 # machine keeps up with.
@@ -42,10 +43,12 @@ C
   $_sound_run pipewire > "$_sound_dir/pipewire.log" 2>&1 &
   _sound_until test -S "$LINEA_SOUND_DIR/pipewire-0" || return 1
   $_sound_run WIREPLUMBER_CONFIG_DIR="$_sound_dir/wireplumber" wireplumber > "$_sound_dir/wireplumber.log" 2>&1 &
-  $_sound_run LINEA_SOUND_STOP="$LINEA_SOUND_STOP" LD_PRELOAD="$_sound_dir/stop-main-loop.so" pipewire-pulse > "$_sound_dir/pulse.log" 2>&1 &
+  LINEA_SOUND_PULSE_START="$_sound_dir/pulse.sh"
+  echo "exec $_sound_run LINEA_SOUND_STOP=$LINEA_SOUND_STOP LD_PRELOAD=$_sound_dir/stop-main-loop.so pipewire-pulse >> $_sound_dir/pulse.log 2>&1" > "$LINEA_SOUND_PULSE_START"
+  sh "$LINEA_SOUND_PULSE_START" &
   LINEA_SOUND_PULSE=$!
   PULSE_SERVER="unix:$LINEA_SOUND_DIR/pulse/native"
-  export PULSE_SERVER LINEA_SOUND_DIR LINEA_SOUND_STOP LINEA_SOUND_OUTPUT LINEA_SOUND_PULSE
+  export PULSE_SERVER LINEA_SOUND_DIR LINEA_SOUND_STOP LINEA_SOUND_OUTPUT LINEA_SOUND_PULSE LINEA_SOUND_PULSE_START
   _sound_until _sound_is_ours || return 1
   unset _sound_dir _sound_of _sound_run _sound_tries
 }

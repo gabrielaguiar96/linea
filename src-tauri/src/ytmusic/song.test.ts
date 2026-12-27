@@ -29,6 +29,7 @@ const NOTHING = {
   about: null as string | null,
   clip: null as boolean | null,
   frames: 0 as number | null,
+  cut: false,
   ad: null as { playing: boolean; ready: boolean; timeS: number } | null,
   opening: false,
 };
@@ -43,6 +44,8 @@ const SHOWS: Record<string, See> = {
   "A 1": of("A", PLAYING),
   "A 2": of("A", PAUSED),
   "A 5": of("A", CUED),
+  "A cut": of("A", PLAYING, { cut: true, timeS: 0 }),
+  "A ad cut": of("A", UNSTARTED, { cut: true, ad: { playing: true, ready: true, timeS: 0 } }),
   "A 0": of("A", ENDED, { timeS: 20 }),
   "A bad": of("A", UNSTARTED, { code: "auth", status: "ERROR" }),
   "A refused": of("A", UNSTARTED, { code: "ump.spsrejectfailure" }),
@@ -58,7 +61,7 @@ const SHOWS: Record<string, See> = {
   "P 1": of("P", PLAYING),
   "P ad": of("P", UNSTARTED, { ad: AD }),
 };
-const COMMANDS: Record<string, object> = { play: { play: {} }, pause: { pause: {} }, seek: { seek: { atS: 9 } }, stop: { stop: {} }, again: { again: { loadId: 1 } } };
+const COMMANDS: Record<string, object> = { play: { play: {} }, pause: { pause: {} }, seek: { seek: { atS: 9 } }, stop: { stop: {} }, again: { again: { loadId: 1 } }, renew: { renew: {} } };
 const load = (play = true, id = "A", atS = 4) => ({ load: { id, play, atS, loadId: 1 } });
 
 /** Steps from nothing, 1 s from one to the next unless told. */
@@ -107,8 +110,10 @@ describe("tables", () => {
           "A 3": "on 3",
           "A 5": "on 5",
           "A ad": "on 1 ad",
+          "A ad cut": "on 2 ad",
           "A ad held": "on 2 ad",
           "A bad": "failed -1 → stop",
+          "A cut": "on 2",
           "A refused": "on -1 refused?",
           "P 1": "lost -1 replaced? → stop",
           "P 5": "lost -1 replaced?",
@@ -129,8 +134,10 @@ describe("tables", () => {
           "A 3": "on 3",
           "A 5": "on 5 stopped?",
           "A ad": "on 1 ad",
+          "A ad cut": "on 3 ad",
           "A ad held": "on -1 ad stopped?",
           "A bad": "failed -1 → stop",
+          "A cut": "on 3",
           "A refused": "on -1 refused?",
           "P 1": "lost -1 replaced? → stop",
           "P 5": "lost -1 replaced?",
@@ -151,8 +158,10 @@ describe("tables", () => {
           "A 3": "on 3",
           "A 5": "on 5",
           "A ad": "on 1 ad",
+          "A ad cut": "on 2 ad",
           "A ad held": "on 2 ad",
           "A bad": "failed -1 → stop",
+          "A cut": "on 2",
           "A refused": "on -1 refused?",
           "P 1": "lost -1 replaced? → stop",
           "P 5": "lost -1 replaced?",
@@ -173,8 +182,10 @@ describe("tables", () => {
           "A 3": "asked -1",
           "A 5": "asked -1",
           "A ad": "on 1 ad",
+          "A ad cut": "on 3 ad",
           "A ad held": "on -1 ad stopped?",
           "A bad": "asked -1",
+          "A cut": "asked -1",
           "A refused": "asked -1",
           "P 1": "lost -1 replaced? → stop",
           "P 5": "lost -1 replaced?",
@@ -195,8 +206,10 @@ describe("tables", () => {
           "A 3": "ended 0 → stop",
           "A 5": "ended 0",
           "A ad": "ended 0 ad",
+          "A ad cut": "ended 0 ad",
           "A ad held": "ended 0 ad",
           "A bad": "ended 0",
+          "A cut": "ended 0 → stop",
           "A refused": "ended 0",
           "P 1": "ended 0 → stop",
           "P 5": "ended 0",
@@ -217,8 +230,10 @@ describe("tables", () => {
           "A 3": "failed -1 → stop",
           "A 5": "failed -1",
           "A ad": "failed -1 ad",
+          "A ad cut": "failed -1 ad",
           "A ad held": "failed -1 ad",
           "A bad": "failed -1",
+          "A cut": "failed -1 → stop",
           "A refused": "failed -1",
           "P 1": "failed -1 → stop",
           "P 5": "failed -1",
@@ -239,8 +254,10 @@ describe("tables", () => {
           "A 3": "on 3",
           "A 5": "on 5 stopped?",
           "A ad": "on 1 ad",
+          "A ad cut": "on 3 ad",
           "A ad held": "on -1 ad stopped?",
           "A bad": "failed -1 → stop",
+          "A cut": "on 3",
           "A refused": "on -1 refused?",
           "P 1": "lost -1 replaced? → stop",
           "P 5": "lost -1 replaced?",
@@ -261,8 +278,10 @@ describe("tables", () => {
           "A 3": "on 3",
           "A 5": "on 5 stopped?",
           "A ad": "on 1 ad",
+          "A ad cut": "on 3 ad",
           "A ad held": "on -1 ad stopped?",
           "A bad": "failed -1 → stop",
+          "A cut": "on 3",
           "A refused": "on -1 refused?",
           "P 1": "lost -1 replaced? → stop",
           "P 5": "lost -1 replaced?",
@@ -283,8 +302,10 @@ describe("tables", () => {
           "A 3": "none → stop",
           "A 5": "none",
           "A ad": "none → stop",
+          "A ad cut": "none → stop",
           "A ad held": "none",
           "A bad": "none",
+          "A cut": "none → stop",
           "A refused": "none",
           "P 1": "none → stop",
           "P 5": "none",
@@ -305,8 +326,10 @@ describe("tables", () => {
           "A 3": "on 3",
           "A 5": "on 5",
           "A ad": "on 1 ad",
+          "A ad cut": "on 2 ad",
           "A ad held": "on 2 ad",
           "A bad": "failed -1 → stop",
+          "A cut": "on 2",
           "A refused": "on -1 refused?",
           "P 1": "lost -1 replaced? → stop",
           "P 5": "lost -1 replaced?",
@@ -327,8 +350,10 @@ describe("tables", () => {
           "A 3": "on 3",
           "A 5": "on 5 stopped?",
           "A ad": "on 1 ad",
+          "A ad cut": "on 3 ad",
           "A ad held": "on -1 ad stopped?",
           "A bad": "failed -1 → stop",
+          "A cut": "on 3",
           "A refused": "on -1 refused?",
           "P 1": "lost -1 replaced? → stop",
           "P 5": "lost -1 replaced?",
@@ -367,6 +392,7 @@ describe("tables", () => {
           "A 3": "on 3",
           "A 5": "on 5 stopped?",
           "A bad": "failed -1 → stop",
+          "A cut": "on 3",
           "A refused": "on -1 refused?",
           "nothing": "lost -1 stopped?",
         },
@@ -433,6 +459,7 @@ describe("tables", () => {
           "again": "on 2 ad",
           "pause": "on 2 ad → pause",
           "play": "on 2 ad → play",
+          "renew": "asked -1 → cue at 4",
           "seek": "on 2 ad",
           "stop": "none → stop",
         },
@@ -440,6 +467,7 @@ describe("tables", () => {
           "again": "asked -1 replaced?",
           "pause": "asked -1 → cue at 4",
           "play": "asked -1 → load at 4",
+          "renew": "asked -1 replaced?",
           "seek": "asked -1 → load at 9",
           "stop": "none → stop",
         },
@@ -447,6 +475,7 @@ describe("tables", () => {
           "again": "asked -1 replaced?",
           "pause": "asked -1 → cue at 4",
           "play": "asked -1 → load at 4",
+          "renew": "asked -1 replaced?",
           "seek": "asked -1 → cue at 9",
           "stop": "none → stop",
         },
@@ -454,6 +483,7 @@ describe("tables", () => {
           "again": "asked -1",
           "pause": "asked -1 → cue at 4",
           "play": "asked -1 → load at 4",
+          "renew": "asked -1",
           "seek": "asked -1 → load at 9",
           "stop": "none → stop",
         },
@@ -461,6 +491,7 @@ describe("tables", () => {
           "again": "ended 0",
           "pause": "ended 0",
           "play": "asked -1 → load at 0",
+          "renew": "ended 0",
           "seek": "asked -1 → load at 9",
           "stop": "none → stop",
         },
@@ -468,6 +499,7 @@ describe("tables", () => {
           "again": "failed -1",
           "pause": "failed -1",
           "play": "asked -1 → load at 4",
+          "renew": "failed -1",
           "seek": "failed -1",
           "stop": "none → stop",
         },
@@ -475,6 +507,7 @@ describe("tables", () => {
           "again": "on 1 ad",
           "pause": "on 1 ad → pause",
           "play": "on 1 ad → play",
+          "renew": "asked -1 → load at 4",
           "seek": "on 1 ad",
           "stop": "none → stop",
         },
@@ -482,6 +515,7 @@ describe("tables", () => {
           "again": "lost -1 replaced?",
           "pause": "asked -1 → cue at 7",
           "play": "asked -1 → load at 7",
+          "renew": "lost -1 replaced?",
           "seek": "asked -1 → load at 9",
           "stop": "none → stop",
         },
@@ -489,6 +523,7 @@ describe("tables", () => {
           "again": "none",
           "pause": "none",
           "play": "none",
+          "renew": "none",
           "seek": "none",
           "stop": "none",
         },
@@ -496,6 +531,7 @@ describe("tables", () => {
           "again": "on 2",
           "pause": "on 2 → pause",
           "play": "on 2 → play",
+          "renew": "asked -1 → cue at 7",
           "seek": "on 2 → seek",
           "stop": "none → stop",
         },
@@ -503,6 +539,7 @@ describe("tables", () => {
           "again": "on 1",
           "pause": "on 1 → pause",
           "play": "on 1 → play",
+          "renew": "asked -1 → load at 7",
           "seek": "on 1 → seek",
           "stop": "none → stop",
         },
@@ -534,7 +571,7 @@ describe("whatever comes, in any order", () => {
         // An ad that is not known to be the page's is never cut, but by a load or a stop.
         if (was.song && see.ad && !see.opening && [null, "A", "X"].includes(see.about) && (see.about === null || see.about === was.song.id)) {
           const cuts = asks.map(([name]) => name).filter((name) => name !== "pause" && name !== "play");
-          const mayCut = "load" in event || "stop" in event || "again" in event || ("play" in event && ["ended", "failed"].includes(was.song.phase)) || (ordered && was.song.phase === "asked");
+          const mayCut = "load" in event || "stop" in event || "again" in event || "renew" in event || ("play" in event && ["ended", "failed"].includes(was.song.phase)) || (ordered && was.song.phase === "asked");
           if (!mayCut) expect(cuts, `seed ${seed}, turn ${turn}: ${JSON.stringify([event, see, was.song])}`).toEqual([]);
         }
         const { song, again, gaveUp } = tell(now.song, at);
@@ -794,6 +831,19 @@ describe("one after the other", () => {
     const first: Step[] = [[load(), of("X", PLAYING), 0], [{ error: true }, bare, 200], [{}, bare, 700]];
     expect(run(...first).last.again).toBe("refused");
     expect(run(...first, [{ again: { loadId: 1 } }, bare, 0], [{ state: BUFFERING }, of("A", BUFFERING), 100], [{}, stuck, 1_100], [{}, stuck, 250]).last.again).toBe("stopped");
+  });
+
+  test("cut_from_the_computers_sound_it_is_to_come_and_goes_on_from_where_it_was", () => {
+    // The player still says that it plays, or waits, at 0 (measured: the error is of the media alone).
+    const cut = (state: number) => of("A", state, { cut: true, timeS: 0 });
+    const plays: Step[] = [...start, [{}, of("A", PLAYING), 250]];
+    const played = run(...plays, [{}, cut(PLAYING), 250], [{}, cut(PLAYING), 5_000]);
+    expect(played.last).toMatchObject({ again: null, song: { state: BUFFERING, timeS: 7 } });
+    const paused = run(...plays, [{ pause: {} }, of("A", PAUSED), 100], [{}, cut(PAUSED), 700], [{}, cut(PAUSED), 5_000]);
+    expect(paused.last).toMatchObject({ again: null, song: { state: PAUSED, timeS: 7 } });
+    for (const [{ song }, play] of [[played, true], [paused, false]] as const) {
+      expect(step({ has: "A", song }, { renew: {} }, cut(PLAYING), 2_000_000).asks).toEqual([["load", { id: "A", play, atS: 7 }]]);
+    }
   });
 
   test("an_error_before_what_it_is", () => {

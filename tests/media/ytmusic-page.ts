@@ -96,6 +96,7 @@ export interface Linea {
   seek: (ms: number) => void;
   stop: () => void;
   anew: () => void;
+  renew: () => void;
   audio: (load: number, n: number, at: number | null, most: number, pieces: number) => Heard | null;
   only: (on: boolean, radius: number, clip: boolean) => void;
   home: (again: boolean) => number;

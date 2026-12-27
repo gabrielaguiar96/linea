@@ -7,7 +7,7 @@
 //     LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/sound.e2e.test.ts"
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYtmusicFake } from "../media/ytmusic-fake";
@@ -45,6 +45,9 @@ const page = async <T>(expression: string) => {
 const VIDEO = "document.querySelector('#movie_player video')";
 const seeks = () => page<number>("window.seeks");
 const position = () => page<number>(`${VIDEO}.currentTime`);
+type Load = { name: string; videoId: string; startSeconds: number };
+/** What the page was told to load, or to have waiting. */
+const loads = () => page<Load[]>("window.ytmusicFake.calls.filter(({ name }) => name.endsWith('VideoById'))");
 
 async function until(condition: () => boolean | Promise<boolean>, limitMs = HANG): Promise<boolean> {
   const deadline = Date.now() + limitMs;
@@ -55,10 +58,22 @@ async function until(condition: () => boolean | Promise<boolean>, limitMs = HANG
   return false;
 }
 
+/** The sound server now: the run's own, or the one a test started in its place. */
+let pulse: Bun.Subprocess | null = null;
+const pulseId = () => pulse?.pid ?? Number(process.env.LINEA_SOUND_PULSE);
+/** Whether the process runs: one that ended may wait there for who started it. */
+const runs = (id: number) => existsSync(`/proc/${id}/stat`) && !/\) Z /.test(readFileSync(`/proc/${id}/stat`, "utf8"));
+async function serverGoes() {
+  const id = pulseId();
+  process.kill(id, "SIGTERM");
+  expect(await until(() => !runs(id))).toBe(true);
+}
+const serverComes = () => (pulse = Bun.spawn(["sh", process.env.LINEA_SOUND_PULSE_START!], { stdin: "ignore", stdout: "ignore", stderr: "inherit" }));
+
 /** The server's main loop stops for this long, from now on; its audio goes on. When it is back, by this clock. */
 function stops(ms: number): number {
   writeFileSync(process.env.LINEA_SOUND_STOP!, String(ms));
-  process.kill(Number(process.env.LINEA_SOUND_PULSE), "SIGUSR2");
+  process.kill(pulseId(), "SIGUSR2");
   return Date.now() + ms;
 }
 
@@ -79,7 +94,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
   let ear: Bun.Subprocess<"ignore", "pipe", "inherit">;
 
   beforeAll(async () => {
-    for (const name of ["LINEA_SOUND_DIR", "LINEA_SOUND_OUTPUT", "LINEA_SOUND_PULSE", "LINEA_SOUND_STOP", "LINEA_YTMUSIC_URL", "LINEA_LRCLIB_URL"]) {
+    for (const name of ["LINEA_SOUND_DIR", "LINEA_SOUND_OUTPUT", "LINEA_SOUND_PULSE", "LINEA_SOUND_PULSE_START", "LINEA_SOUND_STOP", "LINEA_YTMUSIC_URL", "LINEA_LRCLIB_URL"]) {
       if (!process.env[name]) throw new Error(`${name} is missing: run it as said at the top`);
     }
     ytmusic = startYtmusicFake(Number(new URL(process.env.LINEA_YTMUSIC_URL!).port));
@@ -108,13 +123,13 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
 
   afterAll(() => {
     ear?.kill();
+    pulse?.kill();
     for (const fake of fakes) fake.stop();
   });
 
   test("a_song_that_the_server_lost_is_heard_again_by_itself_from_where_it_was", async () => {
     await plays();
-    const loads = () => page<number>("window.ytmusicFake.calls.filter(({ name }) => name === 'loadVideoById').length");
-    const [before, asked] = [await position(), await loads()];
+    const [before, asked] = [await position(), (await loads()).length];
     const back = stops(STOP_MS);
     await Bun.sleep(back - Date.now());
     expect(loudest(back - 1_500, back)).toBe(0);
@@ -122,7 +137,7 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     console.log(`heard again ${heard.find(({ atMs, peak }) => atMs >= back && peak > 0)!.atMs - back} ms after the server is back`);
     expect(await seeks()).toBeGreaterThan(0);
     // The same load of the same song, from about there: never from its start, nor further than the time that went by.
-    expect(await loads()).toBe(asked);
+    expect(await loads()).toHaveLength(asked);
     expect(await position()).toBeGreaterThan(before);
     expect(await position()).toBeLessThan(before + (Date.now() - back + STOP_MS) / 1000 + 2);
     // And it stays.
@@ -159,4 +174,51 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     const since = Date.now();
     expect(await until(() => isHeardSince(since + 500), BACK_MS)).toBe(true);
   }, 4 * HANG);
+
+  test("a_song_whose_server_was_started_again_goes_on_by_itself_from_where_it_was", async () => {
+    await plays();
+    const [before, asked] = [await position(), (await loads()).length];
+    await serverGoes();
+    await Bun.sleep(1_000);
+    const back = Date.now();
+    serverComes();
+    expect(await until(() => isHeardSince(back), BACK_MS)).toBe(true);
+    console.log(`heard again ${heard.find(({ atMs, peak }) => atMs >= back && peak > 0)!.atMs - back} ms after another server is started`);
+    // Once, and from there.
+    await Bun.sleep(3_000);
+    const [again, ...more] = (await loads()).slice(asked);
+    expect([again, more]).toEqual([expect.objectContaining({ name: "loadVideoById", videoId: SONG }), []]);
+    expect(again.startSeconds).toBeGreaterThanOrEqual(before);
+    expect(again.startSeconds).toBeLessThan(before + 2);
+    expect(isHeardSince(Date.now() - 500)).toBe(true);
+  }, 3 * HANG);
+
+  test("paused_as_the_server_is_started_again_it_stays_so_and_is_heard_from_there_once_played", async () => {
+    await plays();
+    await ctlOk("action", "pause");
+    expect(await until(() => page<boolean>(`${VIDEO}.paused`))).toBe(true);
+    const [at, asked] = [await position(), (await loads()).length];
+    await serverGoes();
+    serverComes();
+    await Bun.sleep(3_000);
+    expect([await loads(), await page<boolean>(`${VIDEO}.paused`)]).toEqual([expect.objectContaining({ length: asked }), true]);
+    const played = Date.now();
+    await ctlOk("action", "play");
+    expect(await until(() => isHeardSince(played), BACK_MS)).toBe(true);
+    expect(Math.abs((await loads()).at(-1)!.startSeconds - at)).toBeLessThan(1);
+  }, 3 * HANG);
+
+  test("with_no_server_it_is_said_and_a_song_tried_again_is_heard_once_there_is_one", async () => {
+    await plays();
+    const status = async () => ((await ctlOk("state")) as { player: { status: unknown } }).player.status;
+    await serverGoes();
+    expect(await until(async () => JSON.stringify(await status()).includes("sound-gone"), 30_000)).toBe(true);
+    await ctlOk("player", "play", "0");
+    // With no server WebKit plays it to nobody.
+    expect(await until(async () => (await position()) > 1)).toBe(true);
+    const back = Date.now();
+    serverComes();
+    expect(await until(() => isHeardSince(back), BACK_MS)).toBe(true);
+    expect(await position()).toBeGreaterThan(1);
+  }, 5 * HANG);
 });

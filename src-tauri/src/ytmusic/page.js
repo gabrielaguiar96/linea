@@ -8,6 +8,7 @@
 //   again(loadId)                    the same load once more; see below
 //   play() pause() seek(ms) stop()   of that song; after `stop` there is none
 //   anew()                           what plays, the song or an ad, goes on from where it is, put anew in the system's output
+//   renew()                          the song is loaded again, from where it is, playing or paused: what it had is gone
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
@@ -78,6 +79,7 @@ const see = () => {
     about: (videoDetails && videoDetails.videoId) || null,
     clip: videoDetails ? videoDetails.musicVideoType !== NO_CLIP : null,
     frames: video && video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : null,
+    cut: Boolean(video && video.error),
     ad: p && p.classList.contains("ad-showing") ? { playing: Boolean(video && !video.paused), ready: Boolean(video && video.readyState >= COULD_PLAY), timeS: number(video && video.currentTime) } : null,
     opening: opening(),
   };
@@ -508,6 +510,7 @@ window.__linea = {
     const video = player()?.querySelector("video");
     if (video) video.currentTime = video.currentTime;
   },
+  renew: () => tick({ renew: {} }),
 
   only(on, radius, clip) {
     isolates = on;

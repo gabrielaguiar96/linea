@@ -18,8 +18,10 @@
 //! one sample for all of [`LISTENS`], is put anew as a lost song would be, in the silence itself. A song that is paused, or that
 //! the person silenced, is not listened to: its stream says so.
 //!
-//! **What this is not.** A server that is started again ends the page's media with an error of its own, and no seek brings
-//! that back: it is for who plays the song.
+//! **A server that goes** (it is updated, or started again) ends the page's media with an error, which no seek brings back; and
+//! what the page makes while there is no server sounds nowhere, for good. So once another one answers, the page has [`ANOTHER`] to
+//! have a stream of its own in it. With none it is given its song again, once, from where it was, playing or paused (`page.js`,
+//! `renew`). One that was there and does not come back in [`MISSES`] looks is told to the person, as any song that does not play.
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read};
 use std::os::unix::net::UnixStream;
@@ -27,6 +29,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use pulseaudio::protocol::{self, Command, CommandReply, Prop, ProtocolError};
+
+use super::driver::Event;
 
 const ASKED_EVERY: Duration = Duration::from_millis(50);
 /// An answer takes under 1 ms. A question falls at most [`ASKED_EVERY`] into a stop, so none of 80 ms or more goes unseen: the
@@ -38,6 +42,12 @@ const LISTENS: Duration = Duration::from_millis(1_000);
 const TIMES: u32 = 3;
 /// A server that went, or is not there, is looked for this often, and so is a stream that is to be heard.
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
+/// How many times the server that went is looked for before the person is told: 15 s. One that is started again takes 1.
+const MISSES: u32 = 15;
+/// How long the page has to have a stream in a server that came in the place of another.
+const ANOTHER: Duration = Duration::from_secs(1);
+/// The same, once it was given its song again: that comes from the network.
+const RENEWED: Duration = Duration::from_secs(10);
 /// One that says nothing for this long is as good as gone.
 const GONE: Duration = Duration::from_secs(60);
 
@@ -46,15 +56,23 @@ const GONE: Duration = Duration::from_secs(60);
 enum Rule {
     /// Nothing happened since the song was last heard.
     Fine,
-    /// The server stopped for this long, or went, and the song was not heard since: it was put anew this many times.
+    /// The server stopped for this long, and the song was not heard since: it was put anew this many times.
     Doubt { stopped: Duration, times: u32 },
+    /// The server went, or there was none, and the page has no stream in another one since: was it given its song again?
+    /// `missed`: how many times it was looked for in vain; of one that was never there nothing is told, as the computer may
+    /// sound without it.
+    Gone { renewed: bool, missed: Option<u32> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Happens {
     Answers(Duration),
-    /// The server went, and there may be another one.
+    /// The server went.
     Goes,
+    /// There is none.
+    Missing,
+    /// Whether the page has a stream, by the end of a [`Do::Look`].
+    Has(bool),
     /// What came out of the page's stream.
     Heard(Heard),
 }
@@ -63,7 +81,7 @@ enum Happens {
 enum Heard {
     Something,
     Nothing,
-    /// The page has no stream that is to be heard: none, a paused one, or one that the person silenced.
+    /// The page has no stream that is to be heard now: none, a paused one, or one that the person silenced.
     NotDue,
 }
 
@@ -72,78 +90,91 @@ enum Do {
     Nothing,
     /// For as long as this, or until something is heard.
     Listen(Duration),
+    /// Whether the page has a stream: for as long as this, or until it has.
+    Look(Duration),
     /// The page puts its song anew in the output.
     Anew,
+    /// The page is given its song again.
+    Renew,
+    /// The person is told that there is no sound.
+    Tell,
     /// It did not help: the output is as it is.
     GiveUp,
 }
 
 impl Rule {
     fn on(&mut self, happens: Happens) -> Do {
-        let before = match *self {
-            Rule::Fine => Duration::ZERO,
-            Rule::Doubt { stopped, .. } => stopped,
-        };
+        const DOUBT: Rule = Rule::Doubt { stopped: Duration::ZERO, times: 0 };
         let (next, what) = match (*self, happens) {
-            (_, Happens::Goes) => (Rule::Doubt { stopped: before, times: 0 }, Do::Nothing),
-            (_, Happens::Answers(after)) if after >= LATE => (Rule::Doubt { stopped: before.max(after), times: 0 }, Do::Nothing),
+            (_, Happens::Goes) => (Rule::Gone { renewed: false, missed: Some(0) }, Do::Nothing),
+            (Rule::Gone { missed: Some(missed), .. }, Happens::Missing) if missed + 1 < MISSES => (Rule::Gone { renewed: false, missed: Some(missed + 1) }, Do::Nothing),
+            (Rule::Gone { missed: Some(_), .. }, Happens::Missing) => (Rule::Gone { renewed: false, missed: Some(0) }, Do::Tell),
+            (_, Happens::Missing) => (Rule::Gone { renewed: false, missed: None }, Do::Nothing),
+            (Rule::Gone { renewed, .. }, Happens::Answers(_)) => (*self, Do::Look(if renewed { RENEWED } else { ANOTHER })),
+            (Rule::Gone { .. }, Happens::Has(true)) => (DOUBT, Do::Nothing),
+            (Rule::Gone { renewed: false, missed }, Happens::Has(false)) => (Rule::Gone { renewed: true, missed }, Do::Renew),
+            (Rule::Gone { renewed: true, .. }, Happens::Has(false)) => (Rule::Fine, Do::GiveUp),
+            (Rule::Fine, Happens::Answers(after)) if after >= LATE => (Rule::Doubt { stopped: after, times: 0 }, Do::Nothing),
+            (Rule::Doubt { stopped, .. }, Happens::Answers(after)) if after >= LATE => (Rule::Doubt { stopped: stopped.max(after), times: 0 }, Do::Nothing),
             (Rule::Doubt { times: 0, .. }, Happens::Answers(_)) => (*self, Do::Listen(LISTENS)),
             (Rule::Doubt { stopped, .. }, Happens::Answers(_)) => (*self, Do::Listen(LISTENS + stopped)),
-            (Rule::Fine, _) => (Rule::Fine, Do::Nothing),
             (Rule::Doubt { .. }, Happens::Heard(Heard::Something)) => (Rule::Fine, Do::Nothing),
-            (Rule::Doubt { .. }, Happens::Heard(Heard::NotDue)) => (*self, Do::Nothing),
             (Rule::Doubt { stopped, times }, Happens::Heard(Heard::Nothing)) if times < TIMES => (Rule::Doubt { stopped, times: times + 1 }, Do::Anew),
             (Rule::Doubt { .. }, Happens::Heard(Heard::Nothing)) => (Rule::Fine, Do::GiveUp),
+            (Rule::Doubt { .. }, Happens::Heard(Heard::NotDue)) => (*self, Do::Nothing),
+            // Of what was asked before the rest happened.
+            (Rule::Fine, _) | (Rule::Gone { .. }, Happens::Heard(_)) | (Rule::Doubt { .. }, Happens::Has(_)) => (*self, Do::Nothing),
         };
         *self = next;
         what
     }
 }
 
-/// Says whether the page plays. Dropped, nobody listens any more.
+/// Says whether the page is to sound: with nothing to be heard, nobody asks nor listens. Dropped, never again.
 pub struct Output {
-    plays: Sender<bool>,
+    sounds: Sender<bool>,
     said: bool,
 }
 
 impl Output {
-    /// `anew` is called when the page has to put its song anew in the output.
-    pub fn start(anew: impl Fn() + Send + 'static) -> Output {
-        let (plays, heard) = std::sync::mpsc::channel();
+    /// `tell` hears of a song that does not come out ([`Event::Unheard`]), of one that went with its server ([`Event::Cut`]),
+    /// and of a server that does not come back ([`Event::SoundGone`]).
+    pub fn start(tell: impl Fn(Event) + Send + 'static) -> Output {
+        let (sounds, heard) = std::sync::mpsc::channel();
         // A thread of its own: the server is waited for, and one that stopped answers nobody.
-        let started = std::thread::Builder::new().name("linea-output".into()).spawn(move || watch(&heard, anew));
+        let started = std::thread::Builder::new().name("linea-output".into()).spawn(move || watch(&heard, tell));
         if let Err(error) = started {
             tracing::warn!(%error, "nobody listens to the output");
         }
-        Output { plays, said: false }
+        Output { sounds, said: false }
     }
 
-    pub fn plays(&mut self, plays: bool) {
-        if std::mem::replace(&mut self.said, plays) != plays {
-            let _ = self.plays.send(plays);
+    pub fn sounds(&mut self, sounds: bool) {
+        if std::mem::replace(&mut self.said, sounds) != sounds {
+            let _ = self.sounds.send(sounds);
         }
     }
 }
 
-/// While the page plays: waits this long, and says whether it still does.
+/// The turns of who listens, while the page is to sound.
 struct Turns<'a> {
     heard: &'a Receiver<bool>,
-    plays: bool,
+    sounds: bool,
 }
 
 impl Turns<'_> {
-    /// `None`: the app goes.
+    /// The next one, after this long, or whenever the page is to sound. `None`: the app goes.
     fn next(&mut self, after: Duration) -> Option<()> {
         let until = Instant::now() + after;
         loop {
             let left = until.saturating_duration_since(Instant::now());
-            if !self.plays {
-                self.plays = self.heard.recv().ok()?;
+            if !self.sounds {
+                self.sounds = self.heard.recv().ok()?;
             } else if left.is_zero() {
                 return Some(());
             } else {
                 match self.heard.recv_timeout(left) {
-                    Ok(plays) => self.plays = plays,
+                    Ok(sounds) => self.sounds = sounds,
                     Err(RecvTimeoutError::Timeout) => return Some(()),
                     Err(RecvTimeoutError::Disconnected) => return None,
                 }
@@ -152,8 +183,8 @@ impl Turns<'_> {
     }
 }
 
-fn watch(heard: &Receiver<bool>, anew: impl Fn()) {
-    let mut turns = Turns { heard, plays: false };
+fn watch(heard: &Receiver<bool>, tell: impl Fn(Event)) {
+    let mut turns = Turns { heard, sounds: false };
     let mut rule = Rule::Fine;
     let mut server: Option<Server> = None;
     let mut wait = Duration::ZERO;
@@ -162,12 +193,13 @@ fn watch(heard: &Receiver<bool>, anew: impl Fn()) {
         let there = match &mut server {
             Some(there) => there,
             None => match Server::connect() {
-                Ok((found, after)) => {
-                    rule.on(Happens::Answers(after));
-                    server.insert(found)
-                }
+                Ok(found) => server.insert(found),
                 Err(error) => {
                     tracing::debug!(%error, "no sound server to listen to");
+                    if rule.on(Happens::Missing) == Do::Tell {
+                        tracing::warn!("the sound server does not come back");
+                        tell(Event::SoundGone);
+                    }
                     wait = LOOKS_EVERY;
                     continue;
                 }
@@ -180,13 +212,18 @@ fn watch(heard: &Receiver<bool>, anew: impl Fn()) {
                 }
                 rule.on(Happens::Heard(heard))
             }),
+            Do::Look(until) => there.looks(until).map(|has| rule.on(Happens::Has(has))),
             other => Ok(other),
         });
         match what {
-            Ok(Do::Nothing | Do::Listen(_)) => {}
+            Ok(Do::Nothing | Do::Listen(_) | Do::Look(_) | Do::Tell) => {}
             Ok(Do::Anew) => {
                 tracing::warn!("the song plays and nothing comes out: it is put anew in the output");
-                anew();
+                tell(Event::Unheard);
+            }
+            Ok(Do::Renew) => {
+                tracing::warn!("the sound server went, and the song with it: the page is given it again");
+                tell(Event::Cut);
             }
             Ok(Do::GiveUp) => tracing::warn!("the song still does not come out"),
             Err(error) => {
@@ -208,9 +245,7 @@ struct Server {
 }
 
 impl Server {
-    /// How long it took to answer is said too.
-    fn connect() -> Said<(Server, Duration)> {
-        let at = Instant::now();
+    fn connect() -> Said<Server> {
         let path = pulseaudio::socket_path_from_env().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let socket = UnixStream::connect(path)?;
         socket.set_read_timeout(Some(GONE))?;
@@ -221,7 +256,7 @@ impl Server {
         let mut props = protocol::Props::new();
         props.set(Prop::ApplicationName, c"Linea");
         let _: protocol::SetClientNameReply = server.ask(&Command::SetClientName(props))?;
-        Ok((server, at.elapsed()))
+        Ok(server)
     }
 
     fn ask<R: CommandReply>(&mut self, command: &Command) -> Said<R> {
@@ -238,16 +273,34 @@ impl Server {
         Ok(at.elapsed())
     }
 
+    /// The page's streams, of those that pass.
+    fn ours(&mut self, passes: impl Fn(&protocol::SinkInputInfo) -> bool) -> Said<Vec<protocol::SinkInputInfo>> {
+        let mut streams: protocol::SinkInputInfoList = self.ask(&Command::GetSinkInputInfoList)?;
+        streams.retain(passes);
+        if !streams.is_empty() {
+            let parents = parents();
+            streams.retain(|stream| process_of(stream).is_some_and(|process| descends(process, std::process::id(), &parents)));
+        }
+        Ok(streams)
+    }
+
     /// Listens to the stream of ours that is to be heard now.
     fn listens(&mut self, until: Duration) -> Said<Heard> {
-        let streams: protocol::SinkInputInfoList = self.ask(&Command::GetSinkInputInfoList)?;
-        let due: Vec<_> = streams.iter().filter(|stream| is_due(stream)).collect();
-        if due.is_empty() {
-            return Ok(Heard::NotDue);
+        self.ours(is_due)?.iter().max_by_key(|stream| stream.index).map_or(Ok(Heard::NotDue), |stream| hears(stream.index, until))
+    }
+
+    /// Whether the page has a stream, paused or not, or comes to have one.
+    fn looks(&mut self, until: Duration) -> Said<bool> {
+        let since = Instant::now();
+        loop {
+            if !self.ours(|_| true)?.is_empty() {
+                return Ok(true);
+            }
+            if since.elapsed() >= until {
+                return Ok(false);
+            }
+            std::thread::sleep(ASKED_EVERY);
         }
-        let parents = parents();
-        let ours = |stream: &&&protocol::SinkInputInfo| process_of(stream).is_some_and(|process| descends(process, std::process::id(), &parents));
-        due.iter().filter(ours).max_by_key(|stream| stream.index).map_or(Ok(Heard::NotDue), |stream| hears(stream.index, until))
     }
 }
 
@@ -258,8 +311,8 @@ fn is_due(stream: &protocol::SinkInputInfo) -> bool {
 
 /// Listens to one stream, before it is mixed with any other's: on a connection of its own, which takes it away as it ends.
 fn hears(stream: u32, until: Duration) -> Said<Heard> {
-    let (mut server, _) = Server::connect()?;
-    let _: protocol::CreateRecordStreamReply = server.ask(&Command::CreateRecordStream(protocol::RecordStreamParams {
+    let mut server = Server::connect()?;
+    let asked: Said<protocol::CreateRecordStreamReply> = server.ask(&Command::CreateRecordStream(protocol::RecordStreamParams {
         sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 1, sample_rate: 8_000 },
         channel_map: protocol::ChannelMap::mono(),
         buffer_attr: protocol::stream::BufferAttr { max_length: u32::MAX, fragment_size: 3_200, ..Default::default() },
@@ -267,7 +320,12 @@ fn hears(stream: u32, until: Duration) -> Said<Heard> {
         direct_on_input_index: Some(stream),
         cvolume: Some(protocol::ChannelVolume::norm(1)),
         ..Default::default()
-    }))?;
+    }));
+    match asked {
+        // The stream went since the server named it.
+        Err(ProtocolError::ServerError(_)) => return Ok(Heard::NotDue),
+        other => other?,
+    };
     server.socket.get_ref().set_read_timeout(Some(LISTENS))?;
     let since = Instant::now();
     while since.elapsed() < until {
@@ -329,6 +387,7 @@ mod tests {
     const SOMETHING: Happens = Happens::Heard(Heard::Something);
     const NOT_DUE: Happens = Happens::Heard(Heard::NotDue);
 
+    const STOPS: Happens = Happens::Answers(LATE);
     const LISTEN: Do = Do::Listen(LISTENS);
 
     /// What comes of each thing that happens, from a rule that knows nothing yet.
@@ -344,15 +403,15 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_stopped_or_went_is_listened_to_once_it_answers_in_time() {
-        for doubt in [Happens::Answers(LATE), Happens::Answers(Duration::from_secs(6)), Happens::Goes] {
+    fn a_server_that_stopped_is_listened_to_once_it_answers_in_time() {
+        for doubt in [STOPS, Happens::Answers(Duration::from_secs(6))] {
             assert_eq!(goes(&[doubt, Happens::Answers(LATE), IN_TIME, SOMETHING, IN_TIME]), [Do::Nothing, Do::Nothing, LISTEN, Do::Nothing, Do::Nothing], "{doubt:?}");
         }
     }
 
     #[test]
     fn a_song_that_does_not_come_out_is_put_anew_and_listened_to_again() {
-        assert_eq!(goes(&[Happens::Goes, IN_TIME, NOTHING, IN_TIME, SOMETHING, IN_TIME]), [Do::Nothing, LISTEN, Do::Anew, LISTEN, Do::Nothing, Do::Nothing]);
+        assert_eq!(goes(&[STOPS, IN_TIME, NOTHING, IN_TIME, SOMETHING, IN_TIME]), [Do::Nothing, LISTEN, Do::Anew, Do::Listen(LISTENS + LATE), Do::Nothing, Do::Nothing]);
     }
 
     #[test]
@@ -362,7 +421,7 @@ mod tests {
             assert_eq!([rule.on(IN_TIME), rule.on(NOTHING)], [LISTEN, Do::Anew]);
         }
         assert_eq!([rule.on(IN_TIME), rule.on(NOTHING), rule.on(IN_TIME)], [LISTEN, Do::GiveUp, Do::Nothing]);
-        rule.on(Happens::Goes);
+        rule.on(STOPS);
         assert_eq!([rule.on(IN_TIME), rule.on(NOTHING)], [LISTEN, Do::Anew]);
     }
 
@@ -372,12 +431,38 @@ mod tests {
         let all = [Happens::Answers(long), Happens::Answers(LATE), IN_TIME, NOTHING, IN_TIME, NOT_DUE, IN_TIME, SOMETHING];
         let after = Do::Listen(long + LISTENS);
         assert_eq!(goes(&all), [Do::Nothing, Do::Nothing, LISTEN, Do::Anew, after, Do::Nothing, after, Do::Nothing]);
-        assert_eq!(goes(&[&all[..], &[Happens::Goes, IN_TIME, NOTHING, IN_TIME]].concat())[8..], [Do::Nothing, LISTEN, Do::Anew, LISTEN], "the next stop is another one");
+        assert_eq!(goes(&[&all[..], &[STOPS, IN_TIME, NOTHING, IN_TIME]].concat())[8..], [Do::Nothing, LISTEN, Do::Anew, Do::Listen(LISTENS + LATE)], "the next stop is another one");
     }
 
     #[test]
     fn a_paused_or_silenced_song_is_not_put_anew_and_the_doubt_stays_until_it_is_due() {
-        assert_eq!(goes(&[Happens::Goes, IN_TIME, NOT_DUE, IN_TIME, NOT_DUE, IN_TIME, NOTHING]), [Do::Nothing, LISTEN, Do::Nothing, LISTEN, Do::Nothing, LISTEN, Do::Anew]);
+        assert_eq!(goes(&[STOPS, IN_TIME, NOT_DUE, IN_TIME, NOT_DUE, IN_TIME, NOTHING]), [Do::Nothing, LISTEN, Do::Nothing, LISTEN, Do::Nothing, LISTEN, Do::Anew]);
+    }
+
+    #[test]
+    fn with_another_server_the_page_is_given_its_song_again_once_when_it_has_no_stream_there() {
+        let all = [Happens::Goes, Happens::Goes, STOPS, Happens::Has(false), IN_TIME, Happens::Has(true), IN_TIME, SOMETHING, IN_TIME];
+        assert_eq!(goes(&all), [Do::Nothing, Do::Nothing, Do::Look(ANOTHER), Do::Renew, Do::Look(RENEWED), Do::Nothing, LISTEN, Do::Nothing, Do::Nothing]);
+        assert_eq!(goes(&[Happens::Goes, IN_TIME, Happens::Has(true), IN_TIME, SOMETHING]), [Do::Nothing, Do::Look(ANOTHER), Do::Nothing, LISTEN, Do::Nothing], "it has one by itself");
+        assert_eq!(goes(&[Happens::Goes, IN_TIME, Happens::Has(false), IN_TIME, Happens::Has(false), IN_TIME])[3..], [Do::Look(RENEWED), Do::GiveUp, Do::Nothing], "once, and no more");
+        let again = [Happens::Goes, IN_TIME, Happens::Has(false), Happens::Goes, IN_TIME, Happens::Has(false)];
+        assert_eq!(goes(&again)[3..], [Do::Nothing, Do::Look(ANOTHER), Do::Renew], "the next server that goes is another one");
+        assert_eq!(goes(&[STOPS, Happens::Goes, IN_TIME]), [Do::Nothing, Do::Nothing, Do::Look(ANOTHER)]);
+    }
+
+    #[test]
+    fn a_server_that_does_not_come_back_is_told_and_one_that_never_was_is_not() {
+        let mut rule = Rule::Fine;
+        rule.on(Happens::Goes);
+        for _ in 0..3 {
+            let missed: Vec<_> = (0..MISSES).map(|_| rule.on(Happens::Missing)).collect();
+            assert_eq!(missed.iter().position(|what| *what == Do::Tell), Some(MISSES as usize - 1), "each time the song is tried again");
+            assert_eq!(missed.iter().filter(|what| **what != Do::Nothing).count(), 1);
+        }
+        assert_eq!([rule.on(IN_TIME), rule.on(Happens::Has(false))], [Do::Look(ANOTHER), Do::Renew], "whenever it comes");
+        let mut never = Rule::Fine;
+        assert!((0..100).all(|_| never.on(Happens::Missing) == Do::Nothing));
+        assert_eq!([never.on(IN_TIME), never.on(Happens::Has(false))], [Do::Look(ANOTHER), Do::Renew]);
     }
 
     #[test]
@@ -415,14 +500,14 @@ mod tests {
     }
 
     #[test]
-    fn it_waits_while_nothing_plays() {
+    fn nobody_asks_while_nothing_is_to_sound() {
         let (say, heard) = std::sync::mpsc::channel();
-        let mut turns = Turns { heard: &heard, plays: false };
+        let mut turns = Turns { heard: &heard, sounds: false };
         say.send(true).unwrap();
         assert_eq!(turns.next(Duration::ZERO), Some(()));
         assert_eq!(turns.next(Duration::from_millis(1)), Some(()));
-        for plays in [false, true] {
-            say.send(plays).unwrap();
+        for sounds in [false, true] {
+            say.send(sounds).unwrap();
         }
         assert_eq!(turns.next(Duration::from_millis(1)), Some(()));
         say.send(false).unwrap();
