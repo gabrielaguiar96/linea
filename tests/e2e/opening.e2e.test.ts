@@ -363,6 +363,19 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await sizeIs(app, DEMO_SIZES.two)).toBe(true);
   }, 2 * HANG);
 
+  // On Linux it died as the window first changed size, and another one took its place, a good second later (`native::add_soft`).
+  test("the_first_page_of_the_first_opening_is_the_one_that_stays", async () => {
+    const app = start({ settings: null });
+    await opensAt(app, "the first time, the page", HOME_SIZE);
+    await skips(app);
+    expect((await app.ctl("click", "[data-action=onboardingHome]")).code).toBe(0);
+    const cards = async () => ((await app.ctl("eval", "String(document.querySelectorAll('[data-home=shelves] [data-at]').length > 0)")).output as { value: string } | null)?.value;
+    expect(await until(async () => (await cards()) === "true")).toBe(true);
+    await app.quit();
+    const said = (await app.said).split("\n").filter((line) => /the YouTube Music page (opens|is replaced|failed)/.test(line));
+    expect(said).toEqual([expect.stringContaining("the YouTube Music page opens")]);
+  }, 2 * HANG);
+
   test("a_song_that_begins_has_the_window_of_the_first_opening", async () => {
     const app = start({ settings: null });
     await opensAt(app, "the first time, then a song", HOME_SIZE);

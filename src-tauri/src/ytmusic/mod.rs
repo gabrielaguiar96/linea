@@ -243,7 +243,8 @@ struct Worker {
 #[derive(Default)]
 struct Times {
     opened: Option<Instant>,
-    loaded: Option<Instant>,
+    /// The song's `load(…)`, as the page was told it, and when.
+    loaded: Option<(String, Instant)>,
 }
 
 impl Times {
@@ -266,9 +267,10 @@ impl Times {
                     tracing::info!(ms = since(opened), "the YouTube Music page is ready");
                 }
             }
-            Effect::Tell(words) if words.starts_with("load(") => self.loaded = Some(Instant::now()),
+            Effect::Tell(words) if words.starts_with("load(") => self.loaded = Some((words.clone(), Instant::now())),
             Effect::Report(report) if report.state == ReportedState::Playing && !report.ad => {
-                if let Some(loaded) = self.loaded.take() {
+                // What the page still says of the song before is not of this one.
+                if let Some((_, loaded)) = self.loaded.take_if(|(load, _)| load.ends_with(&format!(", {})", report.load_id))) {
                     tracing::info!(ms = since(loaded), "the song plays");
                 }
             }
@@ -501,7 +503,7 @@ impl Worker {
         let window = self.app.get_window("main").ok_or(tauri::Error::WindowNotFound)?;
         let engine = self.engine.clone();
         let builder = WebviewBuilder::new(format!("{LABEL}{number}"), WebviewUrl::External(home))
-            .initialization_script(format!("window.__LINEA_ORIGIN = {};\n{SCRIPT}", Value::from(self.site.origin.as_str())))
+            .initialization_script(format!("window.__LINEA_ORIGIN = {};\nwindow.__LINEA_SOFT = {};\n{SCRIPT}", Value::from(self.site.origin.as_str()), cfg!(target_os = "linux")))
             .transparent(true)
             // The person may be typing in Linea's search.
             .focused(false)
@@ -520,6 +522,9 @@ impl Worker {
         };
         let builder = self.site.storage.give(builder);
         let away = self.rect_at(None);
+        #[cfg(target_os = "linux")]
+        let page = native::add_soft(&window, builder, away.position, away.size)?;
+        #[cfg(not(target_os = "linux"))]
         let page = window.add_child(builder, away.position, away.size)?;
         let engine = self.engine.clone();
         process::watch(&page, move || drop(engine.orders.send(Order::Of(number, Event::Ended))))?;
@@ -530,7 +535,6 @@ impl Worker {
         #[cfg(target_os = "linux")]
         {
             page.with_webview(|page| crate::pointer::border::lets_drag(&page.inner()))?;
-            native::soft(&page)?;
             #[cfg(feature = "control")]
             crate::player::window::allow_popups_without_gesture(&page);
             native::draw_apart(&page, f64::from(RADIUS))?;
