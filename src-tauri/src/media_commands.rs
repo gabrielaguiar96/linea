@@ -23,10 +23,11 @@ pub fn control_media(context: tauri::State<'_, AppContext>, action: String, posi
 }
 
 /// The player that owns the clock plays this loud from now on, 0 (mute) to 100. `false` when it takes no volume.
-/// Off the window's thread, which a player that hangs would hold; the page waits for one before it asks for the next.
-#[tauri::command(async)]
-pub fn set_volume(context: tauri::State<'_, AppContext>, percent: u8) -> bool {
-    context.router.set_volume(percent.min(100))
+/// On a thread of its own, which a player that hangs may hold; the page waits for one before it asks for the next.
+#[tauri::command]
+pub async fn set_volume(context: tauri::State<'_, AppContext>, percent: u8) -> Result<bool, String> {
+    let router = context.router.clone();
+    tauri::async_runtime::spawn_blocking(move || router.set_volume(percent.min(100))).await.map_err(|e| e.to_string())
 }
 
 /// The person used the volume of a player whose level nobody knows yet: how loud it is, once they let Linea read it, or
