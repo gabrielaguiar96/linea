@@ -414,6 +414,21 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(settingsOf(app).dockLocked).toBe(true);
   }, 2 * HANG);
 
+  test("a_song_that_begins_under_the_mark_has_the_window_at_once_and_nothing_there_hears_the_keyboard", async () => {
+    const app = start({ settings: { onboarded: false, dockLocked: true } });
+    expect(await until(async () => (await app.look())?.visible === true)).toBe(true);
+    if (!(await calm(app))) {
+      const under = JSON.parse(((await app.ctl("eval", "JSON.stringify([document.getElementById('linea').dataset.firstOpening, document.querySelector('.song').inert])")).output as { value: string }).value);
+      expect(under).toEqual(["mark", true]);
+    }
+    await plays(app, THE_CURE);
+    expect(await until(async () => (await onboarding(app)) === "over" && (await surface(app)) === "bar")).toBe(true);
+    expect(await sizeIs(app, { width: DEMO_SIZES.bar, height: DOCK_DEFAULT_HEIGHT })).toBe(true);
+    expect(await until(async () => settingsOf(app).onboarded, 5_000)).toBe(true);
+    expect(settingsOf(app).dockLocked).toBe(true);
+    expect(((await app.ctl("eval", "String(document.querySelector('.song').inert)")).output as { value: string }).value).toBe("false");
+  }, 2 * HANG);
+
   test("who_had_two_columns_of_another_size_has_that_size_back", async () => {
     const app = start({ settings: { onboarded: false, twoColumns: true, lastWideSize: [820, 520] } });
     await opensAt(app, "the first time, over a size", HOME_SIZE);

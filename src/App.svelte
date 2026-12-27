@@ -343,12 +343,13 @@
    * The window goes to `to`, and `mutate` makes what it shows the new form. With a form of `Playing` on both sides the
    * content flies there (`morph.ts`), and the window only holds both on the way: it takes the biggest of each measure at
    * once and the exact size at the end, since sized at each step it was up to 86 px off what the page had drawn
-   * (measured on Linux, `docs/plans/2026-12-24-modos-da-janela.md`). Hidden, or with reduced motion, straight there.
+   * (measured on Linux, `docs/plans/2026-12-24-modos-da-janela.md`). Hidden, under the first opening's mark, or with reduced
+   * motion, straight there.
    * It answers once the way has begun, so another change can take its place.
    */
   async function change(to: Size, mutate: () => void) {
     const from = screen;
-    if (from === null || !opened || hidden || calm()) return straight(to, mutate);
+    if (from === null || !opened || hidden || ink !== null || calm()) return straight(to, mutate);
     const mine = ++turn;
     // No page over the clip's place, nor the ad's, from the first step on.
     await from.uncover(() => (still = false));
@@ -642,6 +643,7 @@
   function leftHome() {
     sheetWindow = null; // the window has another screen's size, never again Home's from before the sheet
     [atHome, homeFrom, going, wentHome] = [false, null, null, false];
+    demoLeaves = false; // the screen that was going stays, and hears what is pressed
   }
 
   /** The window is given another size than the way's: that way is over. */
@@ -887,6 +889,8 @@
   const onSignIn = () => void (fixture || invoke("music_sign_in"));
   const signOut = () => void (fixture || invoke("music_sign_out"));
   const sheetShown = $derived(signIn !== "closed" && (surface === "home" || (placesShown && surface !== "bar")));
+  /** Nothing under Google's sheet, or under the first opening's mark, is there for the keyboard. */
+  const covered = $derived(sheetShown || (ink !== null && !fixture));
   $effect(() => {
     if (!fixture && signIn !== "closed" && !sheetShown) void invoke("music_sign_in_cancel");
   });
@@ -1173,7 +1177,7 @@
     />
   {:else if isPlaying(surface)}
     <!-- The demonstration goes as Home comes under it. -->
-    <div class="song" class:song--leaves={demoLeaves} inert={sheetShown} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }}>
+    <div class="song" class:song--leaves={demoLeaves} inert={covered} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }}>
     <Playing
       bind:this={screen}
       {surface}
@@ -1225,7 +1229,7 @@
     />
     </div>
   {:else}
-    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined} inert={sheetShown}>
+    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined} inert={covered}>
       <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
            the lyrics' place. -->
       <RegularWindow
