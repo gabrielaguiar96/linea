@@ -1277,6 +1277,15 @@ impl YouTubePlayer {
         });
     }
 
+    /// Another page is there to answer: what the one before took with it, or failed as it went, is asked for again at once,
+    /// not [`RADIO_RETRY_MS`] later, and its late answers are dropped.
+    pub fn asks_anew(&self) {
+        self.step(|inner, _| {
+            inner.radio.take_if(|radio| !matches!(radio.outcome, RadioOutcome::Empty));
+            inner.pairs = None;
+        });
+    }
+
     /// The player lost the `Load` `load_id` without failing (the system reloaded its page): the same song again, from
     /// where it last was, playing if it was wanted playing.
     pub fn reload(&self, load_id: u64) {

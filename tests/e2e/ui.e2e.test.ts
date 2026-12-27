@@ -794,8 +794,11 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     /** The line at the top of the lyrics, how far into it, and the scroll. */
     const top = async () =>
       JSON.parse(await evaluate(`JSON.stringify((() => { const s = document.querySelector("[data-lyrics-scroller]"); if (!s) return null; const from = s.getBoundingClientRect().top + ${SYNC_PILL_BAND}; const line = [...s.querySelectorAll("[data-line]")].find((l) => l.getBoundingClientRect().bottom > from); const r = line.getBoundingClientRect(); return { text: line.textContent.trim(), into: (from - r.top) / r.height, scroll: s.scrollTop }; })())`)) as { text: string; into: number; scroll: number } | null;
+    // A resize still on its way would come in one frame with the scroll, before the page hears of it.
+    await quiet();
     expect(await until(async () => (await top())?.scroll === 0)).toBe(true);
-    await evaluate("(() => { const s = document.querySelector('[data-lyrics-scroller]'); const line = s.querySelectorAll('[data-line]')[4]; s.scrollTop = line.offsetTop - 30; return ''; })()");
+    await evaluate("(() => { const s = document.querySelector('[data-lyrics-scroller]'); const line = s.querySelectorAll('[data-line]')[4]; s.addEventListener('scroll', () => (window.scrollHeard = true), { once: true }); s.scrollTop = line.offsetTop - 30; return ''; })()");
+    expect(await until(async () => (await evaluate("String(window.scrollHeard === true)")) === "true")).toBe(true);
     const read = (await top())!;
     expect(read.scroll).toBeGreaterThan(100);
     const still = async (where: string) => {

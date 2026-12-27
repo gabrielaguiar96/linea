@@ -1709,6 +1709,34 @@ fn a_radio_that_fails_is_asked_again_after_a_while() {
 }
 
 #[test]
+fn what_a_page_took_with_it_is_asked_of_the_next_one_at_once() {
+    // Its failure is known before the page is known to be gone, or after.
+    for before in [true, false] {
+        let rig = playing(&["a"], 0);
+        let (radio, pairs) = (rig.player.take_radio_request().unwrap().id, rig.player.take_pairs_request().unwrap().id);
+        let fails = || {
+            rig.player.radio(radio, Err(()));
+            rig.player.pairs(pairs, Err(()));
+        };
+        if before {
+            fails();
+        }
+        rig.player.asks_anew();
+        if !before {
+            fails();
+        }
+        assert_eq!(seed_asked(&rig).as_deref(), Some("a"), "known before: {before}");
+        assert_eq!(pairs_asked(&rig).unwrap(), ["a"], "known before: {before}");
+    }
+    // What was answered stays so.
+    let rig = playing(&["a"], 0);
+    let request = rig.player.take_radio_request().unwrap().id;
+    rig.player.radio(request, Ok(vec![]));
+    rig.player.asks_anew();
+    assert_eq!(rig.player.take_radio_request(), None);
+}
+
+#[test]
 fn a_radio_with_nothing_new_is_not_asked_again_for_the_same_song() {
     let rig = playing(&["a", "b"], 0);
     let request = rig.player.take_radio_request().unwrap().id;
