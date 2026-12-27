@@ -404,6 +404,58 @@ describe("nothing plays but what Linea asked for", () => {
   });
 });
 
+describe("the song that comes next, made ready", () => {
+  const PREPARE = "preloadVideoByPlayerVars";
+  /** `ONE` plays, and `TWO` was asked for ahead. */
+  const prepared = async (options = {}) => {
+    const page = await settled(options);
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    page.eval((l) => l.prepare(TWO));
+    return page;
+  };
+  /** How long after its `load` the song `id` sounds. */
+  const soundsIn = async (page: Page, id: string, loadId: number) => {
+    const from = page.dom.now;
+    page.eval((l) => l.load(id, true, 0, loadId));
+    await page.until("playing", (s) => playing(s) && s.song!.videoId === id);
+    return page.sounds.find((sound) => sound.videoId === id)!.fromMs - from;
+  };
+
+  test("the_song_that_plays_goes_on_as_if_nothing_was_asked", async () => {
+    const page = await prepared();
+    await page.run(5_000);
+    expect(page.calls.filter((call) => call.name === PREPARE)).toMatchObject([{ videoId: TWO }]);
+    expect(heard(page)).toEqual([ONE]);
+    expect(page.last()).toMatchObject({ again: null, song: { loadId: 1, videoId: ONE, state: PLAYING } });
+    expect(loads(page)).toHaveLength(1);
+  });
+
+  test("its_load_plays_at_once_with_nothing_else_heard_and_is_asked_for_once", async () => {
+    const page = await prepared();
+    await page.run(2_000);
+    const [ready, cold] = [await soundsIn(page, TWO, 2), await soundsIn(page, SONG, 3)];
+    expect(ready).toBeLessThan(cold / 2);
+    expect(heard(page)).toEqual([ONE, TWO, SONG]);
+    expect(loads(page)).toHaveLength(3);
+  });
+
+  test("another_song_chosen_over_it_plays_as_any_other_and_it_is_not_heard", async () => {
+    const page = await prepared();
+    await page.run(1_000);
+    page.eval((l) => l.load(SONG, true, 0, 2));
+    await page.run(5_000);
+    expect(heard(page)).toEqual([ONE, SONG]);
+  });
+
+  test("until_the_page_has_a_player_there_is_nobody_to_tell", async () => {
+    const page = await openPage({ playerAtMs: 2_000 });
+    page.eval((l) => l.prepare(TWO));
+    await page.run(5_000);
+    expect(page.calls).toEqual([]);
+  });
+});
+
 describe("the end of a song", () => {
   test.each([true, false])("the_pages_own_next_song_is_never_heard (signed in: %p)", async (signedIn) => {
     const page = signedIn ? await settled() : await openPage();

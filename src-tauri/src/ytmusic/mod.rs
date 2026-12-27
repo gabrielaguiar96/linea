@@ -29,7 +29,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::app_state::AppContext;
 use crate::player::window::Links;
 use audio::{Audio, Heard, Say};
-use driver::{Driver, Effect, Event, Now, READ_MS};
+use driver::{Driver, Effect, Event, Now, LOOK_MS, READ_MS};
 use place::Bounds;
 pub use place::{Kept, Rect};
 pub use storage::Storage;
@@ -278,6 +278,9 @@ impl Worker {
         let born = Instant::now();
         let mut ticks = tokio::time::interval(Duration::from_millis(READ_MS));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut looks = tokio::time::interval(Duration::from_millis(LOOK_MS));
+        looks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let ms = || u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX);
         loop {
             let event = tokio::select! {
                 order = inbox.recv() => match order {
@@ -313,6 +316,7 @@ impl Worker {
                     None => return,
                 },
                 _ = ticks.tick(), if self.driver.listens() => Event::Tick,
+                _ = looks.tick(), if self.driver.listens() && self.driver.ends(ms()) => Event::Look,
             };
             let app = self.app.clone();
             let Some(context) = app.try_state::<AppContext>() else { continue }; // the app is starting
@@ -320,7 +324,7 @@ impl Worker {
             if self.page.is_none() || matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
-            let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
+            let now = Now { ms: ms(), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
             self.times.event(&event);
             if event == Event::Tick {
                 // One asked of a page on its way would fail, and wait for the next time it may be asked.
@@ -357,6 +361,9 @@ impl Worker {
             if ticked && self.driver.hears() {
                 let words = self.audio.tick();
                 self.say(words);
+                if let Some(effect) = self.driver.prepares(context.player.next_id(), now.ms) {
+                    self.act(effect, &context);
+                }
             }
         }
     }

@@ -30,6 +30,17 @@ const SLEPT_MS: u64 = 2_000;
 const DOCUMENTS: u32 = 4;
 /// A song that played for this long came back for good.
 const PLAYED_MS: u64 = 5_000;
+/// How long a song has played before the page is told of the next one: a person going from song to song asks for none of
+/// the ones in between, and the one that plays has what it needs first.
+const AHEAD_MS: u64 = 1_000;
+/// The page is told of it again this often: what it has ready it lets go of in time, and with it still there it does nothing.
+const AHEAD_AGAIN_MS: u64 = 5 * 60_000;
+/// Around the end of a song the page is read this often: until its end is known here, nothing sounds.
+pub const LOOK_MS: u64 = 40;
+/// From this long before the end the song is expected at, more than two readings: the first may miss it.
+const END_NEAR_MS: u64 = 700;
+/// To this long after it: a song that stalls there is read as any other.
+const END_LATE_MS: u64 = 2_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -60,6 +71,8 @@ pub enum Event {
     Seen,
     /// Every [`READ_MS`], while the driver [`listens`](Driver::listens).
     Tick,
+    /// Every [`LOOK_MS`], while the song [`ends`](Driver::ends): a read more, which counts for nothing else.
+    Look,
     /// What the page said to the `Effect::Read` of this `turn`; `None` when that was no snapshot.
     Answer { turn: u64, page: Option<Snapshot> },
 }
@@ -278,6 +291,10 @@ pub struct Driver {
     /// Its song failed with no network: once there is one, the song goes on.
     adrift: bool,
     playing_since: Option<u64>,
+    /// When the song that plays comes to its end, by the last reading.
+    ends_at: Option<u64>,
+    /// The song the page was last told to have ready since it was given one, and when.
+    ahead: Option<(String, u64)>,
     orders: u64,
     listens: bool,
 }
@@ -319,6 +336,8 @@ impl Driver {
             retried: false,
             adrift: false,
             playing_since: None,
+            ends_at: None,
+            ahead: None,
             orders: 0,
             listens: false,
         }
@@ -343,6 +362,22 @@ impl Driver {
     /// Whether the song plays, by the last the page said, and not an ad.
     pub fn sounds(&self) -> bool {
         self.playing_since.is_some()
+    }
+
+    /// Whether the song is at its end, or about to be.
+    pub fn ends(&self, now_ms: u64) -> bool {
+        self.ends_at.is_some_and(|at| now_ms + END_NEAR_MS >= at && now_ms < at + END_LATE_MS)
+    }
+
+    /// The page is told of `next`, the song that comes after the one that plays, to have it ready.
+    pub fn prepares(&mut self, next: Option<String>, now_ms: u64) -> Option<Effect> {
+        let next = next.filter(|_| self.playing_since.is_some_and(|since| now_ms - since >= AHEAD_MS))?;
+        if self.ahead.as_ref().is_some_and(|(id, at)| *id == next && now_ms - at < AHEAD_AGAIN_MS) {
+            return None;
+        }
+        let words = format!("prepare({})", serde_json::Value::from(next.as_str()));
+        self.ahead = Some((next, now_ms));
+        Some(Effect::Tell(words))
     }
 
     /// Whether somebody is signed in to the page that is there now.
@@ -402,6 +437,8 @@ impl Driver {
             Event::Awaited if now.wants.awaits.is_some() => self.happens(Happens::Needed, None, now, &mut fx),
             Event::Awaited => {}
             Event::Tick => self.tick(now, &mut fx),
+            Event::Look if self.page == Page::Ready => self.asks(&mut fx),
+            Event::Look => {}
             Event::Answer { turn, page } if turn == self.turn => self.answer(page, now, &mut fx),
             Event::Answer { .. } => {}
         }
@@ -450,6 +487,7 @@ impl Driver {
         let (words, wanted) = match command {
             PlayerCommand::Load { video_id, play, start_ms, load_id } => {
                 (self.load, self.adrift) = (Some(load_id), false);
+                (self.ends_at, self.ahead) = (None, None);
                 (format!("load({}, {play}, {start_ms}, {load_id})", serde_json::Value::from(video_id)), true)
             }
             PlayerCommand::Play => ("play()".into(), self.load.is_some()),
@@ -547,6 +585,7 @@ impl Driver {
         self.asked = None;
         (self.silent, self.strange) = (0, 0);
         self.playing_since = None;
+        (self.ends_at, self.ahead) = (None, None);
     }
 
     /// The page is gone, or as good as gone. That is a failure to who waits for it; with nothing due it is
@@ -641,6 +680,10 @@ impl Driver {
         }
         let reading = self.reader.read(&page, asked, now.ms);
         self.played(reading.report.as_ref(), now);
+        self.ends_at = reading.report.as_ref().filter(|report| asked == self.load && report.state == ReportedState::Playing && !report.ad).and_then(|report| {
+            let left_ms = report.duration_ms?.checked_sub(report.position_ms)?;
+            Some(now.ms + left_ms * 1_000 / u64::from(report.rate_permille.unwrap_or(1_000)).max(1))
+        });
         fx.extend(reading.report.map(Effect::Report));
         let (offline, has_player) = (!page.online, page.ready);
         self.last = Some(page);
@@ -833,6 +876,82 @@ mod tests {
         assert!(rig.driver.has_account());
         rig.document("https://music.youtube.com/");
         assert!(!rig.driver.has_account(), "another one is coming");
+    }
+
+    #[test]
+    fn the_next_song_is_made_ready_once_this_one_plays_and_again_only_as_it_changes() {
+        let mut rig = Rig::playing();
+        let prepares = |rig: &mut Rig, next: Option<&str>| rig.driver.prepares(next.map(String::from), rig.now.ms);
+        assert_eq!(prepares(&mut rig, Some("b")), None, "this one has only begun");
+        for _ in 0..AHEAD_MS / READ_MS {
+            rig.reads(Some(snapshot()));
+        }
+        assert_eq!(prepares(&mut rig, None), None, "nothing comes after it");
+        assert_eq!(prepares(&mut rig, Some("b")), Some(tell("prepare(\"b\")")));
+        assert_eq!(prepares(&mut rig, Some("b")), None, "it was told");
+        assert_eq!(prepares(&mut rig, Some("c")), Some(tell("prepare(\"c\")")), "the queue changed");
+        for _ in 0..AHEAD_AGAIN_MS / READ_MS {
+            assert_eq!(prepares(&mut rig, Some("c")), None);
+            rig.reads(Some(snapshot()));
+        }
+        assert_eq!(prepares(&mut rig, Some("c")), Some(tell("prepare(\"c\")")), "the page may have let go of it");
+
+        // Paused, in an ad, on its way or with another document, nothing is asked for of a song that may never be heard.
+        type Does = fn(&mut Rig);
+        for (does, name) in [
+            ((|rig| drop(rig.reads(with(|_, song| song.state = 2)))) as Does, "paused"),
+            (|rig| drop(rig.reads(with(|_, song| song.ad = true))), "in an ad"),
+            (|rig| drop(rig.document("https://music.youtube.com/")), "in another document"),
+            (|rig| drop(rig.on(Event::Ended)), "gone"),
+        ] {
+            let mut rig = Rig::playing();
+            for _ in 0..AHEAD_MS / READ_MS {
+                rig.reads(Some(snapshot()));
+            }
+            does(&mut rig);
+            assert_eq!(prepares(&mut rig, Some("b")), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn what_was_ready_is_spent_by_the_next_load() {
+        let mut rig = Rig::playing();
+        let plays = |rig: &mut Rig, load_id| {
+            rig.command(load(load_id));
+            for _ in 0..=AHEAD_MS / READ_MS {
+                rig.reads(with(|_, song| song.load_id = load_id));
+            }
+            rig.driver.prepares(Some("b".into()), rig.now.ms)
+        };
+        assert_eq!(plays(&mut rig, 8), Some(tell("prepare(\"b\")")));
+        assert_eq!(plays(&mut rig, 9), Some(tell("prepare(\"b\")")), "b played, and the person went back: it comes next once more");
+    }
+
+    #[test]
+    fn a_song_about_to_end_is_looked_at_more_often() {
+        let mut rig = Rig::playing(); // at 3.457 s of 20 s
+        let from = rig.now.ms + 20_000 - 3_457 - END_NEAR_MS;
+        assert!(!rig.driver.ends(rig.now.ms) && !rig.driver.ends(from - 1));
+        assert!(rig.driver.ends(from) && rig.driver.ends(from + END_NEAR_MS + END_LATE_MS - 1));
+        assert!(!rig.driver.ends(from + END_NEAR_MS + END_LATE_MS), "it stalled there");
+        // One look is a reading, and never one over another.
+        let fx = rig.on(Event::Look);
+        assert!(matches!(fx[..], [Effect::Read(_)]), "{fx:?}");
+        assert_eq!(rig.on(Event::Look), []);
+        for _ in 0..10 * UNANSWERED {
+            rig.on(Event::Look);
+        }
+        assert_eq!(rig.tick(), [], "they say nothing of how long the page is silent");
+        assert_eq!(rig.driver.silent, 1);
+
+        for (page, name) in [(with(|_, song| song.state = 2), "paused"), (with(|_, song| song.ad = true), "in an ad"), (with(|_, song| song.duration_s = None), "with no length")] {
+            let mut rig = Rig::playing();
+            rig.reads(page);
+            assert!((0..100).all(|at| !rig.driver.ends(rig.now.ms + at * READ_MS)), "{name}");
+        }
+        let mut rig = Rig::playing();
+        rig.command(load(8));
+        assert!((0..100).all(|at| !rig.driver.ends(rig.now.ms + at * READ_MS)), "another one was asked for");
     }
 
     #[test]

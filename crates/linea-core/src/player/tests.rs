@@ -3264,6 +3264,34 @@ fn the_next_songs_play_in_the_chosen_recording_and_one_with_no_other_as_it_is() 
     assert_eq!(rig.take(), [load("b", true, 0)]);
 }
 
+/// What the engine is told to have ready is what it is asked for next, whatever was done to the queue meanwhile.
+#[test]
+fn the_next_id_is_the_one_the_next_load_asks_for() {
+    type Does = fn(&Rig);
+    let queue = || {
+        let mut queue = paired(&["a", "b"]);
+        queue.items.extend([item("c"), stale("d")]);
+        queue
+    };
+    for (does, next) in [
+        ((|_| {}) as Does, Some("b")),
+        (|rig| drop(rig.player.set_recording(ResultKind::Video)), Some("b-clip")),
+        (|rig| drop(rig.player.queue(QueueOp::Remove { index: 1 })), Some("c")),
+        (|rig| drop(rig.player.queue(QueueOp::Move { from: 2, to: 1 })), Some("c")),
+        (|rig| drop(rig.player.add(vec![item("n")], true, false)), Some("n")),
+        (|rig| drop(rig.player.queue(QueueOp::Play { index: 2 })), Some("d")),
+        (|rig| drop(rig.player.queue(QueueOp::Play { index: 3 })), None),
+    ] {
+        let rig = playing_queue(queue(), 0);
+        does(&rig);
+        assert_eq!(rig.player.next_id().as_deref(), next);
+        rig.take();
+        rig.player.act(PlaybackAction::Next, T);
+        assert_eq!(rig.take(), next.map(|id| load(id, true, 0)).into_iter().collect::<Vec<_>>());
+    }
+    assert_eq!(Rig::new(Queue::default()).player.next_id(), None);
+}
+
 #[test]
 fn an_ad_is_not_skipped_and_the_song_turns_after_it() {
     let rig = playing_paired(&["a"]);

@@ -7,6 +7,7 @@
 //   load(id, play, startMs, loadId)  a song, playing or waiting at `startMs`
 //   again(loadId)                    the same load once more; see below
 //   play() pause() seek(ms) stop()   of that song; after `stop` there is none
+//   prepare(id)                      the song that comes next: its `load` then finds it ready. Nothing is heard nor seen of it
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
@@ -501,6 +502,9 @@ window.__linea = {
   pause: () => tick({ pause: {} }),
   seek: (ms) => tick({ seek: { atS: ms / 1000 } }),
   stop: () => tick({ stop: {} }),
+  /** As the page itself does for who subscribes. With the id alone, as `load` asks for it: the player knows by all it was
+   *  given which one it has ready. */
+  prepare: (id) => void ask("preloadVideoByPlayerVars", { videoId: id }),
 
   only(on, radius, clip) {
     isolates = on;
