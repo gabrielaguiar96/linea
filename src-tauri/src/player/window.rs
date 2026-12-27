@@ -300,7 +300,11 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // Before the gestures: a press on the border is the border's, and goes no further.
     crate::pointer::watch(&main);
     #[cfg(target_os = "linux")]
-    crate::outline::watch(&main);
+    {
+        // Its first size is no change: until another comes, or a webview over it, it is drawn as WebKit draws it.
+        crate::ytmusic::native::draw_apart(main.as_ref(), 0.0)?;
+        crate::outline::watch(&main);
+    }
     app.state::<Links>().watch(main.as_ref());
     Ok(main)
 }

@@ -103,7 +103,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] apart: false, #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -232,9 +232,6 @@ struct Worker {
     sheet: account::Sheet,
     /// Who waits for the page itself ([`Order::Wait`]).
     waiting: Vec<oneshot::Sender<bool>>,
-    /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
-    #[cfg(target_os = "linux")]
-    apart: bool,
     #[cfg(target_os = "linux")]
     output: output::Output,
 }
@@ -538,13 +535,17 @@ impl Worker {
             #[cfg(feature = "control")]
             crate::player::window::allow_popups_without_gesture(&page);
             native::draw_apart(&page, f64::from(RADIUS))?;
-            if let Some(main) = self.app.get_webview("main").filter(|_| !std::mem::replace(&mut self.apart, true)) {
-                native::draw_apart(&main, 0.0)?;
-            }
         }
         self.page = Some(page);
         Ok(())
     }
+}
+
+/// `does` in one turn of the window's thread, and what came of it.
+fn on_main<T: Send + 'static>(window: &tauri::Window, does: impl FnOnce() -> tauri::Result<T> + Send + 'static) -> tauri::Result<T> {
+    let (tx, done) = std::sync::mpsc::channel();
+    window.run_on_main_thread(move || drop(tx.send(does())))?;
+    done.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?
 }
 
 /// Where the clip goes before Linea's screen has had a place for it: the whole window it is seen in, at its last size or
