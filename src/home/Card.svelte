@@ -12,7 +12,7 @@
 
   /**
    * One cover of the Home, with its title and its second line: pressing it plays it. While a list's songs are on their
-   * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, for the `side` it is drawn at, and with none it is the
+   * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, for the widest `side` it was drawn at, and with none it is the
    * empty cover's note. The words, if it has any, are whole in the lines there are (`wordsIn`); all of them are in its label.
    */
   let { item, side, family, type, opening, onPlay }: { item: HomeItem; side: number; family: string; type: Grid["words"]; opening: boolean; onPlay: () => void } = $props();
@@ -23,7 +23,9 @@
   let comes = $state(false);
   const AT_ONCE_MS = 50;
   let near = $state(false);
-  const picture = $derived(pictureAt(item.thumbnailUrl, side));
+  /** The widest it was drawn: a cover made smaller, as when a song's bar takes some room, keeps the picture it has. */
+  let widest = 0;
+  const picture = $derived(pictureAt(item.thumbnailUrl, (widest = Math.max(widest, side))));
   $effect(() => {
     if (!near) return;
     const asked = performance.now();
