@@ -124,6 +124,7 @@ async function plays() {
   await ctlOk("player", "clear");
   await ctlOk("player", "add", "--id", SONG, "--title", "Linea sounds", "--channel", "Linea Sounds", "--duration", String(SECONDS * 1000));
   await ctlOk("player", "play", "0");
+  await ctlOk("volume", "100"); // a test that failed may have left it at 0
   await hears(since + 500);
   await page(`(() => { if (window.seeks === undefined) ${VIDEO}.addEventListener("seeking", () => (window.seeks += 1)); window.seeks = 0; return 0; })()`);
   await Bun.sleep(1_000);
