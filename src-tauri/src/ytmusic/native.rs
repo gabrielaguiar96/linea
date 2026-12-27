@@ -1,9 +1,9 @@
 //! What WebKitGTK needs to put one webview over another in the same window (docs/spikes/ytmusic/results.md).
 use gtk::cairo::{Context, Format, ImageSurface};
-use gtk::glib::translate::ToGlibPtr;
-use gtk::glib::Propagation;
-use gtk::prelude::{Cast, WidgetExt};
-use tauri::Webview;
+use gtk::glib::translate::{from_glib_none, IntoGlib, ToGlibPtr};
+use gtk::glib::{gobject_ffi, Propagation};
+use gtk::prelude::{Cast, StaticType, WidgetExt};
+use tauri::{Position, Size, Webview, WebviewBuilder, Window, Wry};
 use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
 
 /// The page's `navigator.onLine` is GLib's, which asks NetworkManager where it runs: on a machine whose network it does not
@@ -16,14 +16,57 @@ pub fn ask_the_kernel_for_the_network() {
     }
 }
 
-/// Only this webview draws without acceleration: with it, WebKitGTK 2.52 shows a frame of the song before as the page
-/// comes into the window, and the video up to 27 px low while the window changes size (both measured).
-pub fn soft(webview: &Webview) -> tauri::Result<()> {
-    webview.with_webview(|webview| {
-        if let Some(settings) = WebViewExt::settings(&webview.inner()) {
-            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+/// `Window::add_child` of a webview that draws without acceleration, alone among the app's: with it, WebKitGTK 2.52 shows a
+/// frame of the song before as the page comes into the window, and the video up to 27 px low while the window changes
+/// size (both measured).
+///
+/// It has to be born so. WebKit's process makes the page with the settings of its first load, and a page made
+/// accelerated leaves that mode at its next change of size, in the middle of the very update that it is drawing for that
+/// size: the process dies (`ThreadedCompositor::setSize` of a compositor that is gone, 20 of 20 at the first opening of
+/// the app). wry gives the webview its first address as it builds it, so the setting is changed in between, as the
+/// webview is put in the window.
+pub fn add_soft(window: &Window, builder: WebviewBuilder<Wry>, position: impl Into<Position>, size: impl Into<Size>) -> tauri::Result<Webview> {
+    let (tx, added) = std::sync::mpsc::channel();
+    let (into, position, size) = (window.clone(), position.into(), size.into());
+    window.run_on_main_thread(move || {
+        let softened = Softened::new();
+        let _ = tx.send(into.add_child(builder, position, size));
+        drop(softened);
+    })?;
+    added.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?
+}
+
+/// While it lives, on GTK's thread, every webview put in a container draws without acceleration from then on.
+struct Softened {
+    signal: u32,
+    hook: std::ffi::c_ulong,
+}
+
+impl Softened {
+    fn new() -> Self {
+        // SAFETY: GtkWidget's class is there, since a window is, and with it its signal; the hook has no data.
+        unsafe {
+            let signal = gobject_ffi::g_signal_lookup(c"parent-set".as_ptr(), gtk::Widget::static_type().into_glib());
+            Softened { signal, hook: gobject_ffi::g_signal_add_emission_hook(signal, 0, Some(soften), std::ptr::null_mut(), None) }
         }
-    })
+    }
+}
+
+impl Drop for Softened {
+    fn drop(&mut self) {
+        // SAFETY: the hook that `new` added, removed once.
+        unsafe { gobject_ffi::g_signal_remove_emission_hook(self.signal, self.hook) }
+    }
+}
+
+/// # Safety
+/// GObject calls it, as a hook of `parent-set`: the first of `values` is the widget.
+unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, values: *const gobject_ffi::GValue, _: gtk::glib::ffi::gpointer) -> gtk::glib::ffi::gboolean {
+    let widget: gtk::glib::Value = from_glib_none(values);
+    if let Some(settings) = widget.get::<webkit2gtk::WebView>().ok().and_then(|webview| WebViewExt::settings(&webview)) {
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+    }
+    gtk::glib::ffi::GTRUE
 }
 
 /// WebKitGTK clears a transparent webview's place before it draws: the desktop would show there, not the webview under
@@ -47,7 +90,7 @@ fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64) -> Result<()
     let widget: *mut gtk::ffi::GtkWidget = widget.to_glib_none().0;
     // SAFETY: a live GtkWidget's class is a GtkWidgetClass, and its `draw` is what GTK itself calls after the handlers.
     unsafe {
-        let class = (*widget.cast::<gtk::glib::gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
+        let class = (*widget.cast::<gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
         if let Some(draw) = (*class).draw {
             draw(widget, own.to_raw_none());
         }

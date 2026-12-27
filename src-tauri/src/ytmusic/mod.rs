@@ -506,6 +506,9 @@ impl Worker {
         };
         let builder = self.site.storage.give(builder);
         let away = self.rect_at(None);
+        #[cfg(target_os = "linux")]
+        let page = native::add_soft(&window, builder, away.position, away.size)?;
+        #[cfg(not(target_os = "linux"))]
         let page = window.add_child(builder, away.position, away.size)?;
         let engine = self.engine.clone();
         process::watch(&page, move || drop(engine.orders.send(Order::Of(number, Event::Ended))))?;
@@ -516,7 +519,6 @@ impl Worker {
         #[cfg(target_os = "linux")]
         {
             page.with_webview(|page| crate::pointer::border::lets_drag(&page.inner()))?;
-            native::soft(&page)?;
             #[cfg(feature = "control")]
             crate::player::window::allow_popups_without_gesture(&page);
             native::draw_apart(&page, f64::from(RADIUS))?;

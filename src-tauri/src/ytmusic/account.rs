@@ -325,12 +325,14 @@ impl Worker {
             None => builder,
         };
         let builder = self.site.storage.give(builder);
+        #[cfg(target_os = "linux")]
+        let webview = super::native::add_soft(&window, builder, LogicalPosition::new(AWAY_X, 0.0), SIZE_AWAY)?;
+        #[cfg(not(target_os = "linux"))]
         let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SIZE_AWAY)?;
         #[cfg(not(target_os = "macos"))]
         self.app.state::<Links>().watch(&webview);
         #[cfg(target_os = "linux")]
         {
-            super::native::soft(&webview)?;
             super::native::draw_apart(&webview, 0.0)?;
             linux::watch_loads(&webview, failed)?;
         }
