@@ -40,7 +40,7 @@ export const HOME = {
   coverRadius: 9,
   /** The song's bar at the bottom, while there is one. */
   bar: 64,
-  /** What is said at the bottom while it is true, as a new version, and the room around it: under the shelves, not over their words. */
+  /** What is said at the bottom while it is true, as a new version, and the room around it. */
   said: 76,
   /** An ad, over the shelves in the corner above that bar: 16:9, this wide, and this far from the edges. */
   ad: { width: 320, margin: 16 },
@@ -174,14 +174,8 @@ export interface Grid {
   words: WordsType;
 }
 
-/** What is under the shelves: the song's bar, and what is said over it where that leaves room for a shelf. */
-export function footOf(height: number, song: boolean, said: boolean): number {
-  const bar = song ? HOME.bar : 0;
-  return said && height - TOP_BAR.height - bar - HOME.said >= around(WORDS.small) + COVER.least ? bar + HOME.said : bar;
-}
-
 /**
- * The grid of a window's Home with this much under its shelves (`footOf`): a whole number of shelves is its height, and a whole
+ * The grid of a window's Home with this much under its shelves : a whole number of shelves is its height, and a whole
  * number of covers, from margin to margin, its width. Of those there are, the one whose covers are nearest to `COVER.best`
  * with the least room to spare. It depends on the window alone, never on what the shelves have: more of them, or their
  * words, move nothing.
@@ -214,6 +208,20 @@ export function gridOf(of: { width: number; height: number }, foot = 0): Grid {
   const covers = Math.max(2, Math.floor((wide + COVER.gap) / (COVER.least + COVER.gap)));
   const side = Math.max(1, sideFor(covers));
   return { shelves: 1, covers, side, gap: COVER.gap, pitch: around(WORDS.small) + side, left: 0, above: SHELF.above, words: "small" };
+}
+
+/**
+ * The Home's grid and what is under it (`foot`): the song's bar, and what is said at the bottom where the same shelves and
+ * covers leave it room. Where they do not, it `floats` over them until it is pressed: what is on the screen never turns
+ * into something else because a new version was found.
+ */
+export function homeGrid(of: { width: number; height: number }, song: boolean, said: boolean): { grid: Grid; foot: number; floats: boolean } {
+  const foot = song ? HOME.bar : 0;
+  const grid = gridOf(of, foot);
+  if (!said) return { grid, foot, floats: false };
+  const under = gridOf(of, foot + HOME.said);
+  const same = under.shelves === grid.shelves && under.covers === grid.covers && under.shelves * under.pitch + under.left === of.height - TOP_BAR.height - foot - HOME.said;
+  return same ? { grid: under, foot: foot + HOME.said, floats: false } : { grid, foot, floats: true };
 }
 
 /** The width of `covers` of them, with the gaps between. */

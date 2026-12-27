@@ -452,21 +452,44 @@ const HOME_SHELF = (title: string, list: boolean, cards: string[]) => ({
     return { ...HOME_ITEM(`linea-${title}-${at}`, name, covers[(at + title.length) % covers.length], list ? "" : undefined), detail };
   }),
 });
-/** Um Início cheio como o do YouTube Music: playlists com muitos artistas, duplas e nomes que pedem duas linhas. */
+/** Um Início cheio. As duas primeiras prateleiras são as que o YouTube Music dá a quem não entrou (lidas em 2026-12-27);
+ *  as outras têm o que ele costuma ter: duplas, títulos de duas linhas, uma prateleira curta. */
 const HOME_FULL: HomeState = {
   ...HOME_SHELVES,
   shelves: [
-    HOME_SHELF("Música para churrasco", true, [
-      "Topnejo | Panda, MJ Records, Zé Neto & Cristiano, Luan Santana",
-      "Resenha Pagode | Ferrugem, Sorriso Maroto, Grupo Menos É Mais, Alcione",
-      "All Time Samba Classics | Clara Nunes, Beth Carvalho, Cartola, Martinho da Vila",
-      "Festa Sertaneja | Ana Castela, CountryBeat, DJ Ari SL, Mari Fernandez",
-      "Modas de Viola | Mayck & Lyan, Tião Carreiro & Pardinho, Almir Sater",
-      "Churrasco com os Amigos | Jorge & Mateus, Gusttavo Lima, Henrique & Juliano",
-      "Pagode 90 | Raça Negra, Só Pra Contrariar, Exaltasamba, Molejo",
-      "Forró Pé de Serra | Luiz Gonzaga, Dominguinhos, Trio Nordestino",
-      "Rock Nacional | Legião Urbana, Os Paralamas do Sucesso, Titãs",
-      "Axé Retrô | Banda Eva, Chiclete com Banana, É o Tchan",
+    HOME_SHELF("Músicas para churrasco", true, [
+      "Resenha Pagode | Ferrugem, Grupo Menos É Mais, Sorriso Maroto, Yan",
+      "Brega das antigas | Pablo, Waldik Soriano, Lairton e Seus Teclados, Léo Magalhães",
+      "Músicas para churrasco | Marília Mendonça, Grupo Menos É Mais, Simone Mendes, Zé Vaqueiro",
+      "Topnejo | Panda, MJ Records, Zé Neto & Cristiano, Gusttavo Lima",
+      "Quentura Forró | Wesley Safadão, Zé Vaqueiro, Talita Mel, Léo Foguete",
+      "Funk em Alta | MC MENO K, MC Ryan SP, Mc Lele JP, MC Jacaré",
+      "Forró das antigas | Noda de Caju, Calcinha Preta, Banda Magníficos, Limão Com Mel",
+      "Tremidão | Felipe Amorim, NATTAN, DG e Batidão Stronda, Zé Felipe",
+      "Festa do Piseiro | Zé Vaqueiro, NATTAN, Tarcísio do Acordeon, Xand Avião",
+      "Sertanejo anos 90 | Continental, Leandro & Leonardo, Chitãozinho & Xororó, Zezé Di Camargo & Luciano",
+    ]),
+    HOME_SHELF("Mixes de músicas", false, [
+      "Resenha 011 (part. DLIMA7, Davi Motta, Iguzin e MC Davi) | DG e Batidão Stronda, Mc Livinho, MC Jvila e Mc Don Juan",
+      "Pela Última Vez (Ao Vivo) | Grupo Menos É Mais e NATTAN",
+      "Flash (Minha Mente) 💠 | Hugo & Guilherme e Zé Vaqueiro",
+      "Sonho de Amor (Ao Vivo) | Natanzinho Lima",
+      "Mega Hair (Ao Vivo) | Netto Brito e Luan Pereira",
+      "Super Herói (Ao Vivo) | Rey Vaqueiro",
+      "BATE COXA | PEDRO SAMPAIO, Mc Iguinho Ct, Gordinho Bolado e MC Marsha",
+      "Seu Polícia (Ao Vivo) | Zé Neto & Cristiano",
+      "Flower In A Hurricane [From GTAVI: Original Score] (part. King Gizzard & The Lizard Wizard) | Justice, Tame Impala, SZA e Grand Theft Auto VI",
+      "Tomara (Ao Vivo) | Pablo",
+      "Um Centímetro | Toque Dez e Juninho Moraes",
+      "O Que Eu Faço Amanhã (Ao Vivo) | Ferrugem",
+      "Cê Tá Preparada (Ao Vivo) | Tayrone e Marilia Mendonça",
+      "Resenha 075 - 3.0 (part. Petter Ferraz, Leozinho O Fofinho Do Arrocha, Erminio Felix e Levi Costa) | Thay Oliveira, íkaro Mendes, Wilson Castro e Gabriel Fidelis",
+      "Peão Todo Tatuado | Jeninho e Mariana Fagundes",
+      "Botadinha em Goiania (Ao Vivo) | igor ferrari",
+      "Eu Me Apaixonei | Vitinho Imperador",
+      "Página De Ex (Ao Vivo) | Mari Fernandez",
+      "Amor Dos Outros (Ao Vivo) | Henrique & Juliano",
+      "Saudade da Minha Terra / 60 Dias Apaixonado | Surra de Modão, Marlon, Junior Ferreira e Melão",
     ]),
     HOME_SHELF("Maiores sucessos de hoje", true, [
       "Reino | Get Worship, Get Records, Julliany Souza, Bruna Karla",

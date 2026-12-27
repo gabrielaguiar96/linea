@@ -25,6 +25,8 @@ describe("the names that fit", () => {
     ["a duo is one name", "Zé Neto & Cristiano, Ana", 21, 1, ["Zé Neto & Cristiano"]],
     ["what it is goes before whose it is", "Álbum • Josh Woodward", 14, 1, ["Josh Woodward"]],
     ["and stays where there is room", "Álbum • Josh Woodward", 21, 1, ["Álbum • Josh Woodward"]],
+    ["whose it is stays before how much there is", "Lia Quintal • 12 músicas", 14, 1, ["Lia Quintal"]],
+    ["and the dot is not left at the end of a line", "Lia Quintal • 12 músicas", 14, 2, ["Lia Quintal", "12 músicas"]],
     ["Chinese and Japanese", "鄧麗君、周杰倫、王菲", 8, 1, ["鄧麗君、周杰倫"]],
     ["Arabic", "فيروز، وديع الصافي، صباح", 18, 1, ["فيروز، وديع الصافي"]],
     ["none", "", 10, 2, []],
@@ -52,6 +54,7 @@ test("a_title_is_whole_or_goes_without_what_is_after_its_name", () => {
   expect(at("Medida Certa - Ao Vivo", 1)).toBe("Medida Certa");
   expect(at("Bohemian Rhapsody [Live] (Remastered 2011)", 2)).toBe("Bohemian Rhapsody");
   expect(at("Oceano - Ao Vivo (Remix)", 1)).toBe("Oceano");
+  expect(at("Saudade / 60 Dias Apaixonado", 1)).toBe("Saudade"); // two songs
   expect(at("(I Can't Get No) Satisfaction", 1)).toBe("(I Can't Get No) Satisfaction"); // that is its name
   expect(at("Wake-Up Call Again", 1)).toBe("Wake-Up Call Again"); // and so is this
 });
@@ -65,6 +68,11 @@ describe("a card's words share its four lines", () => {
   test("a_title_of_two_leaves_them_one", () => expect(words("Resenha Pagode", "Panda, Joelma")).toEqual([2, ["Panda"], 1]));
   test("a_title_of_three_too", () => expect(words("Churrasco com os Amigos", "Panda, Joelma")).toEqual([3, ["Panda"], 1]));
   test("a_name_that_needs_two_has_them", () => expect(words("Churrasco com os Amigos", "Zé Neto & Cristiano, Ana")).toEqual([2, ["Zé Neto & Cristiano"], 2]));
+  test("ones_joined_by_a_word_who_need_more_than_two_go_from_the_last", () => {
+    expect(words("Peão", "Jeninho e Mariana Fagundes")).toEqual([1, ["Jeninho"], 1]);
+    expect(words("Peão", "Jeninho e Mariana")).toEqual([1, ["Jeninho e Mariana"], 2]);
+    expect(words("Peão", "Chitãozinho & Xororó do Sertão")).toEqual([1, ["Chitãozinho & Xororó do Sertão"], 2]); // a duo is never halved
+  });
   test("a_title_alone", () => expect(words("Churrasco com os Amigos", "")).toEqual([3, [], 0]));
   test("in_the_songs_bar_of_three_a_title_of_two_has_them", () => {
     const bar = { most: 3, titles: 2 };

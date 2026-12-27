@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TOP_BAR } from "../lib/look";
-import { accountOf, adBox, arrowTo, begins, fieldAt, footOf, gridOf, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
+import { accountOf, adBox, arrowTo, begins, fieldAt, gridOf, homeGrid, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
@@ -20,7 +20,7 @@ describe("the grid of the window", () => {
 
   test("whole_shelves_fill_the_height_and_whole_covers_the_width_from_margin_to_margin", () => {
     for (const { width, height, song } of all) {
-      const grid = gridOf({ width, height }, footOf(height, song, false));
+      const grid = homeGrid({ width, height }, song, false).grid;
       const at = `${width}x${height}${song ? ", a song" : ""}`;
       expect([at, grid.shelves * grid.pitch + grid.left]).toEqual([at, height - TOP_BAR.height - (song ? HOME.bar : 0)]);
       expect(grid.left).toBeLessThan(grid.shelves);
@@ -34,7 +34,7 @@ describe("the grid of the window", () => {
 
   test("the_words_at_their_tallest_end_before_the_next_shelf", () => {
     for (const { width, height, song } of all) {
-      const grid = gridOf({ width, height }, footOf(height, song, false));
+      const grid = homeGrid({ width, height }, song, false).grid;
       const { title, detail } = WORDS[grid.words];
       for (const titles of [1, 2, 3]) {
         const words = titles * title.line + (SHELF.lines - titles) * detail.line;
@@ -46,7 +46,7 @@ describe("the grid of the window", () => {
 
   test("what_it_is_as_it_opens_and_with_a_song", () => {
     const seen = (width: number, height: number, song: boolean) => {
-      const { shelves, covers, side } = gridOf({ width, height }, footOf(height, song, false));
+      const { shelves, covers, side } = homeGrid({ width, height }, song, false).grid;
       return [shelves, covers, side];
     };
     expect(seen(712, 470, false)).toEqual([2, 6, 98]);
@@ -55,12 +55,17 @@ describe("the grid of the window", () => {
     expect(seen(360, 600, true)).toEqual([2, 3, 94]);
   });
 
-  test("what_is_said_at_the_bottom_has_its_own_room_where_a_shelf_still_fits", () => {
-    expect(footOf(470, false, true)).toBe(HOME.said);
-    expect(footOf(470, true, true)).toBe(HOME.bar + HOME.said);
-    expect(footOf(HOME_MIN.height, true, true)).toBe(HOME.bar);
-    expect(footOf(470, true, false)).toBe(HOME.bar);
-    for (const height of heights) for (const song of [false, true]) expect(gridOf({ width: 712, height }, footOf(height, song, true)).side).toBeGreaterThanOrEqual(88);
+  test("what_is_said_at_the_bottom_has_its_own_room_where_the_same_covers_leave_it", () => {
+    expect(homeGrid({ width: 712, height: 470 }, false, true)).toEqual({ ...homeGrid({ width: 712, height: 470 }, false, false), floats: true });
+    let under = 0;
+    for (const { width, height, song } of all) {
+      const [plain, said] = [homeGrid({ width, height }, song, false), homeGrid({ width, height }, song, true)];
+      expect([said.grid.shelves, said.grid.covers]).toEqual([plain.grid.shelves, plain.grid.covers]);
+      expect(said.floats).toBe(said.foot === plain.foot);
+      expect(said.grid.shelves * said.grid.pitch + said.grid.left).toBe(height - TOP_BAR.height - said.foot);
+      if (!said.floats) under += 1;
+    }
+    expect(under).toBeGreaterThan(0);
   });
 
   test("a_window_some_system_made_smaller_still_has_covers", () => {

@@ -30,10 +30,11 @@ export function linesOf(text: string, width: number, measure: Measure): number {
   return lines;
 }
 
-/** Between two names: a comma, of any script. An "e", an "&" or an "and" may be a duo's own. */
-const COMMA = /\s*[,，、،]\s*/g;
-/** After what the thing is ("Álbum • Josh Woodward"). */
-const KIND = " • ";
+/** Between two names, a comma, of any script; and a dot before what is not a name ("Lia Quintal • 12 músicas"). An "e", an
+ *  "&" or an "and" may be a duo's own. */
+const BETWEEN = /\s*[,，、،]\s*|\s+•\s+/g;
+/** What the thing is, before whose it is ("Álbum • Josh Woodward"). */
+const KIND = /^(?:álbum|album|single|ep|playlist|mix)\s+•\s+/i;
 
 /**
  * The lines a card's second text is drawn in, `most` at the most: as many names as fit, each whole and in one line. A
@@ -44,18 +45,16 @@ export function namesIn(text: string, width: number, most: number, measure: Meas
   if (whole === "" || most < 1) return [];
   if (measure(whole) <= width) return [whole];
   // What it is says less than whose it is, and goes first.
-  const kind = whole.indexOf(KIND);
-  if (kind >= 0) return namesIn(whole.slice(kind + KIND.length), width, most, measure);
-  const commas = [...whole.matchAll(COMMA)];
-  const names = whole.split(COMMA);
+  if (KIND.test(whole)) return namesIn(whole.replace(KIND, ""), width, most, measure);
+  const between = [...whole.matchAll(BETWEEN)].map((found) => found[0]);
+  const names = whole.split(BETWEEN);
   if (measure(names[0]) > width) return [names[0]];
   const lines = [names[0]];
   for (const [at, name] of names.slice(1).entries()) {
-    const comma = commas[at][0];
     const line = lines[lines.length - 1];
-    if (measure(line + comma + name) <= width) lines[lines.length - 1] = line + comma + name;
+    if (measure(line + between[at] + name) <= width) lines[lines.length - 1] = line + between[at] + name;
     else if (lines.length < most && measure(name) <= width) {
-      const ended = line + comma.trimEnd();
+      const ended = line + between[at].replace("•", "").trimEnd();
       if (measure(ended) <= width) lines[lines.length - 1] = ended;
       lines.push(name);
     } else break;
@@ -63,8 +62,22 @@ export function namesIn(text: string, width: number, most: number, measure: Meas
   return lines;
 }
 
-/** What a title ends in that is not its name: "(Ao Vivo)", "[Remix]", "- Remastered 2011". */
-const AFTER = /^(.*\S)\s*(?:[(\[（][^()[\]（）]*[)\]）]|\s[-–—]\s.*)$/;
+/** Before the last of the ones who share a name's place, which YouTube Music joins by a word: "Jeninho e Mariana Fagundes". */
+const JOINED = /^(.*\S)\s(?:e|and|y|et|und)\s.*$/i;
+
+/** A name longer than `most` lines, without the last of the ones it joins, for as long as that is so; one that joins none as it is. */
+function nameIn(name: string, width: number, most: number, measure: Measure): string {
+  let shown = name;
+  while (linesOf(shown, width, measure) > most) {
+    const before = JOINED.exec(shown)?.[1];
+    if (before === undefined) return name;
+    shown = before;
+  }
+  return shown;
+}
+
+/** What a title ends in that is not its name, or is another's: "(Ao Vivo)", "[Remix]", "- Remastered 2011", "/ 60 Dias Apaixonado". */
+const AFTER = /^(.*\S)\s*(?:[(\[（][^()[\]（）]*[)\]）]|\s[-–—/]\s.*)$/;
 
 /** The title in `most` lines: whole, or without what is after its name, or as it is, which the page cuts. */
 export function titleIn(title: string, width: number, most: number, measure: Measure): string {
@@ -91,14 +104,17 @@ export interface Words {
  * it, so a card is three lines tall unless its words need the fourth.
  */
 export function wordsIn(card: { title: string; detail: string }, width: number, { most, titles }: { most: number; titles: number }, measure: { title: Measure; detail: Measure }): Words {
-  const alone = namesIn(card.detail, width, 1, measure.detail);
   // Nor does the name leave the title less than two, if it needs them.
   const asked = Math.min(2, linesOf(card.title, width, measure.title));
-  const first = alone.length === 0 ? 0 : Math.min(2, linesOf(alone[0], width, measure.detail), most - asked);
+  const nameMost = Math.min(2, most - asked);
+  const [whole] = namesIn(card.detail, width, 1, measure.detail);
+  const alone = whole && nameIn(whole, width, nameMost, measure.detail);
+  const detail = alone === whole ? card.detail : alone;
+  const first = alone ? Math.min(nameMost, linesOf(alone, width, measure.detail)) : 0;
   const room = Math.min(titles, most - first);
   const title = titleIn(card.title, width, room, measure.title);
   const titleLines = Math.min(room, linesOf(title, width, measure.title));
-  if (first !== 1) return { title, titleLines, names: alone, nameLines: first };
-  const names = namesIn(card.detail, width, titleLines === 1 ? 2 : 1, measure.detail);
+  if (!alone || first === 2) return { title, titleLines, names: alone ? [alone] : [], nameLines: first };
+  const names = namesIn(detail, width, titleLines === 1 ? 2 : 1, measure.detail);
   return { title, titleLines, names, nameLines: names.length };
 }

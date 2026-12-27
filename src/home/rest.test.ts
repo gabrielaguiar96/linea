@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { restAt } from "./rest";
+import { firstFor, restAt } from "./rest";
 
 test("it_rests_on_whole_steps_the_way_it_was_going", () => {
   const at = (from: number, now: number) => restAt(from, now, 200, 1000);
@@ -19,4 +19,11 @@ test("steps_that_are_not_whole_pixels_and_a_list_with_nothing_to_scroll", () => 
   expect(restAt(113.4, 150, 113.4, 453.6)).toBeCloseTo(226.8);
   expect(restAt(113.2, 60, 113.4, 453.6)).toBe(0); // read back a little off
   expect(restAt(0, 40, 200, 0)).toBe(0);
+});
+
+test("what_the_keys_reach_comes_in_whole_and_moves_nothing_that_shows_it", () => {
+  expect(firstFor(6, 0, 6)).toBe(1);
+  expect(firstFor(5, 0, 6)).toBe(0);
+  expect(firstFor(2, 3, 6)).toBe(2);
+  expect(firstFor(9, 0, 1)).toBe(9);
 });

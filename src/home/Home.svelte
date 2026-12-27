@@ -19,15 +19,15 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { type Account, accountOf, adBox, arrowTo, footOf, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, SHELF, spanOf, type UpdateNotice } from "./home";
+  import { type Account, accountOf, adBox, arrowTo, HEAD, HOME, homeGrid, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, SHELF, spanOf, type UpdateNotice } from "./home";
   import { measureIn } from "./measure.svelte";
-  import { rests } from "./rest";
+  import { firstFor, rests } from "./rest";
   import SongWords from "./SongWords.svelte";
   import { linesOf } from "./words";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar: whole ones, as
-   * many as the window has room for, and it scrolls from one to the next (`gridOf`, `rests`). Pressing a cover plays it
+   * many as the window has room for, and it scrolls from one to the next (`homeGrid`, `rests`). Pressing a cover plays it
    * (`onPlayed`, once it does). The last run's are there at once, and stay: new ones take their place the next time the
    * screen opens, or now if those are too old and nobody did anything to them (`outdated`); the next ones are asked for near
    * the end. The search in the bar has their place until it is cleared.
@@ -90,8 +90,8 @@
   const shows = $derived.by(() => (homeShows(home) === "failed" && again ? "loading" : homeShows(home)));
   let scroller = $state<HTMLElement | null>(null);
   let update = $state<UpdateNotice | null>(untrack(() => given?.update ?? null));
-  const foot = $derived(footOf(height, song !== null, home?.stillIn === true || invitation(home, update, false) !== null));
-  const grid = $derived(gridOf({ width, height }, foot));
+  const placed = $derived(homeGrid({ width, height }, song !== null, home?.stillIn === true || invitation(home, update, false) !== null));
+  const [grid, foot] = $derived([placed.grid, placed.foot]);
   const step = $derived(grid.side + grid.gap);
   const family = $derived(scroller ? getComputedStyle(scroller).fontFamily : "sans-serif");
   const headMeasure = $derived(measureIn(family, HEAD.one));
@@ -248,7 +248,18 @@
     const to = at && home && arrowTo({ shelf: at[0], item: at[1] }, event.key, rows.map((row) => cards(row)));
     if (!to) return;
     event.preventDefault();
-    scroller?.querySelector<HTMLElement>(`[data-at="${to.shelf},${to.item}"] button`)?.focus();
+    scroller?.querySelector<HTMLElement>(`[data-at="${to.shelf},${to.item}"] button`)?.focus({ preventScroll: true });
+  }
+  /** What the keys reach, an arrow or Tab, is brought in whole: the page leaves one half under the edge where it is. */
+  function onFocus({ target }: FocusEvent) {
+    const card = (target as HTMLElement).closest<HTMLElement>("[data-at]");
+    const shelf = card?.parentElement;
+    if (!card || !shelf || !scroller) return;
+    const behavior = calm() ? "instant" : "smooth";
+    const across = firstFor([...shelf.children].indexOf(card), Math.round(shelf.scrollLeft / step), grid.covers) * step;
+    if (Math.abs(across - shelf.scrollLeft) > 1) shelf.scrollTo({ left: across, behavior });
+    const down = firstFor(Number(card.dataset.at!.split(",")[0]), Math.round(scroller.scrollTop / grid.pitch), grid.shelves) * grid.pitch;
+    if (Math.abs(down - scroller.scrollTop) > 1) scroller.scrollTo({ top: down, behavior });
   }
 
   const turn = (event: MouseEvent, by: number) => {
@@ -274,7 +285,7 @@
   class:leaving
   style:top="{TOP_BAR.height}px"
   style:bottom="{foot}px"
-  style:padding-bottom="{grid.left}px"
+  style:padding-bottom="{grid.left + (placed.floats && grid.shelves > 1 ? grid.pitch : 0)}px"
   style:--side="{HOME.sideX}px"
   style:--gap="{grid.gap}px"
   style:--cover="{grid.side}px"
@@ -286,6 +297,7 @@
   bind:this={scroller}
   onscroll={nearEnd}
   onkeydown={onKey}
+  onfocusin={onFocus}
   role="region"
   aria-label={t("home")}
   data-home={shows}
@@ -342,14 +354,14 @@
 {/if}
 
 {#if home?.stillIn && !failed && !panel}
-  <div class="notice" role="alert" style:bottom="{above}px">
+  <div class="notice" role="alert" data-home-over style:bottom="{above}px">
     <span data-contrast="meta">{t("signOutFailed")}</span>
     <button type="button" data-action="retrySignOut" onclick={onSignOut}>{t("retry")}</button>
   </div>
 {/if}
 
 {#if failed && !panel}
-  <div class="notice" role="alert" data-home-failed style:bottom="{above}px">
+  <div class="notice" role="alert" data-home-over style:bottom="{above}px">
     <span data-contrast="meta">{t("listFailed")}</span>
     <button type="button" data-action="retryList" onclick={() => failed && void play(failed)}>{t("retry")}</button>
   </div>

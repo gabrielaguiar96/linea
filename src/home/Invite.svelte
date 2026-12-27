@@ -3,7 +3,7 @@
   let { bottom, name, text, button, action, onPress }: { bottom: number; name: string; text: string; button: string; action: string; onPress: () => void } = $props();
 </script>
 
-<div class="invite" style:bottom="{bottom}px" data-home-invite={name}>
+<div class="invite" style:bottom="{bottom}px" data-home-invite={name} data-home-over>
   <span data-contrast="meta">{text}</span>
   <button type="button" data-action={action} onclick={onPress}>{button}</button>
 </div>
@@ -21,7 +21,7 @@
     padding: 0 9px 0 20px;
     border-radius: 26px;
     color: #fff;
-    background: rgba(48, 42, 50, 0.74);
+    background: rgba(48, 42, 50, 0.95);
     backdrop-filter: blur(26px) saturate(1.4);
     -webkit-backdrop-filter: blur(26px) saturate(1.4);
     box-shadow:
