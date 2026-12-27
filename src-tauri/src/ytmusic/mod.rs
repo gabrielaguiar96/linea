@@ -239,7 +239,8 @@ struct Worker {
 #[derive(Default)]
 struct Times {
     opened: Option<Instant>,
-    loaded: Option<Instant>,
+    /// The song's `load(…)`, as the page was told it, and when.
+    loaded: Option<(String, Instant)>,
 }
 
 impl Times {
@@ -262,9 +263,10 @@ impl Times {
                     tracing::info!(ms = since(opened), "the YouTube Music page is ready");
                 }
             }
-            Effect::Tell(words) if words.starts_with("load(") => self.loaded = Some(Instant::now()),
+            Effect::Tell(words) if words.starts_with("load(") => self.loaded = Some((words.clone(), Instant::now())),
             Effect::Report(report) if report.state == ReportedState::Playing && !report.ad => {
-                if let Some(loaded) = self.loaded.take() {
+                // What the page still says of the song before is not of this one.
+                if let Some((_, loaded)) = self.loaded.take_if(|(load, _)| load.ends_with(&format!(", {})", report.load_id))) {
                     tracing::info!(ms = since(loaded), "the song plays");
                 }
             }
