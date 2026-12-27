@@ -3,6 +3,7 @@
 //! (`youtube-api-key`); the key option is gone, and the startup deletes that file.
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Sender};
 
 use linea_core::player::Queue;
 use linea_core::disk::write_whole;
@@ -43,6 +44,63 @@ pub fn save_queue(path: &Path, queue: &Queue) -> io::Result<()> {
     write_whole(path, &serde_json::to_vec_pretty(queue).map_err(io::Error::other)?)
 }
 
+enum Work {
+    Keep(Queue),
+    Settle(Sender<()>),
+}
+
+/// The queue's file, written by a thread of its own: the player saves from whatever thread asked it for a song, the
+/// app's main one most of all, where the song itself has still to go out to the page. A slow disk never holds it.
+/// Of the queues that come while one is being written, only the last is.
+pub struct QueueFile(Sender<Work>);
+
+impl QueueFile {
+    pub fn new(path: PathBuf) -> Self {
+        Self::over(move |queue| {
+            if let Err(error) = save_queue(&path, queue) {
+                tracing::warn!(%error, "queue not saved");
+            }
+        })
+    }
+
+    fn over(write: impl Fn(&Queue) + Send + 'static) -> Self {
+        let (work, waiting) = channel();
+        std::thread::spawn(move || {
+            while let Ok(first) = waiting.recv() {
+                let (mut last, mut settles) = (None, Vec::new());
+                for work in std::iter::once(first).chain(waiting.try_iter()) {
+                    match work {
+                        Work::Keep(queue) => last = Some(queue),
+                        Work::Settle(done) => settles.push(done),
+                    }
+                }
+                if let Some(queue) = last {
+                    write(&queue);
+                }
+                for done in settles {
+                    let _ = done.send(()); // who no longer waits is no matter
+                }
+            }
+        });
+        Self(work)
+    }
+
+    /// Takes `queue` to be written, and returns at once.
+    pub fn keep(&self, queue: &Queue) {
+        if self.0.send(Work::Keep(queue.clone())).is_err() {
+            tracing::warn!("queue not saved: its writer is gone");
+        }
+    }
+
+    /// Returns once all that was kept before is on disk.
+    pub fn settle(&self) {
+        let (done, settled) = channel();
+        if self.0.send(Work::Settle(done)).is_ok() {
+            let _ = settled.recv();
+        }
+    }
+}
+
 /// Deletes the Data API key an older build saved at `path`, without ever reading it: nothing of
 /// it can reach a log. No file is nothing to do; a file that cannot be deleted is logged by the
 /// error's kind alone.
@@ -58,6 +116,32 @@ pub fn drop_legacy_key(path: &Path) {
 mod tests {
     use super::*;
     use linea_core::player::{ItemSource, QueueItem};
+
+    /// A disk that takes its time: who saves goes on at once, only the last of the queues that waited is written, and
+    /// `settle` waits for it.
+    #[test]
+    fn who_saves_never_waits_for_the_disk_and_the_last_queue_is_the_one_kept() {
+        let (began, writing) = channel();
+        let (free, held) = channel::<()>();
+        let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = written.clone();
+        let file = QueueFile::over(move |queue| {
+            began.send(()).unwrap();
+            held.recv().unwrap();
+            kept.lock().unwrap().push(queue.position_ms);
+        });
+        let at = |position_ms| Queue { position_ms, ..Queue::default() };
+        file.keep(&at(1));
+        writing.recv().unwrap();
+        // The disk holds the first one: these all return.
+        [2, 3, 4].iter().for_each(|ms| file.keep(&at(*ms)));
+        assert!(written.lock().unwrap().is_empty());
+        free.send(()).unwrap();
+        free.send(()).unwrap();
+        file.settle();
+        assert_eq!(*written.lock().unwrap(), [1, 4]);
+        file.settle(); // with nothing to write it is no wait
+    }
 
     fn item(video_id: &str, from: ItemSource) -> QueueItem {
         QueueItem {

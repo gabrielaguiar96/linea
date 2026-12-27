@@ -11,6 +11,7 @@
 //   renew()                          the song is loaded again, from where it is, playing or paused: what it had is gone
 //   volume(percent)                  how loud whatever it plays is, 0 (mute) to 100, from now on; `snapshot().volume` says
 //                                    `{ told, now }`: another `now` is of somebody who changed it here
+//   prepare(id)                      the song that comes next: its `load` then finds it ready. Nothing is heard nor seen of it
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
@@ -545,6 +546,9 @@ window.__linea = {
     sound();
     keepLoud();
   },
+  /** As the page itself does for who subscribes. With the id alone, as `load` asks for it: the player knows by all it was
+   *  given which one it has ready. */
+  prepare: (id) => void ask("preloadVideoByPlayerVars", { videoId: id }),
 
   only(on, radius, clip) {
     isolates = on;

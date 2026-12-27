@@ -50,6 +50,8 @@ pub struct AppContext {
     pub router: Arc<SourceRouter>,
     /// Linea's own YouTube player, over the saved queue.
     pub player: Arc<YouTubePlayer>,
+    /// Where that queue is written, after the player gave it.
+    pub queue_file: Arc<store::QueueFile>,
     /// The player's engine: the YouTube Music page. `None` only in the unit tests, which have no app to open it in.
     pub engine: Option<Engine>,
     /// Linea's Home, which the page fills.
@@ -167,11 +169,9 @@ impl AppContext {
         let queue_path = store::queue_path(config);
         store::drop_legacy_key(&store::legacy_key_path(config));
         let queue = store::load_queue(&queue_path);
-        let persist = Arc::new(move |queue: &Queue| {
-            if let Err(error) = store::save_queue(&queue_path, queue) {
-                tracing::warn!(%error, "queue not saved");
-            }
-        });
+        let queue_file = Arc::new(store::QueueFile::new(queue_path));
+        let file = queue_file.clone();
+        let persist = Arc::new(move |queue: &Queue| file.keep(queue));
         let player = Arc::new(YouTubePlayer::new(queue, sink, persist).whose_wait_is_told_to(waits));
         let locale = sys_locale::get_locale();
         #[cfg(feature = "control")]
@@ -245,6 +245,7 @@ impl AppContext {
             aux,
             router,
             player,
+            queue_file,
             engine,
             home: Home::new(linea_core::cache_root().join("home.json")),
             youtube_music,
@@ -714,6 +715,7 @@ mod tests {
         assert!(state.shown, "playing opens the mode");
         let item = &state.queue[0];
         assert_eq!((item.video_id.as_str(), item.title.as_deref(), item.from), ("OA2YUsJyQI0", Some("the cure"), ItemSource::Innertube));
+        context.queue_file.settle();
         let saved: Queue = serde_json::from_str(&std::fs::read_to_string(dir.path().join("queue.json")).unwrap()).unwrap();
         assert_eq!(saved.current, Some(0));
     }

@@ -6,6 +6,8 @@
 // What it does, with the times measured:
 // - a load while something plays: 2 and -1 still under the old id (45 ms), 3 under the new one (60 ms), -1 and
 //   3 again (250 ms), then 1 (650 ms). A cue ends in 5;
+// - told of a song ahead (`preloadVideoByPlayerVars`, with its id alone), it says nothing and what plays goes on: the load of
+//   it then needs neither its answer nor its first bytes, and plays in `READY_MS`. What is ready is spent by its load;
 // - `stopVideo` says -1 and 5 before it returns;
 // - signed in, `restoreAtMs` after it opens it puts the account's last song over whatever is there, stopped at
 //   -1 (or playing by itself, with `restorePlays`);
@@ -53,6 +55,8 @@
   const TAKEN_MS = 60;
   const ANSWERED_MS = 250;
   const PLAYS_MS = 650;
+  const READY_MS = 200;
+  const ANSWERED_READY_MS = 80;
   const NEXT_MS = 600;
   const THERE_MS = 560;
   const TICK_MS = 50;
@@ -154,7 +158,9 @@
   let pausedWhileLoading = false;
   let turn = 0; // a load, a stop: the timers of the one before do nothing
   let pageTurn = 0;
+  let playsMs = 0; // from the answer to the song, of the last load
   const refused = new Map();
+  const ready = new Set(); // songs asked for ahead
   const queue = [...(fake.pageQueue ?? fake.catalog.pageQueue)];
 
   const later = (ms, run) => {
@@ -306,7 +312,7 @@
       plays();
     };
     if (current.adBeforeS) later(0, () => startAds(current.adBeforeS, go));
-    else later(PLAYS_MS - ANSWERED_MS, go);
+    else later(playsMs, go);
     set(S.BUFFERING);
   };
   const take = (videoId, startS) => {
@@ -338,6 +344,8 @@
     if (!fake.signedIn) pageTurn += 1;
     answered = false; // whatever is asked until then is about this load
     pausedWhileLoading = false;
+    const isReady = play && ready.delete(videoId);
+    playsMs = isReady ? READY_MS - ANSWERED_READY_MS : PLAYS_MS - ANSWERED_MS;
     later(LEFT_MS, () => {
       if (state === S.PLAYING) set(S.PAUSED);
       if (state !== S.UNSTARTED) set(S.UNSTARTED);
@@ -351,7 +359,7 @@
       state = S.UNSTARTED;
       startAds(current.adBeforeS, plays);
     });
-    later(ANSWERED_MS, () => {
+    later(isReady ? ANSWERED_READY_MS : ANSWERED_MS, () => {
       if (current.bad || fake.antiBot) {
         const says = () => ((answered = true), (errorCode = "auth"));
         if (fake.errorLagMs > 0) later(fake.errorLagMs, says);
@@ -444,6 +452,10 @@
     addEventListener: (name, listener) => listeners[name].push(listener),
     loadVideoById: (args) => load(args, true),
     cueVideoById: (args) => load(args, false),
+    preloadVideoByPlayerVars({ videoId, ...rest }) {
+      fake.calls.push({ name: "preloadVideoByPlayerVars", videoId, gesture: fake.gesture() });
+      if (Object.keys(rest).length === 0 && videoId !== current.videoId) ready.add(videoId);
+    },
     playVideo() {
       fake.calls.push({ name: "playVideo", gesture: fake.gesture() });
       if (!fake.gesture() && !playsOnce) return;

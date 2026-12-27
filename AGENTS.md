@@ -259,7 +259,11 @@ person wrote for the video, only correct their timing.
   pause; its place and the queue's button's, at the row's other end, are `places.ts`'s. At Home the queue's button stays in the top bar.
 - **The queue's next song is made ready before it begins** (`crates/linea-core/src/playback/ahead.rs`): its lyrics, into the
   cache they are always looked for in, and its cover, in memory alone (`src-tauri/src/pictures.rs`). Only once the song that
-  plays has all it needs, and it stops if the queue changes. Never its audio nor its sync; and no other player says what comes next.
+  plays has all it needs, and it stops if the queue changes. Never its sync; and no other player says what comes next.
+  - Its sound is the page's: `Driver::prepares` tells it the next id (`prepare` in `page.js`, the player's own
+    `preloadVideoByPlayerVars`), once per song whatever comes of it, after the one that plays has played for 1 s with that same
+    one next. The load then finds it ready by its id alone: say anything more of it to the player and it is another one.
+  - Around the end of a song the page is read every 40 ms (`Driver::ends`), and not every 250.
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube

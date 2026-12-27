@@ -459,6 +459,13 @@ impl Inner {
         self.save(fx);
     }
 
+    /// The item that plays after this one, in the recording it will play in.
+    fn next_item(&self) -> Option<QueueItem> {
+        let mut item = self.queue.items.get(self.queue.next_playable()?)?.clone();
+        item.turn_to(self.recording);
+        Some(item)
+    }
+
     /// The current video ended or cannot play: the next playable one, or the end of the queue. It plays,
     /// minimized or in sight, unless nothing was wanted playing ([`Intent::goes_on`]).
     fn advance(&mut self, fx: &mut Effects) {
@@ -1204,7 +1211,7 @@ impl YouTubePlayer {
     }
 
     /// The app is quitting (the tray's Quit, the OS ending the app or the session): it stops like
-    /// [`hide`], and this thread writes the save itself before returning, never waiting for a command
+    /// [`hide`], and this thread gives the persist the save itself before returning, never waiting for a command
     /// another thread is delivering (a `Show` may need the very thread that is quitting). The rule:
     /// - quit's save is the last: the saves still queued are dropped (each save is the whole queue,
     ///   and quit's, the state read after the outbox closed, is the newest) and none reaches the
@@ -1368,12 +1375,16 @@ impl YouTubePlayer {
     /// The song after the current one, in the recording it would play in (`Inner::load`).
     pub(crate) fn next_up(&self) -> Option<NextUp> {
         self.step(|inner, _| {
-            let mut item = inner.queue.items.get(inner.queue.next_playable()?)?.clone();
-            item.turn_to(inner.recording);
+            let item = inner.next_item()?;
             // One that knows only its id has no name to look for.
             item.title.as_ref()?;
             Some(NextUp { track: item.track(), picture: item.picture(), pair: item.pair })
         })
+    }
+
+    /// The video that the engine is asked for next if nobody touches the queue, for it to have it ready.
+    pub fn next_id(&self) -> Option<String> {
+        self.step(|inner, _| Some(inner.next_item()?.video_id))
     }
 }
 

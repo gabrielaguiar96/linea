@@ -412,6 +412,7 @@ pub fn allow_popups_without_gesture(page: &Webview) {
 /// the session's end on Windows) and SIGTERM on Unix (the session's end on Linux). Idempotent.
 pub fn save_on_exit(context: &AppContext) {
     context.player.quit();
+    context.queue_file.settle();
 }
 
 /// [`save_on_exit`], for whatever the app holds.
