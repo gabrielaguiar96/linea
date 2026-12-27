@@ -9,30 +9,14 @@ use gtk::prelude::{ContainerExt, WidgetExt};
 use tauri::Window;
 
 use crate::desktop::desktop;
-use crate::window_size::Size;
 
 thread_local! {
-    /// What the page draws of the window; `None`, all of it. GTK's thread alone, as the others.
-    static CONTENT: Cell<Option<Content>> = const { Cell::new(None) };
-    /// What was last said to be past it, at the right and at the foot.
+    /// The window is on its way between two forms, and may be bigger than what it shows. GTK's thread alone, as the others.
+    static ON_THE_WAY: Cell<bool> = const { Cell::new(false) };
+    /// What was last said to be past the content, at the right and at the foot.
     static SAID: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
-    /// What was, when the window asked for another size, until it has it.
-    static HELD: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
-}
-
-/// The page says a step before it draws it, and what GTK draws meanwhile still has the one before: the border goes around what
-/// both have, so that there is never an empty stretch inside it.
-#[derive(Clone, Copy)]
-struct Content {
-    last: Size,
-    drawn: Size,
-}
-
-impl Content {
-    fn after(before: Option<Content>, now: Size) -> Self {
-        let last = before.map_or(now, |before| before.last);
-        Self { last: now, drawn: Size { width: last.width.min(now.width), height: last.height.min(now.height) } }
-    }
+    /// The content's size when the window asked for another one, until it has it.
+    static HELD: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
 }
 
 fn told() -> bool {
@@ -40,23 +24,28 @@ fn told() -> bool {
 }
 
 /// `main` was just built. The compositor takes the word at once, and draws around the pixels it has: said before the window's
-/// drawing, or long after, the border is a frame around all of the window, or around none of it. So it is said right after
-/// each drawing, by the size the window has then.
+/// drawing, or a drawing later, the border has an empty stretch inside it. So it is said right after each drawing, and read
+/// from it: the page's own word of its size is of a step that is not drawn yet, or no longer is.
 pub fn watch(main: &tauri::WebviewWindow) {
     if !told() {
         return;
     }
     let Ok(window) = main.gtk_window() else { return };
-    // COSMIC adds what is past the content to a size asked for: nothing is, for as long as it takes to hear it. GTK draws
-    // nothing until the window has the size, and the compositor has the drawing from before.
+    // COSMIC adds what is past the content to a size asked for: nothing is, for as long as it takes to hear it. GTK asks in
+    // this same turn, so the two go together, and draws nothing until the window has the size.
     window.connect_check_resize(|window| {
-        HELD.set(SAID.get());
-        say(window.window(), (0, 0));
+        if let Some(surface) = window.window().filter(|_| ON_THE_WAY.get()) {
+            let past = SAID.get();
+            HELD.set(Some((surface.width() - past.0, surface.height() - past.1)));
+            say(&surface, (0, 0));
+        }
     });
-    window.connect_configure_event(|window, _| {
-        let held = HELD.take();
-        if CONTENT.get().is_some() && held != (0, 0) {
-            say(window.window(), held);
+    window.connect_configure_event(|window, event| {
+        if let (Some(content), Some(surface)) = (HELD.take().filter(|_| ON_THE_WAY.get()), window.window()) {
+            // Until its next drawing it shows the one from before.
+            let (width, height) = event.size();
+            say(&surface, ((width as i32 - content.0).max(0), (height as i32 - content.1).max(0)));
+            surface.display().flush();
         }
         false
     });
@@ -71,56 +60,51 @@ fn after_drawings(window: &gtk::ApplicationWindow) {
     let Some(clock) = window.window().and_then(|surface| surface.frame_clock()) else { return };
     let window = window.clone();
     clock.connect_after_paint(move |_| {
-        if let (Some(content), Some(surface)) = (CONTENT.get(), window.window()) {
-            let past = beyond((surface.width(), surface.height()), content.drawn);
-            say(Some(surface), past);
+        let Some(surface) = window.window().filter(|_| ON_THE_WAY.get()) else { return };
+        if let Some(past) = drawn_past(&surface) {
+            say(&surface, past);
+            // Now, and not once this turn of GTK's loop is over: a whole drawing may come before that.
+            surface.display().flush();
         }
     });
 }
 
-fn say(surface: Option<gtk::gdk::Window>, past: (i32, i32)) {
-    let Some(surface) = surface else { return };
+fn say(surface: &gtk::gdk::Window, past: (i32, i32)) {
     if SAID.replace(past) != past {
         surface.set_shadow_width(0, past.0, 0, past.1);
-        // Now, and not once this turn of GTK's loop is over: a whole drawing may come before that.
-        surface.display().flush();
     }
 }
 
-/// How much of a window of size `surface` is past `content`, at its right and at its foot. A part of a pixel is content.
-fn beyond(surface: (i32, i32), content: Size) -> (i32, i32) {
-    let past = |has: i32, content: f64| (has - content.ceil() as i32).max(0);
-    (past(surface.0, content.width), past(surface.1, content.height))
+/// How much of the window has nothing drawn on it, at its right and at its foot: the content starts at its top left corner and
+/// covers all of its own box, so a line along the top and one along the left tell. `None`, a window with nothing drawn yet.
+fn drawn_past(surface: &gtk::gdk::Window) -> Option<(i32, i32)> {
+    let (width, height) = (surface.width(), surface.height());
+    let line = |width, height| {
+        let pixels = surface.pixbuf(EDGE, EDGE, width, height)?;
+        let alphas = pixels.has_alpha().then(|| pixels.read_pixel_bytes())?;
+        // The longer side is the line; the other is as thick as the scale, and its first row or column does.
+        let (across, step) = if width > height { (pixels.width(), 4) } else { (pixels.height(), pixels.rowstride()) };
+        let empty = (0..across).rev().take_while(|at| alphas.get((at * step + 3) as usize).is_none_or(|alpha| *alpha < SHOWN)).count() as i32;
+        (empty < across).then_some(empty / surface.scale_factor())
+    };
+    Some((line(width - EDGE, 1)?, line(1, height - EDGE)?))
 }
 
-/// From the next drawing on, the window's content is `content`; with `None`, all of the window, from now on.
-pub fn set(window: &Window, content: Option<Size>) -> tauri::Result<()> {
+/// The lines are this far from the edge, which may be softened, and a pixel is of the content from this much on.
+const EDGE: i32 = 1;
+const SHOWN: u8 = 128;
+
+/// From the next drawing on, the window may be bigger than its content; with `false`, the content is all of it, from now on.
+pub fn on_the_way(window: &Window, is: bool) -> tauri::Result<()> {
     if !told() {
         return Ok(());
     }
     let main = window.clone();
     window.run_on_main_thread(move || {
-        CONTENT.set(content.map(|now| Content::after(CONTENT.get(), now)));
-        if content.is_none() {
-            say(main.gtk_window().ok().and_then(|window| window.window()), (0, 0));
+        ON_THE_WAY.set(is);
+        if let Some(surface) = main.gtk_window().ok().and_then(|window| window.window()).filter(|_| !is) {
+            say(&surface, (0, 0));
+            surface.display().flush();
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_the_content_does_not_reach_is_past_it() {
-        let size = |width, height| Size { width, height };
-        assert_eq!(beyond((960, 600), size(400.0, 600.0)), (560, 0));
-        assert_eq!(beyond((960, 600), size(720.4, 92.0)), (239, 508));
-        // Growing to 440 and shrinking to 420, it is around what is surely drawn.
-        let first = Content::after(None, size(400.0, 600.0));
-        let grows = Content::after(Some(first), size(440.0, 500.0));
-        assert_eq!([first, grows, Content::after(Some(grows), size(420.0, 520.0))].map(|content| beyond((960, 600), content.drawn)), [(560, 0), (560, 100), (540, 100)]);
-        // A window that is smaller by now has nothing past it.
-        assert_eq!(beyond((400, 64), size(960.0, 600.0)), (0, 0));
-    }
 }

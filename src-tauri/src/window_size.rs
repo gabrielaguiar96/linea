@@ -169,7 +169,7 @@ pub async fn resize_window(window: Window, width: f64, height: f64, way: Option<
     if let Some(way) = way {
         let has = taking(inner(&window).map_err(|error| error.to_string())?);
         if !has.near(way) {
-            outline(&window, None).map_err(|error| error.to_string())?;
+            on_the_way(&window, false).map_err(|error| error.to_string())?;
             return Ok(has);
         }
     }
@@ -192,11 +192,9 @@ pub fn give(window: &Window, size: Size) -> tauri::Result<()> {
     corner.map_or(Ok(()), |corner| window.set_position(corner))
 }
 
-/// Gives the window `size` and waits for it to land: answers with the one it has then, and where it is if it took it. The page
-/// draws `content` of it, from before it has it on ([`outline`]).
-async fn land(window: &Window, size: Size, content: Size) -> tauri::Result<(Size, Frame)> {
+/// Gives the window `size` and waits for it to land: answers with the one it has then, and where it is if it took it.
+async fn land(window: &Window, size: Size) -> tauri::Result<(Size, Frame)> {
     let before = window_frame(window)?;
-    outline(window, Some(content))?;
     give(window, size)?;
     // Hidden, GTK takes it only when it is shown: nothing to wait for, and its place is what the size asked for makes it.
     let waits = cfg!(target_os = "linux") && !window.is_visible()?;
@@ -214,9 +212,8 @@ async fn land(window: &Window, size: Size, content: Size) -> tauri::Result<(Size
 async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     let before = window_frame(window)?;
     let on = window.current_monitor()?.as_ref().and_then(work_area);
-    let (landed, after) = land(window, size, size).await?;
-    // All of it, whatever size it has.
-    outline(window, None)?;
+    let (landed, after) = land(window, size).await?;
+    on_the_way(window, false)?;
     // Asked again: a screen may have come or gone while the size landed.
     let screens: Vec<Frame> = window.available_monitors().unwrap_or_default().iter().filter_map(work_area).collect();
     let now = window.current_monitor().ok().flatten().as_ref().and_then(work_area);
@@ -265,15 +262,15 @@ async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way>
     let sized = |size: Size| Frame { width: size.width * unit, height: size.height * unit, ..place };
     let on = window.current_monitor()?.as_ref().and_then(work_area);
     let end = on.and_then(|area| pulled_back(sized(content), sized(to), area)).unwrap_or((place.x, place.y));
+    on_the_way(window, true)?;
     let now = inner(window)?;
     let both = Size { width: now.width.max(to.width), height: now.height.max(to.height) };
     let has = if both.near(now) {
         // No size to give, but a drag from before it counts no more here either: one on the way is the person's (`landOn`).
         crate::pointer::program_asks(now, both);
-        outline(window, Some(content))?;
         now
     } else {
-        land(window, both, content).await?.0
+        land(window, both).await?.0
     };
     Ok(Way { from: (place.x, place.y), by: (end.0 - place.x, end.1 - place.y), size: taking(has) })
 }
@@ -286,17 +283,18 @@ fn framed() -> bool {
     false
 }
 
-fn outline(_window: &Window, _content: Option<Size>) -> tauri::Result<()> {
+/// Whether the window may be bigger than what it shows, from now on: a desktop that frames it is told how far that goes
+/// (`outline`).
+fn on_the_way(_window: &Window, _is: bool) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
-    crate::outline::set(_window, _content)?;
+    crate::outline::on_the_way(_window, _is)?;
     Ok(())
 }
 
-/// What the page draws of the window at this step of its way, where the desktop frames it ([`framed`]); with none, all of it:
-/// the way is over and the window keeps the size it has.
+/// The way is over and the window keeps the size it has, which the person gave it: `resize_window` says it of any other.
 #[tauri::command]
-pub fn outline_window(window: Window, content: Option<Size>) -> Result<(), String> {
-    outline(&window, content).map_err(|error| error.to_string())
+pub fn window_arrived(window: Window) -> Result<(), String> {
+    on_the_way(&window, false).map_err(|error| error.to_string())
 }
 
 /// The window's top left corner at `x`, `y` of the desktop, on its way (`stretch_window`). Once the person takes its border
@@ -394,7 +392,7 @@ pub struct WindowNow {
     follows: bool,
     /// The person's drag of the border, the only size they choose.
     drag: Option<Drag>,
-    /// The desktop rounds the window's corners and draws around it: the page does neither, and says on the way how far it goes.
+    /// The desktop rounds the window's corners and draws around it: the page does neither.
     framed: bool,
 }
 

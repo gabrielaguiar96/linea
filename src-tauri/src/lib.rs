@@ -34,7 +34,7 @@ use player::commands::{hide_main, music_open, player_add, player_autoplay, playe
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use update::{update_notice, update_open_release, update_restart};
-use window_size::{outline_window, place_window, resize_window, stretch_window, window_now};
+use window_size::{place_window, resize_window, stretch_window, window_arrived, window_now};
 use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
 
@@ -76,7 +76,7 @@ pub fn run() {
         resize_window,
         stretch_window,
         place_window,
-        outline_window,
+        window_arrived,
         window_now,
         strip_enter,
         strip_leave,

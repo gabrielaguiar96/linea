@@ -300,8 +300,6 @@
   let still = $state(true);
   /** The change of form the window is on: a later one takes its place on the way. */
   let turn = 0;
-  /** The desktop rounds the window and draws around it (`desktop.rs`): one frame, its own (`tokens.css`). */
-  let framed = false;
   /** The size the window was given for that way (`stretch_window`). */
   let stretched: Size | null = null;
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -330,7 +328,7 @@
     // A size that came from the desktop on the way stays too (`resize`).
     const now = straight ? null : await windowNow().catch(() => null);
     const theirs = now !== null && now.drag !== null;
-    if (theirs && framed) await invoke("outline_window", { content: null }).catch(() => {});
+    if (theirs) await invoke("window_arrived").catch(() => {});
     const has = theirs ? now.size : await resize(to, straight ? null : stretched).catch(() => to);
     await pageIs(has);
     // Or as it landed, which nothing else says: until here the window's sizes are not heard (`onResize`).
@@ -371,7 +369,7 @@
     mutate();
     flushSync();
     if (screen !== from) return landOn(to, mine);
-    await from.arrive({ ...way, framed }, () => inWindow(() => landOn(to, mine)));
+    await from.arrive(way, () => inWindow(() => landOn(to, mine)));
   }
   /** The window at `to` at once, with the new form in it. */
   function straight(to: Size, mutate: () => void) {
@@ -941,7 +939,8 @@
       // The size as the window has it: a page never shown may have none.
       const now = await windowNow();
       const tall = placeOf(now);
-      framed = document.documentElement.toggleAttribute("data-framed", now.framed);
+      // The desktop rounds the window and draws around it (`desktop.rs`): one frame, its own (`tokens.css`).
+      document.documentElement.toggleAttribute("data-framed", now.framed);
       settings = { ...FIRST_SETTINGS, ...saved };
       size = tall;
       held = first;
