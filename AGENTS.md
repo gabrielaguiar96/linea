@@ -220,8 +220,7 @@ person wrote for the video, only correct their timing.
   there is a `DISPLAY`, a Wayland desktop's XWayland too, unless `GDK_BACKEND` leaves X11 out (`wayland` alone). COSMIC tells every
   Wayland window that floats that it is tiled, and GTK 3 then never changes its size. COSMIC also frames every window (round
   corners, a line, a shadow): there the page rounds nothing of its own (`data-framed`), and while a change of form has the window
-  bigger than what it shows, `outline.rs` says after each drawing where the content ends, read from the drawing itself: the
-  page's own word of it comes a step early or late, and leaves an empty stretch inside the border. The others are told nothing.
+  bigger than what it shows, `outline.rs` says at each drawing where the content ends. The others are told nothing.
 - **What plays is the YouTube Music page** (`src-tauri/src/ytmusic/`), a second webview of the `main` window: `page.js`
   runs in it and takes orders from Rust alone, `driver.rs` decides, `place.rs` says when it may be seen. The page of the
   app only says where the video goes (`player_place`) and shows the cover, or the page's failure with "Try again", while

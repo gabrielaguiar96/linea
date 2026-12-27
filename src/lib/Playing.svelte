@@ -340,9 +340,10 @@
   const LATE_FRAME_MS = 50;
   /**
    * The flight to the form the window was just given, all in the turn that gave it: `way` is the window's own on the
-   * desktop, from its place and by how much, past a screen's edge; `onLanded`, once every piece is where it goes.
+   * desktop, from its place and by how much, past a screen's edge; `framed`, the desktop draws around it, and is told at
+   * each step how far the content goes; `onLanded`, once every piece is where it goes.
    */
-  export async function arrive(way: { from: [number, number]; by: [number, number] }, onLanded: () => void) {
+  export async function arrive(way: { from: [number, number]; by: [number, number]; framed: boolean }, onLanded: () => void) {
     flushSync();
     if (flight === null) return onLanded();
     lyricLines?.wholeRows();
@@ -386,6 +387,8 @@
         const share = over ? 1 : 1 - away(flight, clock);
         void invoke("place_window", { x: way.from[0] + way.by[0] * share, y: way.from[1] + way.by[1] * share });
       }
+      // The size at the end lets it go (`resize_window`).
+      if (way.framed && !over) void invoke("outline_window", { content: content() });
       if (over) {
         rest();
         onLanded();
