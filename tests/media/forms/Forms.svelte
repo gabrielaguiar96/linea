@@ -28,7 +28,7 @@
     screen!.depart();
     [surface, size] = [to, { width, height }];
     flushSync();
-    await screen!.arrive({ from: [0, 0], by: [0, 0] }, () => (still = true));
+    await screen!.arrive({ from: [0, 0], by: [0, 0], framed: false }, () => (still = true));
   };
 </script>
 

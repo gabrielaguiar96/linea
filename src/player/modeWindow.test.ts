@@ -94,7 +94,7 @@ function linea({ at = COLUMN, locked = false, remembered = null as [number, numb
   let drag: WindowNow["drag"] = null;
   let back: Size | null = null;
   let gives: ((asked: Size) => Size) | null = null;
-  const now = (): WindowNow => ({ size, coming, room: ROOM, follows, drag });
+  const now = (): WindowNow => ({ size, coming, room: ROOM, follows, framed: false, drag });
   /** A size with nobody at the border: the window manager's, or the program's as it lands. */
   const comes = (to: Size) => {
     if (near(to, size, 0)) return;
