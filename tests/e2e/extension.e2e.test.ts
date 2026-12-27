@@ -447,8 +447,15 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     const scale = await scaleOf();
     expect([first.at.outerWidth, first.at.outerHeight]).toEqual([320 * scale, 72 * scale]);
     expect(first.px).toBeLessThanOrEqual(8);
-    const active = (await state()).activeLine!;
-    expect(((await ctlOk("eval", "document.querySelector('#linea [data-content]').textContent.trim()")) as { value: string }).value).toMatch(new RegExp(`^line (${active + 1}|${active + 2})$`));
+    // The line of now, or the one after: asked for one after the other, just as a line turns the window may be a moment late.
+    const line = async () => {
+      const active = (await state()).activeLine!;
+      const { value } = (await ctlOk("eval", "document.querySelector('#linea [data-content]').textContent.trim()")) as { value: string };
+      return [`line ${active + 1}`, `line ${active + 2}`].includes(value) ? "" : `${value} at ${active + 1}`;
+    };
+    let wrong = await line();
+    for (const deadline = Date.now() + 600; wrong !== "" && Date.now() < deadline; wrong = await line()) await Bun.sleep(50);
+    expect(wrong).toBe("");
     // YouTube's own captions would say it twice.
     const captionsHidden = () => page.evaluate<boolean>("document.getElementById('linea-hide-captions') !== null");
     expect(await captionsHidden()).toBe(true);
