@@ -450,7 +450,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await inForm("one");
       await ctlOk("volume", "40");
       await is(40);
-      // As far as the pointer over the icon goes: the pill opens, and the next button it goes over leaves.
+      // As far as the pointer over the icon goes: the pill opens, and the next button it goes over leaves. It reaches that
+      // one only in a narrow column (`places.test.ts`).
+      await sized(348, 360);
       const over = (name: string) => evaluate(`(() => { document.querySelector('[data-volume]').dispatchEvent(new PointerEvent('${name}')); return ''; })()`);
       const key = (at: string, name: string, more = "{}") => evaluate(`(() => { document.querySelector('${at}').dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true, ...${more} })); return ''; })()`);
       await over("pointerenter");
@@ -466,6 +468,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await over("pointerleave");
       expect(await until(async () => !(await there("[data-volume-open]")))).toBe(true);
       expect(await nextLeft()).toBe(false);
+      await sized(FORMS.one.size.width, FORMS.one.size.height);
       // From anywhere in the window.
       await key("body", "ArrowDown", process.platform === "darwin" ? "{ metaKey: true }" : "{ ctrlKey: true }");
       await is(40);
