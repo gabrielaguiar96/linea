@@ -16,6 +16,9 @@ pub struct ProviderHit {
     pub unanswered: bool,
     /// The catalog has the song, and it has no words: `document` is empty.
     pub instrumental: bool,
+    /// The other texts the same catalog has under the song's names, each judged as this one is: which is written right is
+    /// told by who knows the other sources (`super::wording`).
+    pub others: Vec<ProviderHit>,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

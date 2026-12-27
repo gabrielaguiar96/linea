@@ -48,6 +48,7 @@ impl Track {
             video_id: self.video_id.clone().filter(|_| self.source == "linea"),
             rate_permille: None,
         }
+        .readable()
     }
 }
 
@@ -103,6 +104,14 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     }
 }
 
+/// The same for the same words, whatever is written around them: two runs that found two texts have two of these.
+fn fingerprint(text: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text::words(text).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 /// How many tracks are looked up at once, unless it is told: one, to measure how long a lookup takes.
 const AT_ONCE: usize = 6;
 
@@ -133,6 +142,7 @@ async fn measured(sources: Arc<Sources>, track: Track) -> Result<Value, Box<dyn 
         "song": track.song, "by": track.by, "verdict": verdict(like, track.song.is_some()), "like": like.map(|like| (like * 100.0).round()),
         "origin": origin, "foundTitle": document.as_ref().map(|d| &d.track_title), "foundArtist": document.as_ref().map(|d| &d.artist),
         "synced": document.as_ref().map(|d| d.synced), "lines": document.as_ref().map(|d| d.lines.len()), "timing": document.as_ref().map(|d| d.timing_quality),
+        "catalogId": document.as_ref().and_then(|d| d.catalog_id), "text": document.as_ref().map(|d| fingerprint(&d.text())),
         "lengthMs": track.duration_ms, "catalogMs": catalog_ms, "sameLength": same_length, "lit": lit,
         "identity": NowPlaying { video_id: None, ..playing }.track_key(), "failed": provider_failed, "elapsedMs": elapsed_ms,
     }))

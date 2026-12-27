@@ -6,6 +6,7 @@ pub mod netease;
 pub mod parse;
 pub mod provider;
 pub mod resolve;
+pub(crate) mod wording;
 pub mod ytm;
 #[cfg(test)]
 mod catalog_tests;

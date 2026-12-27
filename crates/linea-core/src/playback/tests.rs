@@ -1845,7 +1845,7 @@ impl LyricsProvider for ByVideo {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
         let document = LyricDocument { source: "lrclib".into(), track_title: track.title.clone(), artist: track.artist.clone(), ..synced_doc(&LRC) };
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false, others: Vec::new() }))
     }
 }
 
@@ -1943,7 +1943,7 @@ impl LyricsProvider for InTurn {
             Says::Timed => {}
             Says::TimedOf(length_ms) => document.length_ms = Some(length_ms),
         }
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false, others: Vec::new() }))
     }
 }
 
@@ -1963,7 +1963,7 @@ impl LyricsProvider for Ytm {
     async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         let mut document = LyricDocument { source: "ytm".into(), ..synced_doc(&LRC[..2]) };
         untimed(&mut document);
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false, others: Vec::new() }))
     }
 }
 

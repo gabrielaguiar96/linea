@@ -506,6 +506,11 @@ impl Shared {
     fn current(&self) -> std::sync::MutexGuard<'_, Current> {
         self.current.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// What plays, by its source: read only here.
+    fn playing(&self) -> Option<NowPlaying> {
+        self.source.current().map(NowPlaying::readable)
+    }
 }
 
 /// Follows the one clock-owning source, resolves lyrics on track change, and answers
@@ -610,7 +615,7 @@ impl PlaybackHub {
     /// briefly blank is the reader's to hold (`linea-media`: `Latest`'s grace, and a listed MPRIS
     /// player that misses an answer kept at its last one), so nothing read is a change at once.
     pub async fn tick(&self, now_ms: u64) -> AppState {
-        let np = self.shared.source.current();
+        let np = self.shared.playing();
         let owner = np.as_ref().map(|np| self.cover_owner(np));
         let pair = np.as_ref().and_then(|np| self.other_recording(np));
         let changed = {
@@ -679,7 +684,7 @@ impl PlaybackHub {
     }
 
     pub fn state(&self, now_ms: u64) -> AppState {
-        let mut now_playing = self.shared.source.current();
+        let mut now_playing = self.shared.playing();
         let position_ms = now_playing.as_ref().map(|np| np.position_now(now_ms));
         // The source is read live, the lyrics follow at the next tick: between the two, never pair
         // a track with the previous track's lyrics.
@@ -732,7 +737,7 @@ impl PlaybackHub {
         tracing::info!(epoch = lookup.epoch, "lyrics retried now");
         let resolution = self.shared.resolver.resolve(&request).await;
         let reading = read_with(&self.shared, lookup, &resolution).await;
-        let live = self.shared.source.current();
+        let live = self.shared.playing();
         apply_resolution_to(&self.shared, lookup, resolution, reading, live.as_ref());
         let current = self.shared.current();
         current.epoch == lookup.epoch && current.lyrics.status == LyricsStatus::Found
@@ -780,7 +785,7 @@ async fn resolve_with_retry(shared: Weak<Shared>, lookup: Lookup, request: Lyric
         let resolution = strong.resolver.resolve_foreseen(&request, foreseen).await;
         let reading = read_with(&strong, lookup, &resolution).await;
         // The duration the sync needs is read now: players often report it after the title.
-        let live = strong.source.current();
+        let live = strong.playing();
         let retry = apply_resolution_to(&strong, lookup, resolution, reading, live.as_ref());
         drop(strong);
         if !retry {
@@ -971,7 +976,7 @@ fn playhead(shared: Weak<Shared>) -> Arc<dyn Fn() -> Option<u64> + Send + Sync> 
 }
 
 fn position(shared: &Shared) -> Option<u64> {
-    shared.source.current().map(|np| np.position_now(now_ms()))
+    shared.playing().map(|np| np.position_now(now_ms()))
 }
 
 /// Asks for the captions of the recording that plays, once per recording and text, unless its audio was heard already.

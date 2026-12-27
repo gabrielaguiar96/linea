@@ -11,14 +11,15 @@ use super::super::netease::filter_metadata_lines;
 use super::super::provider::ProviderHit;
 use super::super::resolve::PROVIDER_BUDGET;
 use super::super::{parse_lrc_lines, LyricDocument, LyricsTrackRequest};
-use super::client::{search, song};
+use super::client::{search, song, Search};
 use super::conversion::response_to_document;
 use super::normalizer::{artist_candidates, as_it_came, artists_together, cleaned_featured_artists, other_names, searches, title_candidates};
 use super::scoring::best_search_response;
 use super::types::{LrcLibError, LrcLibLyricsResponse};
 use crate::artist::credits_another;
-use crate::text::{has_name, has_other_letters, main_script};
+use crate::text::{has_name, has_other_letters, main_script, words};
 use crate::track_normalization::same_title;
+use crate::types::strip_parenthetical_feature;
 
 /// How many of the names the song may go by are asked for, the most specific first.
 const MAX_TITLES: usize = 3;
@@ -50,6 +51,11 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
     let started = Instant::now();
     let (mut failure, mut instrumental) = (None, false);
     let mut translated = None;
+    // The other texts the song has there, which its names alone may not find: asked for along with it. Where there is no song by its
+    // names it is the first of the searches, when they are the same.
+    let mut asked = searches(track);
+    let beside = asked.first().map(without_guests);
+    let mut texts = beside.as_ref().map(|beside| Later::new(search(base_url, track, beside)));
     if !primary.is_empty() {
         for (i, title) in title_candidates(&track.title, &track.artist).iter().take(MAX_TITLES).enumerate() {
             // The length is LRCLIB's own test of the recording (2 s either way), and the player's is a video's, which may
@@ -78,7 +84,7 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
                 let answer = async move { song(base_url, track, &title, &artist, duration_ms).await };
                 Box::pin(answer) as Pin<Box<dyn Future<Output = _> + Send>>
             });
-            let mut round = Round::new(asked.collect());
+            let mut round = Round { beside: texts.take(), ..Round::new(asked.collect()) };
             match round.first(&mut failure, &mut instrumental).await {
                 Some(found) => {
                     let by = (Instant::now() + OTHER_WAIT).min(started + LATEST);
@@ -89,17 +95,25 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
                     // knows what is sung.
                     if has_other_letters(&found.track_name) && may_be_translated(&found) || disputed {
                         translated = Some((found, own_ms, told));
+                        texts = round.beside.take();
                         break;
                     }
-                    return Ok(hit(found, own_ms, true, failure.is_some() || !told));
+                    let (searched, all) = round.searched(by).await;
+                    let named = |song: &LrcLibLyricsResponse| round.songs().any(|asked| asked.id == song.id);
+                    let songs = round.songs().chain(searched.iter().filter(|song| of_the_song(track, &found, song)));
+                    let others = other_texts(&found, songs, |song| own_length(song, round.songs()), |song| named(song) || is_exact(track, song));
+                    return Ok(hit(found, own_ms, true, failure.is_some() || !told || !all).map(|hit| ProviderHit { others, ..hit }));
                 }
-                None => continue,
+                None => texts = round.beside.take(),
             }
         }
     }
 
-    let asked = searches(track);
-    let mut answers = asked.iter().map(|asked| Box::pin(search(base_url, track, asked))).collect::<Vec<_>>();
+    // The one beside the names is on its way, or was answered.
+    let first = texts.filter(|_| asked.first() == beside.as_ref()).inspect(|_| drop(asked.remove(0)));
+    let first = first.into_iter().map(|texts| Box::pin(texts.answer()) as Pin<Box<dyn Future<Output = _> + Send>>);
+    let others = asked.iter().map(|asked| Box::pin(search(base_url, track, asked)) as Pin<Box<dyn Future<Output = _> + Send>>);
+    let mut answers: Vec<Pin<Box<dyn Future<Output = Songs> + Send>>> = first.chain(others).collect();
     let mut found: Vec<LrcLibLyricsResponse> = Vec::new();
     // Lyrics already found are not lost to a slow search: what is there in time decides, and is asked for again the next time.
     let answers = answers_by(&mut answers, translated.is_some().then_some(started + LATEST)).await;
@@ -111,15 +125,11 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
         }
     }
     let best = best_search_response(track, found.clone()).and_then(|song| {
-        // A search finds other artists' songs too.
-        let of_the_song = |other: &&LrcLibLyricsResponse| {
-            let artists = [song.artist_name.as_str(), &other.artist_name];
-            artist_verdict(artists[0], artists[1]) != Verdict::Different && same_title(&song.track_name, &other.track_name, &artists)
-        };
-        let own_ms = own_length(&song, found.iter().filter(of_the_song));
-        // The title and the artist asked for, as in `/api/get`, whatever else the names say.
-        let exact = same_title(&track.title, &song.track_name, &[&track.artist, &song.artist_name]) && artist_verdict(&track.artist, &song.artist_name) != Verdict::Different;
-        hit(song, own_ms, exact, failure.is_some() || !searched)
+        let same_song = || found.iter().filter(|other| of_the_song(track, &song, other));
+        let own_ms = own_length(&song, same_song());
+        let others = other_texts(&song, same_song(), |song| own_length(song, same_song()), |song| is_exact(track, song));
+        let exact = is_exact(track, &song);
+        hit(song, own_ms, exact, failure.is_some() || !searched).map(|hit| ProviderHit { others, ..hit })
     });
     if let Some((found, own_ms, told)) = translated.filter(|(found, ..)| best.as_ref().is_none_or(|hit| !hit.exact || main_script(&hit.document.text()) == script_of(found))) {
         return Ok(hit(found, own_ms, true, failure.is_some() || !told || !searched));
@@ -134,11 +144,51 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
     }
 }
 
+/// `asked` without the guests a title credits, which only some of a song's records do.
+fn without_guests(asked: &Search) -> Search {
+    match asked {
+        Search::Words(text) => Search::Words(strip_parenthetical_feature(text)),
+        title => title.clone(),
+    }
+}
+
+/// Whether `other`, which a search found along with `song`, is the same one: a search finds other artists' songs too.
+fn of_the_song(track: &LyricsTrackRequest, song: &LrcLibLyricsResponse, other: &LrcLibLyricsResponse) -> bool {
+    let artists = [song.artist_name.as_str(), &other.artist_name, &track.artist];
+    artist_verdict(artists[0], artists[1]) != Verdict::Different && same_title(&song.track_name, &other.track_name, &artists)
+}
+
+/// The title and the artist asked for, as in `/api/get`, whatever else the names say.
+fn is_exact(track: &LyricsTrackRequest, song: &LrcLibLyricsResponse) -> bool {
+    same_title(&track.title, &song.track_name, &[&track.artist, &song.artist_name]) && artist_verdict(&track.artist, &song.artist_name) != Verdict::Different
+}
+
 /// `own_ms` is the length of the recording the times of `song` are of ([`own_length`]).
 fn hit(song: LrcLibLyricsResponse, own_ms: Option<u64>, exact: bool, unanswered: bool) -> Option<ProviderHit> {
     let duration_ms = song.duration_ms();
     let document = LyricDocument { length_ms: own_ms, ..response_to_document(song, "lrclib")? };
-    Some(ProviderHit { document, exact, duration_ms, unanswered, instrumental: false })
+    Some(ProviderHit { document, exact, duration_ms, unanswered, instrumental: false, others: Vec::new() })
+}
+
+/// The texts of `found`'s song among `songs` that are not its own, each once, however many times it was sent: in its record whose
+/// length is the nearest to `found`'s. `own_ms` is told of them by the same songs as of `found`.
+fn other_texts<'a>(
+    found: &LrcLibLyricsResponse,
+    songs: impl Iterator<Item = &'a LrcLibLyricsResponse>,
+    own_ms: impl Fn(&LrcLibLyricsResponse) -> Option<u64>,
+    exact: impl Fn(&LrcLibLyricsResponse) -> bool,
+) -> Vec<ProviderHit> {
+    let wording = |hit: &ProviderHit| words(&hit.document.text());
+    let mut said: Vec<Vec<String>> = hit(found.clone(), None, true, false).iter().map(wording).collect();
+    let mut others = Vec::new();
+    let mut songs: Vec<_> = songs.filter(|song| song.id != found.id).collect();
+    songs.sort_by_key(|song| song.duration_ms().zip(found.duration_ms()).map_or(u64::MAX, |(own, other)| own.abs_diff(other)));
+    for song in songs {
+        let Some(other) = hit(song.clone(), own_ms(song), exact(song), false).filter(|other| !said.contains(&wording(other))) else { continue };
+        said.push(wording(&other));
+        others.push(other);
+    }
+    others
 }
 
 /// The artist and the length `title` is asked for with, the preferred first. A song of several is kept under its artist as it
@@ -161,26 +211,61 @@ type Asked<'a> = Pin<Box<dyn Future<Output = Result<Option<LrcLibLyricsResponse>
 
 type Answer = Result<Option<LrcLibLyricsResponse>, LrcLibError>;
 
+/// What `/api/search` answers.
+type Songs = Result<Vec<LrcLibLyricsResponse>, LrcLibError>;
+
+/// A question whose answer is for later: it goes on while others are waited for.
+struct Later<'a> {
+    asked: Pin<Box<dyn Future<Output = Songs> + Send + 'a>>,
+    answer: Option<Songs>,
+}
+
+impl<'a> Later<'a> {
+    fn new(asked: impl Future<Output = Songs> + Send + 'a) -> Self {
+        Self { asked: Box::pin(asked), answer: None }
+    }
+
+    fn poll(&mut self, cx: &mut std::task::Context) {
+        if self.answer.is_none() {
+            if let Poll::Ready(answer) = self.asked.as_mut().poll(cx) {
+                self.answer = Some(answer);
+            }
+        }
+    }
+
+    async fn answer(self) -> Songs {
+        match self.answer {
+            Some(answer) => answer,
+            None => self.asked.await,
+        }
+    }
+}
+
 /// Questions asked all at once, in the order their answers are preferred.
 struct Round<'a> {
     asked: Vec<Asked<'a>>,
     answers: Vec<Option<Answer>>,
+    /// Asked along with them, and waited for only by who asks for it ([`Self::searched`]).
+    beside: Option<Later<'a>>,
 }
 
 impl<'a> Round<'a> {
     fn new(asked: Vec<Asked<'a>>) -> Self {
         let answers = asked.iter().map(|_| None).collect();
-        Self { asked, answers }
+        Self { asked, answers, beside: None }
     }
 
     /// Waits until the answers there are will `do`, or are all there.
     async fn until(&mut self, will_do: impl Fn(&[Option<Answer>]) -> bool) {
-        let Self { asked, answers } = self;
+        let Self { asked, answers, beside } = self;
         poll_fn(|cx| {
             for (question, answer) in asked.iter_mut().zip(answers.iter_mut()).filter(|(_, answer)| answer.is_none()) {
                 if let Poll::Ready(answered) = question.as_mut().poll(cx) {
                     *answer = Some(answered);
                 }
+            }
+            if let Some(beside) = beside {
+                beside.poll(cx);
             }
             if answers.iter().all(Option::is_some) || will_do(answers) { Poll::Ready(()) } else { Poll::Pending }
         })
@@ -207,7 +292,21 @@ impl<'a> Round<'a> {
         }
     }
 
-    fn songs(&self) -> impl Iterator<Item = &LrcLibLyricsResponse> {
+    /// What the search beside them found, waited for until `by`, and whether it was answered.
+    async fn searched(&mut self, by: Instant) -> (Vec<LrcLibLyricsResponse>, bool) {
+        let Some(beside) = &mut self.beside else { return (Vec::new(), true) };
+        let answered = poll_fn(|cx| {
+            beside.poll(cx);
+            if beside.answer.is_some() { Poll::Ready(()) } else { Poll::Pending }
+        });
+        let _ = tokio::time::timeout_at(by, answered).await;
+        match beside.answer.take() {
+            Some(Ok(songs)) => (songs, true),
+            _ => (Vec::new(), false),
+        }
+    }
+
+    fn songs(&self) -> impl Iterator<Item = &LrcLibLyricsResponse> + Clone {
         self.answers.iter().flatten().filter_map(|answer| answer.as_ref().ok()?.as_ref())
     }
 
@@ -279,7 +378,7 @@ fn has_lyrics(song: &LrcLibLyricsResponse) -> bool {
 }
 
 /// Every answer, all asked at once; `by` a moment, when there is one, those there are.
-async fn answers_by<T, F: Future<Output = T>>(asked: &mut [Pin<Box<F>>], by: Option<Instant>) -> Vec<Option<T>> {
+async fn answers_by<T, F: Future<Output = T> + ?Sized>(asked: &mut [Pin<Box<F>>], by: Option<Instant>) -> Vec<Option<T>> {
     let mut answers: Vec<Option<T>> = asked.iter().map(|_| None).collect();
     let all = poll_fn(|cx| {
         for (question, answer) in asked.iter_mut().zip(&mut answers).filter(|(_, answer)| answer.is_none()) {
