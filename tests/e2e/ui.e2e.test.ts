@@ -459,7 +459,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // Whatever is on: the play keeps its place, and the queue its own.
     const row = async () => JSON.parse(await evaluate("JSON.stringify(['[data-volume]', '[data-action=playPause]', '[data-player-tab=queue]'].map((at) => { const r = document.querySelector(at)?.getBoundingClientRect(); return r ? Math.round(r.left) : null; }))")) as (number | null)[];
     await ctlOk("window", "--size", "600x600");
-    const fake = (...volume: string[]) => ctlOk("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000", "--paused", ...volume);
+    const fake = (...volume: string[]) => ctlOk("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000", ...volume);
     await fake("--volume", "30");
     expect(await until(async () => (await row())[0] !== null)).toBe(true);
     expect(await surfaceIs("column")).toBe(true);

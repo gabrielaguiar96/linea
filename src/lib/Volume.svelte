@@ -12,7 +12,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { t } from "./i18n";
   import { ENDS, VOLUME_PILL } from "./look";
   import { fractionAtX, volumeFractionToPercent } from "./transport";
@@ -69,6 +69,8 @@
   $effect(() => {
     if (!still) shut();
   });
+  // Closed as it comes: one that left open, with a player that has no volume, does not come back so.
+  onMount(shut);
   onDestroy(() => clearTimeout(leaving));
 
   function shut() {
