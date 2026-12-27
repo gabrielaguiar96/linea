@@ -152,7 +152,10 @@ rodaram sem eles, e sem conta.
     `ThreadedCompositor::setSize`): 20 de 20 primeiras aberturas do app, 0 de 20 depois da correção. Nas outras
     aberturas a janela não muda de tamanho tão cedo, e não acontecia.
   - A superfície própria é do processador: a tela do Linea, acelerada, volta inteira da placa a cada quadro. Por isso ela
-    só passa por lá enquanto outra webview está por cima (`native::draw_apart`).
+    só passa por lá enquanto outra webview está por cima (`native::draw_apart`), e enquanto a janela muda de tamanho: desenhada
+    direto, ela sai deslocada, com uma faixa vazia no alto (36 px medidos), até a superfície da janela ter o tamanho novo.
+  - `getClientRects()` a cada mudança do documento, enquanto a página se monta, refaz o layout dela inteira todas as vezes:
+    com 500 cartões numa página de mentira, 2,2 a 3,4 s da linha principal; sem ele, menos de 0,1 s.
   - Sem aceleração, um vídeo que ninguém vê custa o mesmo que um visto. Depois do primeiro quadro, e enquanto a tela do
     Linea não o mostra, ele não é desenhado (`linea-rest`, `page.js`).
 
