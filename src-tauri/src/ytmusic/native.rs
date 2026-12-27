@@ -3,6 +3,8 @@ use gtk::cairo::{Context, Format, ImageSurface};
 use gtk::glib::translate::{from_glib_none, IntoGlib, ToGlibPtr};
 use gtk::glib::{gobject_ffi, Propagation};
 use gtk::prelude::{Cast, ContainerExt, StaticType, WidgetExt};
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 use tauri::{Position, Size, Webview, WebviewBuilder, Window, Wry};
 use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
 
@@ -74,19 +76,51 @@ unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, 
 /// that one 50 px off). `radius` rounds its corners: a CSS `clip-path` stops an accelerated video.
 ///
 /// The surface is the processor's: an accelerated webview brings its whole picture back from the graphics card for it, at
-/// every frame. Linea's own page is that one, and it is only drawn so while another webview is over it ([`is_under`]).
+/// every frame. Linea's own page is that one, and it is only drawn so while another webview is over it ([`is_under`]), and
+/// while its size changes ([`Settled`]).
 pub fn draw_apart(webview: &Webview, radius: f64) -> tauri::Result<()> {
     webview.with_webview(move |webview| {
+        let settled = Cell::new(None);
         // GTK undoes after each handler what it did to the context, so all of it is done in this one, and the widget's own
         // drawing does not run again.
         webview.inner().connect_draw(move |view, context| {
-            if is_bottom(view) && !is_under(view) {
-                return Propagation::Proceed;
+            if is_bottom(view) {
+                let now = Settled::next(settled.get(), (view.allocated_width(), view.allocated_height()), Instant::now());
+                settled.set(Some(now));
+                if !now.changes(Instant::now()) && !is_under(view) {
+                    return Propagation::Proceed;
+                }
             }
             if draw(view, context, radius).is_ok() { Propagation::Stop } else { Propagation::Proceed }
         });
         webview.inner().queue_draw();
     })
+}
+
+/// The size Linea's own page is drawn at, and since when it changed to it. GDK puts an accelerated picture in the window by
+/// the height of the window's own GL surface, which is still the one before for the first frames of a new size: the whole
+/// screen would show that much off its place, with an empty strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settled {
+    size: (i32, i32),
+    changed: Option<Instant>,
+}
+
+impl Settled {
+    /// More than the frames of a new size take to come, on a busy computer too.
+    const WITHIN: Duration = Duration::from_secs(1);
+
+    /// The first size it is seen at is no change.
+    fn next(was: Option<Settled>, size: (i32, i32), now: Instant) -> Settled {
+        match was {
+            Some(was) if was.size == size => was,
+            was => Settled { size, changed: was.map(|_| now) },
+        }
+    }
+
+    fn changes(&self, now: Instant) -> bool {
+        self.changed.is_some_and(|changed| now.duration_since(changed) < Self::WITHIN)
+    }
 }
 
 /// Linea's own page: the first webview of its window, with the others put over it.
@@ -134,4 +168,21 @@ fn round(context: &Context, width: f64, height: f64, radius: f64) {
     context.arc(radius, radius, radius, 2.0 * quarter, 3.0 * quarter);
     context.close_path();
     context.clip();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_settled_at_its_first_size_and_a_while_after_each_new_one() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let first = Settled::next(None, (600, 600), start);
+        assert!(!first.changes(start));
+        let wide = Settled::next(Some(first), (960, 530), at(5_000));
+        assert!(wide.changes(at(5_000)) && wide.changes(at(5_999)) && !wide.changes(at(6_000)));
+        assert_eq!(Settled::next(Some(wide), (960, 530), at(5_500)), wide, "drawn again at one size, it settles all the same");
+        assert!(Settled::next(Some(wide), (960, 531), at(5_900)).changes(at(6_500)), "a drag starts it over");
+    }
 }
