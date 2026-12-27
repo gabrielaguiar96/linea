@@ -1847,6 +1847,7 @@ mod tests {
             Event::Prepare,
             Event::Awaited,
             Event::Seen,
+            Event::Look,
             Event::Tick,
             Event::Answer { turn: 0, page: None },
             Event::Answer { turn: 0, page: Some(idle()) },
