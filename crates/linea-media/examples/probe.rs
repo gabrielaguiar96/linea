@@ -34,7 +34,7 @@ fn action(name: &str, ms: Option<&str>) -> Option<PlaybackAction> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let adapter = std::env::var_os("LINEA_MEDIAREMOTE_DIR").map(|dir| linea_media::AdapterPaths::in_dir(dir.as_ref()));
-    let Some(source) = linea_media::source_but(linea_media::own::OwnIdentity::nobody(), adapter) else {
+    let Some(source) = linea_media::source_but(linea_media::own::OwnIdentity::nobody(), adapter, false) else {
         eprintln!("probe: no system source on this platform");
         return ExitCode::from(3);
     };

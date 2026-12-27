@@ -29,6 +29,14 @@ pub fn set_volume(context: tauri::State<'_, AppContext>, percent: u8) -> bool {
     context.router.set_volume(percent.min(100))
 }
 
+/// The person used the volume of a player whose level nobody knows yet: how loud it is, once they let Linea read it, or
+/// `None`. On a thread of its own, for as long as the system's question waits for them.
+#[tauri::command]
+pub async fn ask_volume(context: tauri::State<'_, AppContext>) -> Result<Option<u8>, String> {
+    let router = context.router.clone();
+    tauri::async_runtime::spawn_blocking(move || router.ask_volume()).await.map_err(|e| e.to_string())
+}
+
 /// "Try again" on lyrics that did not load: the core resolves them once, now (`PlaybackHub::retry_lyrics`).
 /// `true` when they are found. Always `Ok`: an async command that takes `State` must answer a `Result`
 /// in Tauri 2 (like `player_search`).

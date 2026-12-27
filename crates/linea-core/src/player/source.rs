@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use super::intent::{Intent, Wait};
 use super::same_line::{same_line, HeardLines, InBoth};
 use super::{error_rule, ErrorRule, PairsRequest, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, NextUp, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
-use crate::playback::{advanced_ms, now_ms, Bell, NowPlaying, NowPlayingSource, PlaybackAction};
+use crate::playback::{advanced_ms, now_ms, Bell, Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 use crate::youtube::{Pair, ResultKind, Segment};
 
 /// Where the player's commands go (the app: `Show` shows the window, the rest go to the engine).
@@ -1422,8 +1422,8 @@ impl NowPlayingSource for YouTubePlayer {
         })
     }
 
-    fn volume(&self) -> Option<u8> {
-        self.step(|inner, _| Some(inner.volume))
+    fn volume(&self) -> Option<Loudness> {
+        self.step(|inner, _| Some(Loudness::At(inner.volume)))
     }
 
     fn set_volume(&self, percent: u8) -> bool {

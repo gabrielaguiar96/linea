@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::fake_source::FakeSource;
-use super::now_playing::{NowPlaying, NowPlayingSource, PlaybackAction};
+use super::now_playing::{Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 
 /// Who owns the clock (spec 4.2, plan 5). The first that holds, in this order: the fake source
 /// with a track (control builds only pass one); Linea's player playing; the system playing;
@@ -72,8 +72,12 @@ impl NowPlayingSource for SourceRouter {
         self.system.as_ref().is_some_and(|system| system.release())
     }
 
-    fn volume(&self) -> Option<u8> {
+    fn volume(&self) -> Option<Loudness> {
         self.owner().0?.volume()
+    }
+
+    fn ask_volume(&self) -> Option<u8> {
+        self.owner().0?.ask_volume()
     }
 
     fn set_volume(&self, percent: u8) -> bool {

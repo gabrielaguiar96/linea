@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use dbus::arg::{self, ArgType, RefArg, Variant};
 use dbus::blocking::{Connection, Proxy};
-use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
+use linea_core::playback::{Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 
 use super::{bus_name_for_source, now_playing_from_props, volume_of, MprisPlayerProps, BUS_PREFIX};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
@@ -236,8 +236,8 @@ impl NowPlayingSource for MprisSource {
         self.latest.release()
     }
 
-    fn volume(&self) -> Option<u8> {
-        self.volumes.lock().get(&self.current()?.source).copied()
+    fn volume(&self) -> Option<Loudness> {
+        self.volumes.lock().get(&self.current()?.source).copied().map(Loudness::At)
     }
 
     fn set_volume(&self, percent: u8) -> bool {

@@ -89,6 +89,26 @@ impl NowPlaying {
     }
 }
 
+/// How loud a player that takes a volume from Linea plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loudness {
+    /// 0 to 100; 0 is mute.
+    At(u8),
+    /// Nobody knows: to read it, the system would first ask the person whether Linea may, which waits for them to use it
+    /// ([`NowPlayingSource::ask_volume`]).
+    Unasked,
+}
+
+/// A number, or `"unasked"`.
+impl Serialize for Loudness {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Loudness::At(percent) => to.serialize_u8(*percent),
+            Loudness::Unasked => to.serialize_str("unasked"),
+        }
+    }
+}
+
 /// The one source that owns the clock on this platform (spec 4.2).
 pub trait NowPlayingSource: Send + Sync {
     fn name(&self) -> &'static str;
@@ -102,12 +122,20 @@ pub trait NowPlayingSource: Send + Sync {
     fn release(&self) -> bool {
         false
     }
-    /// How loud the player whose track this is plays, 0 to 100; 0 is mute. `None`: it takes no volume from Linea, and the
+    /// How loud the player whose track this is plays. `None`: it takes no volume from Linea, and the
     /// screens have no control for it. Which players do is a fixed table of each source's, never found out by trying.
-    fn volume(&self) -> Option<u8> {
+    fn volume(&self) -> Option<Loudness> {
         None
     }
-    /// Ask that player to play this loud, 0 to 100. `false` when it takes none.
+    /// The person used the volume of a player whose level nobody knows ([`Loudness::Unasked`]): how loud it is, once they
+    /// let Linea read it, however long they take. `None` when they do not. One that is known asks nothing.
+    fn ask_volume(&self) -> Option<u8> {
+        match self.volume()? {
+            Loudness::At(percent) => Some(percent),
+            Loudness::Unasked => None,
+        }
+    }
+    /// The person asks that player, whose level is known, to play this loud, 0 to 100. `false` when it takes none.
     fn set_volume(&self, _percent: u8) -> bool {
         false
     }

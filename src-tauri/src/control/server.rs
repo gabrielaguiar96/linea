@@ -8,7 +8,7 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
 
 use linea_core::browser::BrowserReport;
-use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
+use linea_core::playback::{FakeVolume, NowPlaying, NowPlayingSource, PlaybackAction};
 use linea_core::player::QueueOp;
 use linea_core::youtube::SearchResult;
 use tauri::{AppHandle, Manager};
@@ -47,6 +47,10 @@ pub struct FakeTrack {
     /// How loud its player is, 0 to 100 (`fake --volume`); without it, one that takes no volume.
     #[serde(default)]
     pub volume: Option<u8>,
+    /// The system would ask the person first whether Linea may touch that volume, and this is what they will answer
+    /// (`fake --asks allow|deny`).
+    #[serde(default)]
+    pub asks: Option<bool>,
 }
 
 /// What the sync's audio slot holds while `track` is the fake track: its file, for no video (the
@@ -493,7 +497,11 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
 fn set_fake(context: &AppContext, track: Option<FakeTrack>) {
     // The audio first: the track's sync session may start as soon as the track is set.
     *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = sync_audio_of(track.as_ref());
-    context.fake.plays_at(track.as_ref().and_then(|track| track.volume));
+    context.fake.plays_at(track.as_ref().map_or(FakeVolume::None, |track| match (track.volume, track.asks) {
+        (None, _) => FakeVolume::None,
+        (Some(at), None) => FakeVolume::At(at),
+        (Some(at), Some(allows)) => FakeVolume::Unasked { at, allows },
+    }));
     context.fake.set(track.map(|t| NowPlaying {
         source: "fake".into(),
         title: t.title,
