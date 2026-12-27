@@ -51,6 +51,8 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
     let started = Instant::now();
     let (mut failure, mut instrumental) = (None, false);
     let mut translated = None;
+    // The songs its names had, where the search is to choose.
+    let mut by_name: Vec<LrcLibLyricsResponse> = Vec::new();
     // The other texts the song has there, which its names alone may not find: asked for along with it. Where there is no song by its
     // names it is the first of the searches, when they are the same.
     let mut asked = searches(track);
@@ -95,6 +97,7 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
                     // knows what is sung.
                     if has_other_letters(&found.track_name) && may_be_translated(&found) || disputed {
                         translated = Some((found, own_ms, told));
+                        by_name = round.songs().cloned().collect();
                         texts = round.beside.take();
                         break;
                     }
@@ -124,23 +127,28 @@ pub async fn fetch_lyrics(base_url: &str, track: &LyricsTrackRequest) -> Result<
             Err(error) => failure = Some(error),
         }
     }
+    // Of either answer, the other texts of its song are in both.
+    let others_of = |song: &LrcLibLyricsResponse| {
+        let named = |song: &LrcLibLyricsResponse| by_name.iter().any(|asked| asked.id == song.id);
+        let same_song = || by_name.iter().chain(found.iter().filter(|other| !named(other))).filter(|other| of_the_song(track, song, other));
+        other_texts(song, same_song(), |song| own_length(song, same_song()), |song| named(song) || is_exact(track, song))
+    };
     let best = best_search_response(track, found.clone()).and_then(|song| {
-        let same_song = || found.iter().filter(|other| of_the_song(track, &song, other));
-        let own_ms = own_length(&song, same_song());
-        let others = other_texts(&song, same_song(), |song| own_length(song, same_song()), |song| is_exact(track, song));
+        let own_ms = own_length(&song, found.iter().filter(|other| of_the_song(track, &song, other)));
         let exact = is_exact(track, &song);
-        hit(song, own_ms, exact, failure.is_some() || !searched).map(|hit| ProviderHit { others, ..hit })
+        hit(song.clone(), own_ms, exact, failure.is_some() || !searched).map(|hit| (song, hit))
     });
-    if let Some((found, own_ms, told)) = translated.filter(|(found, ..)| best.as_ref().is_none_or(|hit| !hit.exact || main_script(&hit.document.text()) == script_of(found))) {
-        return Ok(hit(found, own_ms, true, failure.is_some() || !told || !searched));
+    if let Some((found, own_ms, told)) = translated.filter(|(found, ..)| best.as_ref().is_none_or(|(_, hit)| !hit.exact || main_script(&hit.document.text()) == script_of(found))) {
+        let others = others_of(&found);
+        return Ok(hit(found, own_ms, true, failure.is_some() || !told || !searched).map(|hit| ProviderHit { others, ..hit }));
     }
     // Under the very title and artist, it has no words: what else has some is another version, with who sings it.
-    if instrumental && best.as_ref().is_none_or(|hit| !hit.exact || credits_another(&hit.document.artist, &track.title, &[&track.artist])) {
+    if instrumental && best.as_ref().is_none_or(|(_, hit)| !hit.exact || credits_another(&hit.document.artist, &track.title, &[&track.artist])) {
         return Ok(Some(ProviderHit { exact: true, instrumental, ..Default::default() }));
     }
     match (best, failure) {
         (None, Some(error)) => Err(error),
-        (best, _) => Ok(best),
+        (best, _) => Ok(best.map(|(song, hit)| ProviderHit { others: others_of(&song), ..hit })),
     }
 }
 
@@ -184,9 +192,13 @@ fn other_texts<'a>(
     let mut songs: Vec<_> = songs.filter(|song| song.id != found.id).collect();
     songs.sort_by_key(|song| song.duration_ms().zip(found.duration_ms()).map_or(u64::MAX, |(own, other)| own.abs_diff(other)));
     for song in songs {
-        let Some(other) = hit(song.clone(), own_ms(song), exact(song), false).filter(|other| !said.contains(&wording(other))) else { continue };
-        said.push(wording(&other));
-        others.push(other);
+        let Some(mut other) = hit(song.clone(), None, exact(song), false) else { continue };
+        let words = wording(&other);
+        if !said.contains(&words) {
+            said.push(words);
+            other.document.length_ms = own_ms(song);
+            others.push(other);
+        }
     }
     others
 }

@@ -9,12 +9,12 @@
 //! rest, right or wrong. Without a clear word from outside, the text the other rules chose stays.
 use std::collections::HashMap;
 
-use crate::text::{main_script, overlap, spelled};
-use crate::types::{sings_the_title, LyricDocument, LyricsTrackRequest};
+use crate::text::{main_script, overlap, scripts, spelled};
+use crate::types::{sings_the_title, title_sung, LyricDocument, LyricsTrackRequest};
 
 /// The number of this rule, kept with each text it chose ([`LyricDocument::chosen_by`]): what an older one chose is looked for
 /// again, once.
-pub(crate) const RULE: u32 = 1;
+pub(crate) const RULE: u32 = 2;
 
 /// Two texts that share this much of their words are of one song, whoever wrote them down.
 pub(crate) const SAME_TEXT: f64 = 0.5;
@@ -90,9 +90,11 @@ fn side(track: &LyricsTrackRequest, shown: &LyricDocument, other: &LyricDocument
         if clearly(other, shown) { Some(Side::Other) } else { clearly(shown, other).then_some(Side::Shown) }
     };
     // One title for the two, without the artist either says it has.
-    let sings = |document| sings_the_title(&track.title, &[&track.artist, &shown.artist, &other.artist], document);
-    // In another script it may be sung and not be seen: "IRIS OUT" is "アイリスアウト" in the one written right.
-    let is_seen = [shown, other].iter().all(|text| main_script(&track.title) == main_script(&text.text()));
+    let artists = [track.artist.as_str(), &shown.artist, &other.artist];
+    let sings = |document| sings_the_title(&track.title, &artists, document);
+    // Any of it that is in another script may be sung and not be seen: "IRIS OUT" is "アイリスアウト" in the one written right.
+    let of_title = scripts(&title_sung(&track.title, &artists));
+    let is_seen = [shown, other].iter().all(|text| main_script(&text.text()).is_some_and(|script| of_title.iter().all(|own| *own == script)));
     let of_the_title = match (sings(shown), sings(other)) {
         (false, true) if is_seen => Some(Side::Other),
         (true, false) if is_seen => Some(Side::Shown),
@@ -190,7 +192,9 @@ mod tests {
     #[test]
     fn how_an_ending_is_spelled_is_no_dispute() {
         let (one, other) = ("dancin' prancin' snowin' blowin’ jinglin' glidin'", "dancing prancing snowing blowing jingling gliding");
-        assert_eq!(told("Glass Bee", &text("lrclib", &[SHARED, one]), &[text("lrclib", &[SHARED, other])], &[text("netease", &[SHARED, other])]), ALIKE);
+        for one in [one.to_string(), one.to_uppercase()] {
+            assert_eq!(told("Glass Bee", &text("lrclib", &[SHARED, &one]), &[text("lrclib", &[SHARED, other])], &[text("netease", &[SHARED, other])]), ALIKE, "{one}");
+        }
     }
 
     #[test]
@@ -202,11 +206,26 @@ mod tests {
         assert_eq!(told("Glass Bee", &text("lrclib", &[shared, "洗濯の猫が笑ってる駅のホーム"]), &[sung], &of_netease), BETTER);
     }
 
+    /// The title's own words are what is looked for, whatever the artist beside them is written in.
+    #[test]
+    fn the_artist_in_the_title_says_nothing_of_the_script_it_is_sung_in() {
+        let japanese = "夜の海をひとりで歩いた長い道のりを君は知らないまま遠くの街で新しい歌を口ずさんでいる";
+        let named = |title: &str, artist: &str| LyricsTrackRequest { artist: artist.into(), ..track(title) };
+        let told = |track: &LyricsTrackRequest, shown: &str, other: &str| best(track, &text("lrclib", &[japanese, shown]), &[&text("lrclib", &[japanese, other])], Sources::default());
+        let (kana, latin) = ("アイリスアウト ダーリンダーリンと呼ぶ", "iris out darling darling to yobu koe ga");
+        assert_eq!(told(&named("米津玄師 - IRIS OUT", "米津玄師"), kana, latin), STAYS);
+        assert_eq!(told(&named("Kenshi Yonezu - 感電 (Official Video)", "Kenshi Yonezu"), "関係ないと笑った朝の光の中", "感電したまま走り出す稲妻の夜"), BETTER);
+        // Half in each: the half in the other script may be sung and not be seen.
+        assert_eq!(told(&named("感電 My Blue Lightning", "米津玄師"), "感電したまま走り出すマイブルーライトニング", "感電 my blue lightning wo dakishimete hashiru"), STAYS);
+    }
+
     /// "Love Options" (2026-12-27): two texts of it, the same words with other spaces.
     #[test]
     fn how_a_text_is_spaced_is_no_dispute() {
         let (one, other) = ("푸른 바다 위를 걸어가는 너의 노래 소리가 들려 오늘 밤에도 너를 기다려", "푸른바다 위를걸어가는 너의노래 소리가들려 오늘밤에도 너를기다려");
-        let shared = "walking down the long road at night with nobody near to hear me call your name again";
-        assert_eq!(told("Glass Bee", &text("lrclib", &[shared, one]), &[text("lrclib", &[shared, other])], &[text("ytm", &[shared, other])]), ALIKE);
+        assert_eq!(told("Glass Bee", &text("lrclib", &[one]), &[text("lrclib", &[other])], &[text("ytm", &[other])]), ALIKE);
+        // Nor does it hide one.
+        let (heard, sung) = ("비누 가게 앞에 초콜릿을 파는 사람", "세탁소의 불빛 아래서 춤추는 우리");
+        assert_eq!(told("Glass Bee", &text("lrclib", &[one, heard]), &[text("lrclib", &[other, sung])], &[text("ytm", &[one, sung])]), BETTER);
     }
 }

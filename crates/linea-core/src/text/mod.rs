@@ -202,7 +202,7 @@ pub fn comparable(left: &str, right: &str) -> bool {
 }
 
 /// The scripts a text is written in.
-fn scripts(text: &str) -> HashSet<u32> {
+pub(crate) fn scripts(text: &str) -> HashSet<u32> {
     text.chars().filter_map(script_of).collect()
 }
 
@@ -283,25 +283,22 @@ pub(crate) fn spelled(text: &str) -> std::collections::HashMap<String, usize> {
         .collect()
 }
 
-/// `line` with the ending its words are sung without: "in'" is "ing".
+/// `line` with the ending its words are sung without: "in'" is "ing", and "IN'" too.
 fn whole_endings(line: &str) -> String {
     let mut whole = String::with_capacity(line.len());
     for (at, ch) in line.char_indices() {
         let ends = matches!(ch, '\'' | '’') && !line[at + ch.len_utf8()..].starts_with(char::is_alphanumeric);
-        let cut = ends && whole.chars().count() > 3 && whole.ends_with("in") && whole.chars().rev().nth(2).is_some_and(char::is_alphabetic);
+        let mut before = whole.chars().rev();
+        let cut = ends && before.next().is_some_and(|ch| ch.eq_ignore_ascii_case(&'n')) && before.next().is_some_and(|ch| ch.eq_ignore_ascii_case(&'i')) && before.next().is_some_and(char::is_alphabetic);
         whole.push(if cut { 'g' } else { ch });
     }
     whole
 }
 
-/// What two texts are compared by: their words, and of what is written with no spaces, the pairs of letters.
-fn pieces(text: &str) -> HashSet<String> {
-    words(text).into_iter().flat_map(|word| if is_run(&word) { pairs(&word) } else { vec![word] }).collect()
-}
-
-/// How much two texts share, from 0 (nothing) to 1 (the same words): of all their words, how many are in both. What is
-/// written with no spaces goes by pairs of letters: any two songs share most of the letters.
+/// How much two texts share, from 0 (nothing) to 1 (the same words): of all that is [`spelled`] in them, how much is in both. What
+/// is written with no spaces goes by pairs of letters: any two songs share most of the letters.
 pub fn overlap(left: &str, right: &str) -> f64 {
+    let pieces = |text: &str| spelled(text).into_keys().collect::<HashSet<_>>();
     let (left, right) = (pieces(left), pieces(right));
     if left.is_empty() || right.is_empty() {
         return 0.0;

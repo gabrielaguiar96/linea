@@ -315,7 +315,7 @@ pub(crate) fn sings_the_title(title: &str, artists: &[&str], doc: &LyricDocument
 }
 
 /// [`song_sung`] without the guests' credit, which is never sung.
-fn title_sung(title: &str, artists: &[&str]) -> String {
+pub(crate) fn title_sung(title: &str, artists: &[&str]) -> String {
     strip_parenthetical_feature(&crate::track_normalization::strip_feature_suffix(&song_sung(title, artists)))
 }
 

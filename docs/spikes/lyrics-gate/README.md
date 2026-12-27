@@ -81,19 +81,22 @@ dos seis registros. Quantas vezes um texto está lá não diz nada. Quem decide 
 2. O texto que o YouTube Music mostra para aquele vídeo, que vem da editora, decide quando toma um lado (três vezes mais palavras de um do que do outro).
 3. Sem ele, decidem o do NetEase e o título cantado, se um não disser o contrário do outro.
 4. Sem ninguém de fora que tome um lado, fica o texto que as outras regras escolheram.
+5. O título vale quando está todo na escrita dos dois textos, sem contar o artista: "IRIS OUT" pode ser cantado e estar escrito "アイリスアウト".
+6. Os tempos certos do NetEase não põem um texto ouvido errado no lugar do certo. Mas entre os outros textos só contam os que têm
+   tempos tão bons quanto os do escolhido: "stage" e "스테이지" também são disputa, e o verso deixaria de ser destacado por isso (046).
 
 Uma letra guardada por uma regra mais velha é procurada de novo quando a música toca, e só sai se vier outra. Basta uma vez, a não ser que
 falte a resposta de uma fonte ou que ganhe a letra do NetEase sem disputa, que nunca é guardada.
 
 | amostra | faixas | mudou o texto | melhor | igual | pior |
 |---|---|---|---|---|---|
-| `writing.json` | 76 | 7 | 7 | 0 | 0 |
+| `writing.json` | 76 | 8 | 8 | 0 | 0 |
 | `tracks.json` | 109 | 1 | 1 | 0 | 0 |
 | `blind.json` | 40 | 1 | 0 | 1 | 0 |
 | `blind-2.json` | 60 | 0 | 0 | 0 | 0 |
-| **todas** | **285** | **9** | **8** | **1** | **0** |
+| **todas** | **285** | **10** | **9** | **1** | **0** |
 
-- **O que mudou, lido**: 401, 405, 421, 433, 436, 450 e 476 em `writing.json`; 032 (mais completa, com as falas) e 213 (um "ぁ" a menos e os versos
+- **O que mudou, lido**: 401, 405, 421, 433, 436, 449, 450 e 476 em `writing.json`; 032 (mais completa, com as falas) e 213 (um "ぁ" a menos e os versos
   partidos em outros lugares). Os desfechos das outras três amostras são os mesmos antes e depois.
 - **O texto do YouTube Music faltou** nas três amostras antigas e em "Waschesalon": ele recusou as perguntas no meio da medida. Nelas a escolha
   foi só pelo NetEase e pelo título, o caso mais fraco da regra.

@@ -196,26 +196,36 @@ impl Resolver {
         // Whether the text was chosen among several, and whether who was yet to speak of them did.
         let (mut among, mut open) = (false, false);
         let selected = match (netease, lrclib_doc) {
-            (Some((netease, netease_sure)), Some(((lrclib, lrclib_sure), _))) if {
-                let alike = lyrics_text_overlap_score(&netease, &lrclib);
-                // Two texts: the surer one, and between two as sure the more complete.
-                let better_text = alike < 0.3 && (netease_sure, netease.lines.len()) > (lrclib_sure, lrclib.lines.len());
+            // Two texts: the surer one, and between two as sure the more complete.
+            (Some((netease, netease_sure)), Some(((lrclib, lrclib_sure), _)))
+                if lyrics_text_overlap_score(&netease, &lrclib) < 0.3 && (netease_sure, netease.lines.len()) > (lrclib_sure, lrclib.lines.len()) =>
+            {
+                Some(netease)
+            }
+            (netease, Some(((lrclib, lrclib_sure), others))) => {
+                let timed = |document: &LyricDocument| document.times_are_of(track.duration_ms);
                 // One text, as sure: the one with the times of the recording that plays. The length chooses between two clocks,
                 // never between two songs, and only when NetEase says its own. Otherwise LRCLIB's times are the better ones.
-                let better_times = alike >= SAME_TEXT && netease_sure >= lrclib_sure && netease.length_ms.is_some() && netease.times_are_of(track.duration_ms) && !lrclib.times_are_of(track.duration_ms);
-                better_text || better_times
-            } => Some(netease),
-            (netease, Some(((lrclib, lrclib_sure), others))) => {
-                // The other texts of this recording, as sure and with times as good. LRCLIB's come first, whose times are the better ones.
-                let times = lrclib.times_are_of(track.duration_ms);
-                let fits = |document: &LyricDocument| document.synced >= lrclib.synced && (document.times_are_of(track.duration_ms) || !times);
-                let others = others.into_iter().filter(|(_, sure)| *sure >= lrclib_sure).map(|(document, _)| document);
-                let of_netease = netease.as_ref().filter(|(document, sure)| is_the_song(document, *sure)).map(|(document, _)| document.clone());
-                let mut others: Vec<LyricDocument> = others.chain(of_netease).filter(fits).collect();
-                let netease = netease.map(|(document, _)| document);
+                let better_times = netease.as_ref().is_some_and(|(netease, sure)| {
+                    *sure >= lrclib_sure && netease.length_ms.is_some() && timed(netease) && !timed(&lrclib) && lyrics_text_overlap_score(netease, &lrclib) >= SAME_TEXT
+                });
+                let witness = netease.as_ref().map(|(document, _)| document.clone());
+                let sure = others.into_iter().filter(|(_, sure)| *sure >= lrclib_sure).map(|(document, _)| document);
+                let mut others: Vec<LyricDocument> = sure.collect();
+                let (shown, untimed) = match netease {
+                    Some((netease, _)) if better_times => (netease, Some(lrclib)),
+                    netease => {
+                        others.extend(netease.filter(|(document, sure)| is_the_song(document, *sure)).map(|(document, _)| document));
+                        (lrclib, None)
+                    }
+                };
+                // The other texts with times as good. LRCLIB's come first, whose times are the better ones.
+                others.retain(|document| document.synced >= shown.synced && (timed(document) || !timed(&shown)));
+                // The times alone do not put a text written wrong in the place of LRCLIB's: the captions or the audio give it the times.
+                others.extend(untimed);
                 let told = |ytm: &Option<(Option<LyricDocument>, bool)>| {
-                    let sources = Sources { ytm: ytm.as_ref().and_then(|(document, _)| document.as_ref()), netease: netease.as_ref() };
-                    wording::best(track, &lrclib, &others.iter().collect::<Vec<_>>(), sources)
+                    let sources = Sources { ytm: ytm.as_ref().and_then(|(document, _)| document.as_ref()), netease: witness.as_ref() };
+                    wording::best(track, &shown, &others.iter().collect::<Vec<_>>(), sources)
                 };
                 let mut best = told(&last);
                 if best.disputed && last.is_none() {
@@ -225,7 +235,7 @@ impl Resolver {
                 }
                 open = best.disputed && (netease_failed || last.as_ref().is_none_or(|(_, failed)| *failed));
                 among = best.better.is_some();
-                Some(best.better.map(|at| others.swap_remove(at)).unwrap_or(lrclib))
+                Some(best.better.map(|at| others.swap_remove(at)).unwrap_or(shown))
             }
             (netease, None) => netease.map(|(document, _)| document),
         };
