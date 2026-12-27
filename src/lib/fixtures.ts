@@ -441,6 +441,16 @@ const HOME_SHELVES: HomeState = {
     },
   ],
 };
+/** Prateleiras curtas, que dividem a linha quando cabem. */
+const HOME_SHORT: HomeState = {
+  ...HOME_SHELVES,
+  signedIn: true,
+  shelves: [
+    { title: "Do seu gosto", items: [HOME_ITEM("RDlinea", "Meu mix", COVERS.addressedToTheStars, "Mix")] },
+    { title: "Retrospectivas do ano que passou", items: [HOME_ITEM("PLa", "2026", COVERS.light, ""), HOME_ITEM("PLb", "2025", null, ""), HOME_ITEM("PLc", "2024", COVERS.perAspera, "")] },
+    ...HOME_SHELVES.shelves,
+  ],
+};
 /** What an account's Home opens with: its cards have a title alone. */
 const HOME_GRID = { title: "Seleção rápida", items: HOME_SHELVES.shelves[0].items.map((item) => ({ ...item, detail: "" })) };
 /** Uma prateleira de `título | artistas`, com as capas em roda; `list`: álbuns e playlists. */
@@ -739,19 +749,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-words-song": { ...HOME_BASE, name: "home-words-song", title: "群青日和と長い長い曲の名前", artist: "東京事変、椎名林檎、宇多田ヒカル", cover: COVERS.dark, hasTrack: true, home: HOME_WORDS },
   "home-found": { ...HOME_BASE, name: "home-found", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, search: { query: "josh woodward", results: YT_RESULTS } } },
   "home-found-nothing": { ...HOME_BASE, name: "home-found-nothing", home: { ...HOME_SHELVES, search: { query: "xqzvk", results: [] } } },
-  "home-short": {
-    ...HOME_BASE,
-    name: "home-short",
-    home: {
-      ...HOME_SHELVES,
-      signedIn: true,
-      shelves: [
-        { title: "Do seu gosto", items: [HOME_ITEM("RDlinea", "Meu mix", COVERS.addressedToTheStars, "Mix")] },
-        { title: "Retrospectivas do ano que passou", items: [HOME_ITEM("PLa", "2026", COVERS.light, ""), HOME_ITEM("PLb", "2025", null, ""), HOME_ITEM("PLc", "2024", COVERS.perAspera, "")] },
-        ...HOME_SHELVES.shelves,
-      ],
-    },
-  },
+  "home-short": { ...HOME_BASE, name: "home-short", home: HOME_SHORT },
+  "home-short-list-failed": { ...HOME_BASE, name: "home-short-list-failed", home: { ...HOME_SHORT, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
   "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
   /** A versão nova (só no Linux): a do `.deb`, e a do AppImage num desktop sem bandeja. */
   "home-update": { ...HOME_BASE, name: "home-update", home: { ...HOME_SHELVES, signedIn: true, update: { kind: "available", version: "0.2.0" } } },

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TOP_BAR } from "../lib/look";
-import { accountOf, adBox, arrowTo, begins, fieldAt, footOf, gridOf, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
+import { accountOf, adBox, arrowTo, begins, fieldAt, footOf, gridOf, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, rowsOver, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
@@ -117,6 +117,18 @@ describe("the rows of the shelves", () => {
         before = rows;
       }
     }
+  });
+
+  test("a_song_or_a_notice_that_comes_changes_no_order_and_only_parts_what_no_longer_fits_side_by_side", () => {
+    // Five covers are short in a row of six, and would go first in one of three.
+    const sizes = [5, 8, 3, 2, 10];
+    const rows = rowsOf(sizes, [4], 6);
+    expect(rows).toEqual([[1], [0], [2, 3], [4]]);
+    expect(rowsOver(rows, sizes, 3)).toEqual([[1], [0], [2], [3], [4]]);
+    expect(rowsOf(sizes, [4], 3)[0]).toEqual([0]); // the first one in a window as narrow as that
+    expect(rowsOver(rows, sizes, 6)).toEqual(rows);
+    expect(rowsOver(rows, sizes, 9)).toEqual(rows);
+    expect(rowsOver([], [], 3)).toEqual([]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { firstFor, restAt } from "./rest";
+import { firstFor, restAt, rests } from "./rest";
 
 test("it_rests_on_whole_steps_the_way_it_was_going", () => {
   const at = (from: number, now: number) => restAt(from, now, 200, 1000);
@@ -26,4 +26,24 @@ test("what_the_keys_reach_comes_in_whole_and_moves_nothing_that_shows_it", () =>
   expect(firstFor(5, 0, 6)).toBe(0);
   expect(firstFor(2, 3, 6)).toBe(2);
   expect(firstFor(9, 0, 1)).toBe(9);
+});
+
+test("places_that_change_size_show_what_they_showed_though_a_row_above_was_parted", async () => {
+  const heard: Record<string, () => void> = {};
+  const node = { scrollTop: 0, clientHeight: 400, scrollHeight: 2000, scrollTo: ({ top }: { top: number }) => (node.scrollTop = top), addEventListener: (name: string, then: () => void) => (heard[name] = then), removeEventListener() {} };
+  const together = [[0], [1, 2], [3], [4]];
+  const apart = [[0], [1], [2], [3], [4]];
+  const list = (step: number, rows: number[][]) => ({ axis: "y" as const, step, rows, calm: () => true });
+  const rest = rests(node as unknown as HTMLElement, list(200, together));
+  rest.update(list(150, apart));
+  expect(node.scrollTop).toBe(0); // the top is the top
+  rest.update(list(200, together));
+  node.scrollTop = 400;
+  heard.scroll();
+  await Bun.sleep(200);
+  rest.update(list(150, apart));
+  expect(node.scrollTop).toBe(3 * 150);
+  rest.update(list(200, together));
+  expect(node.scrollTop).toBe(2 * 200);
+  rest.destroy();
 });

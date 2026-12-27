@@ -216,6 +216,19 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
     expect((await browser.evaluate<Read>(READ))!.half).toEqual([]);
   });
 
+  test("the_shelves_are_in_one_order_with_what_is_said_and_without_it", async () => {
+    await resize(712, 470);
+    await open("home-short-list-failed");
+    // Short shelves in a row of six, that fill one of three.
+    expect([footOf(false, false), footOf(false, true)].map((foot) => gridOf({ width: 712, height: 470 }, foot).covers)).toEqual([6, 3]);
+    const order = () => browser.evaluate<string>("JSON.stringify([...document.querySelectorAll('[data-home] h2')].map((h) => h.textContent))");
+    const said = await order();
+    await browser.evaluate("document.querySelector('[data-action=retryList]').click()");
+    await frame();
+    expect(await browser.evaluate("document.querySelector('[data-home-said]') === null")).toBe(true);
+    expect(await order()).toBe(said);
+  });
+
   test("the_queue_over_the_shelves_leaves_them_where_they_were_under_what_is_said", async () => {
     await resize(712, 470);
     await open("home-full-song-update");

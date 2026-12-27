@@ -29,13 +29,15 @@ export interface Rests {
   axis: "x" | "y";
   /** From a place to the next, in px. */
   step: number;
+  /** What is at each place: where the places change size, the first of what was there is followed to its new one. */
+  rows?: readonly (readonly number[])[];
   /** With no slide. */
   calm: () => boolean;
 }
 
 /** A Svelte action: `node` comes to rest at whole steps, and stays at the same one when they change size. */
 export function rests(node: HTMLElement, given: Rests): { update(next: Rests): void; destroy(): void } {
-  let { axis, step, calm } = given;
+  let { axis, step, rows, calm } = given;
   let from = 0;
   let fingers = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,10 +63,12 @@ export function rests(node: HTMLElement, given: Rests): { update(next: Rests): v
     update(next) {
       const was = Math.round(from / step);
       const changed = next.step !== step;
-      ({ axis, step, calm } = next);
+      const first = rows?.[was]?.[0];
+      ({ axis, step, rows, calm } = next);
       if (!changed) return;
+      const followed = was === 0 || first === undefined ? -1 : (rows?.findIndex((row) => row.includes(first)) ?? -1);
       clearTimeout(timer);
-      from = Math.max(0, Math.min(was * step, end()));
+      from = Math.max(0, Math.min((followed < 0 ? was : followed) * step, end()));
       go(from, "instant");
     },
     destroy() {

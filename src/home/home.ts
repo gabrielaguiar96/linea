@@ -262,6 +262,23 @@ export function rowsOf(sizes: readonly number[], parts: readonly number[], cover
   return rows;
 }
 
+/**
+ * Those rows where the song's bar, or what is said, leaves another number of covers in a row: the shelves are in the same
+ * order, and only the ones that no longer fit side by side come one under the other.
+ */
+export function rowsOver(rows: readonly (readonly number[])[], sizes: readonly number[], covers: number): number[][] {
+  return rows.flatMap((row) => {
+    const shared: number[][] = [];
+    let room = 0;
+    for (const shelf of row) {
+      if (sizes[shelf] > room || shared.length === 0) [room] = [covers, shared.push([])];
+      shared[shared.length - 1].push(shelf);
+      room -= sizes[shelf];
+    }
+    return shared;
+  });
+}
+
 export const keyOf = (item: HomeItem): string => (item.opens.type === "video" ? item.opens.videoId : item.opens.id);
 
 export type At = { shelf: number; item: number };

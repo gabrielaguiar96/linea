@@ -19,7 +19,7 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { type Account, accountOf, adBox, arrowTo, footOf, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, SHELF, spanOf, type UpdateNotice } from "./home";
+  import { type Account, accountOf, adBox, arrowTo, footOf, type Grid, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, rowsOver, SHELF, spanOf, type UpdateNotice } from "./home";
   import { measureIn } from "./measure.svelte";
   import { firstFor, rests } from "./rest";
   import SongWords from "./SongWords.svelte";
@@ -113,15 +113,17 @@
   const NARROW = 440;
   /** A shelf's title is in one line, or in two smaller ones. */
   const headFits = (title: string, room: number) => headMeasure(title) <= room;
-  /** How many covers wide a shelf is: its own, and as many more as its title asks for. */
-  const sizes = $derived(
+  /** How many covers wide each shelf is: its own, and as many more as its title asks for. */
+  const sizesIn = (grid: Grid) =>
     (home?.shelves ?? []).map(({ title, items }) => {
       let size = items.length;
       while (size < grid.covers && !headFits(title, spanOf(grid, size)) && linesOf(title, spanOf(grid, size), longMeasure) > 2) size += 1;
       return size;
-    }),
-  );
-  const rows = $derived(home ? rowsOf(sizes, home.parts, grid.covers) : []);
+    });
+  const sizes = $derived(sizesIn(grid));
+  /** The window's own, with nothing under its shelves: it gives their order, which a song or a notice that comes does not change. */
+  const whole = $derived(gridOf({ width, height }));
+  const rows = $derived(home ? rowsOver(rowsOf(sizesIn(whole), home.parts, whole.covers), sizes, grid.covers) : []);
   /** How many cards the first `shelves` of a row have. */
   const cards = (row: number[], shelves = row.length) => row.slice(0, shelves).reduce((sum, shelf) => sum + home!.shelves[shelf].items.length, 0);
   /** With no song, the background is the first cover the screen shows: this one, for as long as it is where it was, and until another has come. */
@@ -299,7 +301,7 @@
   style:--above="{grid.above}px"
   style:--head="{SHELF.head}px"
   style:--lift="{SHELF.lift}px"
-  use:rests={{ axis: "y", step: grid.pitch, calm }}
+  use:rests={{ axis: "y", step: grid.pitch, rows, calm }}
   bind:this={scroller}
   onscroll={nearEnd}
   onkeydown={onKey}
