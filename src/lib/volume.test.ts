@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { HOLD_SCANS } from "./hold";
 import type { WireVolume } from "./state";
-import { GESTURE_MS, VolumeControl } from "./volume";
+import { GESTURE_MS, VOLUME_STEP, VolumeControl, volumeShortcut } from "./volume";
 
 const OWN = "linea:youtube";
 const turns = async () => {
@@ -167,5 +167,39 @@ describe("the volume", () => {
       await turns();
       expect([shown(), sent]).toEqual([80, []]);
     });
+  });
+});
+
+describe("another player while one is being told", () => {
+  test("the new one is told at once, and the old one's answer is not about it", async () => {
+    const { volume, sent, answer, shown } = rig(62);
+    volume.drag(40);
+    volume.release();
+    volume.hears(80, "mpris:vlc");
+    expect(shown()).toBe(80);
+    volume.drag(30);
+    volume.release();
+    expect(sent).toEqual([40, 30]);
+    await answer(false); // the old one refused
+    volume.hears(80, "mpris:vlc"); // a state from before the new one was told
+    expect(shown()).toBe(30);
+    await answer();
+    expect(sent).toEqual([40, 30]);
+  });
+});
+
+describe("the window's keys", () => {
+  const key = (key: string, more: object = {}) => ({ key, altKey: false, shiftKey: false, metaKey: false, ctrlKey: false, target: null, ...more }) as unknown as KeyboardEvent;
+  test("are the platform's own modifier and an arrow, and nothing else", () => {
+    expect(volumeShortcut(key("ArrowUp", { metaKey: true }), true)).toBe(VOLUME_STEP);
+    expect(volumeShortcut(key("ArrowDown", { ctrlKey: true }), false)).toBe(-VOLUME_STEP);
+    expect(volumeShortcut(key("ArrowUp", { ctrlKey: true }), true)).toBe(0);
+    expect(volumeShortcut(key("ArrowUp", { metaKey: true }), false)).toBe(0);
+    expect(volumeShortcut(key("ArrowUp"), false)).toBe(0);
+    expect(volumeShortcut(key("ArrowUp", { ctrlKey: true, shiftKey: true }), false)).toBe(0);
+    expect(volumeShortcut(key("ArrowLeft", { ctrlKey: true }), false)).toBe(0);
+  });
+  test("are the field's where one types", () => {
+    expect(volumeShortcut(key("ArrowUp", { ctrlKey: true, target: { closest: () => ({}) } }), false)).toBe(0);
   });
 });

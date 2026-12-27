@@ -621,7 +621,7 @@ describe("play, pause, seek and stop", () => {
     page.eval((l) => l.renew());
     video.error = null;
     await page.until("it plays again", playing);
-    expect(loads(page).map(({ name, startSeconds }) => [name, startSeconds])).toEqual([["loadVideoById", 0], ["loadVideoById", page.last().song!.timeS < at ? expect.anything() : expect.closeTo(at, 0)]]);
+    expect(loads(page).map(({ name, startSeconds }) => [name, startSeconds])).toEqual([["loadVideoById", 0], ["loadVideoById", expect.closeTo(at, 0)]]);
   });
 
   test("a_seek_before_the_player_takes_the_song_holds", async () => {

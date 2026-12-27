@@ -264,7 +264,7 @@
   <ProgressBar song={title} {positionMs} {durationMs} {onSeek} />
   <div class="nls__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
     {#if queue}<div class="nls__end" style:left="{-ENDS.queueInk * row.size}px"><QueueButton {queue} size={row.size} /></div>{/if}
-    <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} covered={volumeOpen || volume?.held ? row.pill.covers : null} />
+    <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} covered={volume && (volumeOpen || volume.held) ? row.pill.covers : null} />
     {#if volume}<div class="nls__end" style:right="0"><Volume {volume} size={row.size} width={row.pill.width} bind:open={volumeOpen} /></div>{/if}
   </div>
   {#if !panel}<div class="nls__spare" data-tauri-drag-region></div>{/if}

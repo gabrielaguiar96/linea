@@ -266,7 +266,8 @@
   const barRows = $derived({ text: cutAt(barText, barBreaks), pieces: piecesAt(pieces, barBreaks) });
 
   let volumeOpen = $state(false);
-  const over = $derived(flight === null && volume !== null && (volumeOpen || volume.held) ? placed.pill : null);
+  /** Only where the speaker is: a bar that got too narrow for it, or a player with no volume, leaves `volumeOpen` as it was. */
+  const over = $derived(flight === null && volume !== null && placed.at.speaker > 0.001 && (volumeOpen || volume.held) ? placed.pill : null);
   const covered = $derived(over?.covers ?? null);
   const textLeaves = $derived(over?.text ?? false);
 

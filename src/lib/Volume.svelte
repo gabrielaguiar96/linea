@@ -19,6 +19,7 @@
   import { t } from "./i18n";
   import { ENDS, VOLUME_PILL } from "./look";
   import { fractionAtX, volumeFractionToPercent } from "./transport";
+  import { VOLUME_STEP, volumeShortcut } from "./volume";
 
   /**
    * The speaker at the right end of the transport's row, and the volume that opens in its place (direction A, approved on
@@ -52,7 +53,6 @@
   const LEAVES_MS = 700;
   /** A finger leaves as it lifts: the pill waits for it to come back to the level. */
   const TOUCH_LEAVES_MS = 3_000;
-  const STEP = 5;
   /** A notch of the wheel, 100 px, is 5%; a line is what a browser scrolls for it. */
   const WHEEL_PX = 20;
   const LINE_PX = 33;
@@ -122,7 +122,7 @@
 
   function key(event: KeyboardEvent) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const by = { ArrowRight: STEP, ArrowUp: STEP, ArrowLeft: -STEP, ArrowDown: -STEP }[event.key];
+    const by = { ArrowRight: VOLUME_STEP, ArrowUp: VOLUME_STEP, ArrowLeft: -VOLUME_STEP, ArrowDown: -VOLUME_STEP }[event.key];
     const to = { Home: 0, End: 100 }[event.key];
     if (by !== undefined) volume.step(by);
     else if (to !== undefined) volume.to(to);
@@ -130,13 +130,9 @@
     event.preventDefault();
   }
   const mac = /Mac/.test(navigator.platform);
-  /** ⌘↑ and ⌘↓ on a Mac, whose Ctrl with them is the system's, and Ctrl elsewhere: from anywhere but where one types. */
+  /** The window's keys change it with or without the speaker there (`App.svelte`): here they show the level. */
   function shortcut(event: KeyboardEvent) {
-    if (!(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey) return;
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]")) return;
-    event.preventDefault();
-    volume.step(event.key === "ArrowUp" ? STEP : -STEP);
+    if (volumeShortcut(event, mac) === 0) return;
     show();
     leaves();
   }

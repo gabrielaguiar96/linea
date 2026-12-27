@@ -281,7 +281,7 @@ pub struct Driver {
     ticked_ms: Option<u64>,
     last: Option<Snapshot>,
     kept: Option<Kept>,
-    /// The song's picture is wanted: the last place kept was its clip's. Over a cover the page draws nothing but an ad,
+    /// The song's picture is wanted: the last place kept was its clip's, and not longer ago than `gone` allows. Over a cover the page draws nothing but an ad,
     /// so the clip does not show there for the moment an ad's end takes to be read.
     clip: bool,
     at: Option<Bounds>,
@@ -292,6 +292,8 @@ pub struct Driver {
     stays: Option<PhysicalSize<u32>>,
     /// The clip's place now, and since when.
     clip_now: Option<(Rect, u64)>,
+    /// Since when no screen keeps a place for the page. The way from one form to another has such moments.
+    gone: Option<u64>,
     /// The documents it has gone through since a song last played for good, or was last asked for.
     documents: u32,
     /// Since then it was already given one more chance on its own: another page for one that hung or died, or the same
@@ -345,6 +347,7 @@ impl Driver {
             clip_at: first,
             stays: None,
             clip_now: None,
+            gone: None,
             documents: 0,
             retried: false,
             adrift: false,
@@ -426,15 +429,18 @@ impl Driver {
         if let Some((rect, _)) = self.clip_now.take_if(|(_, since)| now.ms.saturating_sub(*since) >= AT_REST_MS) {
             self.clip_at = rect;
         }
+        // In the bar nobody sees the clip: it is as over a cover.
+        if self.gone.take_if(|since| now.ms.saturating_sub(*since) >= AT_REST_MS).is_some() {
+            self.wants_clip(false, &mut fx);
+        }
         match event {
             Event::Command(command) => self.command(command, now, &mut fx),
             Event::Place(kept) => {
                 self.kept = kept;
                 self.clip_now = kept.filter(|kept| kept.clip && bounds(kept.rect, now.scale).is_some()).map(|kept| (kept.rect, now.ms));
+                self.gone = kept.is_none().then_some(now.ms);
                 if let Some(Kept { clip, .. }) = kept {
-                    if clip != std::mem::replace(&mut self.clip, clip) && matches!(self.page, Page::Ready | Page::Asleep | Page::Called) {
-                        fx.push(self.only());
-                    }
+                    self.wants_clip(clip, &mut fx);
                     if clip {
                         self.looked_at(now, &mut fx);
                     }
@@ -688,6 +694,13 @@ impl Driver {
         }
         if matches!(self.page, Page::Rising | Page::Ready | Page::Called) {
             self.asks(fx);
+        }
+    }
+
+    /// Whether the clip is to be seen, said to the page when it changes.
+    fn wants_clip(&mut self, clip: bool, fx: &mut Vec<Effect>) {
+        if clip != std::mem::replace(&mut self.clip, clip) && matches!(self.page, Page::Ready | Page::Asleep | Page::Called) {
+            fx.push(self.only());
         }
     }
 
@@ -1156,6 +1169,24 @@ mod tests {
         let there = Bounds { x: 20, y: 50, width: 480, height: 270 };
         assert!(rig.reads(with(|_, song| song.ad = true)).contains(&Effect::Move(Some(there))));
         assert!(rig.reads(Some(snapshot())).contains(&Effect::Move(None)));
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, 10, true)")]);
+    }
+
+    #[test]
+    fn a_clip_that_no_screen_shows_for_a_while_is_not_drawn_until_one_does() {
+        let mut rig = Rig::playing();
+        rig.on(Event::Place(Some(CLIP)));
+        let there = Bounds { x: 20, y: 50, width: 480, height: 270 };
+        // From one form to another.
+        assert_eq!(rig.on(Event::Place(None)), [Effect::Move(None)]);
+        rig.now.ms += AT_REST_MS - 1;
+        assert!(!rig.on(Event::Tick).contains(&tell("only(true, 10, false)")));
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there))]);
+        // To the bar, and back.
+        rig.on(Event::Place(None));
+        rig.now.ms += AT_REST_MS;
+        assert!(rig.on(Event::Tick).contains(&tell("only(true, 10, false)")));
+        assert!(!rig.on(Event::Tick).contains(&tell("only(true, 10, false)")), "once");
         assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, 10, true)")]);
     }
 
@@ -1803,7 +1834,7 @@ mod tests {
         rig.on(Event::Seen);
         leave(&mut rig);
         let after: Vec<_> = (0..2 * WAKES).flat_map(|_| rig.tick()).filter(|fx| !matches!(fx, Effect::Read(_))).collect();
-        assert_eq!(after, [Effect::Close]);
+        assert_eq!(after, [tell("only(true, 10, false)"), Effect::Close], "it may still wake up, and nobody sees its clip");
         let mut rig = Rig::playing();
         leave(&mut rig);
         assert_eq!(rig.document("https://ads.example/offer"), [Effect::Close], "nobody followed it");

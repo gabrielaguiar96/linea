@@ -188,7 +188,9 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
     await wheel(0, 53);
     expect(await rested(downOf)).toBeCloseTo(pitch, 0); // a notch is a shelf, and is not taken back
     for (let n = 0; n < 12; n += 1) await wheel(0, 25);
-    expect((await rested(downOf)) % pitch).toBeLessThan(1); // a long one, wherever it ends
+    const far = (await rested(downOf)) / pitch;
+    expect(far).toBeGreaterThan(1.5); // a long one, wherever it ends
+    expect(far).toBeCloseTo(Math.round(far), 1);
     await wheel(0, -30);
     const at = (await rested(downOf)) / pitch;
     expect(at).toBeCloseTo(Math.round(at), 1);

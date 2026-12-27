@@ -62,7 +62,8 @@ export interface Pill {
 /** The pill in a row that starts with a text, at `start`: over it, never past where it begins. */
 export function pillOver(speakerX: number, start: number): Pick<Pill, "width" | "text"> {
   const reach = speakerX + VOLUME_PILL.past;
-  const width = Math.min(VOLUME_PILL.most, reach - start);
+  // A window under the least one the app asks for, which a tiling desktop gives, has less room than the pill needs.
+  const width = Math.max(VOLUME_PILL.least, Math.min(VOLUME_PILL.most, reach - start));
   return { width, text: reach - width - start < VOLUME_PILL.tells };
 }
 

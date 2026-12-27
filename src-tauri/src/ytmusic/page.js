@@ -152,7 +152,8 @@ const tick = (event = {}) => {
   setTimeout(() => ((watching = false), tick()), FRAME_MS);
 };
 
-/** Whether a screen of Linea's shows the clip, the last one that kept a place for it. */
+/** Whether a screen of Linea's shows the clip. With none that keeps a place for the page, the last one's word holds for a
+ *  moment (`driver.rs`), and then it is not shown. */
 let clipGoes = false;
 /** Where the page is drawn by the processor (Linux: `native::add_soft`), a video that nobody is to see is not drawn at
  *  all: it costs as much there as one that is seen. Only once it gave its first frame, or with none to give: before that

@@ -11,7 +11,7 @@
   import IdleScreen from "./lib/IdleScreen.svelte";
   import { forgetReading } from "./lib/LyricLines.svelte";
   import type { VolumeFace } from "./lib/Volume.svelte";
-  import { VolumeControl } from "./lib/volume";
+  import { VolumeControl, volumeShortcut } from "./lib/volume";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
@@ -1159,6 +1159,12 @@
       // During a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && !atHome) inWindow(look);
     };
+    const onVolumeKey = (event: KeyboardEvent) => {
+      const by = volume === null ? 0 : volumeShortcut(event, /Mac/.test(navigator.platform));
+      if (by === 0) return;
+      event.preventDefault();
+      volume?.step(by);
+    };
     const onVisibility = () => {
       // Back: what went by out of sight is caught up with before anyone sees it, still as hidden.
       if (hidden && !document.hidden) {
@@ -1171,12 +1177,14 @@
     const stopStrip = fixture ? Promise.resolve(() => {}) : listen<boolean>("linea://strip", (event) => onStrip(event.payload));
     if (!fixture) void stopStrip.then(() => (hears = true));
     window.addEventListener("resize", onResize);
+    window.addEventListener("keydown", onVolumeKey);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(lookAgain);
       ticker.setActive(false);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("keydown", onVolumeKey);
       void stop.then((unlisten) => unlisten());
       void stopSignIn.then((unlisten) => unlisten());
       void stopStrip.then((unlisten) => unlisten());

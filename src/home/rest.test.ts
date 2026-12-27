@@ -47,3 +47,25 @@ test("places_that_change_size_show_what_they_showed_though_a_row_above_was_parte
   expect(node.scrollTop).toBe(2 * 200);
   rest.destroy();
 });
+
+test("places_that_change_size_on_the_persons_way_somewhere_show_where_it_was_going", async () => {
+  const heard: Record<string, (event?: unknown) => void> = {};
+  const node = { scrollTop: 0, clientHeight: 400, scrollHeight: 2000, scrollTo: ({ top, behavior }: { top: number; behavior: string }) => behavior === "instant" && (node.scrollTop = top), addEventListener: (name: string, then: () => void) => (heard[name] = then), removeEventListener() {} };
+  const list = (step: number) => ({ axis: "y" as const, step, calm: () => false });
+  const rest = rests(node as unknown as HTMLElement, list(200));
+  node.scrollTop = 610;
+  heard.scroll();
+  rest.update(list(150));
+  expect(node.scrollTop).toBe(3 * 150);
+  await Bun.sleep(200);
+  expect(node.scrollTop).toBe(3 * 150); // nothing was left to settle
+  // On its own slide it is where the slide goes, however far it got.
+  node.scrollTop = 500;
+  heard.scroll();
+  await Bun.sleep(200); // slides to 600
+  node.scrollTop = 520;
+  heard.scroll();
+  rest.update(list(200));
+  expect(node.scrollTop).toBe(4 * 200);
+  rest.destroy();
+});

@@ -40,34 +40,43 @@ export function rests(node: HTMLElement, given: Rests): { update(next: Rests): v
   let { axis, step, rows, calm } = given;
   let from = 0;
   let fingers = false;
+  /** On its own way to `from`, and not the person's to somewhere. */
+  let slides = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const at = () => (axis === "x" ? node.scrollLeft : node.scrollTop);
   const end = () => (axis === "x" ? node.scrollWidth - node.clientWidth : node.scrollHeight - node.clientHeight);
   const go = (to: number, behavior: ScrollBehavior) => node.scrollTo({ [axis === "x" ? "left" : "top"]: to, behavior });
   const settle = () => {
-    fingers = false;
+    [fingers, slides, timer] = [false, false, undefined];
     // Not laid out: there is nowhere to be.
     if (node.clientHeight === 0) return;
     const to = restAt(from, at(), step, end());
     from = to;
-    if (Math.abs(at() - to) > 0.5) go(to, calm() ? "instant" : "smooth");
+    if (Math.abs(at() - to) <= 0.5) return;
+    slides = true;
+    go(to, calm() ? "instant" : "smooth");
   };
   const moved = () => {
     clearTimeout(timer);
     timer = setTimeout(settle, fingers ? FINGERS_MS : STOPPED_MS);
   };
-  const turned = (event: WheelEvent) => (fingers = event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) < SMALL_STEP);
+  const turned = (event: WheelEvent) => {
+    slides = false; // the person took it over
+    fingers = event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) < SMALL_STEP;
+  };
   node.addEventListener("scroll", moved, { passive: true });
   node.addEventListener("wheel", turned, { passive: true });
   return {
     update(next) {
-      const was = Math.round(from / step);
       const changed = next.step !== step;
+      // On the way somewhere, it is where it would have come to rest.
+      const was = Math.round((changed && timer !== undefined && !slides ? restAt(from, at(), step, Infinity) : from) / step);
       const first = rows?.[was]?.[0];
       ({ axis, step, rows, calm } = next);
       if (!changed) return;
       const followed = was === 0 || first === undefined ? -1 : (rows?.findIndex((row) => row.includes(first)) ?? -1);
       clearTimeout(timer);
+      [timer, slides] = [undefined, false];
       from = Math.max(0, Math.min((followed < 0 ? was : followed) * step, end()));
       go(from, "instant");
     },

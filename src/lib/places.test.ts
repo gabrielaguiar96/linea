@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DOCK_DEFAULT_HEIGHT } from "./dock";
-import { LYRICS } from "./look";
-import { type Asked, type PlayingSurface, barLineAlpha, barTextWidth, listAlpha, placesOf } from "./places";
+import { LYRICS, VOLUME_PILL } from "./look";
+import { type Asked, type PlayingSurface, barLineAlpha, barTextWidth, listAlpha, pillOver, placesOf } from "./places";
 
 const asked = (surface: PlayingSurface, width: number, height: number, more: Partial<Asked> = {}): Asked => ({
   surface,
@@ -236,4 +236,10 @@ describe("the queue and the volume, at the ends of the transport's row", () => {
     for (let width = 320; width <= 420; width += 1) expect(barTextWidth(width, true, true)).toBeGreaterThanOrEqual(104);
     expect([355, 356].map((width) => placesOf(asked("bar", width, 70)).at.speaker)).toEqual([0, 1]);
   });
+});
+
+test("the_volumes_pill_is_never_under_its_least_however_little_its_row_has", () => {
+  expect(pillOver(300, 40)).toEqual({ width: VOLUME_PILL.most, text: false });
+  expect(pillOver(150, 40).width).toBe(150 + VOLUME_PILL.past - 40); // down to where the text begins
+  for (const speaker of [120, 60, 0]) expect(pillOver(speaker, 40)).toEqual({ width: VOLUME_PILL.least, text: true });
 });

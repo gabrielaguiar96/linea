@@ -8,6 +8,17 @@ import { clampVolumePercent, muteTapTargetPercent } from "./transport";
 
 /** Steps this far apart are one gesture (the wheel, the arrows): the level a mute goes back to is where it ended. */
 export const GESTURE_MS = 700;
+/** One press of an arrow. */
+export const VOLUME_STEP = 5;
+
+/** How much a key of the window's changes the volume, wherever the focus is but where one types: ⌘↑ and ⌘↓ on a Mac, whose
+ *  Ctrl with them is the system's, and Ctrl elsewhere. 0: it is no such key. */
+export function volumeShortcut(event: KeyboardEvent, mac: boolean): number {
+  if (!(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey) return 0;
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return 0;
+  if ((event.target as Partial<Element> | null)?.closest?.("input, textarea, [contenteditable]")) return 0;
+  return event.key === "ArrowUp" ? VOLUME_STEP : -VOLUME_STEP;
+}
 
 export class VolumeControl {
   #shown: WireVolume | null = null;
@@ -17,7 +28,8 @@ export class VolumeControl {
   #hold: Hold<number> | null = null;
   /** The person has it in their hand. */
   #dragged = false;
-  #sending = false;
+  /** What is being sent, to the player there was then: `null`, nothing to this one. */
+  #sending: symbol | null = null;
   #next: number | null = null;
   #gesture: ReturnType<typeof setTimeout> | undefined;
   /** What the person did since the question came, while it is open. */
@@ -38,6 +50,8 @@ export class VolumeControl {
       clearTimeout(this.#gesture);
       [this.#hold, this.#next, this.#kept, this.#gesture, this.#dragged] = [null, null, null, undefined, false];
       this.#waiting = null;
+      // The answer still to come is the other player's.
+      this.#sending = null;
     }
     if (percent === null) return this.#show(null);
     if (this.#dragged || this.#sending || this.#waiting) return;
@@ -137,13 +151,15 @@ export class VolumeControl {
   }
   /** One at a time, so that none overtakes another, and always the latest. */
   async #sends() {
-    this.#sending = true;
+    const sending = (this.#sending = Symbol());
     while (this.#next !== null) {
       const percent = this.#next;
       this.#next = null;
+      const took = await this.send(percent).catch(() => false);
+      if (this.#sending !== sending) return; // another player since
       // The player refused: the state says how loud it is.
-      if (!(await this.send(percent).catch(() => false)) && this.#next === null) this.#hold = null;
+      if (!took && this.#next === null) this.#hold = null;
     }
-    this.#sending = false;
+    this.#sending = null;
   }
 }
