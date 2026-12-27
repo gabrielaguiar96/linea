@@ -362,7 +362,7 @@ impl Worker {
                 self.act(effect, &context);
             }
             #[cfg(target_os = "linux")]
-            self.output.sounds(self.driver.is_to_sound(now));
+            self.output.sounds(self.driver.to_sound(now));
             if leaves {
                 self.signs_out().await;
             }

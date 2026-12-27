@@ -84,7 +84,12 @@
   let quality = "medium";
   /** How loud its player is. A song or an ad may come with a volume of its own (`volumes`, one for each, in order). */
   const loud = { volume: 100, muted: false };
-  const comesAt = () => Object.assign(loud, fake.volumes?.shift());
+  const setLoud = (next) => {
+    Object.assign(loud, next);
+    // What is heard of it is the element's.
+    if (sounding !== null) [video.muted, video.volume] = [loud.muted, loud.volume / 100];
+  };
+  const comesAt = () => setLoud(fake.volumes?.shift());
   let chosen = held ? "tiny" : "auto";
   const videos = new Map(fake.catalog.videos.map((video) => [video.videoId, video]));
   const make = (tag, className, text) => {
@@ -219,6 +224,7 @@
       buffer.appendBuffer(tone);
     }, { once: true });
     video.src = URL.createObjectURL(source);
+    setLoud();
     own.currentTime.set.call(video, base);
     void video.play();
   };
@@ -505,15 +511,15 @@
     },
     setVolume(percent) {
       fake.calls.push({ name: "setVolume", percent, gesture: fake.gesture() });
-      loud.volume = percent;
+      setLoud({ volume: percent });
     },
     mute() {
       fake.calls.push({ name: "mute", gesture: fake.gesture() });
-      loud.muted = true;
+      setLoud({ muted: true });
     },
     unMute() {
       fake.calls.push({ name: "unMute", gesture: fake.gesture() });
-      loud.muted = false;
+      setLoud({ muted: false });
     },
     getVolume: () => loud.volume,
     isMuted: () => loud.muted,

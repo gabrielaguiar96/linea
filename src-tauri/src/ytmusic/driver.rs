@@ -40,6 +40,15 @@ const END_NEAR_MS: u64 = 700;
 /// To this long after it: a song that stalls there is read as any other.
 const END_LATE_MS: u64 = 2_000;
 
+/// What is to come out of the computer (output.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToSound {
+    Nothing,
+    /// The song, or an ad, plays at the volume 0.
+    Silence,
+    Song,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// An order for the page: any but `Show`, which is the window's.
@@ -382,11 +391,19 @@ impl Driver {
         self.playing_since.is_some()
     }
 
-    /// Whether what the page has is to sound now: a song that ended, or that is not wanted playing, is not.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub fn is_to_sound(&self, now: Now) -> bool {
+    /// What of the page is to come out of the computer now: a song that ended, or that is not wanted playing, is nothing.
+    pub fn to_sound(&self, now: Now) -> ToSound {
         let there = self.last.as_ref().and_then(|page| page.song.as_ref()).filter(|_| self.page == Page::Ready && self.load.is_some());
-        now.wants.plays && there.is_some_and(|song| song.ad || state(song.state) != ReportedState::Ended)
+        match there {
+            Some(song) if now.wants.plays && (song.ad || state(song.state) != ReportedState::Ended) => {
+                if now.wants.volume == Some(0) {
+                    ToSound::Silence
+                } else {
+                    ToSound::Song
+                }
+            }
+            _ => ToSound::Nothing,
+        }
     }
 
     /// Whether the page plays, the song or an ad, by the last it said.
@@ -470,12 +487,12 @@ impl Driver {
                 }
             }
             Event::Seen => self.looked_at(now, &mut fx),
-            Event::Unheard if self.plays() => fx.push(Effect::Tell("anew()".into())),
+            Event::Unheard if self.plays() && self.to_sound(now) != ToSound::Silence => fx.push(Effect::Tell("anew()".into())),
             Event::Unheard => {}
             // Paused too: it waits where it was. One on its way finds the server that is there.
             Event::Cut if self.page == Page::Ready && self.load.is_some() => fx.push(Effect::Tell("renew()".into())),
             Event::Cut => {}
-            Event::SoundGone if self.is_to_sound(now) => self.fail("sound-gone", false, now, &mut fx),
+            Event::SoundGone if self.to_sound(now) == ToSound::Song => self.fail("sound-gone", false, now, &mut fx),
             Event::SoundGone => {}
             Event::Awaited if now.wants.awaits.is_some() => self.happens(Happens::Needed, None, now, &mut fx),
             Event::Awaited => {}
@@ -1550,6 +1567,11 @@ mod tests {
             assert!(!rig.driver.plays(), "{state}");
             assert_eq!(rig.on(Event::Unheard), [], "{state}");
         }
+        let mut rig = Rig::playing();
+        for (percent, asks) in [(0, vec![]), (1, vec![tell("anew()")])] {
+            rig.now.wants.volume = Some(percent);
+            assert_eq!(rig.on(Event::Unheard), asks, "at the volume {percent}");
+        }
         for mut rig in [Rig::new(), Rig::ready(), Rig::asleep()] {
             assert!(!rig.driver.plays());
             assert_eq!(rig.on(Event::Unheard), []);
@@ -1569,6 +1591,9 @@ mod tests {
         rig.command(PlayerCommand::Stop);
         assert_eq!(rig.on(Event::Cut), []);
         assert_eq!(Rig::new().on(Event::Cut), []);
+        let mut rig = Rig::playing();
+        rig.now.wants.volume = Some(0);
+        assert_eq!(rig.on(Event::Cut), [tell("renew()")], "it is to sound once it is turned up");
     }
 
     #[test]
@@ -1576,25 +1601,30 @@ mod tests {
         let mut rig = Rig::playing();
         assert_eq!(rig.on(Event::SoundGone), [Effect::Move(None), tell("stop()"), Effect::Fail(Some(7), "sound-gone")]);
         assert_eq!((rig.driver.page, rig.on(Event::SoundGone)), (Page::Ready, vec![]), "once");
-        let mut rig = Rig::playing();
-        rig.now.wants.plays = false;
-        assert_eq!(rig.on(Event::SoundGone), []);
+        for (plays, volume) in [(false, None), (true, Some(0))] {
+            let mut rig = Rig::playing();
+            (rig.now.wants.plays, rig.now.wants.volume) = (plays, volume);
+            assert_eq!(rig.on(Event::SoundGone), [], "{plays}, {volume:?}");
+        }
     }
 
     #[test]
-    fn a_song_is_to_sound_only_while_it_is_wanted_playing_in_a_page_that_has_it() {
+    fn a_song_is_to_sound_only_while_it_is_wanted_playing_in_a_page_that_has_it_and_not_at_the_volume_0() {
         let mut rig = Rig::playing();
-        for (state, sounds) in [(1, true), (3, true), (-1, true), (0, false)] {
+        for (state, sounds) in [(1, ToSound::Song), (3, ToSound::Song), (-1, ToSound::Song), (0, ToSound::Nothing)] {
             rig.reads(with(|_, song| song.state = state));
-            assert_eq!(rig.driver.is_to_sound(rig.now), sounds, "{state}");
+            assert_eq!(rig.driver.to_sound(rig.now), sounds, "{state}");
         }
         rig.reads(with(|_, song| (song.state, song.ad) = (0, true)));
-        assert!(rig.driver.is_to_sound(rig.now), "an ad after the song");
+        for (volume, sounds) in [(None, ToSound::Song), (Some(1), ToSound::Song), (Some(0), ToSound::Silence)] {
+            rig.now.wants.volume = volume;
+            assert_eq!(rig.driver.to_sound(rig.now), sounds, "an ad after the song, at {volume:?}");
+        }
         rig.now.wants.plays = false;
-        assert!(!rig.driver.is_to_sound(rig.now), "paused, over or failed");
+        assert_eq!(rig.driver.to_sound(rig.now), ToSound::Nothing, "paused, over or failed");
         for mut rig in [Rig::new(), Rig::ready(), Rig::asleep()] {
             rig.now.wants.plays = true;
-            assert!(!rig.driver.is_to_sound(rig.now));
+            assert_eq!(rig.driver.to_sound(rig.now), ToSound::Nothing);
         }
     }
 
