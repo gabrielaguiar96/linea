@@ -16,7 +16,7 @@ thread_local! {
     static CONTENT: Cell<Option<Content>> = const { Cell::new(None) };
     /// What was last said to be past it, at the right and at the foot.
     static SAID: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
-    /// The size of what the border was around when the window asked for another one, until it has it.
+    /// What was, when the window asked for another size, until it has it.
     static HELD: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
 }
 
@@ -58,15 +58,14 @@ pub fn watch(main: &tauri::WebviewWindow) {
     // this same turn, so that the two go together, and draws nothing until the window has the size, and until then what is seen is the drawing from before.
     window.connect_check_resize(|window| {
         if let Some(surface) = window.window().filter(|_| CONTENT.get().is_some()) {
-            let past = SAID.get();
-            HELD.set(Some((surface.width() - past.0, surface.height() - past.1)));
+            HELD.set(Some(SAID.get()));
             say(&surface, (0, 0));
         }
     });
-    window.connect_configure_event(|window, event| {
+    // The compositor has the size by now, and shows the drawing from before until there is one of that size.
+    window.connect_configure_event(|window, _| {
         if let (Some(held), Some(surface)) = (HELD.take().filter(|_| CONTENT.get().is_some()), window.window()) {
-            let (width, height) = event.size();
-            say_now(&surface, ((width as i32 - held.0).max(0), (height as i32 - held.1).max(0)));
+            say_now(&surface, held);
         }
         false
     });
