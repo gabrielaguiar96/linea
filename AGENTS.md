@@ -69,6 +69,13 @@ person wrote for the video, only correct their timing.
   The Xvfb has no compositor, so those captures prove the sizes, not the transparency, shadow or corners (the
   Mac's do). The shots are cropped to the window by its place on the display (`scripts/headless/window-geometry.sh`,
   needs `xdotool` and `xwininfo`) and the run is in pt-BR.
+- The window on a Wayland desktop, end to end (Linux): `LINEA_HEADLESS_WAYLAND=1` gives `run-linux.sh` a sway on no screen in the
+  place of the Xvfb (`scripts/headless/sway.sh`), which says of itself what COSMIC does. It holds what the app decides there
+  (below, "The window on Linux"), and not COSMIC's own ways, which only COSMIC has; `LINEA_E2E_WAYLAND=1` selects it:
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_WAYLAND=1 LINEA_HEADLESS_WAYLAND=1 LINEA_LRCLIB_URL=http://127.0.0.1:17912 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17912 sh scripts/headless/run-linux.sh "bun test tests/e2e/wayland.e2e.test.ts"
+  ```
 - The gallery, for the eyes of whoever reviews the look: `bun run build && bun scripts/snapshots.ts [outDir]`
   (default `shots/gallery`) writes a PNG per screen and tone, `report.json` and an `index.html` that shows each
   capture next to its frame of the mockup sheets (`scripts/gallery-page.ts`).
@@ -221,6 +228,12 @@ person wrote for the video, only correct their timing.
 - **Every size the page gives the window goes through `resize_window`** (`src-tauri/src/window_size.rs`), which also
   pulls back a window that grew past its screen's work area; the page has no leave to size or move the window
   by itself (`capabilities/default.json`: only its least and most sizes).
+- **The window on Linux** (`src-tauri/src/desktop.rs`, the one owner of what the session lets it do): it is an X11 client wherever
+  there is a `DISPLAY`, a Wayland desktop's XWayland too, unless `GDK_BACKEND` leaves X11 out (`wayland` alone). COSMIC tells every
+  Wayland window that floats that it is tiled, and GTK 3 then never changes its size. COSMIC also frames every window (round
+  corners, a line, a shadow): there the page rounds nothing of its own (`data-framed`), and while a change of form has the window
+  bigger than what it shows, `outline.rs` says at each drawing where the content ends. The others are told nothing. At a scale
+  that is not whole X11 gives the whole one under it: Linea is drawn smaller than asked for, and never zoomed and cut.
 - **What plays is the YouTube Music page** (`src-tauri/src/ytmusic/`), a second webview of the `main` window: `page.js`
   runs in it and takes orders from Rust alone, `driver.rs` decides, `place.rs` says when it may be seen. The page of the
   app only says where the video goes (`player_place`) and shows the cover, or the page's failure with "Try again", while

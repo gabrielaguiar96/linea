@@ -299,6 +299,8 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     crate::control::background::clear_main(&main)?;
     // Before the gestures: a press on the border is the border's, and goes no further.
     crate::pointer::watch(&main);
+    #[cfg(target_os = "linux")]
+    crate::outline::watch(&main);
     app.state::<Links>().watch(main.as_ref());
     Ok(main)
 }

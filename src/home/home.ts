@@ -107,7 +107,7 @@ export type SignIn = "closed" | "opening" | "open" | "failed";
  *  sheet does, whose corners are round. `window`: the least the window may be while the sheet is there. */
 export const SHEET = { head: 46, foot: 20, radius: 20, maxWidth: 400, maxHeight: 620, side: 16, above: 26, window: { width: 360, height: 538 } } as const;
 
-/** Where the sheet is in the window, and where Google's page is. */
+/** Where the sheet is in the window, and where Google's page is: at most `SHEET_AWAY` of `ytmusic/account.rs`. */
 export function sheetBox(of: { width: number; height: number }) {
   const width = Math.min(SHEET.maxWidth, of.width - 2 * SHEET.side);
   const height = Math.min(SHEET.maxHeight, of.height - 2 * SHEET.above);

@@ -14,7 +14,7 @@ const OPEN = size(960, 530);
 const ROOM = size(3000, 2000);
 
 /** The window read at `at`, with no drag, on a screen that holds any window, unless said. */
-const read = (at: Size, more: Partial<WindowNow> = {}): WindowNow => ({ size: at, coming: null, room: ROOM, follows: true, drag: null, ...more });
+const read = (at: Size, more: Partial<WindowNow> = {}): WindowNow => ({ size: at, coming: null, room: ROOM, follows: true, drag: null, framed: false, ...more });
 
 /** Every reading there is, of a window that was at `from`. */
 const READINGS = {
@@ -94,7 +94,7 @@ function linea({ at = COLUMN, locked = false, remembered = null as [number, numb
   let drag: WindowNow["drag"] = null;
   let back: Size | null = null;
   let gives: ((asked: Size) => Size) | null = null;
-  const now = (): WindowNow => ({ size, coming, room: ROOM, follows, drag });
+  const now = (): WindowNow => ({ size, coming, room: ROOM, follows, framed: false, drag });
   /** A size with nobody at the border: the window manager's, or the program's as it lands. */
   const comes = (to: Size) => {
     if (near(to, size, 0)) return;

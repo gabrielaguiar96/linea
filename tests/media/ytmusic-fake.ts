@@ -379,6 +379,9 @@ const STYLE = `
   .ytp-ad-skip-button { display: none; right: 8px; }
   .ad-showing .ytp-ad-skip-button { display: block; }`;
 
+/** As tall as Google's, more than its place in the sheet, with the keyboard in the field as it loads. `bornWidth`: the width it had before it was seen. */
+const SIGN_IN = `<script>window.bornWidth = innerWidth</script><h1>Fazer login</h1><p style="height:140px">Use sua conta</p><form method="post" action="/signin"><input name="who" autofocus style="height:54px"><div style="height:260px"></div><button>Avançar</button></form>`;
+
 /** The cookie each of Google's pages comes back with. */
 const COOKIES = { consent: "fake-consent=1", signin: "fake-account=1" };
 
@@ -444,9 +447,10 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/tone.wav") return waveAnswer(req, tone);
         if (url.pathname === "/frame") return html("<p>A frame</p>");
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);
-        if (url.pathname === "/signin") await Bun.sleep(options.signInMs);
-        // `bornWidth`: the width it had before it was seen.
-        if (url.pathname === "/signin") return html(`<script>window.bornWidth = innerWidth</script><h1>Fazer login</h1><form method="post" action="/signin"><input name="who"><button>Avançar</button></form>`);
+        if (url.pathname === "/signin") {
+          await Bun.sleep(options.signInMs);
+          return html(SIGN_IN);
+        }
         if (url.pathname === "/back") {
           return new Response(null, { status: 303, headers: { Location: "/", "Set-Cookie": `${COOKIES.consent}; Path=/; Max-Age=86400` } });
         }

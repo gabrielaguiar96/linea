@@ -131,11 +131,12 @@ pub fn follow(app: &AppHandle) {
     context.bridge.followed_by(move || refresh(&told));
 }
 
-/// The system lets a window say where it goes: Wayland does not.
+/// The system lets a window say where it goes, in the space the browser's window is in: a Wayland session does neither, though
+/// Linea's own window is in XWayland there.
 #[cfg(target_os = "linux")]
 fn places_windows() -> bool {
-    use gtk::prelude::ObjectExt;
-    gtk::gdk::Display::default().is_some_and(|display| display.type_().name() == "GdkX11Display")
+    let desktop = crate::desktop::desktop();
+    desktop.x11 && !desktop.wayland
 }
 
 #[cfg(not(target_os = "linux"))]
