@@ -4,6 +4,7 @@ use gtk::glib::translate::{from_glib_none, IntoGlib, ToGlibPtr};
 use gtk::glib::{gobject_ffi, Propagation};
 use gtk::prelude::{Cast, ContainerExt, StaticType, WidgetExt};
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tauri::{Position, Size, Webview, WebviewBuilder, Window, Wry};
 use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
@@ -77,30 +78,36 @@ unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, 
 /// while its size changes ([`Settled`]).
 pub fn draw_apart(webview: &Webview, radius: f64) -> tauri::Result<()> {
     webview.with_webview(move |webview| {
-        let settled = Cell::new(None);
+        let settled = Rc::new(Cell::new(None));
+        let at_size = settled.clone();
+        // Every size the page is given counts, drawn at or not: WebKit makes a picture of any of them.
+        webview.inner().connect_size_allocate(move |_, place| at_size.set(Some(Settled::next(at_size.get(), (place.width(), place.height()), Instant::now()))));
         // GTK undoes after each handler what it did to the context, so all of it is done in this one, and the widget's own
         // drawing does not run again.
         webview.inner().connect_draw(move |view, context| {
-            if is_bottom(view) {
-                let now = Settled::next(settled.get(), (view.allocated_width(), view.allocated_height()), Instant::now());
-                settled.set(Some(now));
-                if !now.changes(Instant::now()) && !is_under(view) {
-                    return Propagation::Proceed;
-                }
+            let now = Settled::next(settled.get(), (view.allocated_width(), view.allocated_height()), Instant::now());
+            settled.set(Some(now));
+            let changes = now.changes(Instant::now());
+            if is_bottom(view) && !changes && !is_under(view) {
+                return Propagation::Proceed;
             }
-            if draw(view, context, radius).is_ok() { Propagation::Stop } else { Propagation::Proceed }
+            let height = if changes { now.tallest } else { view.allocated_height() };
+            if draw(view, context, radius, height).is_ok() { Propagation::Stop } else { Propagation::Proceed }
         });
         webview.inner().queue_draw();
     })
 }
 
-/// The size Linea's own page is drawn at, and since when it changed to it. GDK puts an accelerated picture in the window by
-/// the height of the window's own GL surface, which is still the one before for the first frames of a new size: the whole
-/// screen would show that much off its place, with an empty strip.
+/// The size a webview has, since when it changed to it, and the tallest of those it had on the way there. Until WebKit has a
+/// picture of the new size it draws the last one, and an accelerated page's it draws upside down, cut by the place to draw as if that
+/// were upside down too (`AcceleratedBackingStore::Buffer::paint`, WebKitGTK 2.52.6): of a picture taller than the place, the
+/// top is left out by all that it is taller, and the desktop shows there (measured: at every shrink, 300 px of 800 to 500). On a
+/// surface as tall as the picture nothing is cut.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Settled {
     size: (i32, i32),
     changed: Option<Instant>,
+    tallest: i32,
 }
 
 impl Settled {
@@ -111,7 +118,8 @@ impl Settled {
     fn next(was: Option<Settled>, size: (i32, i32), now: Instant) -> Settled {
         match was {
             Some(was) if was.size == size => was,
-            was => Settled { size, changed: was.map(|_| now) },
+            Some(was) => Settled { size, changed: Some(now), tallest: size.1.max(if was.changes(now) { was.tallest } else { was.size.1 }) },
+            None => Settled { size, changed: None, tallest: size.1 },
         }
     }
 
@@ -132,9 +140,10 @@ fn is_under(view: &webkit2gtk::WebView) -> bool {
     parent.children().iter().any(|other| other != view.upcast_ref::<gtk::Widget>() && other.is_mapped() && here.intersect(&other.allocation()).is_some())
 }
 
-fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64) -> Result<(), gtk::cairo::Error> {
+/// `tall` is the surface's height, the view's own or more ([`Settled`]): what is past the view is not painted.
+fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64, tall: i32) -> Result<(), gtk::cairo::Error> {
     let (width, height, scale) = (view.allocated_width(), view.allocated_height(), view.scale_factor());
-    let surface = ImageSurface::create(Format::ARgb32, width * scale, height * scale)?;
+    let surface = ImageSurface::create(Format::ARgb32, width * scale, tall * scale)?;
     surface.set_device_scale(f64::from(scale), f64::from(scale));
     let own = Context::new(&surface)?;
     let widget: &gtk::Widget = view.upcast_ref();
@@ -151,6 +160,8 @@ fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64) -> Result<()
     if radius > 0.0 {
         round(context, f64::from(width), f64::from(height), radius);
     }
+    context.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
+    context.clip();
     context.set_source_surface(&surface, 0.0, 0.0)?;
     context.paint()
 }
@@ -181,5 +192,19 @@ mod tests {
         assert!(wide.changes(at(5_000)) && wide.changes(at(5_999)) && !wide.changes(at(6_000)));
         assert_eq!(Settled::next(Some(wide), (960, 530), at(5_500)), wide, "drawn again at one size, it settles all the same");
         assert!(Settled::next(Some(wide), (960, 531), at(5_900)).changes(at(6_500)), "a drag starts it over");
+    }
+
+    #[test]
+    fn while_the_size_changes_the_surface_is_as_tall_as_any_picture_there_may_be() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let first = Settled::next(None, (700, 800), start);
+        assert_eq!(first.tallest, 800);
+        let short = Settled::next(Some(first), (500, 500), at(5_000));
+        assert_eq!(short.tallest, 800, "the picture is still the one before");
+        let shorter = Settled::next(Some(short), (500, 80), at(5_300));
+        assert_eq!(shorter.tallest, 800, "it may be two sizes late");
+        assert_eq!(Settled::next(Some(shorter), (500, 900), at(5_400)).tallest, 900);
+        assert_eq!(Settled::next(Some(shorter), (500, 60), at(7_000)).tallest, 80, "settled, it was of the size it had");
     }
 }
