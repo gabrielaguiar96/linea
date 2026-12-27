@@ -11,7 +11,7 @@ import { demoView, type Offer, songFrom, songLines } from "../onboarding/onboard
 import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
 import { instrumentalDisplayLines } from "./instrumental";
-import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
+import type { PlayerStatus, QueueItem, SearchResult, SyncStatus, WireVolume } from "./state";
 
 export type FixtureLine = {
   id: string;
@@ -270,8 +270,8 @@ export type PfbFixture = {
   noLyricsCause?: "track" | "stalled";
   /** "Tentar de novo" em curso (no app, do toque até a resposta do núcleo): a galeria o liga direto. */
   retrying?: boolean;
-  /** O volume de quem toca (padrão 62, o do desenho); `null`: não há volume que mude. */
-  volume?: number | null;
+  /** O volume de quem toca (padrão 62, o do desenho); `"unasked"`: ninguém sabe ainda; `null`: não há volume que mude. */
+  volume?: WireVolume | null;
 };
 
 export type YouTubeFixture = {
@@ -841,6 +841,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-wide-volume": { ...VOLUME_BASE, name: "playing-wide-volume", surface: "twoColumn", ...volumeAt(5) },
   "dock-volume": { ...VOLUME_BASE, name: "dock-volume", surface: "dock", ...volumeAt(5) },
   "playing-muted": { ...VOLUME_BASE, name: "playing-muted", ...volumeAt(3), volume: 0 },
+  "playing-volume-unasked": { ...VOLUME_BASE, name: "playing-volume-unasked", ...volumeAt(3), volume: "unasked" },
   "playing-no-volume": { ...VOLUME_BASE, name: "playing-no-volume", ...volumeAt(3), volume: null },
   /** A mesma escolha com a casa ao lado, como o app a tem: a barra com todos os botões. */
   "playing-all-buttons": { ...BASE, name: "playing-all-buttons", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP, withHome: true },

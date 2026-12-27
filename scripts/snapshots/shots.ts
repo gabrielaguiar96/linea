@@ -128,6 +128,9 @@ const VOLUMES: Shot[] = [
     { ...shot, group: "volume", tones: BOTH, check: true, name: `${shot.name}-open`, volume: "open" },
   ]),
   { fixture: "playing-muted", width: 348, height: 360, group: "volume", tones: BOTH, check: true, optics: BAR_AND_BLOCK, volume: "open" },
+  // Nobody knows its level yet: the speaker is as one that sounds, and the pill has the level's place with nothing in it.
+  { fixture: "playing-volume-unasked", width: 348, height: 360, group: "volume", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, dom: [{ selector: "[data-volume=unasked]", count: 1 }] },
+  { fixture: "playing-volume-unasked", width: 348, height: 360, group: "volume", tones: BOTH, check: true, optics: BAR_AND_BLOCK, name: "playing-volume-unasked-open", volume: "open" },
   { fixture: "playing-no-volume", width: 348, height: 360, group: "volume", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: [{ selector: "[data-volume]", count: 0 }] },
 ];
 

@@ -29,7 +29,7 @@
   import { isPlaying } from "./lib/places";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
-  import { applyState, type Clock, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState } from "./lib/state";
+  import { applyState, type Clock, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState, type WireVolume } from "./lib/state";
   import { createTicker } from "./lib/ticker";
   import {
     compactFor,
@@ -253,14 +253,18 @@
     });
   }
 
-  let loudness = $state<number | null>(null);
-  const loud = new VolumeControl((percent) => invoke<boolean>("set_volume", { percent }), (percent) => (loudness = percent));
+  let loudness = $state<WireVolume | null>(null);
+  const loud = new VolumeControl(
+    (percent) => invoke<boolean>("set_volume", { percent }),
+    () => invoke<number | null>("ask_volume"),
+    (level) => (loudness = level),
+  );
   /** The volume of whoever plays, for the forms that have a place for it: none in the first opening, whose song no player has. */
   const volume = $derived.by((): VolumeFace | null => {
     const level = fixture ? (fixture.onboarding ? null : fixture.volume === undefined ? 62 : fixture.volume) : demo !== null ? null : loudness;
     if (level === null) return null;
-    if (fixture) return { level, held: volumeHeld, step: noop, drag: noop, release: noop, mute: noop };
-    return { level, step: (to) => loud.step(to), drag: (to) => loud.drag(to), release: () => loud.release(), mute: () => loud.mute() };
+    if (fixture) return { level, held: volumeHeld, step: noop, to: noop, drag: noop, release: noop, mute: noop };
+    return { level, step: (by) => loud.step(by), to: (to) => loud.to(to), drag: (to) => loud.drag(to), release: () => loud.release(), mute: () => loud.mute() };
   });
 
   /** "Try again" on lyrics that did not load: the track it was pressed on, from the press until the
