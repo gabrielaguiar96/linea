@@ -762,3 +762,16 @@ async fn the_other_texts_of_a_song_are_looked_for_without_its_guests() {
     let track = NowPlaying { title: "Laundromat (feat. Ana Reis)".into(), artist: "Mara Vale".into(), duration_ms: Some(200_000), ..now_playing() };
     assert_eq!(resolver.resolve(&track.to_request()).await.document.unwrap().catalog_id, Some(2));
 }
+
+/// The song is there in two scripts, so the search says which is sung: the other texts in that one come with it.
+#[tokio::test]
+async fn a_song_in_two_scripts_keeps_the_other_texts_of_what_is_sung() {
+    let (heard, sung, reads) = ("海まで歩いた石鹸の道", "海まで歩いた硝子の道", "umi made aruita garasu no michi");
+    let of = |line, seconds| song("Glass Bee", "Mara Vale", seconds, line);
+    let (url, _) = serve(lrclib_of(vec![of(reads, 230), of(heard, 200), of(sung, 230)])).await;
+    let hit = LrclibProvider::with_base_url(url).fetch(&playing("Glass Bee", "Mara Vale", 200)).await.unwrap().unwrap();
+    let mut lines: Vec<_> = std::iter::once(&hit.document).chain(hit.others.iter().map(|other| &other.document)).map(|document| document.lines[0].text.as_str()).collect();
+    assert_eq!(lines.remove(0), heard);
+    lines.sort();
+    assert_eq!(lines, [reads, sung]);
+}

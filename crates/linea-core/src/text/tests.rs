@@ -142,3 +142,10 @@ fn a_joiner_that_shapes_what_is_written_stays() {
         assert_eq!(visible(name), name, "{name:?}");
     }
 }
+
+#[test]
+fn two_texts_share_the_same_however_hangul_is_spaced() {
+    let (one, other) = ("푸른 바다 위를 걸어가는 너의 노래 소리가 들려", "푸른바다 위를걸어가는 너의노래 소리가들려");
+    assert_eq!(overlap(one, other), 1.0);
+    assert!(overlap(one, "비누 가게 앞에 초콜릿을 파는 사람과 세탁소의 불빛") < 0.1);
+}

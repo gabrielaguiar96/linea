@@ -997,6 +997,44 @@ mod resolver_tests {
         assert_eq!((out.origin, out.elapsed_ms), (ResolutionOrigin::Lrclib, 0));
     }
 
+    /// The times choose between two records of one text. NetEase's do not put a text written wrong in the place of LRCLIB's: the
+    /// captions or the audio give the times, and nothing puts a text right.
+    #[tokio::test(start_paused = true)]
+    async fn a_text_written_wrong_does_not_win_by_its_times() {
+        let of = |source: &str, line: &str, seconds: u64| {
+            let mut found = worded(source, &[SHARED, line]);
+            found.document.length_ms = Some(seconds * 1000);
+            found
+        };
+        let resolve = |lrclib: ProviderHit, netease: ProviderHit, ytm: Option<ProviderHit>, after_ms: u64| async move {
+            with_ytm(StaticProvider("lrclib", Some(lrclib)), StaticProvider("netease", Some(netease)), (ytm, after_ms), Some("lineaTest01")).await.0
+        };
+        // What plays is 214 s long.
+        for ytm in [SUNG, HEARD] {
+            let says = || Some(worded("ytm", &[SHARED, ytm]));
+            let out = resolve(of("lrclib", SUNG, 190), of("netease", HEARD, 214), says(), 900).await;
+            assert_eq!((sung(&out), out.elapsed_ms), (ytm == SUNG, 900), "{ytm}");
+        }
+        // Of two written right, the one with the times.
+        let both = ProviderHit { others: vec![of("lrclib", SUNG, 190), of("lrclib", &format!("{SUNG} oh"), 214)], ..of("lrclib", HEARD, 214) };
+        let out = resolve(both, of("netease", HEARD, 214), Some(worded("ytm", &[SHARED, SUNG])), 0).await;
+        assert_eq!((sung(&out), out.document.unwrap().length_ms), (true, Some(214_000)));
+        // "I AM" (2026-12-27): "stage" and "스테이지" are a dispute too, so the other texts do not take the place of one that has the times.
+        let plain = |mut found: ProviderHit| {
+            found.document = found.document.untimed();
+            found
+        };
+        for other in [of("lrclib", SUNG, 190), plain(of("lrclib", SUNG, 214))] {
+            let out = resolve(ProviderHit { others: vec![other], ..of("lrclib", HEARD, 214) }, of("netease", SUNG, 190), Some(worded("ytm", &[SHARED, SUNG])), 0).await;
+            assert_eq!((sung(&out), out.document.unwrap().synced), (false, true));
+        }
+        // Nobody says which, or not in time: the times choose, as between two records of one text, which wait for nobody.
+        let out = resolve(of("lrclib", SUNG, 190), of("netease", HEARD, 214), None, 60_000).await;
+        assert_eq!((out.origin, out.elapsed_ms), (ResolutionOrigin::NetEase, 2_300));
+        let out = resolve(of("lrclib", SUNG, 190), of("netease", SUNG, 214), None, 60_000).await;
+        assert_eq!((out.origin, out.elapsed_ms), (ResolutionOrigin::NetEase, 0));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn only_lrclib_results_are_cached() {
         let (r, dir) = resolver(StaticProvider("lrclib", None), StaticProvider("netease", hit("netease")));
