@@ -173,7 +173,7 @@ pub async fn resize_window(window: Window, width: f64, height: f64, way: Option<
             return Ok(has);
         }
     }
-    let landed = resize(&window, Size { width, height }).await.map_err(|error| error.to_string());
+    let landed = or_whole(&window, resize(&window, Size { width, height }).await);
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;
     landed
@@ -197,6 +197,8 @@ pub fn give(window: &Window, size: Size) -> tauri::Result<()> {
 async fn land(window: &Window, size: Size, content: Size) -> tauri::Result<(Size, Frame)> {
     let before = window_frame(window)?;
     outline(window, Some(content))?;
+    #[cfg(target_os = "linux")]
+    crate::outline::asks(window)?;
     give(window, size)?;
     // Hidden, GTK takes it only when it is shown: nothing to wait for, and its place is what the size asked for makes it.
     let waits = cfg!(target_os = "linux") && !window.is_visible()?;
@@ -253,7 +255,7 @@ pub async fn stretch_window(window: Window, content: Size, to: Size) -> Result<W
             return Err("refused".into());
         }
     }
-    let way = stretch(&window, content, to).await.map_err(|error| error.to_string());
+    let way = or_whole(&window, stretch(&window, content, to).await);
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;
     way
@@ -290,6 +292,14 @@ fn outline(_window: &Window, _content: Option<Size>) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     crate::outline::set(_window, _content)?;
     Ok(())
+}
+
+/// A size that failed leaves no way under it: the window is all content again.
+fn or_whole<T>(window: &Window, sized: tauri::Result<T>) -> Result<T, String> {
+    if sized.is_err() {
+        let _ = outline(window, None);
+    }
+    sized.map_err(|error| error.to_string())
 }
 
 /// What the page draws of the window at this step of its way, where the desktop frames it ([`framed`]); with none, all of it:
