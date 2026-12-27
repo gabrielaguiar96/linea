@@ -30,11 +30,9 @@ const SLEPT_MS: u64 = 2_000;
 const DOCUMENTS: u32 = 4;
 /// A song that played for this long came back for good.
 const PLAYED_MS: u64 = 5_000;
-/// How long a song has played before the page is told of the next one: a person going from song to song asks for none of
-/// the ones in between, and the one that plays has what it needs first.
+/// How long a song has played, and the same one has come next, before the page is told of that one: a person going from
+/// song to song, or changing the queue, asks YouTube for none of the ones in between.
 const AHEAD_MS: u64 = 1_000;
-/// The page is told of it again this often: what it has ready it lets go of in time, and with it still there it does nothing.
-const AHEAD_AGAIN_MS: u64 = 5 * 60_000;
 /// Around the end of a song the page is read this often: until its end is known here, nothing sounds.
 pub const LOOK_MS: u64 = 40;
 /// From this long before the end the song is expected at, more than two readings: the first may miss it.
@@ -293,8 +291,12 @@ pub struct Driver {
     playing_since: Option<u64>,
     /// When the song that plays comes to its end, by the last reading.
     ends_at: Option<u64>,
-    /// The song the page was last told to have ready since it was given one, and when.
-    ahead: Option<(String, u64)>,
+    /// The song that comes next, and since when.
+    next: Option<(String, u64)>,
+    /// The video of the last `Load`.
+    song: String,
+    /// The songs the page was told to have ready since that one came: each of them once, whatever became of it.
+    told: Vec<String>,
     orders: u64,
     listens: bool,
 }
@@ -337,7 +339,9 @@ impl Driver {
             adrift: false,
             playing_since: None,
             ends_at: None,
-            ahead: None,
+            next: None,
+            song: String::new(),
+            told: Vec::new(),
             orders: 0,
             listens: false,
         }
@@ -369,15 +373,18 @@ impl Driver {
         self.ends_at.is_some_and(|at| now_ms + END_NEAR_MS >= at && now_ms < at + END_LATE_MS)
     }
 
-    /// The page is told of `next`, the song that comes after the one that plays, to have it ready.
+    /// The page is told of `next`, the song that comes after the one that plays, to have it ready. That is a request to YouTube
+    /// which the song's own load then does without, so it is made once: one refused is not asked for again until its turn.
     pub fn prepares(&mut self, next: Option<String>, now_ms: u64) -> Option<Effect> {
-        let next = next.filter(|_| self.playing_since.is_some_and(|since| now_ms - since >= AHEAD_MS))?;
-        if self.ahead.as_ref().is_some_and(|(id, at)| *id == next && now_ms - at < AHEAD_AGAIN_MS) {
+        if self.next.as_ref().map(|(id, _)| id) != next.as_ref() {
+            self.next = next.map(|id| (id, now_ms));
+        }
+        let (next, since) = self.next.as_ref()?;
+        if now_ms - self.playing_since?.max(*since) < AHEAD_MS || self.told.contains(next) {
             return None;
         }
-        let words = format!("prepare({})", serde_json::Value::from(next.as_str()));
-        self.ahead = Some((next, now_ms));
-        Some(Effect::Tell(words))
+        self.told.push(next.clone());
+        Some(Effect::Tell(format!("prepare({})", serde_json::Value::from(next.as_str()))))
     }
 
     /// Whether somebody is signed in to the page that is there now.
@@ -487,7 +494,11 @@ impl Driver {
         let (words, wanted) = match command {
             PlayerCommand::Load { video_id, play, start_ms, load_id } => {
                 (self.load, self.adrift) = (Some(load_id), false);
-                (self.ends_at, self.ahead) = (None, None);
+                self.ends_at = None;
+                if self.song != video_id {
+                    self.told.clear();
+                    self.song.clone_from(&video_id);
+                }
                 (format!("load({}, {play}, {start_ms}, {load_id})", serde_json::Value::from(video_id)), true)
             }
             PlayerCommand::Play => ("play()".into(), self.load.is_some()),
@@ -585,7 +596,10 @@ impl Driver {
         self.asked = None;
         (self.silent, self.strange) = (0, 0);
         self.playing_since = None;
-        (self.ends_at, self.ahead) = (None, None);
+        self.ends_at = None;
+        if page != Page::Called {
+            self.told.clear(); // what it had ready went with its document
+        }
     }
 
     /// The page is gone, or as good as gone. That is a failure to who waits for it; with nothing due it is
@@ -878,25 +892,34 @@ mod tests {
         assert!(!rig.driver.has_account(), "another one is coming");
     }
 
-    #[test]
-    fn the_next_song_is_made_ready_once_this_one_plays_and_again_only_as_it_changes() {
-        let mut rig = Rig::playing();
-        let prepares = |rig: &mut Rig, next: Option<&str>| rig.driver.prepares(next.map(String::from), rig.now.ms);
-        assert_eq!(prepares(&mut rig, Some("b")), None, "this one has only begun");
-        for _ in 0..AHEAD_MS / READ_MS {
-            rig.reads(Some(snapshot()));
+    /// This many reads of the song playing, each with `next` after it; what the page is told of it.
+    fn prepares(rig: &mut Rig, next: Option<&str>, reads: u64) -> Vec<Effect> {
+        let mut told = vec![];
+        for _ in 0..reads {
+            let load_id = rig.driver.load.unwrap_or(7);
+            rig.reads(with(|_, song| song.load_id = load_id));
+            told.extend(rig.driver.prepares(next.map(String::from), rig.now.ms));
         }
-        assert_eq!(prepares(&mut rig, None), None, "nothing comes after it");
-        assert_eq!(prepares(&mut rig, Some("b")), Some(tell("prepare(\"b\")")));
-        assert_eq!(prepares(&mut rig, Some("b")), None, "it was told");
-        assert_eq!(prepares(&mut rig, Some("c")), Some(tell("prepare(\"c\")")), "the queue changed");
-        for _ in 0..AHEAD_AGAIN_MS / READ_MS {
-            assert_eq!(prepares(&mut rig, Some("c")), None);
-            rig.reads(Some(snapshot()));
-        }
-        assert_eq!(prepares(&mut rig, Some("c")), Some(tell("prepare(\"c\")")), "the page may have let go of it");
+        told
+    }
+    const A_WHILE: u64 = AHEAD_MS / READ_MS + 1;
 
-        // Paused, in an ad, on its way or with another document, nothing is asked for of a song that may never be heard.
+    #[test]
+    fn the_next_song_is_made_ready_once_whatever_comes_of_it() {
+        let mut rig = Rig::playing();
+        assert_eq!(prepares(&mut rig, None, A_WHILE), [], "nothing comes after it");
+        assert_eq!(prepares(&mut rig, Some("b"), A_WHILE - 1), [], "it has only come next");
+        assert_eq!(prepares(&mut rig, Some("b"), 5 * 60 * 1_000 / READ_MS), [tell("prepare(\"b\")")], "once in five minutes: the page may have been refused it");
+        // The queue changes: only what stays next for a while is asked for, and never the same one twice.
+        for id in ["c", "d", "e"] {
+            assert_eq!(prepares(&mut rig, Some(id), A_WHILE - 1), []);
+        }
+        assert_eq!(prepares(&mut rig, Some("f"), A_WHILE), [tell("prepare(\"f\")")]);
+        assert_eq!(prepares(&mut rig, Some("b"), 2 * A_WHILE), []);
+    }
+
+    #[test]
+    fn one_that_has_only_begun_or_does_not_play_has_no_next_one_made_ready() {
         type Does = fn(&mut Rig);
         for (does, name) in [
             ((|rig| drop(rig.reads(with(|_, song| song.state = 2)))) as Does, "paused"),
@@ -905,26 +928,35 @@ mod tests {
             (|rig| drop(rig.on(Event::Ended)), "gone"),
         ] {
             let mut rig = Rig::playing();
-            for _ in 0..AHEAD_MS / READ_MS {
-                rig.reads(Some(snapshot()));
-            }
+            assert_eq!(prepares(&mut rig, Some("b"), A_WHILE - 1), []);
             does(&mut rig);
-            assert_eq!(prepares(&mut rig, Some("b")), None, "{name}");
+            rig.now.ms += AHEAD_MS;
+            assert_eq!(rig.driver.prepares(Some("b".into()), rig.now.ms), None, "{name}");
+        }
+        // From song to song, one at a time: the page is asked for none of the ones in between.
+        let mut rig = Rig::playing();
+        for load_id in 8..20 {
+            rig.command(load(load_id));
+            assert_eq!(prepares(&mut rig, Some(&format!("after {load_id}")), A_WHILE - 1), []);
         }
     }
 
     #[test]
-    fn what_was_ready_is_spent_by_the_next_load() {
+    fn what_was_ready_is_spent_by_another_song_and_kept_by_the_same_one_given_back() {
         let mut rig = Rig::playing();
-        let plays = |rig: &mut Rig, load_id| {
-            rig.command(load(load_id));
-            for _ in 0..=AHEAD_MS / READ_MS {
-                rig.reads(with(|_, song| song.load_id = load_id));
-            }
-            rig.driver.prepares(Some("b".into()), rig.now.ms)
+        let mut load_id = 7;
+        let mut gives = |rig: &mut Rig, id: &str| {
+            load_id += 1;
+            rig.command(PlayerCommand::Load { video_id: id.into(), play: true, start_ms: 0, load_id });
+            prepares(rig, Some("b"), 4 * A_WHILE)
         };
-        assert_eq!(plays(&mut rig, 8), Some(tell("prepare(\"b\")")));
-        assert_eq!(plays(&mut rig, 9), Some(tell("prepare(\"b\")")), "b played, and the person went back: it comes next once more");
+        assert_eq!(gives(&mut rig, "a"), [tell("prepare(\"b\")")]);
+        assert_eq!(gives(&mut rig, "a"), [], "asked for again, with b ready still");
+        gives(&mut rig, "b");
+        assert_eq!(gives(&mut rig, "a"), [tell("prepare(\"b\")")], "b played, and the person went back: it comes next once more");
+        // Another document has nothing ready.
+        rig.document("https://music.youtube.com/");
+        assert_eq!(gives(&mut rig, "a"), [tell("prepare(\"b\")")]);
     }
 
     #[test]
