@@ -13,11 +13,26 @@ use crate::window_size::Size;
 
 thread_local! {
     /// What the page draws of the window; `None`, all of it. GTK's thread alone, as the others.
-    static CONTENT: Cell<Option<Size>> = const { Cell::new(None) };
+    static CONTENT: Cell<Option<Content>> = const { Cell::new(None) };
     /// What was last said to be past it, at the right and at the foot.
     static SAID: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     /// What was, when the window asked for another size, until it has it.
     static HELD: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+}
+
+/// The page says a step before it draws it, and what GTK draws meanwhile still has the one before: the border goes around what
+/// both have, so that there is never an empty stretch inside it.
+#[derive(Clone, Copy)]
+struct Content {
+    last: Size,
+    drawn: Size,
+}
+
+impl Content {
+    fn after(before: Option<Content>, now: Size) -> Self {
+        let last = before.map_or(now, |before| before.last);
+        Self { last: now, drawn: Size { width: last.width.min(now.width), height: last.height.min(now.height) } }
+    }
 }
 
 fn told() -> bool {
@@ -57,7 +72,7 @@ fn after_drawings(window: &gtk::ApplicationWindow) {
     let window = window.clone();
     clock.connect_after_paint(move |_| {
         if let (Some(content), Some(surface)) = (CONTENT.get(), window.window()) {
-            let past = beyond((surface.width(), surface.height()), content);
+            let past = beyond((surface.width(), surface.height()), content.drawn);
             say(Some(surface), past);
         }
     });
@@ -85,7 +100,7 @@ pub fn set(window: &Window, content: Option<Size>) -> tauri::Result<()> {
     }
     let main = window.clone();
     window.run_on_main_thread(move || {
-        CONTENT.set(content);
+        CONTENT.set(content.map(|now| Content::after(CONTENT.get(), now)));
         if content.is_none() {
             say(main.gtk_window().ok().and_then(|window| window.window()), (0, 0));
         }
@@ -101,6 +116,10 @@ mod tests {
         let size = |width, height| Size { width, height };
         assert_eq!(beyond((960, 600), size(400.0, 600.0)), (560, 0));
         assert_eq!(beyond((960, 600), size(720.4, 92.0)), (239, 508));
+        // Growing to 440 and shrinking to 420, it is around what is surely drawn.
+        let first = Content::after(None, size(400.0, 600.0));
+        let grows = Content::after(Some(first), size(440.0, 500.0));
+        assert_eq!([first, grows, Content::after(Some(grows), size(420.0, 520.0))].map(|content| beyond((960, 600), content.drawn)), [(560, 0), (560, 100), (540, 100)]);
         // A window that is smaller by now has nothing past it.
         assert_eq!(beyond((400, 64), size(960.0, 600.0)), (0, 0));
     }
