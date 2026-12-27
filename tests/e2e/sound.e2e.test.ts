@@ -63,8 +63,8 @@ async function says(...argv: string[]) {
 async function whyNothing(sinceMs: number) {
   const parts = heard.filter(({ atMs }) => atMs >= sinceMs);
   const [streams, links] = [await says("pactl", "list", "sink-inputs"), await says("pw-link", "-l")];
-  const media = await page<{ paused: boolean; muted: boolean; timeS: number; ready: number; error: string | null; audioBytes?: number }>(
-    `(({ paused, muted, currentTime, readyState, error, webkitAudioDecodedByteCount }) => ({ paused, muted, timeS: currentTime, ready: readyState, error: error && error.code + ": " + error.message, audioBytes: webkitAudioDecodedByteCount }))(${VIDEO})`,
+  const media = await page<{ paused: boolean; muted: boolean; timeS: number; ready: number; error: string | null }>(
+    `(({ paused, muted, currentTime, readyState, error }) => ({ paused, muted, timeS: currentTime, ready: readyState, error: error && error.code + ": " + error.message }))(${VIDEO})`,
   ).catch((error) => String(error));
   const why =
     parts.length === 0
@@ -72,7 +72,7 @@ async function whyNothing(sinceMs: number) {
       : streams.startsWith("pactl failed")
         ? "the sound server does not answer"
         : streams === ""
-          ? "the page has no stream in the sound server: WebKit gives it no audio (a decoder that is missing? the media's own error?)"
+          ? `the page has no stream in the sound server${typeof media === "object" && media.ready === 0 && !media.error ? ": its media never loaded, with no error, as without GStreamer's opusparse (gstreamer1.0-plugins-bad)" : ""}`
           : /Corked: yes|Mute: yes/.test(streams)
             ? "the page's stream is there, paused or muted"
             : "the page's stream is there, to be heard, and gives silence alone";

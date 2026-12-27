@@ -209,10 +209,11 @@ jobs:
         env:
           LINEA_E2E_OPENING: "1"
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/opening.e2e.test.ts"
-      # Ubuntu 24.04's PipeWire is of those that lose a song (src-tauri/src/ytmusic/output.rs).
+      # Ubuntu 24.04's PipeWire is of those that lose a song (src-tauri/src/ytmusic/output.rs). GStreamer's plugins are the
+      # .deb's own (tauri.linux.conf.json): without -bad's opusparse WebKit gives a WebM/Opus source no sound, and no error.
       - if: ${{ matrix.suite == 'sound' }}
         timeout-minutes: 15
-        run: bash scripts/ci/apt.sh pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils gcc libc6-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+        run: bash scripts/ci/apt.sh pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils gcc libc6-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
       - name: What comes out of the computer, end-to-end (Xvfb; a sound server of its own, whose one output leads nowhere)
         if: ${{ matrix.suite == 'sound' }}
         timeout-minutes: 5
