@@ -94,14 +94,21 @@ impl<M: Mixer> Volume<M> {
         }
     }
 
+    /// What is known of `app`: nothing, when it is not the one that was last looked at.
+    pub(crate) fn of(&self, app: &M::App) -> Option<Loudness> {
+        let state = self.lock();
+        (state.app.as_ref() == Some(app)).then_some(state.known).flatten()
+    }
+
     /// The app of now and what is known of it.
     fn known(&self) -> Option<(M::App, Loudness)> {
         let (app, _) = (self.who)()?;
-        let state = self.lock();
-        (state.app.as_ref() == Some(&app)).then_some(state.known).flatten().map(|known| (app, known))
+        let known = self.of(&app)?;
+        Some((app, known))
     }
 
-    pub(crate) fn get(&self) -> Option<Loudness> {
+    #[cfg(test)]
+    fn get(&self) -> Option<Loudness> {
         self.known().map(|(_, known)| known)
     }
 
@@ -119,6 +126,7 @@ impl<M: Mixer> Volume<M> {
 
     /// Plays this loud from now on, where the level is known: it asks the person nothing.
     pub(crate) fn set(&self, percent: u8) -> bool {
+        let percent = percent.min(100);
         let Some((app, Loudness::At(_))) = self.known() else { return false };
         self.lock().asked += 1;
         let took = self.mixer.write(&app, percent);
@@ -252,7 +260,7 @@ mod tests {
         // Another one: at once, and nothing of the last is said of it.
         *desk.says.lock().unwrap() = Some(Reading::Silent);
         *plays.lock().unwrap() = Some(("b", true));
-        assert_eq!(volume.get(), None);
+        assert_eq!((volume.get(), volume.of(&"a"), volume.of(&"b")), (None, Some(At(40)), None));
         volume.look(8_800);
         assert_eq!((desk.did(), volume.get()), (vec!["read b".to_string()], None));
         *plays.lock().unwrap() = None;
@@ -283,8 +291,8 @@ mod tests {
         assert!(desk.did().iter().all(|did| did == "read a"), "nothing was asked by itself");
         *desk.answers.lock().unwrap() = Some(Reading::At(62));
         assert_eq!((volume.ask(), volume.get(), volume.ask()), (Some(62), Some(At(62)), Some(62)));
-        assert!(volume.set(30));
-        assert_eq!((desk.did(), volume.get()), (vec!["ask a".to_string(), "write a 30".to_string()], Some(At(30))));
+        assert!(volume.set(30) && volume.set(130));
+        assert_eq!((desk.did(), volume.get()), (vec!["ask a".to_string(), "write a 30".to_string(), "write a 100".to_string()], Some(At(100))));
     }
 
     #[test]

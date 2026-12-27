@@ -130,10 +130,15 @@ pub trait NowPlayingSource: Send + Sync {
     fn release(&self) -> bool {
         false
     }
-    /// How loud the player whose track this is plays. `None`: it takes no volume from Linea, and the
-    /// screens have no control for it. Which players do is a fixed table of each source's, never found out by trying.
+    /// [`current`](Self::current), and how loud that very player plays: read together, since the track may be another's by
+    /// the next call. `None` for the volume: it takes none from Linea, and the screens have no control for it. Which players
+    /// do is a fixed table of each source's, never found out by trying.
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        (self.current(), None)
+    }
+    /// The volume alone.
     fn volume(&self) -> Option<Loudness> {
-        None
+        self.with_volume().1
     }
     /// The person used the volume of a player whose level nobody knows ([`Loudness::Unasked`]): how loud it is, once they
     /// let Linea read it, however long they take. `None` when they do not. One that is known asks nothing.

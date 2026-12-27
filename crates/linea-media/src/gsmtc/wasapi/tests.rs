@@ -54,7 +54,11 @@ fn the_mixer_turns_every_session_of_an_app_and_of_no_other() {
     // Nobody else's was touched, and nobody else's is read as ours.
     assert_eq!(WindowsMixer.read(&App::File("linea-nobody.exe".into())), Reading::Closed);
     assert!(!WindowsMixer.write(&App::File("linea-nobody.exe".into()), 5));
+    // With both paused, the loudest of the two. (One whose sound was let go stays as a paused one while its process lives.)
+    unsafe { one.Stop().unwrap() };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(sessions(&own).unwrap().iter().all(|(_, active)| !active));
+    assert_eq!(WindowsMixer.read(&own), Reading::At(80));
     // As it was found: Windows remembers an app's.
     assert!(WindowsMixer.write(&own, 100));
-    unsafe { one.Stop().unwrap() };
 }

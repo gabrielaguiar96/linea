@@ -16,6 +16,9 @@ pub use dbus_io::MprisSource;
 #[cfg(target_os = "linux")]
 pub(crate) use dbus_io::connect;
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
 use linea_core::playback::NowPlaying;
 
 /// `Properties.GetAll("org.mpris.MediaPlayer2.Player")`, flattened to what the clock and the
@@ -58,6 +61,60 @@ pub(crate) fn volume_of(source: &str, props: &MprisPlayerProps) -> Option<u8> {
     let label = source.strip_prefix(SOURCE_PREFIX)?.to_ascii_lowercase();
     let takes = props.can_control && !NO_VOLUME.iter().any(|name| label.starts_with(name));
     props.volume.filter(|volume| takes && volume.is_finite()).map(|volume| (volume.clamp(0.0, 1.0) * 100.0).round() as u8)
+}
+
+/// How loud each player that takes a volume plays, by its source. One that does not answer keeps its last.
+#[derive(Clone, Default)]
+pub(crate) struct Volumes(Arc<Mutex<Levels>>);
+
+#[derive(Default)]
+struct Levels {
+    of: HashMap<String, u8>,
+    /// One more at each change the person asks for: a read that began before it says how it was, and is dropped.
+    asked: u64,
+}
+
+impl Volumes {
+    fn lock(&self) -> MutexGuard<'_, Levels> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn of(&self, source: &str) -> Option<u8> {
+        self.lock().of.get(source).copied()
+    }
+
+    /// For a read that begins now ([`read`](Self::read)).
+    pub(crate) fn asked(&self) -> u64 {
+        self.lock().asked
+    }
+
+    /// What the player of `source` answered to a read that began at `asked`.
+    pub(crate) fn read(&self, source: &str, props: &MprisPlayerProps, asked: u64) {
+        let mut levels = self.lock();
+        if levels.asked != asked {
+            return;
+        }
+        match volume_of(source, props) {
+            Some(volume) => drop(levels.of.insert(source.into(), volume)),
+            None => drop(levels.of.remove(source)),
+        }
+    }
+
+    /// The player of `source`, if it takes a volume, is told by `tells` to play this loud, 100 at most. Whether it was.
+    pub(crate) fn turn(&self, source: &str, percent: u8, tells: impl FnOnce(u8) -> bool) -> bool {
+        let percent = percent.min(100);
+        if self.of(source).is_none() {
+            return false;
+        }
+        let told = tells(percent);
+        let mut levels = self.lock();
+        // A read that began before now, even with the player already told, may have come before it did it.
+        levels.asked += 1;
+        if told {
+            levels.of.insert(source.into(), percent);
+        }
+        told
+    }
 }
 
 fn trimmed(value: Option<&str>) -> Option<String> {

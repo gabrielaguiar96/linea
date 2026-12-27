@@ -524,6 +524,21 @@ impl Inner {
         self.freeze(now_ms);
     }
 
+    /// The current item at its last report ([`YouTubePlayer::current`]).
+    fn now_playing(&self) -> Option<NowPlaying> {
+        let last = self.last.as_ref()?;
+        let item = self.queue.items.get(self.queue.current?)?;
+        Some(NowPlaying {
+            duration_ms: item.duration_ms.or(last.duration_ms.filter(|&d| d > 0)),
+            position_ms: last.position_ms,
+            position_at_ms: last.position_at_ms,
+            // A stalled PLAYING, or an ad, holds the clock: the content is not moving.
+            playing: last.state == ReportedState::Playing && !self.stalled,
+            rate_permille: last.rate_permille,
+            ..item.track()
+        })
+    }
+
     /// The session whose player is waited for.
     fn awaits(&self) -> Option<u64> {
         (self.shown && !self.frame_ready && !self.engine_failed).then_some(self.session)
@@ -1411,23 +1426,11 @@ impl NowPlayingSource for YouTubePlayer {
     /// The current item at its last report, or where it was left before any (`Inner::hold`). `None` with nothing in the
     /// queue, and with the mode closed by `hide` or not opened yet.
     fn current(&self) -> Option<NowPlaying> {
-        self.step(|inner, _| {
-            let last = inner.last.as_ref()?;
-            let item = inner.queue.items.get(inner.queue.current?)?;
-            Some(NowPlaying {
-                duration_ms: item.duration_ms.or(last.duration_ms.filter(|&d| d > 0)),
-                position_ms: last.position_ms,
-                position_at_ms: last.position_at_ms,
-                // A stalled PLAYING, or an ad, holds the clock: the content is not moving.
-                playing: last.state == ReportedState::Playing && !inner.stalled,
-                rate_permille: last.rate_permille,
-                ..item.track()
-            })
-        })
+        self.with_volume().0
     }
 
-    fn volume(&self) -> Option<Loudness> {
-        self.step(|inner, _| Some(Loudness::At(inner.volume)))
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        self.step(|inner, _| (inner.now_playing(), Some(Loudness::At(inner.volume))))
     }
 
     fn set_volume(&self, percent: u8) -> bool {

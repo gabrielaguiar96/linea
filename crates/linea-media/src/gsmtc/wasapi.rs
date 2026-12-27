@@ -2,13 +2,13 @@
 use windows::core::{Interface, Result, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Media::Audio::{
-    eRender, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::Storage::Packaging::Appx::GetPackageFamilyName;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 
-use super::mixer::{loudness, told, App, Session};
+use super::mixer::{loudness, sounds, told, App, Session};
 use crate::volume::{Mixer, Reading};
 
 /// COM on this thread, for as long as it lives. On one that already has it in another way, that one does.
@@ -64,7 +64,8 @@ impl Drop for Process {
     }
 }
 
-/// The volume of each session of `app`, and whether it sounds. A device or a session that goes away meanwhile is left out.
+/// The volume of each session of `app`, and whether it sounds. One that is over ([`sounds`]), and a device or a session that
+/// goes away meanwhile, are left out.
 fn sessions(app: &App) -> Result<Vec<(ISimpleAudioVolume, bool)>> {
     let mut of_app = Vec::new();
     // SAFETY: COM calls on interfaces this thread made, each checked.
@@ -79,8 +80,8 @@ fn sessions(app: &App) -> Result<Vec<(ISimpleAudioVolume, bool)>> {
                 // 0: the system's own sounds.
                 let Some(process) = (id != 0).then(|| Process::open(id)).flatten() else { continue };
                 if app.has(&process.path(), process.family().as_deref()) {
-                    let sounds = control.GetState().is_ok_and(|state| state == AudioSessionStateActive);
-                    if let Ok(volume) = control.cast() {
+                    let sounds = control.GetState().ok().and_then(|state| sounds(state.0));
+                    if let (Some(sounds), Ok(volume)) = (sounds, control.cast()) {
                         of_app.push((volume, sounds));
                     }
                 }
