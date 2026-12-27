@@ -112,6 +112,16 @@ person wrote for the video, only correct their timing.
   the system nothing of what a page that keeps nothing plays, and that is what the page of a run is there without it.
   `LINEA_E2E_PART=2/4` runs the second of four parts of it (`tests/e2e/parts.ts`), which is how the CI divides it among
   machines: a test of this suite starts from `reset()` and counts on nothing of the one before it.
+- What comes out of the computer (Linux; its own app instance, with a sound server of the run's own whose one output leads
+  nowhere, `scripts/headless/sound.sh`: nothing sounds, and nothing of the computer's is reached): a song that the server lost is
+  put anew in the output, by the rule of `src-tauri/src/ytmusic/output.rs`. It needs PipeWire up to 1.0, WirePlumber 0.4,
+  pipewire-pulse, `pactl` and `cc`, as in Ubuntu 24.04:
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_SOUND=1 LINEA_HEADLESS_SOUND=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/sound.e2e.test.ts"
+  ```
 - The network gone and back, as the system says it (Linux; its own app instance, in a network of its own by a user namespace,
   whose only route the test takes away: nothing of the machine's changes. Run by hand, not in CI):
   ```sh

@@ -7,6 +7,7 @@
 //   load(id, play, startMs, loadId)  a song, playing or waiting at `startMs`
 //   again(loadId)                    the same load once more; see below
 //   play() pause() seek(ms) stop()   of that song; after `stop` there is none
+//   anew()                           what plays, the song or an ad, goes on from where it is, put anew in the system's output
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
@@ -501,6 +502,12 @@ window.__linea = {
   pause: () => tick({ pause: {} }),
   seek: (ms) => tick({ seek: { atS: ms / 1000 } }),
   stop: () => tick({ stop: {} }),
+  // WebKit's own seek, and not the player's: it empties what the output had, even to where it is, and in an ad too. No more
+  // is known to do that and keep the song: a pause does not (output.rs).
+  anew() {
+    const video = player()?.querySelector("video");
+    if (video) video.currentTime = video.currentTime;
+  },
 
   only(on, radius, clip) {
     isolates = on;

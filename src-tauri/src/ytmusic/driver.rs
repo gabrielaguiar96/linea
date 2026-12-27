@@ -4,7 +4,7 @@ use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
 use tauri::{PhysicalSize, Url};
 
 use super::place::{bounds, place, Bounds, Kept, Rect};
-use super::reading::{Failure, Reader, Snapshot};
+use super::reading::{state, Failure, Reader, Snapshot};
 
 /// The page is read this often.
 pub const READ_MS: u64 = 250;
@@ -58,6 +58,9 @@ pub enum Event {
     Awaited,
     /// Linea's window is in view again.
     Seen,
+    /// The page plays, and nothing of it comes out of the computer (output.rs).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Unheard,
     /// Every [`READ_MS`], while the driver [`listens`](Driver::listens).
     Tick,
     /// What the page said to the `Effect::Read` of this `turn`; `None` when that was no snapshot.
@@ -345,6 +348,12 @@ impl Driver {
         self.playing_since.is_some()
     }
 
+    /// Whether the page plays, the song or an ad, by the last it said.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn plays(&self) -> bool {
+        self.page == Page::Ready && self.last.as_ref().and_then(|page| page.song.as_ref()).is_some_and(|song| state(song.state) == ReportedState::Playing)
+    }
+
     /// Whether somebody is signed in to the page that is there now.
     pub fn has_account(&self) -> bool {
         hears(self.page) && self.last.as_ref().is_some_and(|page| page.signed_in)
@@ -399,6 +408,8 @@ impl Driver {
                 }
             }
             Event::Seen => self.looked_at(now, &mut fx),
+            Event::Unheard if self.plays() => fx.push(Effect::Tell("anew()".into())),
+            Event::Unheard => {}
             Event::Awaited if now.wants.awaits.is_some() => self.happens(Happens::Needed, None, now, &mut fx),
             Event::Awaited => {}
             Event::Tick => self.tick(now, &mut fx),
@@ -1282,6 +1293,24 @@ mod tests {
     }
 
     #[test]
+    fn what_plays_and_is_not_heard_is_put_anew_in_the_output_and_nothing_else_is() {
+        let mut rig = Rig::playing();
+        assert!(rig.driver.plays());
+        assert_eq!(rig.on(Event::Unheard), [tell("anew()")]);
+        rig.reads(with(|_, song| song.ad = true));
+        assert!(rig.driver.plays(), "an ad is to be heard too");
+        for state in [-1, 0, 2, 3, 5] {
+            rig.reads(with(|_, song| song.state = state));
+            assert!(!rig.driver.plays(), "{state}");
+            assert_eq!(rig.on(Event::Unheard), [], "{state}");
+        }
+        for mut rig in [Rig::new(), Rig::ready(), Rig::asleep()] {
+            assert!(!rig.driver.plays());
+            assert_eq!(rig.on(Event::Unheard), []);
+        }
+    }
+
+    #[test]
     fn a_page_that_sleeps_with_its_song_paused_wakes_up_when_it_is_needed() {
         type Wants = fn(&mut Rig) -> Vec<Effect>;
         let play: Wants = |rig| {
@@ -1696,6 +1725,7 @@ mod tests {
             Event::Prepare,
             Event::Awaited,
             Event::Seen,
+            Event::Unheard,
             Event::Tick,
             Event::Answer { turn: 0, page: None },
             Event::Answer { turn: 0, page: Some(idle()) },

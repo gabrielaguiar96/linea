@@ -210,7 +210,7 @@ fn error_for(status: &str) -> u16 {
 }
 
 /// An undocumented state reads as unstarted, never as playing.
-fn state(state: i64) -> ReportedState {
+pub(super) fn state(state: i64) -> ReportedState {
     match state {
         0 => ReportedState::Ended,
         1 => ReportedState::Playing,

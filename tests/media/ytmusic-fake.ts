@@ -34,6 +34,8 @@ export interface PageVideo {
   refusals?: number;
   /** It has audio, the page's own: `fixtures/sync-fixture.webm`. */
   sings?: boolean;
+  /** It is heard: a tone all along (`fixtures/tone-60.webm`), in the player's own `<video>`. */
+  sounds?: boolean;
   /** Its `SourceBuffer`'s, when not "segments": the times are not the song's any more. */
   mode?: "sequence";
   /** It stays unstarted for good. */
@@ -355,6 +357,8 @@ export const SONG_PIECES: Uint8Array<ArrayBuffer>[] = (() => {
   return cuts.map((from, n) => new Uint8Array(file.subarray(from, cuts[n + 1])));
 })();
 
+/** The song that `sounds` (scripts/fixtures/make-tone-webm.sh). */
+const TONE = readFileSync(join(import.meta.dir, "fixtures/tone-60.webm"));
 const SCRIPT = readFileSync(join(import.meta.dir, "ytmusic-fake-page.js"), "utf8");
 const html = (body: string) => new Response(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>YouTube Music</title></head><body>${body}</body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 /** JSON inside a script of the page. */
@@ -434,6 +438,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/fake/stream") return new Response(null, { status: down ? 503 : 204 });
         const piece = /^\/fake\/song\/(\d+)$/.exec(url.pathname);
         if (piece) return SONG_PIECES[Number(piece[1])] ? new Response(SONG_PIECES[Number(piece[1])]) : new Response(null, { status: 404 });
+        if (url.pathname === "/fake/tone.webm") return new Response(TONE);
         if (url.pathname === "/tone.wav") return waveAnswer(req, tone);
         if (url.pathname === "/frame") return html("<p>A frame</p>");
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);

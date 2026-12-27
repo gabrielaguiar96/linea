@@ -1,7 +1,7 @@
 // The script of the fake YouTube Music page (ytmusic-fake.ts): a `#movie_player` that misbehaves the way the
 // real one was measured to (docs/spikes/ytmusic/results.md), and as much of the page around it as Linea uses.
 // The page puts its data in `window.ytmusicFake` first (`PageData` in ytmusic-fake.ts). It needs no network but
-// its own `fetch`, and no real media: the clock is `Date.now()`, and the frame count is made up from it.
+// its own `fetch`, and no real media (but for a song that `sounds`): the clock is `Date.now()`, and the frame count is made up from it.
 //
 // What it does, with the times measured:
 // - a load while something plays: 2 and -1 still under the old id (45 ms), 3 under the new one (60 ms), -1 and
@@ -193,7 +193,33 @@
     }, { once: true });
   };
   let sings = false; // the song's own source is there
-  const position = () => (since === null ? base : Math.min(current.durationS, base + ((Date.now() - since) / 1000) * rate));
+  /** With `sounds`, the song is the player's own `<video>`, as the real page's is: a tone, WebM/Opus in a media source, heard, whose
+   *  clock is the song's. Of any other the element only says what it would. */
+  let own = null; // what the browser itself has of the element, under what it says here
+  let sounding = null; // the load whose tone is in the element
+  const sound = () => {
+    if (sounding === turn) return void video.play();
+    const mine = (sounding = turn);
+    own ??= Object.fromEntries(["currentTime", "paused", "readyState", "videoWidth", "videoHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(name.startsWith("video") ? HTMLVideoElement.prototype : HTMLMediaElement.prototype, name)]));
+    const source = new MediaSource();
+    source.addEventListener("sourceopen", async () => {
+      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
+      const tone = await (await fetch("/fake/tone.webm")).arrayBuffer();
+      if (mine !== sounding) return;
+      buffer.addEventListener("updateend", () => source.readyState === "open" && source.endOfStream(), { once: true });
+      buffer.appendBuffer(tone);
+    }, { once: true });
+    video.src = URL.createObjectURL(source);
+    own.currentTime.set.call(video, base);
+    void video.play();
+  };
+  const hush = () => {
+    if (sounding === null) return;
+    sounding = null;
+    video.removeAttribute("src");
+    video.load();
+  };
+  const position = () => (sounding !== null ? own.currentTime.get.call(video) : since === null ? base : Math.min(current.durationS, base + ((Date.now() - since) / 1000) * rate));
   const hold = () => {
     if (since === null) return;
     frames += Math.floor((position() - base) * FPS);
@@ -259,6 +285,7 @@
     sings = true;
     playsOnce = true;
     publish(current.channel, current.title);
+    if (current.sounds && !pausedWhileLoading) sound();
     set(pausedWhileLoading ? S.PAUSED : S.PLAYING);
   };
   /** The video is in the player, and nothing is wrong with it: it starts. */
@@ -280,6 +307,7 @@
   };
   const take = (videoId, startS) => {
     hold();
+    hush();
     current = videos.get(videoId) || { videoId, title: "", channel: "", durationS: 0, bad: "removed" };
     errorCode = null;
     answered = false;
@@ -426,19 +454,21 @@
       fake.calls.push({ name: "pauseVideo", gesture: fake.gesture() });
       if (ad) return void (!ad.paused && (Object.assign(ad, { paused: true, leftMs: ad.leftMs - (Date.now() - ad.since) }), hear()));
       if (state === S.BUFFERING || !answered) pausedWhileLoading = true;
-      else if (state === S.PLAYING) set(S.PAUSED);
+      else if (state === S.PLAYING) sounding !== null && video.pause(), set(S.PAUSED);
     },
     seekTo(seconds) {
       fake.calls.push({ name: "seekTo", seconds, gesture: fake.gesture() });
       if (ad || current.bad || current.stuck) return;
       hold();
       base = Math.max(0, Math.min(current.durationS, seconds));
+      if (sounding !== null) own.currentTime.set.call(video, base);
       if (state === S.PLAYING) since = Date.now();
       else if (state === S.ENDED || state === S.CUED) plays();
     },
     stopVideo() {
       fake.calls.push({ name: "stopVideo", gesture: fake.gesture() });
       tone?.pause();
+      hush();
       turn += 1;
       if (!fake.signedIn) pageTurn += 1;
       ad = null;
@@ -480,7 +510,7 @@
     readyState: () => (ad?.stalled ? 2 : ad || state === S.PLAYING ? 4 : 0),
     videoWidth: () => (clip() ? 1280 : 0),
     videoHeight: () => (clip() ? 720 : 0),
-  })) Object.defineProperty(video, name, { get, configurable: true });
+  })) Object.defineProperty(video, name, { get: () => (sounding !== null ? own[name].get.call(video) : get()), set: (value) => sounding !== null && own[name].set?.call(video, value), configurable: true });
   let drawn = 0;
   const count = () => (clip() ? frames + (isPlaying() && since !== null ? Math.floor((position() - base) * FPS) : 0) : 0);
   video.getVideoPlaybackQuality = () => {

@@ -33,6 +33,8 @@
 # OSS4 too: they reach ALSA on their own), so the WebKitGTK `autoaudiosink` tries none and falls to
 # `fakesink` (a real video plays, at the clock's pace, and nothing sounds).
 # GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 shows that choice in the app's log.
+#      LINEA_HEADLESS_SOUND=1 gives the app a sound server of the run's own, whose one output leads nowhere, for the
+#      suite that listens to it (sound.sh): still nothing sounds, and nothing of the computer's is reached.
 # The app's whole log goes to target/e2e-logs/ when the run fails, or is stopped, and with LINEA_KEEP_LOG=1 always.
 # Its cache and its config (LINEA_CACHE_DIR, LINEA_CONFIG_DIR: settings, queue, API key) are fresh
 # on every run and gone on exit, so nothing reaches the person's own.
@@ -138,6 +140,10 @@ export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_
 # No accessibility bridge: GTK never looks for the accessibility bus, which this session does not have.
 export NO_AT_BRIDGE=1
 export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
+if [ "${LINEA_HEADLESS_SOUND:-}" = 1 ]; then
+  export GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK#pulsesink:NONE,}"
+fi
+export ROOT LINEA_HEADLESS_SOUND="${LINEA_HEADLESS_SOUND:-}"
 export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}" LINEA_HEADLESS_ONLY="${LINEA_HEADLESS_ONLY:-}"
 
 # In the background, so a signal to this script is met at once and not when the command ends; `<&0` keeps its input.
@@ -154,6 +160,10 @@ setsid dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" 
     done
     return 1
   }
+  if [ "$LINEA_HEADLESS_SOUND" = 1 ]; then
+    . "$ROOT/scripts/headless/sound.sh"
+    sound_start "$LINEA_CACHE_DIR/sound" || exit 3
+  fi
   if [ "$LINEA_HEADLESS_ONLY" != "1" ]; then
     "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
     PID=$!

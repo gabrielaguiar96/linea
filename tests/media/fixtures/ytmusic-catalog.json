@@ -27,6 +27,7 @@
     { "videoId": "lineasyncfx", "title": "Linea sync of its own", "channel": "Linea Sync", "durationS": 44 },
     { "videoId": "lineasyncpl", "title": "Linea sync plain", "channel": "Linea Sync", "durationS": 44 },
     { "videoId": "lineasings5", "title": "Linea sync plain", "channel": "Linea Sync", "durationS": 44, "sings": true, "mode": "sequence" },
+    { "videoId": "lineasounds", "title": "Linea sounds", "channel": "Linea Sounds", "durationS": 60, "kind": "song", "sounds": true },
     { "videoId": "pagelast001", "title": "The last song of the account", "channel": "Page queue", "durationS": 20 },
     { "videoId": "pagenext001", "title": "The next song of the page", "channel": "Page queue", "durationS": 20 }
   ],
