@@ -4,11 +4,13 @@
   import { onDestroy, onMount, type Snippet, untrack } from "svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
-  import { TOP_BAR } from "../lib/look";
+  import { ENDS, TOP_BAR, TRANSPORT } from "../lib/look";
+  import { pillOver, transportWidth } from "../lib/places";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import StateMessage from "../lib/StateMessage.svelte";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import Transport from "../lib/Transport.svelte";
+  import Volume, { type VolumeFace } from "../lib/Volume.svelte";
   import type { SearchResult, WirePlayer } from "../lib/state";
   import { createSearchSession, type SearchView } from "../player/search";
   import { VIDEO_RADIUS } from "../player/layout";
@@ -38,6 +40,7 @@
     given = null,
     panel = undefined,
     song,
+    volume = null,
     onPlayed,
     onSong,
     onAccount,
@@ -59,6 +62,8 @@
     panel?: Snippet;
     /** What plays, or waits, in any player. `coverComes`: its cover is not here yet. */
     song: { title: string; artist: string; cover: string | null; coverComes: boolean; isPlaying: boolean; positionMs: number; durationMs: number } | null;
+    /** Its player's volume, before the transport as in the bar; the queue's button is the window's bar's here. */
+    volume?: VolumeFace | null;
     /** The song that plays now, or is about to. */
     onPlayed: (videoId: string | null) => void;
     /** Back to the song's own screen. */
@@ -73,6 +78,12 @@
   } = $props();
 
   const offline = untrack(() => given !== null);
+  /** The song's bar, across: the volume opens over the title, never over the cover. */
+  const BAR = { left: 12, cover: 44, gap: 16, right: 20 } as const;
+  const TAKEN = transportWidth(TRANSPORT.compact.play, TRANSPORT.compact.skip, TRANSPORT.compact.gap);
+  const pill = $derived(pillOver(width - BAR.right - TAKEN - BAR.gap, BAR.left + BAR.cover + 11));
+  let volumeOpen = $state(false);
+  const textLeaves = $derived(pill.text && volume !== null && (volumeOpen || (volume.held ?? false)));
   let home = $state<HomeState | null>(untrack(() => given));
   const page = new PagePlace(() => ad, offline);
   const adAt = $derived(adBox({ width, height }));
@@ -328,12 +339,13 @@
 {/if}
 
 {#if song}
-  <div class="song" style:height="{HOME.bar}px" data-home-song>
+  <div class="song" style:height="{HOME.bar}px" style:--gap="{BAR.gap}px" style:--left="{BAR.left}px" style:--right="{BAR.right}px" data-home-song>
     <div class="song__progress"><ProgressBar song={`${song.title}\n${song.artist}`} positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
     <button class="song__back" type="button" aria-label="{t('backToSong')}: {song.title}" title={t("backToSong")} data-action="backToSong" onclick={onSong}>
       <span class="song__cover">{#if song.cover}<img src={song.cover} alt="" />{:else}<StrokeIcon name="note" size={20} />{/if}</span>
-      <span class="song__text"><b data-contrast="meta">{song.title}</b><span data-contrast="meta">{song.artist}</span></span>
+      <span class="song__text" class:leaves={textLeaves}><b data-contrast={textLeaves ? undefined : "meta"}>{song.title}</b><span data-contrast={textLeaves ? undefined : "meta"}>{song.artist}</span></span>
     </button>
+    {#if volume}<div class="song__volume" style:width="{ENDS.ink * ENDS.row}px"><Volume {volume} size={ENDS.row} width={pill.width} bind:open={volumeOpen} /></div>{/if}
     <Transport isPlaying={song.isPlaying} size="compact" {onPrevious} {onPlayPause} {onNext} />
   </div>
 {/if}
@@ -530,9 +542,9 @@
     left: 0;
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: var(--gap);
     box-sizing: border-box;
-    padding: 4px 20px 0 12px;
+    padding: 4px var(--right) 0 var(--left);
     color: #fff;
     background: rgba(0, 0, 0, 0.28);
   }
@@ -556,6 +568,11 @@
     text-align: start;
     cursor: pointer;
   }
+  .song__volume {
+    position: relative;
+    flex: none;
+    height: 0;
+  }
   .song__cover {
     display: grid;
     flex: none;
@@ -574,6 +591,10 @@
   .song__text {
     display: grid;
     min-width: 0;
+    transition: opacity 0.16s ease;
+  }
+  .song__text.leaves {
+    opacity: 0;
   }
   .song__text > * {
     overflow: hidden;
@@ -593,6 +614,7 @@
     outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
+    .song__text,
     .home {
       transition: none;
     }

@@ -270,6 +270,8 @@ export type PfbFixture = {
   noLyricsCause?: "track" | "stalled";
   /** "Tentar de novo" em curso (no app, do toque até a resposta do núcleo): a galeria o liga direto. */
   retrying?: boolean;
+  /** O volume de quem toca (padrão 62, o do desenho); `null`: não há volume que mude. */
+  volume?: number | null;
 };
 
 export type YouTubeFixture = {
@@ -403,6 +405,12 @@ const BASE: Omit<PfbFixture, "name" | "cover"> = {
   lines: PFB_LINES,
   currentLineId: "l3",
 };
+
+const VOLUME_LINES: FixtureLine[] = [0, 1, 2, 3].flatMap((verse) =>
+  ["Dê o play", "em qualquer player", "e a letra aparece aqui", "Numa coluna só", "numa barra", "do jeito que você quiser", "sempre no tempo da música"].map((text, i) => ({ id: `v${7 * verse + i}`, text, timestampMs: (7 * verse + i) * 8_000 })),
+);
+const volumeAt = (line: number) => ({ currentLineId: `v${line}`, positionMs: 84_000 });
+const VOLUME_BASE: Omit<PfbFixture, "name"> = { ...BASE, cover: COVERS.dark, coverIsImage: true, title: "Primeira música", artist: "Linea", lines: VOLUME_LINES, durationMs: 227_000, regular: WITH_CLIP, withHome: true };
 
 /** Um cartão do Início; `list`: um álbum ou uma playlist. */
 const HOME_ITEM = (id: string, title: string, cover: string | null, list?: string): HomeItem => ({
@@ -828,6 +836,12 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** "Música | Vídeo" na barra, com letra e sem. */
   "playing-clip-choice": { ...BASE, name: "playing-clip-choice", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP },
   "nolyrics-clip-choice": { ...BASE, name: "nolyrics-clip-choice", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none", regular: WITH_CLIP },
+  /** O volume, com o texto e os tamanhos do desenho aprovado (direção A): nas duas alturas, na barra, mudo e sem volume que mude. */
+  "playing-volume": { ...VOLUME_BASE, name: "playing-volume", ...volumeAt(3) },
+  "playing-wide-volume": { ...VOLUME_BASE, name: "playing-wide-volume", surface: "twoColumn", ...volumeAt(5) },
+  "dock-volume": { ...VOLUME_BASE, name: "dock-volume", surface: "dock", ...volumeAt(5) },
+  "playing-muted": { ...VOLUME_BASE, name: "playing-muted", ...volumeAt(3), volume: 0 },
+  "playing-no-volume": { ...VOLUME_BASE, name: "playing-no-volume", ...volumeAt(3), volume: null },
   /** A mesma escolha com a casa ao lado, como o app a tem: a barra com todos os botões. */
   "playing-all-buttons": { ...BASE, name: "playing-all-buttons", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP, withHome: true },
   "playing-no-choice": { ...BASE, name: "playing-no-choice", cover: COVERS.dark, coverIsImage: true, withHome: true },

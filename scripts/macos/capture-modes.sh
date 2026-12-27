@@ -240,15 +240,25 @@ waitSurface() {
     sleep 0.5
   done
 }
+# The volume at rest and open, as under the pointer, at the sizes of its drawing (direction A, 2026-12-27).
+shootVolume() {
+  shoot "$1" 1.5
+  ctl eval "(document.querySelector('[data-volume]').dispatchEvent(new PointerEvent('pointerenter')), '')" >/dev/null
+  shoot "$1-open" 1
+  ctl eval "(document.querySelector('[data-volume]').dispatchEvent(new PointerEvent('pointerleave')), '')" >/dev/null
+}
+ctl volume 62 >/dev/null
 playFirst
 ctl click "[data-action=oneColumn]" >/dev/null
 waitSize 600 600 # out of the mini-player, as above, and with nothing on its way
 waitSurface column
 ctl window --size 380x600 >/dev/null; shoot player-column
+ctl window --size 348x360 >/dev/null; shootVolume player-volume-column
 ctl click "[data-view=video]" >/dev/null
 waitSurface youtube
 ctl window --size 760x423 >/dev/null; shoot player-video-760 3
 ctl window --size 810x423 >/dev/null; shoot player-video
+shootVolume player-volume-video
 ctl click "[data-player-tab=queue]" >/dev/null; shoot player-video-queue
 playFirst
 ctl click "[data-player-tab=search]" >/dev/null
@@ -258,9 +268,11 @@ ctl click "[data-player-tab=search]" >/dev/null
 ctl click "[data-view=music]" >/dev/null
 waitSurface wide
 ctl window --size 810x520 >/dev/null; shoot player-music
+ctl window --size 712x520 >/dev/null; shootVolume player-volume-wide
 ctl click "[data-action=dock]" >/dev/null
 waitSurface bar
 shoot player-bar
+ctl window --size 712x70 >/dev/null; shootVolume player-volume-bar
 ctl player clear >/dev/null
 
 # The strip, on the video of a tab that reports as the browser's extension does, with no browser there: a report is old in

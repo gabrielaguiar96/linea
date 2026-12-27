@@ -4,7 +4,7 @@
 // screen's own (`columnLayout`, `wideLayout`, `playerLayout`, `dockProgressRect`).
 import { type PlayerLayout, type Rect, VIDEO_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
 import { DOCK, dockBarHeight, dockProgressRect } from "./dock";
-import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PILL, PROGRESS, STRIP_ALERT, TRANSPORT, WIDE_COVER, bottomBlockHeight, lyricFontPx } from "./look";
+import { BOTTOM_BLOCK, COLUMN_BLOCK, ENDS, LYRICS, META_LINE, PILL, PROGRESS, STRIP_ALERT, TRANSPORT, VOLUME_PILL, WIDE_COVER, bottomBlockHeight, lyricFontPx } from "./look";
 import type { Measures } from "./morph";
 import { type AnchorEdge, COLUMN_ANCHOR, columnLayout, columnLyricsEnd, wideLayout, wideList } from "./playingLayout";
 import type { Surface } from "./surface";
@@ -46,6 +46,24 @@ export interface Placed {
   /** The bar shows its second row, the end of the current line or the line after it: a bar as low as 54 px has no room for
    *  it over the progress. */
   next: boolean;
+  /** The volume's pill, open. */
+  pill: Pill;
+}
+
+/** `play`: the play and the next. */
+export type Covered = "next" | "play" | "queue" | null;
+/** How wide the volume's pill opens, and which of its row's buttons it goes over, which leaves meanwhile. */
+export interface Pill {
+  width: number;
+  covers: Covered;
+  /** The text of its row leaves too: what would be left of it says nothing. */
+  text: boolean;
+}
+/** The pill in a row that starts with a text, at `start`: over it, never past where it begins. */
+export function pillOver(speakerX: number, start: number): Pick<Pill, "width" | "text"> {
+  const reach = speakerX + VOLUME_PILL.past;
+  const width = Math.min(VOLUME_PILL.most, reach - start);
+  return { width, text: reach - width - start < VOLUME_PILL.tells };
 }
 
 export interface Asked {
@@ -66,6 +84,10 @@ export interface Asked {
   panel: boolean;
   /** An ad plays. */
   ad: boolean;
+  /** Whoever plays has a volume to change. */
+  volume: boolean;
+  /** The queue's button is there: not in the first opening. */
+  queue: boolean;
 }
 
 /** The bar's line and the one under it: their line boxes and the gap between them. */
@@ -84,17 +106,52 @@ const cover = (x: number, y: number, width: number, height: number, radius: numb
   shadowBlur: shadow[1],
   shadow: shadow[2],
 });
-const transport = (x: number, y: number, height: number, size: { play: number; skip: number; gap: number }, scale = 1): Measures => ({
+const transport = (x: number, y: number, height: number, size: { play: number; skip: number; gap: number }): Measures => ({
   transportX: x,
   transportY: y,
   transportH: height,
-  play: size.play * scale,
-  skip: size.skip * scale,
-  gap: size.gap * scale,
+  play: size.play,
+  skip: size.skip,
+  gap: size.gap,
 });
 
+/** The queue's button, its box's left edge at `queueX`, and the speaker, its ink's right edge at `speakerX`. */
+const ends = (asked: Pick<Asked, "volume" | "queue">, queueX: number, speakerX: number, size: number): Measures => ({
+  queueX,
+  queueSize: size,
+  queue: asked.queue ? 1 : 0,
+  speakerX,
+  speakerSize: size,
+  speaker: asked.volume ? 1 : 0,
+});
+/** From this width the row has the regular transport, and down to the other it goes to the `small` one. */
+const ROW_WIDTH = { regular: 236, small: 150 } as const;
+/** The least between the transport and a button at an end of its row: a cover smaller still has them past its own sides. */
+const ROW_APART = 10;
+
+/** The row of a transport in the middle of a progress `width` wide, with a button at each end: its sizes, and how far from
+ *  the middle the ends are. */
+export function fittedRow(width: number, scale = 1) {
+  const share = Math.min(1, Math.max(0, (width / scale - ROW_WIDTH.small) / (ROW_WIDTH.regular - ROW_WIDTH.small)));
+  const { regular, small } = TRANSPORT;
+  const between = (least: number, most: number) => (least + (most - least) * share) * scale;
+  const [play, skip, gap] = [between(small.play, regular.play), between(small.skip, regular.skip), between(small.gap, regular.gap)];
+  const size = between(ENDS.bar, ENDS.tall);
+  const half = Math.max(width / 2, play / 2 + gap + skip + ROW_APART * scale + (1 - 2 * ENDS.queueInk) * size);
+  const most = half + VOLUME_PILL.past - play / 2 - VOLUME_PILL.apart * scale;
+  const pillW = Math.min(VOLUME_PILL.most, Math.max(VOLUME_PILL.least, most));
+  const reaches = half + VOLUME_PILL.past - pillW;
+  const covers: Covered = pillW > most ? "play" : reaches < play / 2 + gap + skip + VOLUME_PILL.apart / 2 ? "next" : null;
+  return { glyphs: { play, skip, gap }, size, half, pill: { width: pillW, covers, text: false } satisfies Pill };
+}
+/** That row, `middle` on the window's x. */
+const rowAt = (asked: Pick<Asked, "volume" | "queue">, middle: number, y: number, height: number, width: number, scale = 1): Measures => {
+  const { glyphs, size, half } = fittedRow(width, scale);
+  return { ...transport(middle, y, height, glyphs), ...ends(asked, middle - half - ENDS.queueInk * size, middle + half, size) };
+};
+
 /** The title, the artist, the progress and the transport one under the other: side by side, and under a clip with room. */
-function stacked(x: number, y: number, width: number, scale: number): Measures {
+function stacked(asked: Asked, x: number, y: number, width: number, scale: number): Measures {
   const w = WIDE_COVER;
   const b = BOTTOM_BLOCK;
   const artistY = y + (w.titlePx * META_LINE + w.artistGap) * scale;
@@ -115,7 +172,7 @@ function stacked(x: number, y: number, width: number, scale: number): Measures {
     progressW: width,
     progressH: PROGRESS.height * scale,
     timesPx: PROGRESS.timePx * scale,
-    ...transport(x + width / 2, progressY + (PROGRESS.height + b.timeGap + b.timeRow + b.transportGap + b.transportRow / 2) * scale, b.transportRow * scale, TRANSPORT.regular, scale),
+    ...rowAt(asked, x + width / 2, progressY + (PROGRESS.height + b.timeGap + b.timeRow + b.transportGap + b.transportRow / 2) * scale, b.transportRow * scale, width, scale),
   };
 }
 
@@ -212,7 +269,7 @@ function columnPlaces(asked: Asked): Placed {
       progressW: block.width,
       progressH: PROGRESS.height,
       timesPx: c.progress.timePx,
-      ...transport(width / 2, progressY + PROGRESS.height + b.timeGap + b.timeRow + b.transportGap + b.transportRow / 2, b.transportRow, TRANSPORT.regular),
+      ...rowAt(asked, width / 2, progressY + PROGRESS.height + b.timeGap + b.timeRow + b.transportGap + b.transportRow / 2, b.transportRow, block.width),
       ...lyricsAt(room, lyrics, PILL.top),
       ...adAt(ad.ad, VIDEO_RADIUS, asked.ad && !asked.panel ? 0 : 1),
     },
@@ -221,6 +278,7 @@ function columnPlaces(asked: Asked): Placed {
     ad: ad.ad,
     player: null,
     next: asked.next,
+    pill: fittedRow(block.width).pill,
   };
 }
 
@@ -238,7 +296,7 @@ function widePlaces(asked: Asked): Placed | null {
       ...cover(wide.cover.x, wide.cover.y, wide.cover.size, wide.cover.size, WIDE_COVER.radius, [12, 40, 0.45]),
       sheet: 0,
       clip: 0,
-      ...stacked(wide.meta.x, wide.meta.y, wide.meta.width, wide.meta.scale),
+      ...stacked(asked, wide.meta.x, wide.meta.y, wide.meta.width, wide.meta.scale),
       ...lyricsAt(wide.lyrics, lyrics, PILL.top),
       // The cover's own place, so that nothing else moves for it.
       ...adAt(square, WIDE_COVER.radius, 1),
@@ -248,6 +306,7 @@ function widePlaces(asked: Asked): Placed | null {
     room: asked.panel ? wideList(wide.cover, wide.lyrics, asked.width) : wide.lyrics,
     player: null,
     next: asked.next,
+    pill: fittedRow(wide.meta.width, wide.meta.scale).pill,
   };
 }
 
@@ -264,10 +323,15 @@ function clipPlaces(asked: Asked): Placed {
   const detailPx = asked.alert ? STRIP_ALERT.px : b.artistPx;
   const line = 44;
   const titleY = top + (line - b.titlePx * META_LINE - (asked.hasDetail ? 2 + detailPx * META_LINE : 0)) / 2;
-  const metaW = Math.max(0, width - controls - 12);
+  // In a row of its own the transport ends it: the speaker is before it, as in the bar, and the queue before that.
+  const [size, apart] = [ENDS.row, ROW_GAP];
+  const from = text.right - controls + HIT / 2;
+  const speakerX = from - apart;
+  const queueX = (asked.volume ? speakerX - (ENDS.ink - ENDS.body) * size - apart : speakerX) - (1 - ENDS.queueInk) * size;
+  const metaW = Math.max(0, (asked.queue ? queueX : from) - 16 - text.left);
   const under: Measures =
     player.stripShape === "stack"
-      ? stacked(text.left, top, width, player.scale)
+      ? stacked(asked, text.left, top, width, player.scale)
       : {
           titleX: text.left,
           titleY,
@@ -285,6 +349,7 @@ function clipPlaces(asked: Asked): Placed {
           progressH: PROGRESS.height,
           timesPx: PROGRESS.timePx,
           ...transport(text.right - controls / 2, top + line / 2, line, compact),
+          ...ends(asked, queueX, speakerX, size),
         };
   return {
     shown: "clip",
@@ -305,32 +370,49 @@ function clipPlaces(asked: Asked): Placed {
     room: panel,
     player,
     next: asked.next,
+    pill:
+      player.stripShape === "stack"
+        ? fittedRow(width, player.scale).pill
+        : { ...pillOver(speakerX, text.left), covers: "queue" },
   };
 }
+
+/** The clip's row: between the title, the queue, the speaker and the transport. */
+const ROW_GAP = 24;
 
 /** The bar's expand button, and what is before it. */
 const EXPAND = TRANSPORT.bar.skip + HIT;
 
-/** What the bar has on its right, before its padding: the transport, with a track, and the button that expands it. */
-const barControls = (hasTrack: boolean) => EXPAND + (hasTrack ? transportWidth(TRANSPORT.bar.play, TRANSPORT.bar.skip, TRANSPORT.bar.gap) + TRANSPORT.bar.gap - HIT : 0);
+/** In the bar, from the speaker's ink to the transport's, and the rest of it to the text, which has never less than `text`,
+ *  what the narrowest window leaves it: a bar with no room for both has no speaker. */
+const BAR_SPEAKER = { after: 16, before: 20, text: 104 } as const;
+
+/** What the bar has on its right, before its padding: the speaker and the transport, with a track, and the button that expands it. */
+const barControls = (hasTrack: boolean, volume: boolean) =>
+  EXPAND + (hasTrack ? transportWidth(TRANSPORT.bar.play, TRANSPORT.bar.skip, TRANSPORT.bar.gap) + TRANSPORT.bar.gap - HIT + (volume ? BAR_SPEAKER.after + BAR_SPEAKER.before : 0) : 0);
 const BAR_TEXT_X = DOCK.padX + DOCK.cover + DOCK.gap;
 
 /** The room the bar's text has in a window `width` wide: what the current line is cut by (`Playing.svelte`). */
-export const barTextWidth = (width: number, hasTrack: boolean): number => Math.max(0, width - DOCK.padX - barControls(hasTrack) - DOCK.gap - BAR_TEXT_X);
+export const barTextWidth = (width: number, hasTrack: boolean, volume: boolean): number =>
+  Math.max(0, width - DOCK.padX - barControls(hasTrack, volume && barSpeaks(width)) - DOCK.gap - BAR_TEXT_X);
+const barSpeaks = (width: number) => width - DOCK.padX - barControls(true, true) - DOCK.gap - BAR_TEXT_X >= BAR_SPEAKER.text;
 
 function barPlaces(asked: Asked): Placed {
   const { width, height } = asked;
+  const volume = asked.volume && asked.hasTrack && barSpeaks(width);
   const strip = dockBarHeight(height);
   const top = (height - strip) / 2;
   const { play, skip, gap } = TRANSPORT.bar;
-  const progress = dockProgressRect(width, strip, width - DOCK.padX - barControls(asked.hasTrack));
+  const progress = dockProgressRect(width, strip, width - DOCK.padX - barControls(asked.hasTrack, volume));
   const x = BAR_TEXT_X;
-  const text = barTextWidth(width, asked.hasTrack);
+  const text = barTextWidth(width, asked.hasTrack, asked.volume);
   const lineH = DOCK.linePx * BAR_LINE.line;
   const nextLine = BAR_LINE.gap + DOCK.nextPx * BAR_LINE.next;
   const next = asked.next && (strip + lineH + nextLine) / 2 <= progress.y;
   const nextH = next ? nextLine : 0;
   const lineY = top + (strip - lineH - nextH) / 2;
+  const transportX = width - DOCK.padX - EXPAND - (gap - HIT) - transportWidth(play, skip, gap) / 2;
+  const speakerX = transportX - play / 2 - gap - skip - BAR_SPEAKER.after;
   return {
     shown: "bar",
     at: {
@@ -360,7 +442,9 @@ function barPlaces(asked: Asked): Placed {
       times: 0,
       timesPx: PROGRESS.timePx,
       transport: asked.hasTrack ? 1 : 0,
-      ...transport(width - DOCK.padX - EXPAND - (gap - HIT) - transportWidth(play, skip, gap) / 2, top + strip / 2, strip, TRANSPORT.bar),
+      ...transport(transportX, top + strip / 2, strip, TRANSPORT.bar),
+      // The queue has no button here: it goes to where the clip's row has it.
+      ...ends({ volume, queue: false }, speakerX - 2 * ENDS.bar - BAR_SPEAKER.before, speakerX, ENDS.bar),
       lyricsX: x,
       lyricsY: 0,
       lyricsW: text,
@@ -379,6 +463,7 @@ function barPlaces(asked: Asked): Placed {
     room: { x, y: 0, width: text, height },
     player: null,
     next,
+    pill: { ...pillOver(speakerX, x), covers: null },
   };
 }
 

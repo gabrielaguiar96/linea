@@ -15,6 +15,8 @@ const asked = (surface: PlayingSurface, width: number, height: number, more: Par
   next: true,
   panel: false,
   ad: false,
+  volume: true,
+  queue: true,
   ...more,
 });
 /** Each form at its own size. */
@@ -128,10 +130,10 @@ describe("where the pieces are", () => {
     for (const width of [320, 360, 420, 600, 820]) {
       for (const hasTrack of [true, false]) {
         const { at } = placesOf({ ...asked("bar", width, 70), hasTrack });
-        expect(at.lyricsW).toBe(barTextWidth(width, hasTrack));
+        expect(at.lyricsW).toBe(barTextWidth(width, hasTrack, true));
       }
     }
-    expect(barTextWidth(320, true)).toBe(104);
+    expect(barTextWidth(320, true, false)).toBe(104);
   });
 
   test("an ad is there at every height above the bar's, over a list too", () => {
@@ -148,5 +150,79 @@ describe("where the pieces are", () => {
 
   test("on the way to the bar there is always a whole current line", () => {
     for (let bar = 0; bar <= 1; bar += 0.05) expect(Math.max(listAlpha(bar), barLineAlpha(bar))).toBeCloseTo(1, 9);
+  });
+});
+
+describe("the queue and the volume, at the ends of the transport's row", () => {
+  const TALL = 24;
+  /** What each piece takes of its row, left to right: the ink of the queue, the three buttons and the speaker. */
+  const row = ({ at }: ReturnType<typeof placesOf>) => {
+    const [side, reach] = [at.play / 2, at.play / 2 + at.gap + at.skip];
+    return {
+      queue: [at.queueX + at.queueSize / 12, at.queueX + (at.queueSize * 11) / 12],
+      transport: [at.transportX - reach, at.transportX + reach],
+      pause: [at.transportX - side, at.transportX + side],
+      speaker: [at.speakerX - (at.speakerSize * 18.1) / 24, at.speakerX],
+    };
+  };
+  const pillOf = ({ at, pill }: ReturnType<typeof placesOf>) => ({ left: at.speakerX + 10 - pill.width, right: at.speakerX + 10, top: at.transportY - 18, bottom: at.transportY + 18 });
+
+  test("as drawn, in the three forms at the drawing's sizes", () => {
+    const column = placesOf(asked("column", 348, 360));
+    expect([column.at.transportX, column.at.transportY, column.at.queueX, column.at.speakerX, column.at.speakerSize]).toEqual([174, 326, 18, 328, TALL]);
+    expect(column.pill).toEqual({ width: 135, covers: "next", text: false });
+    const wide = placesOf(asked("wide", 712, 520));
+    expect([wide.at.transportX, wide.at.transportY, wide.at.queueX, wide.at.speakerX]).toEqual([167, 452, 35, 297]);
+    expect(wide.pill).toEqual({ width: 111, covers: "next", text: false });
+    const bar = placesOf(asked("bar", 712, 70));
+    expect([bar.at.transportX, bar.at.speakerX, bar.at.speakerSize, bar.at.titleW, bar.at.progressW]).toEqual([624, 567, 20, 460, 460]);
+    expect([bar.pill, bar.at.queue]).toEqual([{ width: 160, covers: null, text: false }, 0]);
+  });
+
+  const SIZES = {
+    column: [320, 348, 400, 480, 639].flatMap((width) => [300, 360, 700].map((height) => [width, height])),
+    wide: Array.from({ length: 60 }, (_, i) => 640 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 340 + 60 * i])),
+    youtube: Array.from({ length: 60 }, (_, i) => 480 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 423 + 50 * i])),
+    bar: [320, 360, 420, 600, 712, 1200].flatMap((width) => [54, 70, 90].map((height) => [width, height])),
+  };
+  test("at every size nothing of the row is over the rest, and the open pill leaves the pause and the video alone", () => {
+    for (const [surface, sizes] of Object.entries(SIZES) as [PlayingSurface, number[][]][]) {
+      for (const [width, height] of sizes) {
+        const placed = placesOf(asked(surface, width, height));
+        const { queue, transport, pause, speaker } = row(placed);
+        if (!placed.at.speaker) {
+          expect([surface, width < 356]).toEqual(["bar", true]);
+          continue;
+        }
+        const pieces = [...(placed.at.queue ? [queue] : []), transport, speaker].sort((a, b) => a[0] - b[0]);
+        const pill = pillOf(placed);
+        const clear = {
+          apart: pieces.every((piece, i) => i === 0 || piece[0] - pieces[i - 1][1] >= 10 - 1e-9),
+          inside: pieces[0][0] >= 0 && pieces.at(-1)![1] <= width && pill.right <= width && pill.bottom <= height,
+          title: placed.shown === "column" || placed.at.titleY + 20 < pill.top || placed.at.titleX + placed.at.titleW <= pieces[0][0],
+          pause: pill.right <= pause[0] || pill.left - pause[1] >= 14 - 1e-9 || (placed.pill.covers === "play" && placed.at.progressW < 236 && pill.left > transport[0] + placed.at.skip),
+          wideEnough: placed.pill.width >= 104 - 1e-9,
+          video: placed.player === null || pill.top >= placed.player.video.y + placed.player.video.height || pill.left >= placed.player.video.x + placed.player.video.width,
+          // The text it goes over shows enough to be read, or leaves.
+          text: placed.pill.covers === "queue" || placed.shown === "bar" ? placed.pill.text === pill.left - placed.at.titleX < 48 && pill.left >= placed.at.titleX - 1e-9 : !placed.pill.text,
+          // What it goes over leaves; what stays is not touched.
+          covers: placed.pill.covers === "play" ? pill.left < pause[1] + 14 : placed.pill.covers === "next" ? pill.left < transport[1] + 8 : pill.left >= transport[1] || pill.right <= transport[0],
+        };
+        expect({ surface, width, height, shown: placed.shown, pill: placed.pill.width, ...clear }).toEqual({ surface, width, height, shown: placed.shown, pill: placed.pill.width, apart: true, inside: true, title: true, pause: true, wideEnough: true, video: true, text: true, covers: true });
+      }
+    }
+  });
+
+  test("with no volume the play stays where it is, the queue too, and the bar's text has the room", () => {
+    for (const form of Object.values(FORMS)) {
+      const [has, none] = [placesOf(form).at, placesOf({ ...form, volume: false }).at];
+      expect([none.speaker, none.transportX, none.queue]).toEqual([0, has.transportX, has.queue]);
+      if (form.surface !== "bar") expect(none.queueX).toBe(has.queueX);
+    }
+    expect(barTextWidth(712, true, false) - barTextWidth(712, true, true)).toBe(36);
+    expect(placesOf({ ...FORMS.bar, hasTrack: false }).at.speaker).toBe(0);
+    // Nor in a bar where the line would be left with less than the narrowest one gives it.
+    for (let width = 320; width <= 420; width += 1) expect(barTextWidth(width, true, true)).toBeGreaterThanOrEqual(104);
+    expect([355, 356].map((width) => placesOf(asked("bar", width, 70)).at.speaker)).toEqual([0, 1]);
   });
 });

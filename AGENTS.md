@@ -238,6 +238,13 @@ person wrote for the video, only correct their timing.
     of Music | Video does (`player_recording`).
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
+- **The volume is of whoever plays, by one fixed table** (`NowPlayingSource::volume`): Linea's own player on the three systems, and
+  on Linux the MPRIS players that take one (`linea_media::mpris`, `NO_VOLUME` has the exceptions). A player with none has no
+  speaker in the window, and nothing is tried to find out. Only Linea's own player remembers a level (`Queue::volume`, never a
+  mute, so it never opens silent). The page is told it before each song, ad and new page (`page.js`, `keepLoud`), and another one it says
+  after that is somebody's, which Linea follows. `Wants::muted` says a silence was asked for in Linea: nothing may take it for a fault.
+- **The volume's pill** (`src/lib/Volume.svelte`) opens in the transport's row, never over the video nor, but under the smallest covers, the
+  pause; its place and the queue's button's, at the row's other end, are `places.ts`'s. At Home the queue's button stays in the top bar.
 - **The queue's next song is made ready before it begins** (`crates/linea-core/src/playback/ahead.rs`): its lyrics, into the
   cache they are always looked for in, and its cover, in memory alone (`src-tauri/src/pictures.rs`). Only once the song that
   plays has all it needs, and it stops if the queue changes. Never its audio nor its sync; and no other player says what comes next.
@@ -271,7 +278,8 @@ person wrote for the video, only correct their timing.
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | sheet | look | crash | audio`,
-  `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`. `--size` is a size asked for by the
+  `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`; `volume N` is what the window's speaker asks for, and
+  `fake --volume N` gives the fake player one. `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the window fits to the clip. None simulates input. `hold --before | --after | --end` makes the app's next
   resize of its window wait, as on a slow machine (`src-tauri/src/control/hold.rs`), for a test to act meanwhile, 60 s at

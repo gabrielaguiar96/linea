@@ -134,6 +134,8 @@ export interface WireState {
   artwork?: { status: ArtworkStatus; url: string | null };
   /** Absent or null when the app has no player of its own. */
   player?: WirePlayer | null;
+  /** How loud whoever plays is, 0 (mute) to 100; absent or null when there is no volume of theirs to change. */
+  volume?: number | null;
 }
 
 /** Where the track was (`positionMs`) at `atMs` (unix ms), whether it moves, and how fast. */
