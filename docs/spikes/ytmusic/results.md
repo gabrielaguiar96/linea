@@ -145,7 +145,19 @@ rodaram sem eles, e sem conta.
   fora do lugar atrás do vídeo (faixa preta). As duas webviews precisam desenhar numa superfície própria
   (sinal `draw`, `native.rs`), e só a página do YouTube fica com `HardwareAccelerationPolicy::Never`. Com ela
   acelerada, um quadro da música anterior pisca numa das trocas e a imagem desce 27 px durante o
-  redimensionamento. Falta medir numa máquina com placa de vídeo.
+  redimensionamento.
+- **Linux, numa máquina com placa de vídeo (2026-12-27):**
+  - A página do YouTube Music tem de **nascer** sem aceleração (`native::add_soft`). Trocada depois de criada, ela sai do modo
+    acelerado no meio do desenho do primeiro tamanho novo, e o processo dela morre (falha de segmentação em
+    `ThreadedCompositor::setSize`): 20 de 20 primeiras aberturas do app, 0 de 20 depois da correção. Nas outras
+    aberturas a janela não muda de tamanho tão cedo, e não acontecia.
+  - A superfície própria é do processador: a tela do Linea, acelerada, volta inteira da placa a cada quadro. Por isso ela
+    só passa por lá enquanto outra webview está por cima (`native::draw_apart`), e enquanto a janela muda de tamanho: desenhada
+    direto, ela sai deslocada, com uma faixa vazia no alto (36 px medidos), até a superfície da janela ter o tamanho novo.
+  - `getClientRects()` a cada mudança do documento, enquanto a página se monta, refaz o layout dela inteira todas as vezes:
+    com 500 cartões numa página de mentira, 2,2 a 3,4 s da linha principal; sem ele, menos de 0,1 s.
+  - Sem aceleração, um vídeo que ninguém vê custa o mesmo que um visto. Depois do primeiro quadro, e enquanto a tela do
+    Linea não o mostra, ele não é desenhado (`linea-rest`, `page.js`).
 
 ## Vídeos que não tocam
 

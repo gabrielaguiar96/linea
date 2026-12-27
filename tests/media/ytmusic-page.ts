@@ -36,6 +36,7 @@ export interface Snapshot {
   signedIn: boolean;
   online: boolean;
   only: boolean;
+  volume: { told: number; now: number } | null;
   song: Song | null;
   again: string | null;
   gaveUp: string | null;
@@ -95,6 +96,10 @@ export interface Linea {
   pause: () => void;
   seek: (ms: number) => void;
   stop: () => void;
+  anew: () => void;
+  renew: () => void;
+  volume: (percent: number) => void;
+  prepare: (id: string) => void;
   audio: (load: number, n: number, at: number | null, most: number, pieces: number) => Heard | null;
   only: (on: boolean, radius: number, clip: boolean) => void;
   home: (again: boolean) => number;
@@ -117,6 +122,7 @@ export interface PlayerCall {
   startSeconds?: number;
   seconds?: number;
   range?: [string, string];
+  percent?: number;
 }
 
 /** The page's own store, as far as it is used: what one page leaves in it the next one finds. */

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use super::intent::{Intent, Wait};
 use super::same_line::{same_line, HeardLines, InBoth};
 use super::{error_rule, ErrorRule, PairsRequest, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, NextUp, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
-use crate::playback::{advanced_ms, now_ms, Bell, NowPlaying, NowPlayingSource, PlaybackAction};
+use crate::playback::{advanced_ms, now_ms, Bell, Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 use crate::youtube::{Pair, ResultKind, Segment};
 
 /// Where the player's commands go (the app: `Show` shows the window, the rest go to the engine).
@@ -25,6 +25,9 @@ const STALL_GAP_MS: u64 = 100;
 /// While the video plays, the queue (with the position) is saved at least this often: a kill or a crash
 /// loses at most this much of where the video was. Pausing, leaving, hiding and quitting save at once.
 pub const PLAYING_SAVE_MS: u64 = 10_000;
+
+/// A new volume is saved at once, but not again this soon.
+const VOLUME_SAVE_MS: u64 = 1_000;
 
 /// With fewer automatic songs than this waiting, similar ones are asked for.
 pub const RADIO_LOW: usize = 5;
@@ -140,6 +143,8 @@ struct Inner {
     alone: HashSet<String>,
     /// The lines of a song heard in both of its recordings ([`YouTubePlayer::heard`]).
     heard: Option<HeardLines>,
+    /// How loud it plays, 0 (mute) to 100. The queue keeps the last one that was heard ([`Queue::volume`]).
+    volume: u8,
 }
 
 /// What a step decided at `now`: the commands in order, then the save.
@@ -161,6 +166,18 @@ impl Inner {
 
     fn current_id(&self) -> Option<String> {
         self.queue.current.and_then(|index| self.queue.items.get(index)).map(|item| item.video_id.clone())
+    }
+
+    /// It plays this loud from now on.
+    fn turn_up_to(&mut self, percent: u8, fx: &mut Effects) {
+        self.volume = percent.min(100);
+        if self.volume > 0 && self.volume != self.queue.volume {
+            self.queue.volume = self.volume;
+            // A drag is dozens of these: what is not written now is with the next save, and quitting writes them all.
+            if fx.now >= self.saved_at_ms + VOLUME_SAVE_MS {
+                self.save(fx);
+            }
+        }
     }
 
     fn save(&mut self, fx: &mut Effects) {
@@ -285,6 +302,10 @@ impl Inner {
                 } else {
                     self.wait_to_play(); // back to playing after leaving the mode, or after the engine failed
                 }
+            }
+            PlayerCommand::Volume { percent } => {
+                self.turn_up_to(percent, fx);
+                fx.commands.push(command);
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
                 if !matches!(command, PlayerCommand::Seek { .. }) {
@@ -435,6 +456,13 @@ impl Inner {
         self.save(fx);
     }
 
+    /// The item that plays after this one, in the recording it will play in.
+    fn next_item(&self) -> Option<QueueItem> {
+        let mut item = self.queue.items.get(self.queue.next_playable()?)?.clone();
+        item.turn_to(self.recording);
+        Some(item)
+    }
+
     /// The current video ended or cannot play: the next playable one, or the end of the queue. It plays,
     /// minimized or in sight, unless nothing was wanted playing ([`Intent::goes_on`]).
     fn advance(&mut self, fx: &mut Effects) {
@@ -494,6 +522,21 @@ impl Inner {
             last.position_at_ms = now_ms;
         }
         self.freeze(now_ms);
+    }
+
+    /// The current item at its last report ([`YouTubePlayer::current`]).
+    fn now_playing(&self) -> Option<NowPlaying> {
+        let last = self.last.as_ref()?;
+        let item = self.queue.items.get(self.queue.current?)?;
+        Some(NowPlaying {
+            duration_ms: item.duration_ms.or(last.duration_ms.filter(|&d| d > 0)),
+            position_ms: last.position_ms,
+            position_at_ms: last.position_at_ms,
+            // A stalled PLAYING, or an ad, holds the clock: the content is not moving.
+            playing: last.state == ReportedState::Playing && !self.stalled,
+            rate_permille: last.rate_permille,
+            ..item.track()
+        })
     }
 
     /// The session whose player is waited for.
@@ -653,6 +696,7 @@ impl YouTubePlayer {
     /// A player over the saved `queue`, closed: nothing plays until the mode opens.
     pub fn new(queue: Queue, sink: CommandSink, persist: QueueSink) -> Self {
         let inner = Inner {
+            volume: queue.volume,
             queue,
             last: None,
             clip: None,
@@ -1178,7 +1222,7 @@ impl YouTubePlayer {
     }
 
     /// The app is quitting (the tray's Quit, the OS ending the app or the session): it stops like
-    /// [`hide`], and this thread writes the save itself before returning, never waiting for a command
+    /// [`hide`], and this thread gives the persist the save itself before returning, never waiting for a command
     /// another thread is delivering (a `Show` may need the very thread that is quitting). The rule:
     /// - quit's save is the last: the saves still queued are dropped (each save is the whole queue,
     ///   and quit's, the state read after the outbox closed, is the newest) and none reaches the
@@ -1236,7 +1280,7 @@ impl YouTubePlayer {
     }
 
     pub fn wants(&self) -> Wants {
-        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders, moved_on: inner.moved_on })
+        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders, moved_on: inner.moved_on, volume: Some(inner.volume) })
     }
 
     /// The engine itself failed, by no fault of the song: the queue stops where it is with `Failed { reason }`, and
@@ -1275,6 +1319,11 @@ impl YouTubePlayer {
             }
             inner.wait_to_play();
         });
+    }
+
+    /// The engine plays this loud, and nobody in Linea asked for it: somebody changed it there.
+    pub fn sounds_at(&self, percent: u8) {
+        self.step(|inner, fx| inner.turn_up_to(percent, fx));
     }
 
     /// Another page is there to answer: what the one before took with it, or failed as it went, is asked for again at once,
@@ -1334,12 +1383,16 @@ impl YouTubePlayer {
     /// The song after the current one, in the recording it would play in (`Inner::load`).
     pub(crate) fn next_up(&self) -> Option<NextUp> {
         self.step(|inner, _| {
-            let mut item = inner.queue.items.get(inner.queue.next_playable()?)?.clone();
-            item.turn_to(inner.recording);
+            let item = inner.next_item()?;
             // One that knows only its id has no name to look for.
             item.title.as_ref()?;
             Some(NextUp { track: item.track(), picture: item.picture(), pair: item.pair })
         })
+    }
+
+    /// The video that the engine is asked for next if nobody touches the queue, for it to have it ready.
+    pub fn next_id(&self) -> Option<String> {
+        self.step(|inner, _| Some(inner.next_item()?.video_id))
     }
 }
 
@@ -1373,19 +1426,16 @@ impl NowPlayingSource for YouTubePlayer {
     /// The current item at its last report, or where it was left before any (`Inner::hold`). `None` with nothing in the
     /// queue, and with the mode closed by `hide` or not opened yet.
     fn current(&self) -> Option<NowPlaying> {
-        self.step(|inner, _| {
-            let last = inner.last.as_ref()?;
-            let item = inner.queue.items.get(inner.queue.current?)?;
-            Some(NowPlaying {
-                duration_ms: item.duration_ms.or(last.duration_ms.filter(|&d| d > 0)),
-                position_ms: last.position_ms,
-                position_at_ms: last.position_at_ms,
-                // A stalled PLAYING, or an ad, holds the clock: the content is not moving.
-                playing: last.state == ReportedState::Playing && !inner.stalled,
-                rate_permille: last.rate_permille,
-                ..item.track()
-            })
-        })
+        self.with_volume().0
+    }
+
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        self.step(|inner, _| (inner.now_playing(), Some(Loudness::At(inner.volume))))
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.step(|inner, fx| inner.send(PlayerCommand::Volume { percent: percent.min(100) }, fx));
+        true
     }
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {

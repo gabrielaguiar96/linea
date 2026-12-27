@@ -57,11 +57,20 @@ mod tests {
             position_ms: 0,
             playing: false,
             audio: audio.map(std::path::PathBuf::from),
+            volume: None,
+            asks: None,
         };
         let fake_audio = GivenAudio::local(std::path::PathBuf::from("/f.m4a"));
         assert_eq!(sync_audio_of(Some(&track(Some("/f.m4a")))), Some(fake_audio), "`fake --audio` names no video");
         assert_eq!(sync_audio_of(Some(&track(None))), None);
         assert_eq!(sync_audio_of(None), None);
+    }
+
+    #[test]
+    fn routes_the_volume() {
+        assert_eq!(route("POST", "/__linea_control/volume", r#"{"percent":40}"#), Ok(ControlRequest::Volume(40)));
+        assert!(route("POST", "/__linea_control/volume", r#"{"percent":-1}"#).is_err());
+        assert!(route("POST", "/__linea_control/volume", "{}").is_err());
     }
 
     #[test]

@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use dbus::arg::{self, ArgType, RefArg, Variant};
 use dbus::blocking::{Connection, Proxy};
-use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
+use linea_core::playback::{Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 
-use super::{bus_name_for_source, now_playing_from_props, MprisPlayerProps, BUS_PREFIX};
+use super::{bus_name_for_source, now_playing_from_props, MprisPlayerProps, Volumes, BUS_PREFIX};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
 use crate::own::OwnIdentity;
 use crate::presence::Presence;
@@ -61,6 +61,7 @@ fn parse_props(all: &Props) -> MprisPlayerProps {
         position_us: prop::<i64>(all, "Position"),
         can_control: prop::<bool>(all, "CanControl").unwrap_or(true),
         can_seek: prop::<bool>(all, "CanSeek").unwrap_or(false),
+        volume: prop::<f64>(all, "Volume"),
         ..Default::default()
     };
     parse_metadata(all.get("Metadata"), &mut props);
@@ -111,15 +112,21 @@ impl Bus for Connection {
 /// Every player on the bus, each stamped at the middle of its own call (`Position` is live).
 /// A player's presence is the bus's listing (`ListNames`), and an unanswered `GetAll` is its last
 /// answer, under the limit: the rule of [`Presence`].
-fn read_players<B: Bus>(bus: &B, presence: &mut Presence) -> Result<Vec<NowPlaying>, dbus::Error> {
+fn read_players<B: Bus>(bus: &B, presence: &mut Presence, volumes: &Volumes) -> Result<Vec<NowPlaying>, dbus::Error> {
     let mut players = Vec::new();
     let names = bus.list()?;
     presence.listed(&names);
     for bus_name in names {
-        let before = now_ms();
+        let (before, asked) = (now_ms(), volumes.asked());
         let outcome = bus.get_all(&bus_name);
         let read_at = before + now_ms().saturating_sub(before) / 2;
-        let outcome = outcome.map(|props| now_playing_from_props(&bus_name, &props, read_at));
+        let outcome = outcome.map(|props| {
+            let track = now_playing_from_props(&bus_name, &props, read_at);
+            if let Some(track) = &track {
+                volumes.read(&track.source, &props, asked);
+            }
+            track
+        });
         players.extend(presence.answered(&bus_name, outcome, read_at));
     }
     Ok(players)
@@ -130,14 +137,14 @@ fn read_players<B: Bus>(bus: &B, presence: &mut Presence) -> Result<Vec<NowPlayi
 /// read reconnects. No bus is no player, except right after a listing that named players: a
 /// reconnect that fails then is the same listing with no answer (the same rule, the same limit,
 /// after which its players are gone).
-fn read_once<B: Bus>(conn: &mut Option<B>, connect: impl FnOnce() -> Option<B>, presence: &mut Presence) -> Vec<NowPlaying> {
+fn read_once<B: Bus>(conn: &mut Option<B>, connect: impl FnOnce() -> Option<B>, presence: &mut Presence, volumes: &Volumes) -> Vec<NowPlaying> {
     if conn.is_none() {
         *conn = connect();
     }
     let Some(bus) = conn.as_ref() else {
         return if presence.has_players() { presence.unlisted("no session bus", now_ms()) } else { Vec::new() };
     };
-    read_players(bus, presence).unwrap_or_else(|error| {
+    read_players(bus, presence, volumes).unwrap_or_else(|error| {
         *conn = None;
         presence.unlisted(error, now_ms())
     })
@@ -170,9 +177,16 @@ fn perform(bus_name: &str, action: PlaybackAction) -> Result<(), dbus::Error> {
     }
 }
 
+fn turn_up_to(bus_name: &str, percent: u8) -> Result<(), dbus::Error> {
+    let conn = Connection::new_session()?;
+    let volume = Variant(f64::from(percent) / 100.0);
+    player(&conn, bus_name).method_call("org.freedesktop.DBus.Properties", "Set", (PLAYER_IFACE, "Volume", volume))
+}
+
 /// The Linux source: every 250 ms, read every MPRIS player and keep the one that owns the clock.
 pub struct MprisSource {
     latest: Latest,
+    volumes: Volumes,
     _poller: PollerHandle,
 }
 
@@ -181,8 +195,10 @@ impl MprisSource {
         let latest = Latest::with_own(own);
         let mut conn = None;
         let mut presence = Presence::new("mpris player");
-        let poller = spawn_poller("mpris", POLL, latest.clone(), move || Ok(read_once(&mut conn, || connect(None).ok(), &mut presence)));
-        Arc::new(Self { latest, _poller: poller })
+        let volumes = Volumes::default();
+        let read = volumes.clone();
+        let poller = spawn_poller("mpris", POLL, latest.clone(), move || Ok(read_once(&mut conn, || connect(None).ok(), &mut presence, &read)));
+        Arc::new(Self { latest, volumes, _poller: poller })
     }
 }
 
@@ -201,6 +217,18 @@ impl NowPlayingSource for MprisSource {
 
     fn release(&self) -> bool {
         self.latest.release()
+    }
+
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        let track = self.current();
+        let volume = track.as_ref().and_then(|track| self.volumes.of(&track.source)).map(Loudness::At);
+        (track, volume)
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        let Some(source) = self.current().map(|np| np.source) else { return false };
+        let Some(bus_name) = bus_name_for_source(&source) else { return false };
+        self.volumes.turn(&source, percent, |percent| turn_up_to(&bus_name, percent).map_err(|error| tracing::warn!(%error, "mpris volume failed")).is_ok())
     }
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
@@ -225,6 +253,7 @@ mod tests {
             ("PlaybackStatus".to_string(), variant("Playing".to_string())),
             ("Metadata".to_string(), metadata),
             ("CanSeek".to_string(), variant(true)),
+            ("Volume".to_string(), variant(0.35_f64)),
         ]);
         let mut call = Message::new_method_call("org.mpris.MediaPlayer2.test", PLAYER_PATH, "org.freedesktop.DBus.Properties", "GetAll").unwrap();
         call.set_serial(1);
@@ -249,6 +278,7 @@ mod tests {
         assert_eq!(props.album.as_deref(), Some("QA Album"));
         assert_eq!(props.track_id.as_deref(), Some("/org/mpris/MediaPlayer2/Track/1"));
         assert_eq!(props.length_us, Some(120_000_000));
+        assert_eq!(props.volume, Some(0.35));
         let np = now_playing_from_props("org.mpris.MediaPlayer2.test", &props, 0).unwrap();
         assert_eq!(np.artist, "Artist One, Artist Two");
         assert_eq!(np.duration_ms, Some(120_000));
@@ -292,7 +322,7 @@ mod tests {
     fn no_session_bus_means_no_source() {
         let mut conn = None;
         let reach = || connect(Some("unix:path=/nonexistent/linea-bus")).ok();
-        assert_eq!(read_once(&mut conn, reach, &mut Presence::new("mpris player")), Vec::new());
+        assert_eq!(read_once(&mut conn, reach, &mut Presence::new("mpris player"), &Volumes::default()), Vec::new());
         assert!(conn.is_none());
     }
 
@@ -300,6 +330,8 @@ mod tests {
     struct FakeBus {
         names: Option<Vec<String>>,
         props: HashMap<String, MprisPlayerProps>,
+        /// Runs before a player's answer comes.
+        meanwhile: Option<Box<dyn Fn()>>,
     }
 
     impl Bus for FakeBus {
@@ -308,6 +340,9 @@ mod tests {
         }
 
         fn get_all(&self, bus_name: &str) -> Result<MprisPlayerProps, dbus::Error> {
+            if let Some(happens) = &self.meanwhile {
+                happens();
+            }
             self.props.get(bus_name).cloned().ok_or_else(|| dbus::Error::new_failed("Did not receive a reply"))
         }
     }
@@ -328,20 +363,38 @@ mod tests {
             ..Default::default()
         };
         let mut presence = Presence::new("mpris player");
-        let answering = || Some(FakeBus { names: Some(vec![CHROME.into()]), props: HashMap::from([(CHROME.to_string(), props.clone())]) });
+        let volumes = Volumes::default();
+        let answering = || Some(FakeBus { names: Some(vec![CHROME.into()]), props: HashMap::from([(CHROME.to_string(), props.clone())]), meanwhile: None });
         let mut conn = None;
-        let first = read_once(&mut conn, answering, &mut presence);
+        let first = read_once(&mut conn, answering, &mut presence, &volumes);
         assert_eq!(first.iter().map(|np| np.title.as_str()).collect::<Vec<_>>(), ["Song"]);
         // `GetAll` gets no answer: the last answer.
-        let mut conn = Some(FakeBus { names: Some(vec![CHROME.into()]), props: HashMap::new() });
-        assert_eq!(read_once(&mut conn, || None, &mut presence).len(), 1, "the GetAll with no answer");
+        let mut conn = Some(FakeBus { names: Some(vec![CHROME.into()]), props: HashMap::new(), meanwhile: None });
+        assert_eq!(read_once(&mut conn, || None, &mut presence, &volumes).len(), 1, "the GetAll with no answer");
         // `ListNames` gets no answer: the last listing, and the connection is dropped.
-        let mut conn = Some(FakeBus { names: None, props: HashMap::new() });
-        assert_eq!(read_once(&mut conn, || None, &mut presence).len(), 1, "the ListNames with no answer");
+        let mut conn = Some(FakeBus { names: None, props: HashMap::new(), meanwhile: None });
+        assert_eq!(read_once(&mut conn, || None, &mut presence, &volumes).len(), 1, "the ListNames with no answer");
         assert!(conn.is_none(), "dropped, so the next read reconnects");
         // The reconnect fails: the same listing with no answer.
-        assert_eq!(read_once(&mut conn, || None::<FakeBus>, &mut presence).len(), 1, "the reconnect that fails");
+        assert_eq!(read_once(&mut conn, || None::<FakeBus>, &mut presence, &volumes).len(), 1, "the reconnect that fails");
         // Before any listing, no bus is no player.
-        assert!(read_once(&mut None, || None::<FakeBus>, &mut Presence::new("mpris player")).is_empty());
+        assert!(read_once(&mut None, || None::<FakeBus>, &mut Presence::new("mpris player"), &Volumes::default()).is_empty());
+    }
+
+    /// A change asked for while a `GetAll` is on its way: that answer has the level from before it.
+    #[test]
+    fn an_answer_on_its_way_does_not_undo_the_volume_just_asked_for() {
+        const VLC: &str = "org.mpris.MediaPlayer2.vlc";
+        let props = MprisPlayerProps { playback_status: "Playing".into(), title: Some("Song".into()), can_control: true, volume: Some(0.4), ..Default::default() };
+        let volumes = Volumes::default();
+        let read = |meanwhile: Option<Box<dyn Fn()>>| {
+            let bus = FakeBus { names: Some(vec![VLC.into()]), props: HashMap::from([(VLC.to_string(), props.clone())]), meanwhile };
+            read_players(&bus, &mut Presence::new("mpris player"), &volumes).unwrap();
+            volumes.of("mpris:vlc")
+        };
+        assert_eq!(read(None), Some(40));
+        let asks = volumes.clone();
+        assert_eq!(read(Some(Box::new(move || assert!(asks.turn("mpris:vlc", 90, |_| true))))), Some(90));
+        assert_eq!(read(None), Some(40), "somebody turned it down since");
     }
 }

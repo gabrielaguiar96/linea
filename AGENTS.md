@@ -69,6 +69,13 @@ person wrote for the video, only correct their timing.
   The Xvfb has no compositor, so those captures prove the sizes, not the transparency, shadow or corners (the
   Mac's do). The shots are cropped to the window by its place on the display (`scripts/headless/window-geometry.sh`,
   needs `xdotool` and `xwininfo`) and the run is in pt-BR.
+- The window on a Wayland desktop, end to end (Linux): `LINEA_HEADLESS_WAYLAND=1` gives `run-linux.sh` a sway on no screen in the
+  place of the Xvfb (`scripts/headless/sway.sh`), which says of itself what COSMIC does. It holds what the app decides there
+  (below, "The window on Linux"), and not COSMIC's own ways, which only COSMIC has; `LINEA_E2E_WAYLAND=1` selects it:
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_WAYLAND=1 LINEA_HEADLESS_WAYLAND=1 LINEA_LRCLIB_URL=http://127.0.0.1:17912 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17912 sh scripts/headless/run-linux.sh "bun test tests/e2e/wayland.e2e.test.ts"
+  ```
 - The gallery, for the eyes of whoever reviews the look: `bun run build && bun scripts/snapshots.ts [outDir]`
   (default `shots/gallery`) writes a PNG per screen and tone, `report.json` and an `index.html` that shows each
   capture next to its frame of the mockup sheets (`scripts/gallery-page.ts`).
@@ -112,6 +119,18 @@ person wrote for the video, only correct their timing.
   the system nothing of what a page that keeps nothing plays, and that is what the page of a run is there without it.
   `LINEA_E2E_PART=2/4` runs the second of four parts of it (`tests/e2e/parts.ts`), which is how the CI divides it among
   machines: a test of this suite starts from `reset()` and counts on nothing of the one before it.
+- What comes out of the computer (Linux; its own app instance, with a sound server of the run's own whose one output leads
+  nowhere, `scripts/headless/sound.sh`: nothing sounds, and nothing of the computer's is reached): a song that the server lost is
+  put anew in the output, and one whose server went is given to the page again once there is another, both by the rule of
+  `src-tauri/src/ytmusic/output.rs`. It needs PipeWire up to 1.0, WirePlumber 0.4,
+  pipewire-pulse, `pactl` and `cc`, as in Ubuntu 24.04, GStreamer's plugins that the `.deb` asks for, and a route out: without one the page gives a song up in 2 s, for want of
+  a network (`own-network.sh` in the place of `run-linux.sh` has one that leads nowhere):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_SOUND=1 LINEA_HEADLESS_SOUND=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/sound.e2e.test.ts"
+  ```
 - The network gone and back, as the system says it (Linux; its own app instance, in a network of its own by a user namespace,
   whose only route the test takes away: nothing of the machine's changes. Run by hand, not in CI):
   ```sh
@@ -209,6 +228,12 @@ person wrote for the video, only correct their timing.
 - **Every size the page gives the window goes through `resize_window`** (`src-tauri/src/window_size.rs`), which also
   pulls back a window that grew past its screen's work area; the page has no leave to size or move the window
   by itself (`capabilities/default.json`: only its least and most sizes).
+- **The window on Linux** (`src-tauri/src/desktop.rs`, the one owner of what the session lets it do): it is an X11 client wherever
+  there is a `DISPLAY`, a Wayland desktop's XWayland too, unless `GDK_BACKEND` leaves X11 out (`wayland` alone). COSMIC tells every
+  Wayland window that floats that it is tiled, and GTK 3 then never changes its size. COSMIC also frames every window (round
+  corners, a line, a shadow): there the page rounds nothing of its own (`data-framed`), and while a change of form has the window
+  bigger than what it shows, `outline.rs` says at each drawing where the content ends. The others are told nothing. At a scale
+  that is not whole X11 gives the whole one under it: Linea is drawn smaller than asked for, and never zoomed and cut.
 - **What plays is the YouTube Music page** (`src-tauri/src/ytmusic/`), a second webview of the `main` window: `page.js`
   runs in it and takes orders from Rust alone, `driver.rs` decides, `place.rs` says when it may be seen. The page of the
   app only says where the video goes (`player_place`) and shows the cover, or the page's failure with "Try again", while
@@ -238,9 +263,26 @@ person wrote for the video, only correct their timing.
     of Music | Video does (`player_recording`).
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
+- **The volume is of whoever plays, by one fixed table** (`NowPlayingSource::volume`): Linea's own player on the three systems, and
+  on Linux the MPRIS players that take one (`linea_media::mpris`, `NO_VOLUME` has the exceptions); on macOS Spotify and Apple Music, by
+  Apple Events (`mediaremote/apple_events.rs`); on Windows the app's audio sessions, all of them, but a browser's, which are every
+  tab's (`gsmtc/mixer.rs`). A player with none has no
+  speaker in the window, and nothing is tried to find out. Only Linea's own player remembers a level (`Queue::volume`, never a
+  mute, so it never opens silent). The page is told it before each song, ad and new page (`page.js`, `keepLoud`), and another one it says
+  after that is somebody's, which Linea follows.
+- **macOS asks the person before Linea may even read Spotify's volume**, and what brings its question is their first use of the
+  speaker, never a look (`Loudness::Unasked`, "unasked" in the state, until then: a speaker with no level). `ask_volume` is the one
+  way to the question; reads, changes and control builds never ask. A no is a player with no volume, until it is changed in the
+  system's settings. The texts are in `src-tauri/Info.plist` and `src-tauri/macos/*.lproj`.
+- **The volume's pill** (`src/lib/Volume.svelte`) opens in the transport's row, never over the video nor, but under the smallest covers, the
+  pause; its place and the queue's button's, at the row's other end, are `places.ts`'s. At Home the queue's button stays in the top bar.
 - **The queue's next song is made ready before it begins** (`crates/linea-core/src/playback/ahead.rs`): its lyrics, into the
   cache they are always looked for in, and its cover, in memory alone (`src-tauri/src/pictures.rs`). Only once the song that
-  plays has all it needs, and it stops if the queue changes. Never its audio nor its sync; and no other player says what comes next.
+  plays has all it needs, and it stops if the queue changes. Never its sync; and no other player says what comes next.
+  - Its sound is the page's: `Driver::prepares` tells it the next id (`prepare` in `page.js`, the player's own
+    `preloadVideoByPlayerVars`), once per song whatever comes of it, after the one that plays has played for 1 s with that same
+    one next. The load then finds it ready by its id alone: say anything more of it to the player and it is another one.
+  - Around the end of a song the page is read every 40 ms (`Driver::ends`), and not every 250.
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
@@ -271,7 +313,8 @@ person wrote for the video, only correct their timing.
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | sheet | look | crash | audio`,
-  `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`. `--size` is a size asked for by the
+  `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`; `volume N` is what the window's speaker asks for, and
+  `fake --volume N [--asks allow|deny]` gives the fake player one (with `--asks`, one the person is yet to be asked about). `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the window fits to the clip. None simulates input. `hold --before | --after | --end` makes the app's next
   resize of its window wait, as on a slow machine (`src-tauri/src/control/hold.rs`), for a test to act meanwhile, 60 s at

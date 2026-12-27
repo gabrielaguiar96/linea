@@ -8,6 +8,8 @@
 
 #[cfg(target_os = "macos")]
 mod adapter_io;
+#[cfg(target_os = "macos")]
+mod apple_events;
 mod paths;
 #[cfg(unix)]
 mod stream;
@@ -20,6 +22,7 @@ mod tests;
 pub use adapter_io::MediaRemoteSource;
 pub use paths::AdapterPaths;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -31,6 +34,11 @@ use crate::latest::Latest;
 use crate::own::is_own_session;
 
 const SOURCE_PREFIX: &str = "mediaremote:";
+/// `mediaremote:com.apple.Music` → `com.apple.Music`; `None` for another platform's source.
+pub(crate) fn bundle_of(source: &str) -> Option<&str> {
+    source.strip_prefix(SOURCE_PREFIX)
+}
+
 /// A position this far from where the previous report predicts is a seek, not drift.
 const SEEK_JUMP_MS: u64 = 1_000;
 
@@ -179,6 +187,8 @@ struct Blinking {
 struct FeedState {
     /// The process of the app whose track the cache holds, from its last report.
     owner_pid: Option<u32>,
+    /// The process of each app that had a track, by its source: the track held may not be the last report's.
+    pids: HashMap<String, u32>,
     blink: Option<Blinking>,
 }
 
@@ -219,6 +229,10 @@ impl Feed {
             }
             Some(track) => {
                 state.owner_pid = payload_pid(payload);
+                match state.owner_pid {
+                    Some(pid) => drop(state.pids.insert(track.source.clone(), pid)),
+                    None => drop(state.pids.remove(&track.source)),
+                }
                 state.blink = None;
                 self.latest.update(Ok(vec![track]), read_at);
             }
@@ -250,6 +264,11 @@ impl Feed {
             state.blink = None; // the hold ran out: nothing left to check
         }
         current
+    }
+
+    /// The process of the app `track` is of.
+    pub(crate) fn pid_of(&self, track: &NowPlaying) -> Option<u32> {
+        self.lock().pids.get(&track.source).copied()
     }
 
     fn quit(&self, state: &mut FeedState) {

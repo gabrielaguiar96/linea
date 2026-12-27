@@ -7,8 +7,11 @@
 // The parser is only called by this platform's reader; elsewhere it is exercised by the tests.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod mixer;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod wasapi;
 #[cfg(windows)]
 mod winrt_io;
 

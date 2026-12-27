@@ -76,6 +76,9 @@ pub struct LyricDocument {
     /// These lyrics in the catalog of their `source` (LRCLIB's or NetEase's own number); `None` where it has none.
     #[serde(default)]
     pub catalog_id: Option<i64>,
+    /// The rule that chose this text among the ones there were (`crate::lyrics::wording::RULE`); 0 in what was kept before it.
+    #[serde(default)]
+    pub chosen_by: u32,
 }
 
 /// Times are of a recording whose length differs from theirs by this much at most.
@@ -152,6 +155,8 @@ impl Serialize for LyricDocument {
             length_ms: Option<u64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             catalog_id: Option<i64>,
+            #[serde(skip_serializing_if = "is_zero")]
+            chosen_by: u32,
         }
         Wire {
             timing_quality: self.timing_quality,
@@ -165,9 +170,14 @@ impl Serialize for LyricDocument {
             calibration_offset_ms: self.calibration_offset_ms,
             length_ms: self.length_ms,
             catalog_id: self.catalog_id,
+            chosen_by: self.chosen_by,
         }
         .serialize(serializer)
     }
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 fn is_zero_offset(value: &i64) -> bool {
@@ -290,17 +300,23 @@ fn song_sung(title: &str, artists: &[&str]) -> String {
 /// How much of the *clean song title* is sung in the document's text ([`crate::text::recall`]): a wrong song's usually does
 /// not say it. 1 when the title has no letters ("10:35"): it cannot be judged, and is not refused for it.
 pub fn song_title_recall(request_title: &str, request_artist: &str, doc: &LyricDocument) -> f64 {
-    crate::text::recall(&title_sung(request_title, request_artist, doc), &doc.text())
+    crate::text::recall(&title_sung(request_title, &[request_artist, &doc.artist]), &doc.text())
 }
 
 /// Whether the lyrics sing the song's title, as far as that proves anything: a title with no letters proves nothing.
 pub(crate) fn sings_its_title(request_title: &str, request_artist: &str, doc: &LyricDocument) -> bool {
-    title_sung(request_title, request_artist, doc).chars().any(char::is_alphabetic) && song_title_recall(request_title, request_artist, doc) >= 0.5
+    sings_the_title(request_title, &[request_artist, &doc.artist], doc)
+}
+
+/// [`sings_its_title`], where the title may name any of `artists`.
+pub(crate) fn sings_the_title(title: &str, artists: &[&str], doc: &LyricDocument) -> bool {
+    let sung = title_sung(title, artists);
+    sung.chars().any(char::is_alphabetic) && crate::text::recall(&sung, &doc.text()) >= 0.5
 }
 
 /// [`song_sung`] without the guests' credit, which is never sung.
-fn title_sung(title: &str, artist: &str, doc: &LyricDocument) -> String {
-    strip_parenthetical_feature(&crate::track_normalization::strip_feature_suffix(&song_sung(title, &[artist, &doc.artist])))
+pub(crate) fn title_sung(title: &str, artists: &[&str]) -> String {
+    strip_parenthetical_feature(&crate::track_normalization::strip_feature_suffix(&song_sung(title, artists)))
 }
 
 #[cfg(test)]
@@ -408,6 +424,7 @@ mod tests {
             calibration_offset_ms: 0,
             length_ms: None,
             catalog_id: None,
+            chosen_by: 0,
         };
 
         // doc_relevance (used in get_lyrics + prefetch inner checks)
@@ -481,6 +498,7 @@ mod tests {
             calibration_offset_ms: 0,
             length_ms: None,
             catalog_id: None,
+            chosen_by: 0,
         };
 
         let rel = doc_relevance_score(video_title, artist, &doc);
@@ -529,6 +547,7 @@ mod tests {
             calibration_offset_ms: 0,
             length_ms: None,
             catalog_id: None,
+            chosen_by: 0,
         }
     }
 

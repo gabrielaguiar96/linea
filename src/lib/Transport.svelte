@@ -2,6 +2,7 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { t } from "./i18n";
+  import type { Covered } from "./places";
   import { TRANSPORT } from "./look";
   import { TRANSPORT_METRICS } from "./transport";
 
@@ -19,6 +20,7 @@
     skipDisabled = false,
     scale = 1,
     glyphs = undefined,
+    covered = null,
   }: {
     isPlaying: boolean;
     size: "regular" | "compact" | "bar";
@@ -30,6 +32,8 @@
     scale?: number;
     /** The glyphs' sizes and the gap themselves, on the way between two forms. */
     glyphs?: { play: number; skip: number; gap: number };
+    /** What of it the open volume is over (`Pill`): it leaves meanwhile, keeping its place. */
+    covered?: Covered;
   } = $props();
 
   /** Each button is its glyph plus this much hit area; the row's gap takes it back, so glyph to glyph is `gap`. */
@@ -53,6 +57,7 @@
   </button>
   <button
     class="transport__button"
+    class:covered={covered === "play"}
     type="button"
     style:width="{metrics.play + HIT}px"
     onclick={onPlayPause}
@@ -61,10 +66,11 @@
     data-action="playPause"
     data-playing={String(isPlaying)}
   >
-    <Icon name={isPlaying ? "pauseBars" : "play"} size={metrics.play} contrast="control" />
+    <Icon name={isPlaying ? "pauseBars" : "play"} size={metrics.play} contrast={covered === "play" ? undefined : "control"} />
   </button>
   <button
     class="transport__button"
+    class:covered={covered === "play" || covered === "next"}
     type="button"
     style:width="{metrics.skip + HIT}px"
     onclick={onNext}
@@ -73,7 +79,7 @@
     title={t("next")}
     data-action="next"
   >
-    <Icon name="forward" size={metrics.skip} contrast={skipContrast} />
+    <Icon name="forward" size={metrics.skip} contrast={covered === "play" || covered === "next" ? undefined : skipContrast} />
   </button>
 </div>
 
@@ -95,6 +101,7 @@
     background: none;
     color: #fff;
     cursor: pointer;
+    transition: opacity 160ms;
   }
   .transport__button:active {
     transform: scale(0.94);
@@ -103,6 +110,14 @@
   .transport__button:disabled {
     cursor: default;
     opacity: var(--skip-disabled-opacity);
+  }
+  .transport__button.covered {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .transport__button {
+      transition: none;
+    }
   }
   .transport__button:focus-visible {
     outline: 1px solid rgba(255, 255, 255, 0.85);

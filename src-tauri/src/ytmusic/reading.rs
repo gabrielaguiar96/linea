@@ -17,12 +17,21 @@ pub struct Snapshot {
     pub online: bool,
     /// Nothing but the video shows.
     pub only: bool,
+    /// `None` until the page is told how loud it plays.
+    pub volume: Option<Volume>,
     /// Linea's song; `None` before the first `load` and after a `stop`.
     pub song: Option<Song>,
     /// The load did not hold: evaluate `again(loadId)`.
     pub again: Option<Again>,
     /// It did not hold, and it was asked for again as many times as it is going to be.
     pub gave_up: Option<Again>,
+}
+
+/// How loud the page plays, 0 (mute) to 100: the last it was `told`, and what its player says `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Volume {
+    pub told: u8,
+    pub now: u8,
 }
 
 /// Why a load has to be made once more, by no fault of the song (`page.js`, "Asking again").
@@ -210,7 +219,7 @@ fn error_for(status: &str) -> u16 {
 }
 
 /// An undocumented state reads as unstarted, never as playing.
-fn state(state: i64) -> ReportedState {
+pub(super) fn state(state: i64) -> ReportedState {
     match state {
         0 => ReportedState::Ended,
         1 => ReportedState::Playing,

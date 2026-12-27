@@ -31,6 +31,7 @@ impl Wanted {
     /// times found are its own, and what is kept is never asked for again.
     pub(super) fn of(next: NextUp) -> Option<Self> {
         let NextUp { track, pair, picture } = next;
+        let track = track.readable();
         let request = request_of(&track, pair.as_ref());
         if track.artist.trim().is_empty() || request.duration_ms.is_none_or(|length| length == 0) {
             return None;

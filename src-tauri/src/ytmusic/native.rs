@@ -1,9 +1,11 @@
 //! What WebKitGTK needs to put one webview over another in the same window (docs/spikes/ytmusic/results.md).
 use gtk::cairo::{Context, Format, ImageSurface};
-use gtk::glib::translate::ToGlibPtr;
-use gtk::glib::Propagation;
-use gtk::prelude::{Cast, WidgetExt};
-use tauri::Webview;
+use gtk::glib::translate::{from_glib_none, IntoGlib, ToGlibPtr};
+use gtk::glib::{gobject_ffi, Propagation};
+use gtk::prelude::{Cast, ContainerExt, StaticType, WidgetExt};
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+use tauri::{Position, Size, Webview, WebviewBuilder, Window, Wry};
 use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
 
 /// The page's `navigator.onLine` is GLib's, which asks NetworkManager where it runs: on a machine whose network it does not
@@ -16,26 +18,118 @@ pub fn ask_the_kernel_for_the_network() {
     }
 }
 
-/// Only this webview draws without acceleration: with it, WebKitGTK 2.52 shows a frame of the song before as the page
-/// comes into the window, and the video up to 27 px low while the window changes size (both measured).
-pub fn soft(webview: &Webview) -> tauri::Result<()> {
-    webview.with_webview(|webview| {
-        if let Some(settings) = WebViewExt::settings(&webview.inner()) {
-            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-        }
+/// `Window::add_child` of a webview that draws without acceleration, alone among the app's: with it, WebKitGTK 2.52 shows a
+/// frame of the song before as the page comes into the window, and the video up to 27 px low while the window changes
+/// size (both measured).
+///
+/// It has to be born so. WebKit's process makes the page with the settings of its first load, and a page made
+/// accelerated leaves that mode at its next change of size, in the middle of the very update that it is drawing for that
+/// size: the process dies (`ThreadedCompositor::setSize` of a compositor that is gone, 20 of 20 at the first opening of
+/// the app). wry gives the webview its first address as it builds it, so the setting is changed in between, as the
+/// webview is put in the window.
+pub fn add_soft(window: &Window, builder: WebviewBuilder<Wry>, position: impl Into<Position>, size: impl Into<Size>) -> tauri::Result<Webview> {
+    let (into, position, size) = (window.clone(), position.into(), size.into());
+    super::on_main(window, move || {
+        let _softened = Softened::new();
+        into.add_child(builder, position, size)
     })
+}
+
+/// While it lives, on GTK's thread, every webview put in a container draws without acceleration from then on.
+struct Softened {
+    signal: u32,
+    hook: std::ffi::c_ulong,
+}
+
+impl Softened {
+    fn new() -> Self {
+        // SAFETY: GtkWidget's class is there, since a window is, and with it its signal; the hook has no data.
+        unsafe {
+            let signal = gobject_ffi::g_signal_lookup(c"parent-set".as_ptr(), gtk::Widget::static_type().into_glib());
+            Softened { signal, hook: gobject_ffi::g_signal_add_emission_hook(signal, 0, Some(soften), std::ptr::null_mut(), None) }
+        }
+    }
+}
+
+impl Drop for Softened {
+    fn drop(&mut self) {
+        // SAFETY: the hook that `new` added, removed once.
+        unsafe { gobject_ffi::g_signal_remove_emission_hook(self.signal, self.hook) }
+    }
+}
+
+/// # Safety
+/// GObject calls it, as a hook of `parent-set`: the first of `values` is the widget.
+unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, values: *const gobject_ffi::GValue, _: gtk::glib::ffi::gpointer) -> gtk::glib::ffi::gboolean {
+    let widget: gtk::glib::Value = from_glib_none(values);
+    if let Some(settings) = widget.get::<webkit2gtk::WebView>().ok().and_then(|webview| WebViewExt::settings(&webview)) {
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+    }
+    gtk::glib::ffi::GTRUE
 }
 
 /// WebKitGTK clears a transparent webview's place before it draws: the desktop would show there, not the webview under
 /// it. So it draws on a surface of its own, painted over what is there (a cairo group is not enough: accelerated, it draws
 /// that one 50 px off). `radius` rounds its corners: a CSS `clip-path` stops an accelerated video.
+///
+/// The surface is the processor's: an accelerated webview brings its whole picture back from the graphics card for it, at
+/// every frame. Linea's own page is that one, and it is only drawn so while another webview is over it ([`is_under`]), and
+/// while its size changes ([`Settled`]).
 pub fn draw_apart(webview: &Webview, radius: f64) -> tauri::Result<()> {
     webview.with_webview(move |webview| {
+        let settled = Cell::new(None);
         // GTK undoes after each handler what it did to the context, so all of it is done in this one, and the widget's own
         // drawing does not run again.
-        webview.inner().connect_draw(move |view, context| if draw(view, context, radius).is_ok() { Propagation::Stop } else { Propagation::Proceed });
+        webview.inner().connect_draw(move |view, context| {
+            if is_bottom(view) {
+                let now = Settled::next(settled.get(), (view.allocated_width(), view.allocated_height()), Instant::now());
+                settled.set(Some(now));
+                if !now.changes(Instant::now()) && !is_under(view) {
+                    return Propagation::Proceed;
+                }
+            }
+            if draw(view, context, radius).is_ok() { Propagation::Stop } else { Propagation::Proceed }
+        });
         webview.inner().queue_draw();
     })
+}
+
+/// The size Linea's own page is drawn at, and since when it changed to it. GDK puts an accelerated picture in the window by
+/// the height of the window's own GL surface, which is still the one before for the first frames of a new size: the whole
+/// screen would show that much off its place, with an empty strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settled {
+    size: (i32, i32),
+    changed: Option<Instant>,
+}
+
+impl Settled {
+    /// More than the frames of a new size take to come, on a busy computer too.
+    const WITHIN: Duration = Duration::from_secs(1);
+
+    /// The first size it is seen at is no change.
+    fn next(was: Option<Settled>, size: (i32, i32), now: Instant) -> Settled {
+        match was {
+            Some(was) if was.size == size => was,
+            was => Settled { size, changed: was.map(|_| now) },
+        }
+    }
+
+    fn changes(&self, now: Instant) -> bool {
+        self.changed.is_some_and(|changed| now.duration_since(changed) < Self::WITHIN)
+    }
+}
+
+/// Linea's own page: the first webview of its window, with the others put over it.
+fn is_bottom(view: &webkit2gtk::WebView) -> bool {
+    view.parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()).and_then(|parent| parent.children().into_iter().next()).is_some_and(|first| &first == view.upcast_ref::<gtk::Widget>())
+}
+
+/// Whether another webview is seen over `view`, by where GTK has them as it draws: one out of the window is not.
+fn is_under(view: &webkit2gtk::WebView) -> bool {
+    let Some(parent) = view.parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()) else { return false };
+    let here = view.allocation();
+    parent.children().iter().any(|other| other != view.upcast_ref::<gtk::Widget>() && other.is_mapped() && here.intersect(&other.allocation()).is_some())
 }
 
 fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64) -> Result<(), gtk::cairo::Error> {
@@ -47,7 +141,7 @@ fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64) -> Result<()
     let widget: *mut gtk::ffi::GtkWidget = widget.to_glib_none().0;
     // SAFETY: a live GtkWidget's class is a GtkWidgetClass, and its `draw` is what GTK itself calls after the handlers.
     unsafe {
-        let class = (*widget.cast::<gtk::glib::gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
+        let class = (*widget.cast::<gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
         if let Some(draw) = (*class).draw {
             draw(widget, own.to_raw_none());
         }
@@ -71,4 +165,21 @@ fn round(context: &Context, width: f64, height: f64, radius: f64) {
     context.arc(radius, radius, radius, 2.0 * quarter, 3.0 * quarter);
     context.close_path();
     context.clip();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_settled_at_its_first_size_and_a_while_after_each_new_one() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let first = Settled::next(None, (600, 600), start);
+        assert!(!first.changes(start));
+        let wide = Settled::next(Some(first), (960, 530), at(5_000));
+        assert!(wide.changes(at(5_000)) && wide.changes(at(5_999)) && !wide.changes(at(6_000)));
+        assert_eq!(Settled::next(Some(wide), (960, 530), at(5_500)), wide, "drawn again at one size, it settles all the same");
+        assert!(Settled::next(Some(wide), (960, 531), at(5_900)).changes(at(6_500)), "a drag starts it over");
+    }
 }

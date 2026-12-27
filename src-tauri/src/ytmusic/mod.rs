@@ -8,6 +8,8 @@ mod forget;
 pub mod home;
 #[cfg(target_os = "linux")]
 pub mod native;
+#[cfg(target_os = "linux")]
+mod output;
 mod pairs;
 mod place;
 pub mod process;
@@ -29,7 +31,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::app_state::AppContext;
 use crate::player::window::Links;
 use audio::{Audio, Heard, Say};
-use driver::{Driver, Effect, Event, Now, READ_MS};
+use driver::{Driver, Effect, Event, Now, LOOK_MS, READ_MS};
 use place::Bounds;
 pub use place::{Kept, Rect};
 pub use storage::Storage;
@@ -101,7 +103,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -230,16 +232,16 @@ struct Worker {
     sheet: account::Sheet,
     /// Who waits for the page itself ([`Order::Wait`]).
     waiting: Vec<oneshot::Sender<bool>>,
-    /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
     #[cfg(target_os = "linux")]
-    apart: bool,
+    output: output::Output,
 }
 
 /// Where the time goes until a song plays, for the log.
 #[derive(Default)]
 struct Times {
     opened: Option<Instant>,
-    loaded: Option<Instant>,
+    /// The song's `load(…)`, as the page was told it, and when.
+    loaded: Option<(String, Instant)>,
 }
 
 impl Times {
@@ -262,9 +264,10 @@ impl Times {
                     tracing::info!(ms = since(opened), "the YouTube Music page is ready");
                 }
             }
-            Effect::Tell(words) if words.starts_with("load(") => self.loaded = Some(Instant::now()),
+            Effect::Tell(words) if words.starts_with("load(") => self.loaded = Some((words.clone(), Instant::now())),
             Effect::Report(report) if report.state == ReportedState::Playing && !report.ad => {
-                if let Some(loaded) = self.loaded.take() {
+                // What the page still says of the song before is not of this one.
+                if let Some((_, loaded)) = self.loaded.take_if(|(load, _)| load.ends_with(&format!(", {})", report.load_id))) {
                     tracing::info!(ms = since(loaded), "the song plays");
                 }
             }
@@ -278,6 +281,9 @@ impl Worker {
         let born = Instant::now();
         let mut ticks = tokio::time::interval(Duration::from_millis(READ_MS));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut looks = tokio::time::interval(Duration::from_millis(LOOK_MS));
+        looks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let ms = || u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX);
         loop {
             let event = tokio::select! {
                 order = inbox.recv() => match order {
@@ -313,6 +319,7 @@ impl Worker {
                     None => return,
                 },
                 _ = ticks.tick(), if self.driver.listens() => Event::Tick,
+                _ = looks.tick(), if self.driver.listens() && self.driver.ends(ms()) => Event::Look,
             };
             let app = self.app.clone();
             let Some(context) = app.try_state::<AppContext>() else { continue }; // the app is starting
@@ -320,7 +327,7 @@ impl Worker {
             if self.page.is_none() || matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
-            let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
+            let now = Now { ms: ms(), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
             self.times.event(&event);
             if event == Event::Tick {
                 // One asked of a page on its way would fail, and wait for the next time it may be asked.
@@ -351,12 +358,17 @@ impl Worker {
                 self.times.effect(&effect);
                 self.act(effect, &context);
             }
+            #[cfg(target_os = "linux")]
+            self.output.sounds(self.driver.to_sound(now));
             if leaves {
                 self.signs_out().await;
             }
             if ticked && self.driver.hears() {
                 let words = self.audio.tick();
                 self.say(words);
+                if let Some(effect) = self.driver.prepares(context.player.next_id(), now.ms) {
+                    self.act(effect, &context);
+                }
             }
         }
     }
@@ -434,6 +446,7 @@ impl Worker {
                 context.player.reload(load_id);
             }
             Effect::GoOn => context.player.go_on(),
+            Effect::SoundsAt(percent) => context.player.sounds_at(percent),
             // Whoever listens goes on: the song may be tried again, and nobody would listen to it anew.
             Effect::Fail(load_id, reason) => {
                 tracing::warn!(reason, "the YouTube Music page failed");
@@ -487,7 +500,7 @@ impl Worker {
         let window = self.app.get_window("main").ok_or(tauri::Error::WindowNotFound)?;
         let engine = self.engine.clone();
         let builder = WebviewBuilder::new(format!("{LABEL}{number}"), WebviewUrl::External(home))
-            .initialization_script(format!("window.__LINEA_ORIGIN = {};\n{SCRIPT}", Value::from(self.site.origin.as_str())))
+            .initialization_script(format!("window.__LINEA_ORIGIN = {};\nwindow.__LINEA_SOFT = {};\n{SCRIPT}", Value::from(self.site.origin.as_str()), cfg!(target_os = "linux")))
             .transparent(true)
             // The person may be typing in Linea's search.
             .focused(false)
@@ -506,6 +519,9 @@ impl Worker {
         };
         let builder = self.site.storage.give(builder);
         let away = self.rect_at(None);
+        #[cfg(target_os = "linux")]
+        let page = native::add_soft(&window, builder, away.position, away.size)?;
+        #[cfg(not(target_os = "linux"))]
         let page = window.add_child(builder, away.position, away.size)?;
         let engine = self.engine.clone();
         process::watch(&page, move || drop(engine.orders.send(Order::Of(number, Event::Ended))))?;
@@ -516,17 +532,20 @@ impl Worker {
         #[cfg(target_os = "linux")]
         {
             page.with_webview(|page| crate::pointer::border::lets_drag(&page.inner()))?;
-            native::soft(&page)?;
             #[cfg(feature = "control")]
             crate::player::window::allow_popups_without_gesture(&page);
             native::draw_apart(&page, f64::from(RADIUS))?;
-            if let Some(main) = self.app.get_webview("main").filter(|_| !std::mem::replace(&mut self.apart, true)) {
-                native::draw_apart(&main, 0.0)?;
-            }
         }
         self.page = Some(page);
         Ok(())
     }
+}
+
+/// `does` in one turn of the window's thread, and what came of it.
+fn on_main<T: Send + 'static>(window: &tauri::Window, does: impl FnOnce() -> tauri::Result<T> + Send + 'static) -> tauri::Result<T> {
+    let (tx, done) = std::sync::mpsc::channel();
+    window.run_on_main_thread(move || drop(tx.send(does())))?;
+    done.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?
 }
 
 /// Where the clip goes before Linea's screen has had a place for it: the whole window it is seen in, at its last size or

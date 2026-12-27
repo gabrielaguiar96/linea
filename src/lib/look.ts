@@ -130,7 +130,20 @@ export const TRANSPORT = {
   regular: { play: 30, skip: 30, gap: 32 },
   compact: { play: 28, skip: 26, gap: 26 },
   bar: { play: 22, skip: 16, gap: 14 },
+  /** Under a cover too small for the regular one with a button at each end of it (`fittedRow`). */
+  small: { play: 26, skip: 22, gap: 14 },
 } as const;
+
+/**
+ * The queue and the speaker, at the two ends of the transport's row (direction A, 2026-12-27): white strokes in a 24 px
+ * box, their ink on the ends of the progress. `ink` and `body` are where the speaker's ends and starts in its box, and
+ * `queueInk` how far in the queue's is from each side.
+ */
+export const ENDS = { tall: 24, row: 22, bar: 20, ink: 20.6 / 24, body: 2.5 / 24, queueInk: 2 / 24 } as const;
+/** The volume's pill: from the speaker to the left, `past` its ink on the right, as wide as its row leaves it, `apart`
+ *  from the pause and `most` wide; under a cover that leaves it less than `least`, over the pause too.
+ *  A text it leaves less than `tells` of, at its start, goes whole meanwhile. */
+export const VOLUME_PILL = { height: 36, past: 10, apart: 14, least: 104, most: 160, tells: 48, track: 6, left: 16, right: 46 } as const;
 
 export const LYRICS = {
   weight: 750,

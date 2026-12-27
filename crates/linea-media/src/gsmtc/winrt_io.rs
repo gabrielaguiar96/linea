@@ -3,16 +3,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
+use linea_core::playback::{Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 
+use super::mixer::app_of;
+use super::wasapi::WindowsMixer;
 use super::{now_playing_from_fields, pick_session, poll, GsmtcFields, GsmtcStatus, Held};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
 use crate::own::OwnIdentity;
 use crate::presence::Presence;
+use crate::volume::Kept;
 
 const POLL: Duration = Duration::from_millis(250);
 
@@ -84,6 +87,7 @@ fn perform(current: &NowPlaying, action: PlaybackAction) -> windows::core::Resul
 /// The Windows source: every 250 ms, read every GSMTC session and keep the clock owner.
 pub struct GsmtcSource {
     latest: Latest,
+    kept: Kept<WindowsMixer>,
     _poller: PollerHandle,
 }
 
@@ -93,7 +97,9 @@ impl GsmtcSource {
         let mut held: Option<Held<Manager>> = None;
         let mut presence = Presence::new("gsmtc session");
         let poller = spawn_poller("gsmtc", POLL, latest.clone(), move || poll(&mut held, manager, sessions, &mut presence, now_ms));
-        Arc::new(Self { latest, _poller: poller })
+        let plays = latest.clone();
+        let kept = Kept::start(WindowsMixer, Box::new(move || plays.current().and_then(|track| Some((app_of(&track.source)?, track.playing)))));
+        Arc::new(Self { latest, kept, _poller: poller })
     }
 }
 
@@ -112,6 +118,16 @@ impl NowPlayingSource for GsmtcSource {
 
     fn release(&self) -> bool {
         self.latest.release()
+    }
+
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        let track = self.current();
+        let volume = track.as_ref().and_then(|track| self.kept.volume.of(&app_of(&track.source)?));
+        (track, volume)
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.kept.volume.set(percent)
     }
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {

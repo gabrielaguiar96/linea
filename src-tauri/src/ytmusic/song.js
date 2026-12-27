@@ -62,8 +62,10 @@ const whose = (song, event, see, { has, at }) => {
 const adOver = (song, see) => see.ad && { ...seen(see), played: see.ad.playing || (isSameAd(song.ad, see) && song.ad.played) };
 
 /** The state to tell. The player's own says nothing of an ad: -1 all through one before the song, 1 after it. Its media
- *  goes on "playing" with nothing to play when the network is gone. */
+ *  goes on "playing" with nothing to play when the network is gone. With its media `cut` the song goes nowhere, whatever
+ *  the player says: it is to come, or it waits. */
 const stateOf = (song, see) => {
+  if (see.cut) return song.play ? BUFFERING : PAUSED;
   if (!see.ad) return see.state;
   if (see.ad.playing) return see.ad.ready ? PLAYING : BUFFERING;
   return !song.play || (song.ad.played && see.ad.ready) ? PAUSED : UNSTARTED;
@@ -93,7 +95,7 @@ const look = (was, event, see, now) => {
   // Once the song was there, what was before it is as any other: if it comes back, the page brought it.
   let song = { ...was, phase: "on", before: sure ? null : was.before, ad: adOver(was, see) };
   song.state = stateOf(song, see);
-  const goes = !see.ad && (see.state === PLAYING || see.state === PAUSED);
+  const goes = !see.ad && !see.cut && (see.state === PLAYING || see.state === PAUSED);
   song.raised = !goes && (was.raised || (event.error === true && !see.ad)); // of an ad it says nothing of the song
   if (see.id === song.id) {
     const { title, author, rate } = see;
@@ -109,8 +111,8 @@ const look = (was, event, see, now) => {
     return [{ ...song, phase: "ended", ends: song.ends + 1, atS: song.durationS ?? song.atS, wrong: null, frame: false }, [["stop"]]];
   }
 
-  // On its way the player reads 0, or where it was before; and before an ad 0.
-  if (goes || (see.ad && sure && see.timeS > 0)) {
+  // On its way the player reads 0, or where it was before; and before an ad 0. So does media that was cut.
+  if (goes || (see.ad && !see.cut && sure && see.timeS > 0)) {
     if (see.state === PLAYING && see.timeS > song.atS) song.tries = 0;
     song.atS = see.timeS;
   }
@@ -147,6 +149,8 @@ const COMMANDS = {
   load: (_, { id, play, atS, loadId }, now) =>
     askFor({ id, loadId, play, atS, ends: 0, failures: 0, tries: 0, title: null, author: null, durationS: null, clip: null, rate: 1 }, now),
   again: (song, { loadId }, now) => (song.loadId === loadId && due(song, now.at) ? askFor({ ...song, tries: song.tries + 1 }, now) : [song, []]),
+  /** What it had is gone, and nobody's fault (output.rs): the same song from where it was. One on its way comes by itself. */
+  renew: (song, _, now) => (song.phase === "on" ? askFor(song, now) : [song, []]),
   play: (song, _, now) => {
     const wanted = { ...song, play: true, tries: 0, obeyed: false };
     if (song.phase !== "on") return askFor({ ...wanted, atS: song.phase === "ended" ? 0 : song.atS }, now);
@@ -168,7 +172,7 @@ const COMMANDS = {
 /**
  * `event` is a command (`{ load: {…} }`, `{ play: {} }`…), the player's own word (`{ state }`, `{ error: true }`) or a
  * reading (`{}`). `see` is what the player shows: `{ id, state, timeS, durationS, rate, title, author, code, status,
- * about, clip, frames, ad: null | { playing, ready, timeS }, opening }`.
+ * about, clip, frames, cut, ad: null | { playing, ready, timeS }, opening }`. `cut`: its media ended in an error of its own.
  */
 const step = (was, event, see, at) => {
   const has = (see.ad ? see.about : see.id) || was.has;

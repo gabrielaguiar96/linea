@@ -4,11 +4,13 @@
   import { onDestroy, onMount, type Snippet, untrack } from "svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
-  import { TOP_BAR } from "../lib/look";
+  import { ENDS, TOP_BAR, TRANSPORT } from "../lib/look";
+  import { pillOver, transportWidth } from "../lib/places";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import StateMessage from "../lib/StateMessage.svelte";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import Transport from "../lib/Transport.svelte";
+  import Volume, { type VolumeFace } from "../lib/Volume.svelte";
   import type { SearchResult, WirePlayer } from "../lib/state";
   import { createSearchSession, type SearchView } from "../player/search";
   import { VIDEO_RADIUS } from "../player/layout";
@@ -19,13 +21,18 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { type Account, accountOf, adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, type UpdateNotice } from "./home";
+  import { type Account, accountOf, adBox, arrowTo, footOf, type Grid, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, rowsOver, SHELF, spanOf, type UpdateNotice } from "./home";
+  import { measureIn } from "./measure.svelte";
+  import { firstFor, rests } from "./rest";
+  import SongWords from "./SongWords.svelte";
+  import { linesOf } from "./words";
 
   /**
-   * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
-   * plays it (`onPlayed`, once it does). The last run's are there at once, and stay: new ones take their place the next
-   * time the screen opens, or now if those are too old and nobody did anything to them (`outdated`); the next ones are
-   * asked for near the end. The search in the bar has their place until it is cleared.
+   * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar: whole ones, as
+   * many as the window has room for, and it scrolls from one to the next (`gridOf`, `rests`). Pressing a cover plays it
+   * (`onPlayed`, once it does). The last run's are there at once, and stay: new ones take their place the next time the
+   * screen opens, or now if those are too old and nobody did anything to them (`outdated`); the next ones are asked for near
+   * the end. The search in the bar has their place until it is cleared.
    * With a song on (`song`), it stays at hand in a bar at the bottom,
    * and an ad before it is over the shelves, in the corner above that bar. The window's queue (`panel`) has the shelves'
    * place while it is open, and the search's: both are there again as they were once it closes.
@@ -38,6 +45,7 @@
     given = null,
     panel = undefined,
     song,
+    volume = null,
     onPlayed,
     onSong,
     onAccount,
@@ -59,6 +67,8 @@
     panel?: Snippet;
     /** What plays, or waits, in any player. `coverComes`: its cover is not here yet. */
     song: { title: string; artist: string; cover: string | null; coverComes: boolean; isPlaying: boolean; positionMs: number; durationMs: number } | null;
+    /** Its player's volume, before the transport as in the bar; the queue's button is the window's bar's here. */
+    volume?: VolumeFace | null;
     /** The song that plays now, or is about to. */
     onPlayed: (videoId: string | null) => void;
     /** Back to the song's own screen. */
@@ -73,18 +83,58 @@
   } = $props();
 
   const offline = untrack(() => given !== null);
+  /** In a window narrower than this the song's bar keeps its room for the words. */
+  const NARROW = 440;
+  /** The song's bar, across, with what is `between` the transport's buttons. */
+  const bar = $derived(width < NARROW ? { left: 10, gap: 8, between: 18, right: 10 } : { left: 12, gap: 16, between: TRANSPORT.compact.gap, right: 20 });
+  /** The volume opens over the title, never over the cover, of 44 px and 11 from it. */
+  const pill = $derived(pillOver(width - bar.right - transportWidth(TRANSPORT.compact.play, TRANSPORT.compact.skip, bar.between) - bar.gap, bar.left + 44 + 11));
+  let volumeOpen = $state(false);
+  const textLeaves = $derived(pill.text && volume !== null && (volumeOpen || (volume.held ?? false)));
   let home = $state<HomeState | null>(untrack(() => given));
   const page = new PagePlace(() => ad, offline);
-  const adAt = $derived(adBox({ width, height }));
-  $effect(() => page.keep(covered ? null : adAt, false));
   onDestroy(() => page.destroy());
-  /** What is said at the bottom is above the song's bar, and above an ad. */
-  const above = $derived((song ? HOME.bar : 0) + 16 + (page.ad && song ? adAt.height + HOME.ad.margin : 0));
-  /** A list, the search's or the queue, ends above the ad: its rows have buttons as far as the edge. */
-  const listBottom = $derived((song ? HOME.bar : 0) + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
   const shows = $derived.by(() => (homeShows(home) === "failed" && again ? "loading" : homeShows(home)));
-  const covers = $derived(coversIn(width));
-  const rows = $derived(home ? rowsOf(home.shelves.map((shelf) => shelf.items.length), home.parts, covers) : []);
+  let scroller = $state<HTMLElement | null>(null);
+  let update = $state<UpdateNotice | null>(untrack(() => given?.update ?? null));
+  /** The list that did not open. */
+  let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
+  const session = untrack(() => createSearchSession(offline ? null : (query) => invoke<SearchResult[]>("player_search", { query }), given?.search));
+  let search = $state<SearchView>(session.get());
+  $effect(() => session.subscribe((view) => (search = view)));
+  const searched = $derived(isSearch(search));
+  const invites = $derived(invitation(home, update, failed !== null || searched || panel !== undefined));
+  /** What is said at the bottom has its own room there, as the song's bar has, and the shelves have the rest: also under a
+   *  list, which it may not be said over, so that they are where they were once it closes. */
+  const keeps = $derived(failed !== null || home?.stillIn === true || invitation(home, update, false) !== null);
+  const foot = $derived(footOf(song !== null, keeps));
+  const grid = $derived(gridOf({ width, height }, foot));
+  /** It is there to be read: a list ends above it, and an ad is over it. */
+  const said = $derived(panel === undefined && (failed !== null || home?.stillIn === true || invites !== null));
+  const saidAt = $derived(footOf(song !== null, false) + 16);
+  const adAt = $derived(adBox({ width, height }, footOf(true, said)));
+  $effect(() => page.keep(covered ? null : adAt, false));
+  /** A list, the search's or the queue, ends above the ad: its rows have buttons as far as the edge. */
+  const listBottom = $derived(footOf(song !== null, said) + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
+  const step = $derived(grid.side + grid.gap);
+  const family = $derived(scroller ? getComputedStyle(scroller).fontFamily : "sans-serif");
+  const headMeasure = $derived(measureIn(family, HEAD.one));
+  const longMeasure = $derived(measureIn(family, HEAD.two));
+  /** The two arrows beside a title. */
+  const TURNS = 2 * 28;
+  /** A shelf's title is in one line, or in two smaller ones. */
+  const headFits = (title: string, room: number) => headMeasure(title) <= room;
+  /** How many covers wide each shelf is: its own, and as many more as its title asks for. */
+  const sizesIn = (grid: Grid) =>
+    (home?.shelves ?? []).map(({ title, items }) => {
+      let size = items.length;
+      while (size < grid.covers && !headFits(title, spanOf(grid, size)) && linesOf(title, spanOf(grid, size), longMeasure) > 2) size += 1;
+      return size;
+    });
+  const sizes = $derived(sizesIn(grid));
+  /** The window's own, with nothing under its shelves: it gives their order, which a song or a notice that comes does not change. */
+  const whole = $derived(gridOf({ width, height }));
+  const rows = $derived(home ? rowsOver(rowsOf(sizesIn(whole), home.parts, whole.covers), sizes, grid.covers) : []);
   /** How many cards the first `shelves` of a row have. */
   const cards = (row: number[], shelves = row.length) => row.slice(0, shelves).reduce((sum, shelf) => sum + home!.shelves[shelf].items.length, 0);
   /** With no song, the background is the first cover the screen shows: this one, for as long as it is where it was, and until another has come. */
@@ -98,7 +148,7 @@
     let cancelled = false;
     void (async () => {
       for (const [item, { thumbnailUrl: url }] of items.entries()) {
-        const cover = url && (await artworkDataUrl(pictureAt(url, coverSide(untrack(() => width)))));
+        const cover = url && (await artworkDataUrl(pictureAt(url, untrack(() => grid.side))));
         if (cancelled) return;
         if (url && cover) return void (first = { url, shelf, item, cover });
       }
@@ -108,9 +158,8 @@
       cancelled = true;
     };
   });
-  /** The list whose songs are on their way, and the one that did not open. */
+  /** The list whose songs are on their way. */
   let opening = $state<string | null>(null);
-  let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
   let presses = 0;
 
   /** The person asked again: it is being looked for, until there is an answer. */
@@ -165,7 +214,6 @@
     };
   });
 
-  let scroller = $state<HTMLElement | null>(null);
   function nearEnd() {
     if (!offline && home?.more && scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < HOME.near) void invoke("music_home_more");
   }
@@ -176,24 +224,21 @@
   });
 
   async function play(item: HomeItem) {
-    if (offline) return;
     const key = keyOf(item);
     if (opening === key) return; // its songs are on their way
+    // Asked for again, it is said until there is an answer: the shelves do not take its room only to give it back.
+    if (offline || (failed && keyOf(failed) !== key)) failed = null;
+    if (offline) return;
     const press = ++presses;
-    failed = null;
     opening = key;
     // `null`: something else was asked for while its songs came, and that plays.
     const player = await invoke<WirePlayer | null>("music_open", { item }).catch(() => "failed" as const);
     if (press !== presses) return; // another one was pressed since
     opening = null;
-    if (player === "failed") failed = item;
-    else if (player !== null) onPlayed(player.queue[player.current ?? -1]?.videoId ?? null);
+    failed = player === "failed" ? item : null;
+    if (player !== "failed" && player !== null) onPlayed(player.queue[player.current ?? -1]?.videoId ?? null);
   }
 
-  const session = untrack(() => createSearchSession(offline ? null : (query) => invoke<SearchResult[]>("player_search", { query }), given?.search));
-  let search = $state<SearchView>(session.get());
-  $effect(() => session.subscribe((view) => (search = view)));
-  const searched = $derived(isSearch(search));
   /** A result is about to play: another press waits. */
   let choosing = false;
   async function choose(result: SearchResult) {
@@ -205,7 +250,6 @@
   }
   const add = (result: SearchResult): Promise<unknown> => (offline ? Promise.resolve() : invoke("player_add", { result, next: false, play: false }));
 
-  let update = $state<UpdateNotice | null>(untrack(() => given?.update ?? null));
   onMount(() => {
     if (offline) return;
     const look = async () => (update = await invoke<UpdateNotice | null>("update_notice").catch(() => null));
@@ -213,7 +257,6 @@
     void heard.then(look);
     return () => void heard.then((unlisten) => unlisten());
   });
-  const invites = $derived(invitation(home, update, failed !== null || page.ad || searched || panel !== undefined));
 
   $effect(() => {
     if (home) onAccount(accountOf(home));
@@ -224,12 +267,23 @@
     const to = at && home && arrowTo({ shelf: at[0], item: at[1] }, event.key, rows.map((row) => cards(row)));
     if (!to) return;
     event.preventDefault();
-    scroller?.querySelector<HTMLElement>(`[data-at="${to.shelf},${to.item}"] button`)?.focus();
+    scroller?.querySelector<HTMLElement>(`[data-at="${to.shelf},${to.item}"] button`)?.focus({ preventScroll: true });
+  }
+  /** What the keys reach, an arrow or Tab, is brought in whole: the page leaves one half under the edge where it is. */
+  function onFocus({ target }: FocusEvent) {
+    const card = (target as HTMLElement).closest<HTMLElement>("[data-at]");
+    const shelf = card?.parentElement;
+    if (!card || !shelf || !scroller) return;
+    const behavior = calm() ? "instant" : "smooth";
+    const across = firstFor([...shelf.children].indexOf(card), Math.round(shelf.scrollLeft / step), grid.covers) * step;
+    if (Math.abs(across - shelf.scrollLeft) > 1) shelf.scrollTo({ left: across, behavior });
+    const down = firstFor(Number(card.dataset.at!.split(",")[0]), Math.round(scroller.scrollTop / grid.pitch), grid.shelves) * grid.pitch;
+    if (Math.abs(down - scroller.scrollTop) > 1) scroller.scrollTo({ top: down, behavior });
   }
 
   const turn = (event: MouseEvent, by: number) => {
     const row = (event.currentTarget as HTMLElement).closest("section")?.querySelector(".shelf");
-    row?.scrollBy({ left: by * (row.clientWidth + HOME.gap), behavior: calm() ? "auto" : "smooth" });
+    row?.scrollBy({ left: by * grid.covers * step, behavior: calm() ? "auto" : "smooth" });
   };
 </script>
 
@@ -249,14 +303,20 @@
   class:covered={searched || panel !== undefined}
   class:leaving
   style:top="{TOP_BAR.height}px"
-  style:bottom="{song ? HOME.bar : 0}px"
-  style:padding="{HOME.top}px 0 {HOME.sideX}px"
+  style:bottom="{foot}px"
+  style:padding-bottom="{grid.left}px"
   style:--side="{HOME.sideX}px"
-  style:--gap="{HOME.gap}px"
-  style:--covers={covers}
+  style:--gap="{grid.gap}px"
+  style:--cover="{grid.side}px"
+  style:--pitch="{grid.pitch}px"
+  style:--above="{grid.above}px"
+  style:--head="{SHELF.head}px"
+  style:--lift="{SHELF.lift}px"
+  use:rests={{ axis: "y", step: grid.pitch, rows, calm }}
   bind:this={scroller}
   onscroll={nearEnd}
   onkeydown={onKey}
+  onfocusin={onFocus}
   role="region"
   aria-label={t("home")}
   data-home={shows}
@@ -266,33 +326,36 @@
     <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
   {:else if shows === "loading"}
     <div class="wait" role="status" aria-label={t("homeLoading")}>
-      {#each [0, 1] as shelf (shelf)}
+      {#each Array(grid.shelves) as _, shelf (shelf)}
         <section class="row">
           <header><b class="ghost" style:width="140px"></b></header>
           <div class="shelf">
-            {#each Array(covers) as _, at (at)}<div><i class="ghost ghost--cover"></i><b class="ghost" style:width="80%"></b><b class="ghost" style:width="55%"></b></div>{/each}
+            {#each Array(grid.covers) as _, at (at)}<div><i class="ghost ghost--cover"></i><b class="ghost" style:width="80%"></b><b class="ghost" style:width="55%"></b></div>{/each}
           </div>
         </section>
       {/each}
     </div>
   {:else if home}
     {#each rows as row, rowAt (rowAt)}
-      <div class="row" class:row--whole={cards(row) <= covers}>
+      <div class="row">
         {#each row as shelfAt, nth (shelfAt)}
           {@const shelf = home.shelves[shelfAt]}
-          <section style:--cards={shelf.items.length}>
+          {@const turns = shelf.items.length > grid.covers}
+          {@const span = spanOf(grid, Math.min(sizes[shelfAt], grid.covers))}
+          {@const long = !headFits(shelf.title, span - (turns ? TURNS : 0))}
+          <section class:whole={!turns} style:width={turns ? "100%" : `${span}px`}>
             <header>
-              <h2 style:font-size="{HOME.shelfPx}px" data-contrast="meta">{shelf.title}</h2>
-              {#if shelf.items.length > covers}
+              <h2 class:long dir="auto" style="font-size:{HEAD[long ? 'two' : 'one'].px}px;line-height:{HEAD[long ? 'two' : 'one'].line}px" title={shelf.title} data-contrast="meta">{shelf.title}</h2>
+              {#if turns}
                 <!-- The arrow keys go everywhere: these are the mouse's. -->
                 <button class="turn" type="button" tabindex="-1" aria-label={t("showPrevious")} title={t("showPrevious")} onclick={(event) => turn(event, -1)}><StrokeIcon name="previousPage" contrast="control" /></button>
                 <button class="turn" type="button" tabindex="-1" aria-label={t("showNext")} title={t("showNext")} onclick={(event) => turn(event, 1)}><StrokeIcon name="nextPage" contrast="control" /></button>
               {/if}
             </header>
-            <div class="shelf">
+            <div class="shelf" use:rests={{ axis: "x", step, calm }}>
               {#each shelf.items as item, at (`${at}:${keyOf(item)}`)}
                 <div data-at="{rowAt},{cards(row, nth) + at}">
-                  <Card {item} side={coverSide(width)} opening={opening === keyOf(item)} onPlay={() => void play(item)} />
+                  <Card {item} side={grid.side} type={grid.words} {family} opening={opening === keyOf(item)} onPlay={() => void play(item)} />
                 </div>
               {/each}
             </div>
@@ -304,22 +367,22 @@
 </div>
 
 {#if invites === "available"}
-  <Invite bottom={above} name="update" text={t("updateAvailable").replace("{version}", update!.version)} button={t("updateNews")} action="updateNews" onPress={() => void (offline || invoke("update_open_release"))} />
+  <Invite bottom={saidAt} name="update" text={t("updateAvailable").replace("{version}", update!.version)} button={t("updateNews")} action="updateNews" onPress={() => void (offline || invoke("update_open_release"))} />
 {:else if invites === "ready"}
-  <Invite bottom={above} name="update" text={t("updateReady").replace("{version}", update!.version)} button={t("updateRestart")} action="updateRestart" onPress={() => void (offline || invoke("update_restart"))} />
+  <Invite bottom={saidAt} name="update" text={t("updateReady").replace("{version}", update!.version)} button={t("updateRestart")} action="updateRestart" onPress={() => void (offline || invoke("update_restart"))} />
 {/if}
 
 {#if home?.stillIn && !failed && !panel}
-  <div class="notice" role="alert" style:bottom="{above}px">
+  <div class="notice" role="alert" data-home-said style:bottom="{saidAt}px">
     <span data-contrast="meta">{t("signOutFailed")}</span>
     <button type="button" data-action="retrySignOut" onclick={onSignOut}>{t("retry")}</button>
   </div>
 {/if}
 
 {#if failed && !panel}
-  <div class="notice" role="alert" style:bottom="{above}px">
+  <div class="notice" role="alert" data-home-said style:bottom="{saidAt}px">
     <span data-contrast="meta">{t("listFailed")}</span>
-    <button type="button" data-action="retryList" onclick={() => failed && void play(failed)}>{t("retry")}</button>
+    <button type="button" data-action="retryList" aria-busy={opening === keyOf(failed)} onclick={() => failed && void play(failed)}>{t("retry")}</button>
   </div>
 {/if}
 
@@ -328,13 +391,14 @@
 {/if}
 
 {#if song}
-  <div class="song" style:height="{HOME.bar}px" data-home-song>
+  <div class="song" style:height="{HOME.bar}px" style:--gap="{bar.gap}px" style:--left="{bar.left}px" style:--right="{bar.right}px" data-home-song>
     <div class="song__progress"><ProgressBar song={`${song.title}\n${song.artist}`} positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
-    <button class="song__back" type="button" aria-label="{t('backToSong')}: {song.title}" title={t("backToSong")} data-action="backToSong" onclick={onSong}>
+    <button class="song__back" type="button" aria-label="{t('backToSong')}: {song.title}" title={[song.title, song.artist].filter(Boolean).join(" · ")} data-action="backToSong" onclick={onSong}>
       <span class="song__cover">{#if song.cover}<img src={song.cover} alt="" />{:else}<StrokeIcon name="note" size={20} />{/if}</span>
-      <span class="song__text"><b data-contrast="meta">{song.title}</b><span data-contrast="meta">{song.artist}</span></span>
+      <SongWords title={song.title} artist={song.artist} leaves={textLeaves} {family} />
     </button>
-    <Transport isPlaying={song.isPlaying} size="compact" {onPrevious} {onPlayPause} {onNext} />
+    {#if volume}<div class="song__volume" style:width="{ENDS.ink * ENDS.row}px"><Volume {volume} size={ENDS.row} width={pill.width} bind:open={volumeOpen} /></div>{/if}
+    <Transport isPlaying={song.isPlaying} size="compact" glyphs={{ ...TRANSPORT.compact, gap: bar.between }} {onPrevious} {onPlayPause} {onNext} />
   </div>
 {/if}
 
@@ -352,8 +416,8 @@
     box-sizing: border-box;
     color: #fff;
     scrollbar-width: none;
-    -webkit-mask: linear-gradient(transparent, #000 6px, #000 calc(100% - 12px), transparent);
-    mask: linear-gradient(transparent, #000 6px, #000 calc(100% - 12px), transparent);
+    -webkit-mask: linear-gradient(transparent, #000 3px, #000 calc(100% - 4px), transparent);
+    mask: linear-gradient(transparent, #000 3px, #000 calc(100% - 4px), transparent);
     transition: opacity 140ms ease-out;
   }
   .home.leaving {
@@ -389,45 +453,47 @@
   .shelf::-webkit-scrollbar {
     display: none;
   }
-  h2 {
-    margin: 0;
-  }
-  .row + .row {
-    margin-top: 20px;
-  }
-  /* What fits the width, one shelf or short ones side by side, goes from margin to margin; a shelf that scrolls shows
-     the edge of its next cover. */
-  .row--whole {
-    display: grid;
-    grid-template-columns: repeat(var(--covers), minmax(0, 1fr));
+  /* Shelves of one height, the window's own share of it: whatever their words, they come one after another at one pace. */
+  .row {
+    display: flex;
     gap: var(--gap);
-    padding: 0 var(--side);
+    box-sizing: border-box;
+    height: var(--pitch);
+    padding-top: var(--above);
   }
-  .row--whole section {
-    grid-column: span var(--cards);
+  .row:has(> .whole) {
+    padding-inline: var(--side);
+  }
+  section {
+    flex: none;
     min-width: 0;
-  }
-  .row--whole header {
-    padding: 0;
-  }
-  .row--whole .shelf {
-    grid-auto-columns: minmax(0, 1fr);
-    overflow: visible;
-    padding: 8px 0 4px;
   }
   header {
     display: flex;
     align-items: center;
-    height: 24px;
+    height: var(--head);
     padding: 0 var(--side);
+  }
+  .whole header {
+    padding: 0;
   }
   h2 {
     flex: 1;
     overflow: hidden;
+    min-width: 0;
+    margin: 0;
     font-weight: 650;
-    line-height: 20px;
+    text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .long {
+    display: -webkit-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .turn {
     display: grid;
@@ -442,26 +508,39 @@
     background: none;
     cursor: pointer;
   }
+  /* Its glyph, not its button, ends at the margin. */
+  .turn:last-child {
+    margin-inline-end: -8px;
+  }
   .turn:hover {
     color: #fff;
     background: rgba(255, 255, 255, 0.16);
   }
-  /* The room above is the cover's under the pointer, which grows; below, its shadow's. */
+  /* The room above is the cover's under the pointer, which grows. The next cover is whole or not there: what the margin
+     would show of it, or of the one before, is masked. */
   .shelf {
     display: grid;
-    grid-auto-columns: calc((100% - 2 * var(--side) - (var(--covers) - 1) * var(--gap)) / var(--covers));
+    grid-auto-columns: var(--cover);
     grid-auto-flow: column;
+    justify-content: start;
     gap: var(--gap);
     overflow: auto hidden;
     box-sizing: border-box;
-    padding: 8px var(--side) 4px;
-    scroll-padding: 0 var(--side);
-    scroll-snap-type: x proximity;
+    height: calc(var(--pitch) - var(--above) - var(--head));
+    padding: var(--lift) var(--side) 0;
     scrollbar-width: none;
+    --seen: max(0px, var(--side) - var(--gap));
+    -webkit-mask: linear-gradient(90deg, transparent var(--seen), #000 calc(var(--side) - 5px), #000 calc(100% - var(--side) + 5px), transparent calc(100% - var(--seen)));
+    mask: linear-gradient(90deg, transparent var(--seen), #000 calc(var(--side) - 5px), #000 calc(100% - var(--side) + 5px), transparent calc(100% - var(--seen)));
+  }
+  .whole .shelf {
+    overflow: visible;
+    padding-inline: 0;
+    -webkit-mask: none;
+    mask: none;
   }
   .shelf > div {
     min-width: 0;
-    scroll-snap-align: start;
   }
   .ghost {
     display: block;
@@ -511,6 +590,9 @@
     line-height: 17px;
     transform: translateX(-50%);
   }
+  .notice button[aria-busy="true"] {
+    opacity: 0.5;
+  }
   .notice button {
     flex: none;
     height: 32px;
@@ -530,9 +612,9 @@
     left: 0;
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: var(--gap);
     box-sizing: border-box;
-    padding: 4px 20px 0 12px;
+    padding: 4px var(--right) 0 var(--left);
     color: #fff;
     background: rgba(0, 0, 0, 0.28);
   }
@@ -556,6 +638,11 @@
     text-align: start;
     cursor: pointer;
   }
+  .song__volume {
+    position: relative;
+    flex: none;
+    height: 0;
+  }
   .song__cover {
     display: grid;
     flex: none;
@@ -570,23 +657,6 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-  }
-  .song__text {
-    display: grid;
-    min-width: 0;
-  }
-  .song__text > * {
-    overflow: hidden;
-    font-size: 13.5px;
-    font-weight: 600;
-    line-height: 18px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .song__text > span {
-    color: rgba(255, 255, 255, 0.68);
-    font-size: 12.5px;
-    font-weight: 400;
   }
   button:focus-visible {
     outline: 2px solid #fff;

@@ -123,3 +123,29 @@ fn a_text_is_in_the_script_of_most_of_its_words() {
     assert_ne!(main_script("푸른밤"), main_script("夜"));
     assert_eq!(main_script("12:30 …"), None);
 }
+
+/// "rebecca" is written so by YouTube Music (2026-12-27), with three characters nobody sees.
+#[test]
+fn what_nobody_sees_is_no_part_of_a_name() {
+    for (name, seen) in [
+        ("rebecca\u{2063}\u{2064}\u{2063}", "rebecca"), ("\u{FEFF}Mara\u{200B} Vale\u{2060} ", "Mara Vale"), ("Mara\u{200D}Vale\u{200C}", "MaraVale"), ("co\u{AD}op", "coop"), ("\u{2063}", ""),
+        ("하늘\u{200B}소년", "하늘소년"),
+    ] {
+        assert_eq!(visible(name), seen, "{name:?}");
+    }
+}
+
+#[test]
+fn a_joiner_that_shapes_what_is_written_stays() {
+    // An emoji of several, a flag, a colour; Persian, Hindi, Sinhala; and the marks of direction.
+    for name in ["👩\u{200D}🚀 Mara", "🏳\u{FE0F}\u{200D}🌈", "🏴\u{E0067}\u{E0062}\u{E007F}", "👍🏽", "❤\u{FE0F}\u{200D}🔥", "می\u{200C}خواهم", "क्\u{200D}ष", "ක්\u{200D}රි", "\u{200F}أغنية\u{200F}"] {
+        assert_eq!(visible(name), name, "{name:?}");
+    }
+}
+
+#[test]
+fn two_texts_share_the_same_however_hangul_is_spaced() {
+    let (one, other) = ("푸른 바다 위를 걸어가는 너의 노래 소리가 들려", "푸른바다 위를걸어가는 너의노래 소리가들려");
+    assert_eq!(overlap(one, other), 1.0);
+    assert!(overlap(one, "비누 가게 앞에 초콜릿을 파는 사람과 세탁소의 불빛") < 0.1);
+}

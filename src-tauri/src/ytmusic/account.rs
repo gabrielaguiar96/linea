@@ -2,12 +2,10 @@
 //! over the same store and with nothing of ours in it: Linea never reads a field, a page or a cookie of it. All it knows
 //! is where the sheet goes. As Google sends it on to YouTube Music it is over, and never gets there: the page opens
 //! anew, and it says whether there is an account now.
-#[cfg(target_os = "linux")]
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::webview::{Webview, WebviewBuilder};
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, Position, Size, Url, WebviewUrl};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Size, Url, WebviewUrl};
 
 use super::forget::{forget, Theirs};
 use super::place::{bounds, Bounds, Rect};
@@ -23,8 +21,11 @@ pub const SIGN_IN_EVENT: &str = "linea://music-sign-in";
 const LEAVING: &str = "music-sign-out";
 /// The label of the sheet's webview, with its number: a prefix no capability names.
 const LABEL: &str = "music-sign-in-";
-/// What its webviews have out of sight: nobody sees it.
+/// What the one that signs out has out of sight: nobody sees it.
 const SIZE_AWAY: PhysicalSize<u32> = PhysicalSize::new(480, 270);
+/// What the sheet's page is born with, until its place is known (`Sheet::goes`): the most that ever is (`sheetBox` in `home.ts`). Google's page takes the keyboard to
+/// its field as it loads, and in a lower one it scrolls to it: the logo and the title were then past the top of the sheet.
+const SHEET_AWAY: LogicalSize<f64> = LogicalSize::new(400.0, 554.0);
 /// Google's page takes 2.4 to 14.6 s to come (measured).
 const COMES: Duration = Duration::from_secs(30);
 
@@ -207,12 +208,15 @@ pub struct Sheet {
 
 impl Sheet {
     /// Where it goes, on a monitor of this `scale`, and whether it takes the keyboard there: once, as it is first seen.
+    /// Google's page loads out of sight with the size it is seen at: one that got it as it came in would be seen for some
+    /// frames as it was drawn before, small, in a corner of its place.
     fn goes(&mut self, scale: f64) -> Option<(Bounds, bool)> {
-        if self.at != At::Open {
-            return None;
-        }
         let at = bounds(self.rect?, scale)?;
-        Some((at, std::mem::take(&mut self.owes_focus)))
+        match self.at {
+            At::Open => Some((at, std::mem::take(&mut self.owes_focus))),
+            At::Opening => Some((Bounds { x: (AWAY_X * scale) as i32, ..at }, false)),
+            At::Closed | At::Checking | At::Failed => None,
+        }
     }
 }
 
@@ -232,6 +236,8 @@ impl Worker {
                     tracing::warn!(%error, "Google's sign-in did not open");
                     return self.sheet_happens(None, Happens::Loaded(false));
                 }
+                // The place may have come before the webview.
+                self.sheet_moves();
             }
             Do::Show => {
                 self.sheet.owes_focus = true;
@@ -254,7 +260,7 @@ impl Worker {
         self.sheet_moves();
     }
 
-    /// To its place, while it is seen: also as the window goes to a monitor of another scale.
+    /// To its place, or to that size out of sight until it is seen: also as the window goes to a monitor of another scale.
     pub(super) fn sheet_moves(&mut self) {
         let scale = self.window_scale();
         let Some((at, focus)) = self.sheet.goes(scale) else { return };
@@ -301,20 +307,13 @@ impl Worker {
                     false
                 }
             });
-        #[cfg(target_os = "linux")]
-        let failed = Arc::new(Mutex::new(false));
-        // wry says a load is over here, and on Windows leaves out whether it came (`watch_loads`).
-        #[cfg(not(windows))]
+        // It says only a load that is over: not one that failed, nor, on Linux, one that failed as the first. The others'
+        // own webviews say both (`watch_loads`).
+        #[cfg(target_os = "macos")]
         let builder = {
             let says = says.clone();
-            #[cfg(target_os = "linux")]
-            let failed = failed.clone();
             builder.on_page_load(move |_, load| {
                 if load.event() == tauri::webview::PageLoadEvent::Finished {
-                    #[cfg(target_os = "linux")]
-                    says(Happens::Loaded(!std::mem::take(&mut *failed.lock().unwrap_or_else(|e| e.into_inner()))));
-                    // A load that failed is not said.
-                    #[cfg(target_os = "macos")]
                     says(Happens::Loaded(true));
                 }
             })
@@ -325,17 +324,27 @@ impl Worker {
             None => builder,
         };
         let builder = self.site.storage.give(builder);
-        let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SIZE_AWAY)?;
+        let into = window.clone();
+        #[cfg(not(target_os = "macos"))]
+        let hears = says.clone();
+        // Its first page loads from the moment it is made, and what comes of that is heard in a later turn of the window's
+        // thread: whoever listens is there by the end of this one.
+        let webview = super::on_main(&window, move || {
+            #[cfg(target_os = "linux")]
+            let webview = super::native::add_soft(&into, builder, LogicalPosition::new(AWAY_X, 0.0), SHEET_AWAY)?;
+            #[cfg(not(target_os = "linux"))]
+            let webview = into.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SHEET_AWAY)?;
+            #[cfg(target_os = "linux")]
+            {
+                super::native::draw_apart(&webview, 0.0)?;
+                linux::watch_loads(&webview, hears)?;
+            }
+            #[cfg(windows)]
+            windows::watch_loads(&webview, hears)?;
+            Ok(webview)
+        })?;
         #[cfg(not(target_os = "macos"))]
         self.app.state::<Links>().watch(&webview);
-        #[cfg(target_os = "linux")]
-        {
-            super::native::soft(&webview)?;
-            super::native::draw_apart(&webview, 0.0)?;
-            linux::watch_loads(&webview, failed)?;
-        }
-        #[cfg(windows)]
-        windows::watch_loads(&webview, says.clone())?;
         self.sheet.webview = Some(webview);
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(COMES).await;
@@ -391,58 +400,99 @@ pub fn sheet(app: &AppHandle) -> Option<Webview> {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::sync::{Arc, Mutex};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
+    use gtk::glib::Error;
     use tauri::webview::Webview;
-    use webkit2gtk::{LoadEvent, WebViewExt};
+    use webkit2gtk::{LoadEvent, NetworkError, PolicyError, WebViewExt};
 
-    /// `failed` is of the load now ending: WebKitGTK says a load failed right before it says it is over. One cut short by
-    /// the next never says it is over, so a load that starts forgets it.
-    pub fn watch_loads(sheet: &Webview, failed: Arc<Mutex<bool>>) -> tauri::Result<()> {
+    use super::Happens;
+
+    /// Refused by `goes`, or stopped: the page there was stays.
+    fn was_cut(error: &Error) -> bool {
+        error.matches(PolicyError::FrameLoadInterruptedByPolicyChange) || error.matches(NetworkError::Cancelled)
+    }
+
+    /// WebKitGTK says a load failed right before it says it is over. One cut short by the next never says it is over, so
+    /// a load that starts forgets it.
+    pub fn watch_loads(sheet: &Webview, says: impl Fn(Happens) + Clone + Send + 'static) -> tauri::Result<()> {
         sheet.with_webview(move |webview| {
             let view = webview.inner();
-            let starts = failed.clone();
-            view.connect_load_changed(move |_, event| {
-                if event == LoadEvent::Started {
-                    *starts.lock().unwrap_or_else(|e| e.into_inner()) = false;
-                }
+            let failed = Rc::new(Cell::new(false));
+            let (fails, came) = (failed.clone(), says.clone());
+            view.connect_load_changed(move |_, event| match event {
+                LoadEvent::Started => failed.set(false),
+                LoadEvent::Finished if !failed.get() => came(Happens::Loaded(true)),
+                _ => {}
             });
-            view.connect_load_failed(move |_, _, _, _| {
-                *failed.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                false
+            view.connect_load_failed(move |_, _, _, error| {
+                fails.set(true);
+                if !was_cut(error) {
+                    says(Happens::Loaded(false));
+                }
+                // WebKit's own page of the error is not for the person.
+                true
             });
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn only_a_load_refused_or_stopped_was_cut() {
+            assert!(was_cut(&Error::new(PolicyError::FrameLoadInterruptedByPolicyChange, "")));
+            assert!(was_cut(&Error::new(NetworkError::Cancelled, "")));
+            assert!(!was_cut(&Error::new(NetworkError::Failed, "")));
+            assert!(!was_cut(&Error::new(PolicyError::CannotShowUri, "")));
+        }
     }
 }
 
 #[cfg(windows)]
 mod windows {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use tauri::webview::Webview;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2NavigationCompletedEventArgs, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED};
-    use webview2_com::NavigationCompletedEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContentLoadingEventArgs;
+    use webview2_com::{ContentLoadingEventHandler, NavigationCompletedEventHandler};
     use windows_core::BOOL;
 
     use super::Happens;
 
-    /// A load cut short by the next, or refused by `goes`, is not one that failed.
+    /// WebView2 puts a page of its own in the place of one that failed, and shows one that came with an error of its
+    /// server's (a 403), which it does not call a success. A load refused by `goes`, or stopped, has none of them: the page
+    /// there was stays. (Its status does not tell them apart: a stopped one's is a connection's that was lost.)
     pub fn watch_loads(sheet: &Webview, says: impl Fn(Happens) + Send + 'static) -> tauri::Result<()> {
         sheet.with_webview(move |webview| {
-            let handler = NavigationCompletedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2NavigationCompletedEventArgs>| {
+            // Whether the page now on its way is the one of an error, once there is one.
+            let shown = Rc::new(Cell::new(None));
+            let shows = shown.clone();
+            let loading = ContentLoadingEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2ContentLoadingEventArgs>| {
                 let Some(args) = args else { return Ok(()) };
-                let (mut came, mut status) = (BOOL::default(), COREWEBVIEW2_WEB_ERROR_STATUS::default());
+                let mut is_error = BOOL::default();
                 // SAFETY: WebView2's own arguments, on the webview's thread.
-                unsafe {
-                    args.IsSuccess(&mut came)?;
-                    args.WebErrorStatus(&mut status)?;
-                }
-                if came.as_bool() || status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
-                    says(Happens::Loaded(came.as_bool()));
+                unsafe { args.IsErrorPage(&mut is_error)? };
+                shows.set(Some(is_error.as_bool()));
+                Ok(())
+            }));
+            let over = NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+                if let Some(is_error) = shown.take() {
+                    says(Happens::Loaded(!is_error));
                 }
                 Ok(())
             }));
-            let mut token = 0i64;
+            let (mut loading_token, mut over_token) = (0i64, 0i64);
             // SAFETY: the WebView2 calls run on the webview's thread, where `with_webview` runs this.
-            let added = unsafe { webview.controller().CoreWebView2().and_then(|core| core.add_NavigationCompleted(&handler, &mut token)) };
+            let added = unsafe {
+                webview.controller().CoreWebView2().and_then(|core| {
+                    core.add_ContentLoading(&loading, &mut loading_token)?;
+                    core.add_NavigationCompleted(&over, &mut over_token)
+                })
+            };
             if let Err(error) = added {
                 tracing::warn!(%error, "the sign-in's loads are not watched: it shows as one that does not come");
             }
@@ -523,6 +573,13 @@ mod tests {
         // Or after it.
         let mut sheet = Sheet { rect: Some(rect), ..shown() };
         assert_eq!(sheet.goes(1.0), Some((at(1.0), true)));
-        assert_eq!(Sheet { at: At::Opening, rect: Some(rect), ..Sheet::default() }.goes(1.0), None, "out of sight");
+        // While it loads it has that size already, out of sight, and the keyboard is not its own.
+        let mut sheet = Sheet { at: At::Opening, rect: Some(rect), owes_focus: true, ..Sheet::default() };
+        assert_eq!(sheet.goes(2.0), Some((Bounds { x: -8000, ..at(2.0) }, false)));
+        sheet.at = At::Open;
+        assert_eq!(sheet.goes(2.0), Some((at(2.0), true)));
+        for at in [At::Closed, At::Checking, At::Failed] {
+            assert_eq!(Sheet { at, rect: Some(rect), ..Sheet::default() }.goes(1.0), None, "{at:?}");
+        }
     }
 }

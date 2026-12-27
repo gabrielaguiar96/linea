@@ -1,4 +1,4 @@
-// The Home's rules: what Rust sends (`ytmusic/home.rs`), how many covers fit, and where the arrows go.
+// The Home's rules: what Rust sends (`ytmusic/home.rs`), how many shelves and covers fit, and where the arrows go.
 import { TOP_BAR } from "../lib/look";
 import type { SearchView } from "../player/search";
 import { type ResultKind, transportPlaying, type ViewState } from "../lib/state";
@@ -37,12 +37,11 @@ export const HOME_MIN = { width: 360, height: 320 } as const;
 
 export const HOME = {
   sideX: 24,
-  top: 6,
-  gap: 16,
   coverRadius: 9,
-  shelfPx: 15,
   /** The song's bar at the bottom, while there is one. */
   bar: 64,
+  /** What is said at the bottom while it is true, as a new version or what failed, and the room around it. */
+  said: 76,
   /** An ad, over the shelves in the corner above that bar: 16:9, this wide, and this far from the edges. */
   ad: { width: 320, margin: 16 },
   /** Within this much of the end, the next shelves are asked for. */
@@ -53,14 +52,17 @@ export const HOME = {
  *  ask, so a computer long without a network is left alone, for a minute at most. */
 export const retryAfterMs = (failures: number): number => Math.min(5_000 * 2 ** (failures - 1), 60_000);
 
-/** Where an ad goes in a Home of this size. */
-export function adBox(of: { width: number; height: number }) {
+/** What is under the shelves, each in a room of its own: the song's bar, and over it what is said while it is (`HOME.said`). */
+export const footOf = (song: boolean, said: boolean): number => (song ? HOME.bar : 0) + (said ? HOME.said : 0);
+
+/** Where an ad goes in a Home of this size, over what is under its shelves. */
+export function adBox(of: { width: number; height: number }, foot: number = HOME.bar) {
   const { width: most, margin } = HOME.ad;
   // Under the window's bar too, in one some system made lower than `HOME_MIN`.
-  const tall = of.height - TOP_BAR.height - HOME.bar - 2 * margin;
+  const tall = of.height - TOP_BAR.height - foot - 2 * margin;
   const width = Math.max(0, Math.min(most, of.width - 2 * margin, (tall * 16) / 9));
   const height = (width * 9) / 16;
-  return { x: of.width - margin - width, y: of.height - HOME.bar - margin - height, width, height };
+  return { x: of.width - margin - width, y: of.height - foot - margin - height, width, height };
 }
 
 /** The search's field in the window's bar, as drawn; under `short` it says less, and under `least` there is no room for it. */
@@ -81,7 +83,7 @@ export type UpdateNotice = { kind: "available" | "ready"; version: string };
 
 /**
  * What the pill at the bottom says: a new version, which is rare and gone once taken. `busy`: something else has the
- * place, or the eyes (an ad, the search, what failed).
+ * place, or the eyes (the search, the queue, what failed).
  */
 export function invitation(home: HomeState | null, update: UpdateNotice | null, busy: boolean): UpdateNotice["kind"] | null {
   return busy || home?.stillIn ? null : (update?.kind ?? null);
@@ -105,7 +107,7 @@ export type SignIn = "closed" | "opening" | "open" | "failed";
  *  sheet does, whose corners are round. `window`: the least the window may be while the sheet is there. */
 export const SHEET = { head: 46, foot: 20, radius: 20, maxWidth: 400, maxHeight: 620, side: 16, above: 26, window: { width: 360, height: 538 } } as const;
 
-/** Where the sheet is in the window, and where Google's page is. */
+/** Where the sheet is in the window, and where Google's page is: at most `SHEET_AWAY` of `ytmusic/account.rs`. */
 export function sheetBox(of: { width: number; height: number }) {
   const width = Math.min(SHEET.maxWidth, of.width - 2 * SHEET.side);
   const height = Math.min(SHEET.maxHeight, of.height - 2 * SHEET.above);
@@ -130,13 +132,94 @@ export function homeShows(home: HomeState | null): "shelves" | "failed" | "loadi
   return home?.error ? "failed" : "loading";
 }
 
-/** Covers in a row: 4, 3 under 600 px and 2 under 440. */
-export function coversIn(width: number): number {
-  return width < 440 ? 2 : width < 600 ? 3 : 4;
+/** A text's size, weight and line, in px. */
+export interface Type {
+  px: number;
+  weight: number;
+  line: number;
+}
+/** The type of a shelf's title: one too long for a line has two, smaller. */
+export const HEAD = { one: { px: 15, weight: 650, line: 20 }, two: { px: 12.5, weight: 650, line: 13 } } as const satisfies Record<string, Type>;
+/** The type of a card's title and names: smaller under a small cover, where a line is short. */
+export const WORDS = {
+  regular: { title: { px: 13.5, weight: 600, line: 18 }, detail: { px: 12.5, weight: 400, line: 17 } },
+  small: { title: { px: 12.5, weight: 600, line: 16 }, detail: { px: 11.5, weight: 400, line: 15 } },
+} as const satisfies Record<string, { title: Type; detail: Type }>;
+export type WordsType = keyof typeof WORDS;
+/** A cover narrower than this is a small one. */
+const SMALL = 116;
+
+/**
+ * A shelf, from its title down: `above`, the title (`head`), the room its covers grow in under the pointer (`lift`), a
+ * cover, `under`, the words, and `below`. A card's title and names together are never over `lines`.
+ */
+export const SHELF = { above: 4, head: 24, lift: 6, under: 8, lines: 4, below: 8 } as const;
+/** What a shelf has besides its covers, with its words at their tallest. */
+function around(words: Grid["words"]): number {
+  const bare = SHELF.above + SHELF.head + SHELF.lift + SHELF.below;
+  if (words === "none") return bare;
+  const { title, detail } = WORDS[words];
+  return bare + SHELF.under + Math.max(2 * title.line + 2 * detail.line, 3 * title.line + detail.line);
 }
 
-/** How wide each of them is, in a shelf that scrolls: it shows as much of the next one as the margin. */
-export const coverSide = (width: number): number => (width - 4 * HOME.sideX - (coversIn(width) - 1) * HOME.gap) / coversIn(width);
+/** The cover it goes for, and the least one. The gaps between covers are never under `gap`. */
+const COVER = { best: 165, least: 88, gap: 14 } as const;
+
+/** Whole shelves of whole covers. */
+export interface Grid {
+  /** How many shelves the window shows, and how many covers each. */
+  shelves: number;
+  covers: number;
+  /** A cover's side, and the room to the next one. */
+  side: number;
+  gap: number;
+  /** From a shelf to the next: `shelves` of them are the height there is, less `left` over. */
+  pitch: number;
+  left: number;
+  /** Over a shelf's title. */
+  above: number;
+  /** `none`: the covers alone. In the lowest windows, what is said at the bottom leaves no room for a cover and its words. */
+  words: WordsType | "none";
+}
+
+/**
+ * The grid of a window's Home with this much under its shelves (`footOf`): a whole number of shelves is its height, and a whole
+ * number of covers, from margin to margin, its width. Of those there are, the one whose covers are nearest to `COVER.best`
+ * with the least room to spare. It depends on the window alone, never on what the shelves have: more of them, or their
+ * words, move nothing.
+ */
+export function gridOf(of: { width: number; height: number }, foot = 0): Grid {
+  const wide = of.width - 2 * HOME.sideX;
+  const tall = of.height - TOP_BAR.height - foot;
+  const sideFor = (covers: number) => Math.floor((wide - (covers - 1) * COVER.gap) / covers);
+  let best: (Grid & { cost: number }) | null = null;
+  for (const words of ["regular", "small", "none"] as const) {
+    if (words === "none" && best !== null) break;
+    const rest = around(words);
+    const least = words === "regular" ? SMALL : COVER.least;
+    for (let shelves = 1; shelves * (rest + least) <= tall; shelves += 1) {
+      const pitch = Math.floor(tall / shelves);
+      for (let covers = 2; sideFor(covers) >= least; covers += 1) {
+        const side = Math.min(sideFor(covers), pitch - rest, words === "small" ? SMALL - 1 : Infinity);
+        const gap = (wide - covers * side) / (covers - 1);
+        const spare = pitch - rest - side;
+        const cost = 2 * Math.abs(Math.log(side / COVER.best)) + Math.max(0, gap - 18) / 20 + Math.max(0, spare - 14) / 40;
+        if (best === null || cost < best.cost) best = { shelves, covers, side, gap, pitch, left: tall - shelves * pitch, above: SHELF.above + Math.round(Math.min(12, spare / 3)), words, cost };
+      }
+    }
+  }
+  if (best !== null) {
+    const { cost: _, ...grid } = best;
+    return grid;
+  }
+  // Lower or narrower than Linea lets a window be, as some system may make it: the least covers, and it scrolls.
+  const covers = Math.max(2, Math.floor((wide + COVER.gap) / (COVER.least + COVER.gap)));
+  const side = Math.max(1, sideFor(covers));
+  return { shelves: 1, covers, side, gap: COVER.gap, pitch: around("small") + side, left: 0, above: SHELF.above, words: "small" };
+}
+
+/** The width of `covers` of them, with the gaps between. */
+export const spanOf = (grid: Pick<Grid, "side" | "gap">, covers: number): number => covers * (grid.side + grid.gap) - grid.gap;
 
 /** Which of `short` fill `room` columns best, in their order. */
 function fill(room: number, short: readonly number[], size: (shelf: number) => number): number[] {
@@ -151,7 +234,7 @@ function fill(room: number, short: readonly number[], size: (shelf: number) => n
 }
 
 /**
- * The rows the shelves are in, each as the shelves it has, for `covers` in a row: the ones that fill the width first, in
+ * The rows the shelves are in, each as the shelves it has (`sizes`: how many covers wide each is), for `covers` in a row: the ones that fill the width first, in
  * YouTube Music's order, and after them the short ones, side by side where they fit and the fullest row first. Each part
  * goes after the one before it, or in the room left beside a short shelf: what is on the screen never moves.
  */
@@ -177,6 +260,23 @@ export function rowsOf(sizes: readonly number[], parts: readonly number[], cover
     rows.push(...shared.sort((a, b) => width(b) - width(a)));
   }
   return rows;
+}
+
+/**
+ * Those rows where the song's bar, or what is said, leaves another number of covers in a row: the shelves are in the same
+ * order, and only the ones that no longer fit side by side come one under the other.
+ */
+export function rowsOver(rows: readonly (readonly number[])[], sizes: readonly number[], covers: number): number[][] {
+  return rows.flatMap((row) => {
+    const shared: number[][] = [];
+    let room = 0;
+    for (const shelf of row) {
+      if (sizes[shelf] > room || shared.length === 0) [room] = [covers, shared.push([])];
+      shared[shared.length - 1].push(shelf);
+      room -= sizes[shelf];
+    }
+    return shared;
+  });
 }
 
 export const keyOf = (item: HomeItem): string => (item.opens.type === "video" ? item.opens.videoId : item.opens.id);

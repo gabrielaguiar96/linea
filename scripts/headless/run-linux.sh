@@ -22,6 +22,9 @@
 #      LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL: the lyrics fake answers the cover searches
 #      too (tests/media/lrclib-fake.ts).
 #      LINEA_HEADLESS_WM=1 adds a window manager to the Xvfb (openbox, xvfb.sh).
+#      LINEA_HEADLESS_WAYLAND=1 is a Wayland desktop in the place of the Xvfb (sway, sway.sh), which says of itself what
+#      COSMIC does: the app and the command get its DISPLAY, WAYLAND_DISPLAY and SWAYSOCK. No LINEA_SHOT there, and not the
+#      pair below.
 #      LINEA_HEADLESS_ONLY=1 prepares the Xvfb, the D-Bus session and the environment and runs the command
 #      without starting the app (scripts/macos/capture-modes.sh starts its own, after its fakes).
 # The command gets LINEA_HEADLESS=1 and XVFB_DISPLAY (the same display as DISPLAY): only this script, once
@@ -33,6 +36,8 @@
 # OSS4 too: they reach ALSA on their own), so the WebKitGTK `autoaudiosink` tries none and falls to
 # `fakesink` (a real video plays, at the clock's pace, and nothing sounds).
 # GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 shows that choice in the app's log.
+#      LINEA_HEADLESS_SOUND=1 gives the app a sound server of the run's own, whose one output leads nowhere, for the
+#      suite that listens to it (sound.sh): still nothing sounds, and nothing of the computer's is reached.
 # The app's whole log goes to target/e2e-logs/ when the run fails, or is stopped, and with LINEA_KEEP_LOG=1 always.
 # Its cache and its config (LINEA_CACHE_DIR, LINEA_CONFIG_DIR: settings, queue, API key) are fresh
 # on every run and gone on exit, so nothing reaches the person's own.
@@ -72,8 +77,10 @@ XVFB_DIR="$(mktemp -d)"
 XVFB=
 XVFB_WM=
 XVFB_DISPLAY=
+SWAY=
 SESSION=
 . "$ROOT/scripts/headless/xvfb.sh"
+. "$ROOT/scripts/headless/sway.sh"
 # The Xvfb goes, and is waited for: the next run must not meet it on its way out. The fresh cache and
 # config go on exit; on a failure, the end of the app's log (kept in it) and of the Xvfb's go to stderr
 # first. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and never descends into it,
@@ -99,6 +106,10 @@ on_exit() {
   if [ -n "$XVFB" ]; then
     kill "$XVFB" 2>/dev/null || true
     wait "$XVFB" 2>/dev/null || true
+  fi
+  if [ -n "$SWAY" ]; then
+    kill "$SWAY" 2>/dev/null || true
+    wait "$SWAY" 2>/dev/null || true
   fi
   if [ -s "$LINEA_CACHE_DIR/app.log" ] && { [ "$status" -ne 0 ] || [ "${LINEA_KEEP_LOG:-}" = "1" ]; }; then
     kept="$ROOT/target/e2e-logs/app-$LINEA_CONTROL_PORT-$$.log"
@@ -128,16 +139,34 @@ if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
   ln -s "$LINEA_E2E_RUNTIME_DIR/bin" "$LINEA_CACHE_DIR/bin"
 fi
 
-xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3
-if [ "${LINEA_HEADLESS_WM:-}" = 1 ]; then
-  xvfb_wm_start "$XVFB_DIR" || exit 3
+# What the person's own desktop says of itself is not of this one (src-tauri/src/desktop.rs reads it).
+unset WAYLAND_DISPLAY XDG_CURRENT_DESKTOP GDK_BACKEND
+if [ "${LINEA_HEADLESS_WAYLAND:-}" = 1 ]; then
+  sway_start "$XVFB_DIR" || exit 3
+  export DISPLAY="$SWAY_DISPLAY" WAYLAND_DISPLAY="$SWAY_WAYLAND" SWAYSOCK="$SWAY_SOCK" XDG_RUNTIME_DIR="$XVFB_DIR/run"
+  export XDG_CURRENT_DESKTOP=COSMIC GDK_BACKEND=wayland,x11
+  # The dots per inch COSMIC gives X11's programs at a scale of 1.5.
+  export XDG_CONFIG_HOME="$XVFB_DIR/gtk"
+  mkdir -p "$XDG_CONFIG_HOME/gtk-3.0"
+  printf '[Settings]\ngtk-xft-dpi=%s\n' $((144 * 1024)) > "$XDG_CONFIG_HOME/gtk-3.0/settings.ini"
+  LINEA_SHOT=
+else
+  xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3
+  if [ "${LINEA_HEADLESS_WM:-}" = 1 ]; then
+    xvfb_wm_start "$XVFB_DIR" || exit 3
+  fi
+  export DISPLAY="$XVFB_DISPLAY" LINEA_HEADLESS=1 XVFB_DISPLAY
 fi
 
-export DISPLAY="$XVFB_DISPLAY" LINEA_HEADLESS=1 XVFB_DISPLAY PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+export PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
 # No accessibility bridge: GTK never looks for the accessibility bus, which this session does not have.
 export NO_AT_BRIDGE=1
 export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
+if [ "${LINEA_HEADLESS_SOUND:-}" = 1 ]; then
+  export GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK#pulsesink:NONE,}"
+fi
+export ROOT LINEA_HEADLESS_SOUND="${LINEA_HEADLESS_SOUND:-}"
 export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}" LINEA_HEADLESS_ONLY="${LINEA_HEADLESS_ONLY:-}"
 
 # In the background, so a signal to this script is met at once and not when the command ends; `<&0` keeps its input.
@@ -154,6 +183,10 @@ setsid dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" 
     done
     return 1
   }
+  if [ "$LINEA_HEADLESS_SOUND" = 1 ]; then
+    . "$ROOT/scripts/headless/sound.sh"
+    sound_start "$LINEA_CACHE_DIR/sound" || exit 3
+  fi
   if [ "$LINEA_HEADLESS_ONLY" != "1" ]; then
     "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
     PID=$!

@@ -272,7 +272,7 @@ async fn stale_resolution_is_dropped_after_track_change() {
 
 #[test]
 fn app_state_serializes_in_camel_case() {
-    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle(), player: None, browser: None };
+    let state = AppState { now_playing: None, position_ms: Some(1), volume: None, lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle(), player: None, browser: None };
     let wire = serde_json::to_value(&state).unwrap();
     assert_eq!(wire["positionMs"], 1);
     assert_eq!(wire["activeLine"], 0);
@@ -496,6 +496,77 @@ fn router_prefers_the_fake_while_it_has_a_track() {
     assert_eq!(router.current().unwrap().title, "the cure");
     fake.set(None);
     assert_eq!(router.current().unwrap().source, "mpris:test");
+}
+
+#[test]
+fn the_volume_is_the_one_of_whoever_has_the_clock() {
+    use crate::player::{Queue, YouTubePlayer};
+    use Loudness::At;
+    let fake = Arc::new(FakeSource::default());
+    let item = serde_json::from_value(serde_json::json!({ "videoId": "a", "title": "A", "from": "innertube" })).unwrap();
+    let queue = Queue { items: vec![item], current: Some(0), volume: 30, ..Queue::default() };
+    let player = Arc::new(YouTubePlayer::new(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {})));
+    let system = system_playing("drivers license");
+    let router = SourceRouter::new(Some(fake.clone()), Some(player.clone()), Some(system.clone()));
+    assert_eq!((router.volume(), router.set_volume(50)), (None, false), "the system's player takes none");
+    player.show();
+    *system.track.lock().unwrap() = None;
+    assert_eq!((router.volume(), router.set_volume(50), player.volume()), (Some(At(30)), true, Some(At(50))));
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    assert_eq!((router.volume(), router.set_volume(80)), (None, false));
+    fake.plays_at(FakeVolume::At(10));
+    assert_eq!((router.ask_volume(), router.set_volume(80), router.volume(), player.volume()), (Some(10), true, Some(At(80)), Some(At(50))));
+}
+
+/// A player that has a volume, and plays only the first times it is looked at.
+struct PlaysFor {
+    track: NowPlaying,
+    looks: std::sync::Mutex<u32>,
+    volume: u8,
+}
+
+impl NowPlayingSource for PlaysFor {
+    fn name(&self) -> &'static str {
+        "plays for"
+    }
+    fn current(&self) -> Option<NowPlaying> {
+        let mut left = self.looks.lock().unwrap();
+        let playing = *left > 0;
+        *left = left.saturating_sub(1);
+        Some(NowPlaying { playing, ..self.track.clone() })
+    }
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        (self.current(), Some(Loudness::At(self.volume)))
+    }
+}
+
+/// Linea's player pauses and the system's plays: between two questions, the clock is another's.
+#[tokio::test]
+async fn a_state_never_has_the_track_of_one_player_and_the_volume_of_another() {
+    let plays_for = |title: &str, looks: u32, volume| Arc::new(PlaysFor { track: now_playing(title, 0, 0, true), looks: looks.into(), volume });
+    let router = SourceRouter::new(None, Some(plays_for("the cure", 1, 30)), Some(plays_for("drivers license", 9, 80)));
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let hub = PlaybackHub::with_options(Arc::new(router), Arc::new(resolver), HubOptions::default());
+    let said = |state: AppState| (state.now_playing.unwrap().title, state.volume);
+    assert_eq!(said(hub.state(0)), ("the cure".to_string(), Some(Loudness::At(30))));
+    assert_eq!(said(hub.state(0)), ("drivers license".to_string(), Some(Loudness::At(80))));
+}
+
+#[test]
+fn a_volume_nobody_was_asked_about_is_known_only_once_the_person_uses_it() {
+    let fake = Arc::new(FakeSource::default());
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    let router = SourceRouter::new(Some(fake.clone()), None, None);
+    let unasked = |allows| fake.plays_at(FakeVolume::Unasked { at: 40, allows });
+    unasked(true);
+    assert_eq!((router.volume(), serde_json::json!(router.volume())), (Some(Loudness::Unasked), serde_json::json!("unasked")));
+    assert_eq!((router.ask_volume(), router.volume(), serde_json::json!(router.volume())), (Some(40), Some(Loudness::At(40)), serde_json::json!(40)));
+    assert_eq!((router.set_volume(70), router.volume()), (true, Some(Loudness::At(70))));
+    // They said no: the player is one that takes none.
+    unasked(false);
+    assert_eq!((router.set_volume(70), router.volume()), (false, Some(Loudness::Unasked)), "a change is no question");
+    assert_eq!((router.ask_volume(), router.volume(), router.set_volume(70)), (None, None, false));
 }
 
 #[test]
@@ -1845,7 +1916,7 @@ impl LyricsProvider for ByVideo {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
         let document = LyricDocument { source: "lrclib".into(), track_title: track.title.clone(), artist: track.artist.clone(), ..synced_doc(&LRC) };
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false, others: Vec::new() }))
     }
 }
 
@@ -1943,7 +2014,7 @@ impl LyricsProvider for InTurn {
             Says::Timed => {}
             Says::TimedOf(length_ms) => document.length_ms = Some(length_ms),
         }
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false, others: Vec::new() }))
     }
 }
 
@@ -1963,7 +2034,7 @@ impl LyricsProvider for Ytm {
     async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         let mut document = LyricDocument { source: "ytm".into(), ..synced_doc(&LRC[..2]) };
         untimed(&mut document);
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false, others: Vec::new() }))
     }
 }
 

@@ -15,6 +15,8 @@ export interface WindowNow {
   follows: boolean;
   /** The person's drag of the border, from the window's size before it: going on, or `over`, let go and settled. */
   drag: { from: Size; over: boolean } | null;
+  /** The desktop rounds the window's corners and draws around it. */
+  framed: boolean;
 }
 
 /** The size the window has, or takes as soon as it can: where a later size goes back to. */

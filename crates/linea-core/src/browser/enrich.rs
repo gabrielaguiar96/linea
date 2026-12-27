@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::cell::{BrowserCell, Seen};
 use super::report::{BrowserReport, Names};
-use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
+use crate::playback::{advanced_ms, now_ms, Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 
 /// The two clocks read the same `<video>`, the system's by way of the browser: this far apart, they are two videos.
 pub const BROWSER_MAX_SKEW_MS: u64 = 5_000;
@@ -199,15 +199,19 @@ impl NowPlayingSource for EnrichedSource {
     }
 
     fn current(&self) -> Option<NowPlaying> {
+        self.with_volume().0
+    }
+
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
         let now_ms = now_ms();
         let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
-        let mut np = self.inner.current();
+        let (mut np, mut volume) = self.inner.with_volume();
         if ahead.is_over(np.as_ref(), &self.cell, now_ms) && self.inner.release() {
-            np = self.inner.current();
+            (np, volume) = self.inner.with_volume();
         }
         let Enriched { now_playing, matched } = ahead.settle(np, &self.cell.fresh(now_ms), now_ms);
         self.cell.set_matched(matched);
-        now_playing
+        (now_playing, volume)
     }
 
     fn answered(&self) -> bool {
@@ -216,6 +220,14 @@ impl NowPlayingSource for EnrichedSource {
 
     fn release(&self) -> bool {
         self.inner.release()
+    }
+
+    fn ask_volume(&self) -> Option<u8> {
+        self.inner.ask_volume()
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.inner.set_volume(percent)
     }
 
     fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {

@@ -1,12 +1,17 @@
 // Linea's side of the YouTube Music page: runs at the start of every document of the page's webview, after song.js
 // and picture.js and in one function with them (`SCRIPT` in mod.rs), and does something only in the page itself (`window.__LINEA_ORIGIN`,
-// which the Rust side sets first). The page has no way into Linea: the Rust side evaluates `window.__linea.*`, and
-// takes only what `snapshot` and `answers` return.
+// which the Rust side sets first, and `__LINEA_SOFT`: whether the processor draws the page). The page has no way into
+// Linea: the Rust side evaluates `window.__linea.*`, and takes only what `snapshot` and `answers` return.
 //
 //   snapshot()                       what the page is doing, read every 250 ms (`Snapshot` in reading.rs)
 //   load(id, play, startMs, loadId)  a song, playing or waiting at `startMs`
 //   again(loadId)                    the same load once more; see below
 //   play() pause() seek(ms) stop()   of that song; after `stop` there is none
+//   anew()                           what plays, the song or an ad, goes on from where it is, put anew in the system's output
+//   renew()                          the song is loaded again, from where it is, playing or paused: what it had is gone
+//   volume(percent)                  how loud whatever it plays is, 0 (mute) to 100, from now on; `snapshot().volume` says
+//                                    `{ told, now }`: another `now` is of somebody who changed it here
+//   prepare(id)                      the song that comes next: its `load` then finds it ready. Nothing is heard nor seen of it
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
@@ -77,15 +82,41 @@ const see = () => {
     about: (videoDetails && videoDetails.videoId) || null,
     clip: videoDetails ? videoDetails.musicVideoType !== NO_CLIP : null,
     frames: video && video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : null,
+    cut: Boolean(video && video.error),
     ad: p && p.classList.contains("ad-showing") ? { playing: Boolean(video && !video.paused), ready: Boolean(video && video.readyState >= COULD_PLAY), timeS: number(video && video.currentTime) } : null,
     opening: opening(),
   };
 };
 
+/** How loud Linea told the page to play (`null`: not yet), and whether what plays was `heard` so: from there on another volume
+ *  is of somebody who changed it. Until then it is the player's own, which a song, an ad and a new player may each bring. */
+const loud = { told: null, heard: false, of: null };
+const volumeNow = () => (ask("isMuted") ? 0 : Math.round(number(ask("getVolume"))));
+const sound = () => {
+  loud.heard = false;
+  if (loud.told > 0) ask("setVolume", loud.told), ask("unMute");
+  else ask("mute");
+};
+const keepLoud = () => {
+  if (loud.told === null || !listened) return;
+  const { song } = now;
+  const ad = listened.classList.contains("ad-showing");
+  const there = Boolean(song && song.phase === "on" && (ad || [PLAYING, PAUSED].includes(ask("getPlayerState"))));
+  const of = [listened, song && song.loadId, ad, there];
+  if (loud.of?.some((one, i) => one !== of[i]) ?? true) loud.heard = false;
+  loud.of = of;
+  if (loud.heard) return;
+  if (volumeNow() === loud.told) loud.heard = there;
+  else sound();
+};
+
 const DO = {
   load({ id, play, atS }) {
     ask(play ? "loadVideoById" : "cueVideoById", { videoId: id, startSeconds: atS });
-    if (play) ask("unMute"), ask("playVideo");
+    // As loud as it was told, before it sounds: a player may come to a song muted, or at a volume of its own.
+    if (loud.told === null) play && ask("unMute");
+    else sound();
+    if (play) ask("playVideo");
   },
   play: () => ask("playVideo"),
   pause: () => ask("pauseVideo"),
@@ -112,15 +143,25 @@ const tick = (event = {}) => {
   now = next;
   // Until the song's first frame Linea's cover, under the page, is what shows.
   root().classList.toggle("linea-wait", !(next.song && next.song.frame));
+  rest();
   for (const [name, arg] of asks) DO[name](arg);
+  keepLoud();
   // (WebKitGTK never calls `requestVideoFrameCallback`.) Out of sight nothing is drawn: the next reading looks.
   if (watching || document.hidden || !awaitsFrame(now.song)) return;
   watching = true;
   setTimeout(() => ((watching = false), tick()), FRAME_MS);
 };
 
-/** Whether a screen of Linea's shows the clip, the last one that kept a place for it. */
+/** Whether a screen of Linea's shows the clip. With none that keeps a place for the page, the last one's word holds for a
+ *  moment (`driver.rs`), and then it is not shown. */
 let clipGoes = false;
+/** Where the page is drawn by the processor (Linux: `native::add_soft`), a video that nobody is to see is not drawn at
+ *  all: it costs as much there as one that is seen. Only once it gave its first frame, or with none to give: before that
+ *  its frames are what says that the song is there. An ad's is always drawn. */
+const rest = () => {
+  const { song } = now;
+  root().classList.toggle("linea-rest", Boolean(window.__LINEA_SOFT && song && (song.clip === false || (song.frame && !clipGoes))));
+};
 const ASKED_EVERY_MS = 250;
 let shows = null;
 let looksAgain = false;
@@ -205,32 +246,40 @@ const CSS = `
   /* Linea's cover, under the page, is what shows until the song's first frame and wherever its clip does not go
      (linea-cover). Never 0: WebKit stops drawing. */
   html.linea-video:is(.linea-wait, .linea-cover) .linea-player:not(.ad-showing) { opacity: 0.001 !important; }
+  html.linea-video.linea-rest .linea-player:not(.ad-showing) video { visibility: hidden !important; }
 `;
 let isolates = false;
+const onTop = (p) => p.classList.contains("linea-player") && p.matches(":popover-open");
 const isolated = () => {
   const p = player();
-  return Boolean(p && isolates && p.classList.contains("linea-player") && p.matches(":popover-open") && p.getClientRects().length > 0);
+  return Boolean(p && isolates && onTop(p) && p.getClientRects().length > 0);
 };
+/** Runs at every change the page makes to itself, so it asks for nothing that takes a layout, as where the player is. */
 const isolate = () => {
   const p = player();
-  if (!p || !isolates || isolated()) return;
+  if (!p || !isolates || onTop(p)) return;
   p.classList.add("linea-player");
   p.popover = "manual";
   if (!p.matches(":popover-open")) p.showPopover();
 };
 // The page moves its player between its screens, and a moved popover closes: opened again before anything is drawn.
 let watched = false;
+const dress = () => {
+  if (document.getElementById("linea-style")) return;
+  const style = document.createElement("style");
+  style.id = "linea-style";
+  style.textContent = CSS;
+  root().append(style);
+};
 const keepOnly = () => {
-  if (!document.getElementById("linea-style")) {
-    const style = document.createElement("style");
-    style.id = "linea-style";
-    style.textContent = CSS;
-    root().append(style);
-  }
+  dress();
   if (watched) return;
   watched = true;
   new MutationObserver(isolate).observe(root(), { childList: true, subtree: true });
 };
+// Nobody sees the page before its video: from its first moment it draws nothing of its own, which on Linux is the
+// processor's work, just as Linea opens.
+if (root()) dress(), root().classList.add("linea-video");
 
 // ---- what only the page can ask for ----
 
@@ -483,6 +532,7 @@ window.__linea = {
       signedIn: signedIn(),
       online: navigator.onLine,
       only: isolated(),
+      volume: loud.told === null ? null : { told: loud.told, now: loud.heard ? volumeNow() : loud.told },
       ...tell(now.song, Date.now()),
     };
   },
@@ -501,6 +551,21 @@ window.__linea = {
   pause: () => tick({ pause: {} }),
   seek: (ms) => tick({ seek: { atS: ms / 1000 } }),
   stop: () => tick({ stop: {} }),
+  // WebKit's own seek, and not the player's: it empties what the output had, even to where it is, and in an ad too. No more
+  // is known to do that and keep the song: a pause does not (output.rs).
+  anew() {
+    const video = player()?.querySelector("video");
+    if (video) video.currentTime = video.currentTime;
+  },
+  renew: () => tick({ renew: {} }),
+  volume(percent) {
+    loud.told = percent;
+    sound();
+    keepLoud();
+  },
+  /** As the page itself does for who subscribes. With the id alone, as `load` asks for it: the player knows by all it was
+   *  given which one it has ready. */
+  prepare: (id) => void ask("preloadVideoByPlayerVars", { videoId: id }),
 
   only(on, radius, clip) {
     isolates = on;
@@ -508,6 +573,7 @@ window.__linea = {
     keepOnly();
     root().classList.toggle("linea-video", on);
     root().classList.toggle("linea-cover", on && !clip);
+    rest();
     root().classList.toggle("linea-round", on && radius > 0);
     root().style.setProperty("--linea-radius", `${radius}px`);
     const p = player();

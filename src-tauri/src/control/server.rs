@@ -8,7 +8,7 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
 
 use linea_core::browser::BrowserReport;
-use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
+use linea_core::playback::{FakeVolume, NowPlaying, NowPlayingSource, PlaybackAction};
 use linea_core::player::QueueOp;
 use linea_core::youtube::SearchResult;
 use tauri::{AppHandle, Manager};
@@ -44,6 +44,13 @@ pub struct FakeTrack {
     /// The audio the sync uses for this track with `LINEA_SYNC_OFFLINE=1` (`fake --audio`).
     #[serde(default)]
     pub audio: Option<PathBuf>,
+    /// How loud its player is, 0 to 100 (`fake --volume`); without it, one that takes no volume.
+    #[serde(default)]
+    pub volume: Option<u8>,
+    /// The system would ask the person first whether Linea may touch that volume, and this is what they will answer
+    /// (`fake --asks allow|deny`).
+    #[serde(default)]
+    pub asks: Option<bool>,
 }
 
 /// What the sync's audio slot holds while `track` is the fake track: its file, for no video (the
@@ -58,6 +65,8 @@ pub enum ControlRequest {
     Dom,
     SetFake(Option<FakeTrack>),
     Action(PlaybackAction),
+    /// How loud what plays is from now on, as the page asks for it (`set_volume`).
+    Volume(u8),
     /// The window's logical size, its place on the desktop, and whether it is visible and minimized.
     WindowGet,
     WindowSet { width: u32, height: u32 },
@@ -217,6 +226,11 @@ struct ActionBody {
     position_ms: Option<u64>,
 }
 
+#[derive(Deserialize)]
+struct VolumeBody {
+    percent: u8,
+}
+
 /// Pure routing: method + path + body to a request, so it is testable without a server.
 pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, RouteError> {
     let bad = |e: serde_json::Error| RouteError::BadRequest(e.to_string());
@@ -232,6 +246,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
                 (None, other) => Err(RouteError::BadRequest(format!("unknown action {other}"))),
             }
         }
+        ("POST", Some("volume")) => serde_json::from_str::<VolumeBody>(body).map(|b| ControlRequest::Volume(b.percent)).map_err(bad),
         ("GET", Some("window")) => Ok(ControlRequest::WindowGet),
         ("POST", Some("window")) => match serde_json::from_str(body).map_err(bad)? {
             WindowBody::Resize { width, height } => Ok(ControlRequest::WindowSet { width, height }),
@@ -338,6 +353,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             (204, String::new())
         }
         Ok(ControlRequest::Action(action)) => action_response(context.router.act(action, now)),
+        Ok(ControlRequest::Volume(percent)) => action_response(context.router.set_volume(percent.min(100))),
         Ok(ControlRequest::Dom) => match ask_webview(app, DOM_EXPRESSION) {
             Some(html) => (200, serde_json::json!({ "html": html }).to_string()),
             None => (504, r#"{"error":"webview did not answer"}"#.into()),
@@ -481,6 +497,11 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
 fn set_fake(context: &AppContext, track: Option<FakeTrack>) {
     // The audio first: the track's sync session may start as soon as the track is set.
     *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = sync_audio_of(track.as_ref());
+    context.fake.plays_at(track.as_ref().map_or(FakeVolume::None, |track| match (track.volume, track.asks) {
+        (None, _) => FakeVolume::None,
+        (Some(at), None) => FakeVolume::At(at),
+        (Some(at), Some(allows)) => FakeVolume::Unasked { at, allows },
+    }));
     context.fake.set(track.map(|t| NowPlaying {
         source: "fake".into(),
         title: t.title,

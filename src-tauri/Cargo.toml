@@ -49,6 +49,8 @@ tiny_http = "0.12"
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "3.1"
 gtk = "0.19"
+# Whether what the page plays comes out (ytmusic::output): PulseAudio's protocol, with nothing of the system to link to.
+pulseaudio = "0.3.2"
 
 # A new window from a gesture always opens (player::window): the presses the app gets (macOS), and
 # WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses. The drag

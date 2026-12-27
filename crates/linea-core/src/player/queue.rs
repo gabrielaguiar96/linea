@@ -31,6 +31,17 @@ pub struct Queue {
     /// The queue goes on with similar songs. A file that does not say has it on, as a first run.
     #[serde(default = "autoplay_default")]
     pub autoplay: bool,
+    /// How loud Linea's player last played, 1 to 100: a mute is never kept, so that no Linea opens silent.
+    #[serde(default = "full_volume", deserialize_with = "audible_volume")]
+    pub volume: u8,
+}
+
+const fn full_volume() -> u8 {
+    100
+}
+
+fn audible_volume<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u8, D::Error> {
+    Ok(Value::deserialize(from)?.as_u64().filter(|volume| (1..=100).contains(volume)).map_or(full_volume(), |volume| volume as u8))
 }
 
 const fn autoplay_default() -> bool {
@@ -39,7 +50,7 @@ const fn autoplay_default() -> bool {
 
 impl Default for Queue {
     fn default() -> Self {
-        Queue { items: Vec::new(), current: None, position_ms: 0, automatic: 0, autoplay: autoplay_default() }
+        Queue { items: Vec::new(), current: None, position_ms: 0, automatic: 0, autoplay: autoplay_default(), volume: full_volume() }
     }
 }
 
@@ -90,7 +101,7 @@ impl Queue {
     /// Applies `op`. Remove and Move keep `current` on the same item; removing the current item
     /// makes the one after it current (none when it was the last). An index out of range changes
     /// nothing. A new current item starts at 0. An item moved to before the first automatic one is the
-    /// person's, and one moved to after it is automatic. Clear keeps the autoplay choice.
+    /// person's, and one moved to after it is automatic. Clear keeps the autoplay choice and the volume.
     pub fn apply(&mut self, op: &QueueOp) {
         let automatic_from = self.automatic_from();
         match op {
@@ -132,7 +143,7 @@ impl Queue {
                     self.position_ms = 0;
                 }
             }
-            QueueOp::Clear => *self = Queue { autoplay: self.autoplay, ..Queue::default() },
+            QueueOp::Clear => *self = Queue { autoplay: self.autoplay, volume: self.volume, ..Queue::default() },
         }
         self.bound_automatic();
     }

@@ -169,10 +169,11 @@ pub async fn resize_window(window: Window, width: f64, height: f64, way: Option<
     if let Some(way) = way {
         let has = taking(inner(&window).map_err(|error| error.to_string())?);
         if !has.near(way) {
+            outline(&window, None).map_err(|error| error.to_string())?;
             return Ok(has);
         }
     }
-    let landed = resize(&window, Size { width, height }).await.map_err(|error| error.to_string());
+    let landed = or_whole(&window, resize(&window, Size { width, height }).await);
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;
     landed
@@ -191,9 +192,13 @@ pub fn give(window: &Window, size: Size) -> tauri::Result<()> {
     corner.map_or(Ok(()), |corner| window.set_position(corner))
 }
 
-/// Gives the window `size` and waits for it to land: answers with the one it has then, and where it is if it took it.
-async fn land(window: &Window, size: Size) -> tauri::Result<(Size, Frame)> {
+/// Gives the window `size` and waits for it to land: answers with the one it has then, and where it is if it took it. The page
+/// draws `content` of it, from before it has it on ([`outline`]).
+async fn land(window: &Window, size: Size, content: Size) -> tauri::Result<(Size, Frame)> {
     let before = window_frame(window)?;
+    outline(window, Some(content))?;
+    #[cfg(target_os = "linux")]
+    crate::outline::asks(window)?;
     give(window, size)?;
     // Hidden, GTK takes it only when it is shown: nothing to wait for, and its place is what the size asked for makes it.
     let waits = cfg!(target_os = "linux") && !window.is_visible()?;
@@ -211,7 +216,9 @@ async fn land(window: &Window, size: Size) -> tauri::Result<(Size, Frame)> {
 async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     let before = window_frame(window)?;
     let on = window.current_monitor()?.as_ref().and_then(work_area);
-    let (landed, after) = land(window, size).await?;
+    let (landed, after) = land(window, size, size).await?;
+    // All of it, whatever size it has.
+    outline(window, None)?;
     // Asked again: a screen may have come or gone while the size landed.
     let screens: Vec<Frame> = window.available_monitors().unwrap_or_default().iter().filter_map(work_area).collect();
     let now = window.current_monitor().ok().flatten().as_ref().and_then(work_area);
@@ -248,7 +255,7 @@ pub async fn stretch_window(window: Window, content: Size, to: Size) -> Result<W
             return Err("refused".into());
         }
     }
-    let way = stretch(&window, content, to).await.map_err(|error| error.to_string());
+    let way = or_whole(&window, stretch(&window, content, to).await);
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;
     way
@@ -265,11 +272,41 @@ async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way>
     let has = if both.near(now) {
         // No size to give, but a drag from before it counts no more here either: one on the way is the person's (`landOn`).
         crate::pointer::program_asks(now, both);
+        outline(window, Some(content))?;
         now
     } else {
-        land(window, both).await?.0
+        land(window, both, content).await?.0
     };
     Ok(Way { from: (place.x, place.y), by: (end.0 - place.x, end.1 - place.y), size: taking(has) })
+}
+
+/// Whether the desktop frames the window by itself (`Desktop::frames`): Linux's alone.
+fn framed() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::desktop::desktop().frames;
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+fn outline(_window: &Window, _content: Option<Size>) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    crate::outline::set(_window, _content)?;
+    Ok(())
+}
+
+/// A size that failed leaves no way under it: the window is all content again.
+fn or_whole<T>(window: &Window, sized: tauri::Result<T>) -> Result<T, String> {
+    if sized.is_err() {
+        let _ = outline(window, None);
+    }
+    sized.map_err(|error| error.to_string())
+}
+
+/// What the page draws of the window at this step of its way, where the desktop frames it ([`framed`]); with none, all of it:
+/// the way is over and the window keeps the size it has.
+#[tauri::command]
+pub fn outline_window(window: Window, content: Option<Size>) -> Result<(), String> {
+    outline(&window, content).map_err(|error| error.to_string())
 }
 
 /// The window's top left corner at `x`, `y` of the desktop, on its way (`stretch_window`). Once the person takes its border
@@ -367,6 +404,8 @@ pub struct WindowNow {
     follows: bool,
     /// The person's drag of the border, the only size they choose.
     drag: Option<Drag>,
+    /// The desktop rounds the window's corners and draws around it: the page does neither, and says on the way how far it goes.
+    framed: bool,
 }
 
 /// A plain (not async) command: it runs on the main thread, which GTK asks for (`pointer::tells_release`).
@@ -379,7 +418,7 @@ pub fn window_now(window: Window) -> Result<WindowNow, String> {
     });
     let size = inner(&window).map_err(|error| error.to_string())?;
     let coming = coming().filter(|coming| !coming.near(size));
-    Ok(WindowNow { size, coming, room, follows: tells_release(&window), drag: drag(&window) })
+    Ok(WindowNow { size, coming, room, follows: tells_release(&window), drag: drag(&window), framed: framed() })
 }
 
 #[cfg(test)]

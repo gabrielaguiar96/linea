@@ -124,6 +124,9 @@ export interface WirePlayer {
   clip?: boolean;
 }
 
+/** 0 (mute) to 100, or "unasked": it can be changed, and the system tells it once the person, using it, lets it. */
+export type WireVolume = number | "unasked";
+
 export interface WireState {
   nowPlaying: WireNowPlaying | null;
   positionMs: number | null;
@@ -134,6 +137,8 @@ export interface WireState {
   artwork?: { status: ArtworkStatus; url: string | null };
   /** Absent or null when the app has no player of its own. */
   player?: WirePlayer | null;
+  /** How loud whoever plays is; absent or null when there is no volume of theirs to change. */
+  volume?: WireVolume | null;
 }
 
 /** Where the track was (`positionMs`) at `atMs` (unix ms), whether it moves, and how fast. */

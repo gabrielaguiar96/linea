@@ -5,14 +5,17 @@
   import { nearView } from "../lib/nearView";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import { pictureAt } from "../player/thumb";
-  import { HOME, type HomeItem } from "./home";
+  import { type Grid, HOME, type HomeItem, SHELF, WORDS } from "./home";
+  import { measuresIn } from "./measure.svelte";
+  import Names from "./Names.svelte";
+  import { wordsIn } from "./words";
 
   /**
    * One cover of the Home, with its title and its second line: pressing it plays it. While a list's songs are on their
-   * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, for the `side` it is drawn at, and with none it is the
-   * empty cover's note.
+   * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, for the widest `side` it was drawn at, and with none it is the
+   * empty cover's note. The words, if it has any, are whole in the lines there are (`wordsIn`); all of them are in its label.
    */
-  let { item, side, opening, onPlay }: { item: HomeItem; side: number; opening: boolean; onPlay: () => void } = $props();
+  let { item, side, family, type, opening, onPlay }: { item: HomeItem; side: number; family: string; type: Grid["words"]; opening: boolean; onPlay: () => void } = $props();
 
   /** `undefined`: its picture has not come yet, and its place is empty. */
   let cover = $state<string | null | undefined>(undefined);
@@ -20,7 +23,9 @@
   let comes = $state(false);
   const AT_ONCE_MS = 50;
   let near = $state(false);
-  const picture = $derived(pictureAt(item.thumbnailUrl, side));
+  /** The widest it was drawn: a cover made smaller, as when a song's bar takes some room, keeps the picture it has. */
+  let widest = 0;
+  const picture = $derived(pictureAt(item.thumbnailUrl, (widest = Math.max(widest, side))));
   $effect(() => {
     if (!near) return;
     const asked = performance.now();
@@ -30,6 +35,7 @@
       cover = dataUrl;
     });
   });
+  const words = $derived(wordsIn(item, side - 0.5, { most: SHELF.lines, titles: 3 }, measuresIn(family, type === "none" ? "small" : type)));
   const label = $derived(t(item.detail ? "playCardBy" : "playCard").replace("{title}", item.title).replace("{detail}", item.detail));
 </script>
 
@@ -47,8 +53,12 @@
     {#if cover}<img class:comes src={cover} alt="" draggable="false" />{:else if cover === null}<StrokeIcon name="note" size={32} strokePx={EMPTY_COVER.strokePx} />{/if}
     {#if opening}<i class="card__wait"></i>{/if}
   </span>
-  <span class="card__title" data-contrast="meta">{item.title}</span>
-  {#if item.detail}<span class="card__detail" data-contrast="meta">{item.detail}</span>{/if}
+  {#if type !== "none"}
+    <span class="card__title" dir="auto" style="font-size:{WORDS[type].title.px}px;line-height:{WORDS[type].title.line}px;margin-top:{SHELF.under}px;-webkit-line-clamp:{words.titleLines}" data-contrast="meta">{words.title}</span>
+    {#if words.names.length > 0}
+      <span class="card__detail" style="font-size:{WORDS[type].detail.px}px;line-height:{WORDS[type].detail.line}px" data-contrast="meta"><Names {words} /></span>
+    {/if}
+  {/if}
 </button>
 
 <style>
@@ -62,7 +72,6 @@
     font: inherit;
     text-align: start;
     cursor: pointer;
-    scroll-snap-align: start;
   }
   .card__cover {
     position: relative;
@@ -119,23 +128,17 @@
       transform: rotate(1turn);
     }
   }
-  .card__title,
+  .card__title {
+    display: -webkit-box;
+    text-align: left;
+    overflow: hidden;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+  }
   .card__detail {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .card__title {
-    margin-top: 9px;
-    font-size: 13.5px;
-    font-weight: 600;
-    line-height: 18px;
-  }
-  .card__detail {
     color: rgba(255, 255, 255, 0.68);
-    font-size: 12.5px;
-    line-height: 17px;
   }
   @media (prefers-reduced-motion: reduce) {
     .card__cover {

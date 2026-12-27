@@ -34,6 +34,8 @@ export interface PageVideo {
   refusals?: number;
   /** It has audio, the page's own: `fixtures/sync-fixture.webm`. */
   sings?: boolean;
+  /** It is heard: a tone all along (`fixtures/tone-60.webm`), in the player's own `<video>`. */
+  sounds?: boolean;
   /** Its `SourceBuffer`'s, when not "segments": the times are not the song's any more. */
   mode?: "sequence";
   /** It stays unstarted for good. */
@@ -95,9 +97,11 @@ export interface PageOptions {
   errorLagMs: number;
   /** A tone really plays from the first load to a stop, so that the system shows the page's session. Only where it may be heard. */
   real: boolean;
+  /** The volume each song or ad that comes brings with it, in order; with none left, there is no change. */
+  volumes: { volume: number; muted: boolean }[];
 }
 
-export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, playerAtMs: 0, slowMs: 0, reloadsAtMs: null, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [], real: false };
+export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, playerAtMs: 0, slowMs: 0, reloadsAtMs: null, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [], volumes: [], real: false };
 
 /** What was heard: a song, or an ad over it, from when to when (`toMs`: `null` while it goes on). */
 export interface Sound {
@@ -355,6 +359,8 @@ export const SONG_PIECES: Uint8Array<ArrayBuffer>[] = (() => {
   return cuts.map((from, n) => new Uint8Array(file.subarray(from, cuts[n + 1])));
 })();
 
+/** The song that `sounds` (scripts/fixtures/make-tone-webm.sh). */
+const TONE = readFileSync(join(import.meta.dir, "fixtures/tone-60.webm"));
 const SCRIPT = readFileSync(join(import.meta.dir, "ytmusic-fake-page.js"), "utf8");
 const html = (body: string) => new Response(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>YouTube Music</title></head><body>${body}</body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 /** JSON inside a script of the page. */
@@ -373,15 +379,21 @@ const STYLE = `
   .ytp-ad-skip-button { display: none; right: 8px; }
   .ad-showing .ytp-ad-skip-button { display: block; }`;
 
+/** As tall as Google's, more than its place in the sheet, with the keyboard in the field as it loads. `bornWidth`: the width it had before it was seen. */
+const SIGN_IN = `<script>window.bornWidth = innerWidth</script><h1>Fazer login</h1><p style="height:140px">Use sua conta</p><form method="post" action="/signin"><input name="who" autofocus style="height:54px"><div style="height:260px"></div><button>Avançar</button></form>`;
+
+/** Where nothing listens. A port browsers refuse, as 1, would be no load at all. */
+export const NOBODY = "http://127.0.0.1:17919/";
+
 /** The cookie each of Google's pages comes back with. */
 const COOKIES = { consent: "fake-consent=1", signin: "fake-account=1" };
 
 export interface YtmusicFake {
   url: string;
   /** What the next page to open is like; `signedIn` is the cookie's, not this. `signInLost`: the sign-in leaves no cookie.
-   *  `documentMs`, `listMs`: how long the page's document, and the songs of a list, take to be answered. `noMore`: the
-   *  Home's next part never is. */
-  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; noMore: boolean };
+   *  `documentMs`, `listMs`, `signInMs`: how long the page's document, the songs of a list, and Google's page take to be
+   *  answered. `signInGone`: Google's page is somewhere nothing answers. `signInRefuses`: it comes as a 403. `noMore`: the Home's next part never is. */
+  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; signInMs: number; signInGone: boolean; signInRefuses: boolean; noMore: boolean };
   /** Every sound the page made, in order. */
   sounds: () => Sound[];
   /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
@@ -398,7 +410,7 @@ export interface YtmusicFake {
 /** `pictures`: where the thumbnails come from, when the app only takes them from there; else from this page. */
 export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}, pictures: string | null = null): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
-  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, noMore: false, ...given };
+  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, signInMs: 0, signInGone: false, signInRefuses: false, noMore: false, ...given };
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
   const said: { now: { videoId: string; ad: boolean } | null; atMs: number; nth: number }[] = [];
   const sounds = (): Sound[] => {
@@ -434,10 +446,18 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/fake/stream") return new Response(null, { status: down ? 503 : 204 });
         const piece = /^\/fake\/song\/(\d+)$/.exec(url.pathname);
         if (piece) return SONG_PIECES[Number(piece[1])] ? new Response(SONG_PIECES[Number(piece[1])]) : new Response(null, { status: 404 });
+        if (url.pathname === "/fake/tone.webm") return new Response(TONE);
         if (url.pathname === "/tone.wav") return waveAnswer(req, tone);
         if (url.pathname === "/frame") return html("<p>A frame</p>");
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);
-        if (url.pathname === "/signin") return html(`<h1>Fazer login</h1><form method="post" action="/signin"><input name="who"><button>Avançar</button></form>`);
+        if (url.pathname === "/signin") {
+          await Bun.sleep(options.signInMs);
+          if (options.signInGone) return Response.redirect(NOBODY, 303);
+          return options.signInRefuses ? new Response(SIGN_IN, { status: 403, headers: { "Content-Type": "text/html; charset=utf-8" } }) : html(SIGN_IN);
+        }
+        // Where the sign-in may not go, reached through its own site; and a page of it that never is answered.
+        if (url.pathname === "/signin/away") return Response.redirect("http://example.invalid/", 303);
+        if (url.pathname === "/signin/never") return new Promise<Response>(() => {});
         if (url.pathname === "/back") {
           return new Response(null, { status: 303, headers: { Location: "/", "Set-Cookie": `${COOKIES.consent}; Path=/; Max-Age=86400` } });
         }

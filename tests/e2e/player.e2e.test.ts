@@ -45,7 +45,8 @@ type State = {
   positionMs: number | null;
   activeLine: number | null;
   lyrics: { status: string };
-  player: { queue: { videoId: string; unplayable?: string | null }[]; current: number | null; status: { status: string; reason?: string }; shown: boolean; visible: boolean } | null;
+  volume: number | null;
+  player: { queue: { videoId: string; unplayable?: string | null }[]; current: number | null; status: { status: string; reason?: string }; shown: boolean; visible: boolean; ad: boolean } | null;
   control: { openedUrls: string[]; windows: number };
 };
 const state = async () => (await ctl("state")).output as State;
@@ -427,6 +428,115 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       // The one before it in the queue, not this one from its start.
       await button("previous");
       expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    }
+  }, TEST_LIMIT);
+
+  test("the_volume_is_the_players_in_every_form_and_holds_through_a_song_an_ad_and_a_mute", async () => {
+    await reset();
+    // Every song and every ad brings a volume of its own to the page, and one of them silence.
+    await nextPage({ volumes: [{ volume: 90, muted: false }, { volume: 15, muted: true }, { volume: 70, muted: false }, { volume: 25, muted: true }] });
+    try {
+      await openPlaying("lineaplay01", "lineaadbef1", "lineaplay02");
+      const played = "(() => { const p = document.querySelector('#movie_player'); return p.isMuted() ? 0 : p.getVolume(); })()";
+      const drawn = () => evaluate("document.querySelector('[data-volume]')?.dataset.volume ?? ''");
+      const is = async (percent: number) => {
+        const seen = { state: null as unknown, page: null as unknown, window: "" };
+        const all = await until(async () => {
+          Object.assign(seen, { state: (await state()).volume, page: await page(played), window: await drawn() });
+          return seen.state === percent && seen.page === percent && seen.window === String(percent);
+        }, 10_000);
+        expect([all, seen]).toEqual([true, { state: percent, page: percent, window: String(percent) }]);
+      };
+      await inForm("one");
+      await ctlOk("volume", "40");
+      await is(40);
+      // As far as the pointer over the icon goes: the pill opens, and a button that it goes over leaves.
+      const over = (name: string) => evaluate(`(() => { document.querySelector('[data-volume]').dispatchEvent(new PointerEvent('${name}')); return ''; })()`);
+      const key = (at: string, name: string, more = "{}") => evaluate(`(() => { document.querySelector('${at}').dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true, ...${more} })); return ''; })()`);
+      await over("pointerenter");
+      expect(await until(() => there("[data-volume-open]"))).toBe(true);
+      /** What leaves for the pill, and what it is over that did not. */
+      const underPill = async () =>
+        JSON.parse(
+          await evaluate(`(() => {
+            const pill = document.querySelector('[data-volume] .pill').getBoundingClientRect();
+            const seen = (node) => { for (let at = node; at; at = at.parentElement) if (Number(getComputedStyle(at).opacity) < 0.01) return false; return true; };
+            const icons = [...document.querySelectorAll('button svg')].filter((icon) => !icon.closest('[data-volume]') && seen(icon));
+            const under = icons.filter((icon) => { const r = icon.getBoundingClientRect(); return r.width > 0 && r.right > pill.left + 1 && r.left < pill.right - 1 && r.bottom > pill.top + 1 && r.top < pill.bottom - 1; });
+            return JSON.stringify({ leaves: document.querySelectorAll('.covered').length, wide: pill.width > 100, under: under.map((icon) => icon.closest('button').dataset.action ?? icon.closest('button').ariaLabel) });
+          })()`),
+        ) as { leaves: number; wide: boolean; under: string[] };
+      const pillIs = async (leaves: number) => {
+        await until(async () => Bun.deepEquals(await underPill(), { leaves, wide: true, under: [] }), 5_000);
+        expect(await underPill()).toEqual({ leaves, wide: true, under: [] });
+      };
+      await pillIs(0); // there is room for all
+      await sized(400, 560);
+      await pillIs(1);
+      await key("[data-volume] [role=slider]", "ArrowUp");
+      await is(45);
+      await ctlOk("click", "[data-action=mute]");
+      await is(0);
+      await ctlOk("click", "[data-action=mute]");
+      await is(45);
+      await over("pointerleave");
+      expect(await until(async () => !(await there("[data-volume-open]")))).toBe(true);
+      expect((await underPill()).leaves).toBe(0);
+      await sized(FORMS.one.size.width, FORMS.one.size.height);
+      // From anywhere in the window.
+      await key("body", "ArrowDown", process.platform === "darwin" ? "{ metaKey: true }" : "{ ctrlKey: true }");
+      await is(40);
+      // Dragged from a quarter of it to three, and a notch of the wheel. The pointer is the test's: no system captures it.
+      await over("pointerenter");
+      expect(await until(async () => Number(await evaluate("String(document.querySelector('.track').getBoundingClientRect().width)")) > 40)).toBe(true);
+      const drag = (name: string, share: number) => evaluate(`(() => { const slider = document.querySelector('[data-volume] [role=slider]'); slider.setPointerCapture = () => {}; const r = slider.firstElementChild.getBoundingClientRect(); slider.dispatchEvent(new PointerEvent('${name}', { bubbles: true, button: 0, clientX: r.left + r.width * ${share} })); return ''; })()`);
+      await drag("pointerdown", 0.25);
+      await is(25);
+      await drag("pointermove", 0.75);
+      await is(75);
+      await drag("pointerup", 0.75);
+      await evaluate("(() => { document.querySelector('[data-volume]').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); return ''; })()");
+      await is(80);
+      await over("pointerleave");
+      await ctlOk("volume", "40");
+      await is(40);
+
+      // The next song, the ad before it and the one after come at other volumes: it is the person's that sounds.
+      await ctlOk("action", "next");
+      expect(await until(async () => (await state()).player?.ad === true)).toBe(true);
+      await is(40);
+      expect(await until(async () => (await state()).player?.ad === false)).toBe(true);
+      expect(await playerIs("playing", "lineaadbef1")).toBe(true);
+      await is(40);
+      await ctlOk("volume", "0");
+      await is(0);
+      await ctlOk("action", "next");
+      expect(await playerIs("playing", "lineaplay02")).toBe(true);
+      await is(0);
+      await ctlOk("click", "[data-action=mute]");
+      await is(40);
+      // Changed in the page itself: Linea's is that one.
+      await page("(document.querySelector('#movie_player').setVolume(65), true)");
+      await is(65);
+
+      // By the clip, the open pill is under the video and never over it; the bar has the speaker and no ≡.
+      await inForm("two");
+      for (const [width, height] of [[960, 530], [799, 423], [700, 700]]) {
+        await sized(width, height);
+        await over("pointerenter");
+        const boxes = "JSON.stringify((() => { const box = (at) => { const r = document.querySelector(at).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }; return [box('[data-yt-place]'), box('[data-volume-open] .pill'), box('[data-action=playPause] svg')]; })())";
+        expect(await until(() => there("[data-volume-open]"))).toBe(true);
+        const [video, pill, pause] = JSON.parse(await still(boxes)) as number[][];
+        const clear = (a: number[], b: number[]) => a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3];
+        expect([width, clear(pill, video), clear(pill, pause), pill[3] <= height && pill[2] <= width]).toEqual([width, true, true, true]);
+        await over("pointerleave");
+      }
+      await ctlOk("click", "[data-action=dock]");
+      expect(await showing("bar")).toBe(true);
+      expect([await there("[data-volume]"), await there("[data-player-tab=queue]")]).toEqual([true, false]);
+      await is(65);
+    } finally {
+      ytmusic!.options.volumes = [];
     }
   }, TEST_LIMIT);
 

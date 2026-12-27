@@ -53,6 +53,14 @@ impl NowPlaying {
         self.duration_ms.map_or(position, |duration| position.min(duration))
     }
 
+    /// With its names as they are seen ([`crate::text::visible`]). Everything that plays, and what comes next, comes in the hub by here:
+    /// what is searched for, compared, kept and shown is this.
+    pub fn readable(self) -> Self {
+        use crate::text::visible;
+        let album = self.album.as_deref().map(visible).filter(|album| !album.is_empty());
+        Self { title: visible(&self.title), artist: visible(&self.artist), album, ..self }
+    }
+
     /// The song, whatever channel noise its title or artist carries, and whichever of its videos plays.
     pub fn identity(&self) -> String {
         crate::identity::document_identity(&self.title, &self.artist)
@@ -89,6 +97,26 @@ impl NowPlaying {
     }
 }
 
+/// How loud a player that takes a volume from Linea plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loudness {
+    /// 0 to 100; 0 is mute.
+    At(u8),
+    /// Nobody knows: to read it, the system would first ask the person whether Linea may, which waits for them to use it
+    /// ([`NowPlayingSource::ask_volume`]).
+    Unasked,
+}
+
+/// A number, or `"unasked"`.
+impl Serialize for Loudness {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Loudness::At(percent) => to.serialize_u8(*percent),
+            Loudness::Unasked => to.serialize_str("unasked"),
+        }
+    }
+}
+
 /// The one source that owns the clock on this platform (spec 4.2).
 pub trait NowPlayingSource: Send + Sync {
     fn name(&self) -> &'static str;
@@ -100,6 +128,28 @@ pub trait NowPlayingSource: Send + Sync {
     /// The page that had the track is gone. A track that is only held, the system having said that nothing plays, goes now;
     /// one the system still names stays, whoever is gone. Whether one went.
     fn release(&self) -> bool {
+        false
+    }
+    /// [`current`](Self::current), and how loud that very player plays: read together, since the track may be another's by
+    /// the next call. `None` for the volume: it takes none from Linea, and the screens have no control for it. Which players
+    /// do is a fixed table of each source's, never found out by trying.
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        (self.current(), None)
+    }
+    /// The volume alone.
+    fn volume(&self) -> Option<Loudness> {
+        self.with_volume().1
+    }
+    /// The person used the volume of a player whose level nobody knows ([`Loudness::Unasked`]): how loud it is, once they
+    /// let Linea read it, however long they take. `None` when they do not. One that is known asks nothing.
+    fn ask_volume(&self) -> Option<u8> {
+        match self.volume()? {
+            Loudness::At(percent) => Some(percent),
+            Loudness::Unasked => None,
+        }
+    }
+    /// The person asks that player, whose level is known, to play this loud, 0 to 100. `false` when it takes none.
+    fn set_volume(&self, _percent: u8) -> bool {
         false
     }
     /// Ask the player to act at `now_ms`. `false` when nothing is playing or the player can't.

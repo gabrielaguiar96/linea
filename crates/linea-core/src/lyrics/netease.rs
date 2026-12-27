@@ -353,6 +353,7 @@ pub async fn fetch_lyrics(
         duration_ms,
         unanswered: false,
         instrumental: false,
+        others: Vec::new(),
         document: LyricDocument {
             source: "netease".to_string(),
             track_title: song.name,

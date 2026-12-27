@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::fake_source::FakeSource;
-use super::now_playing::{NowPlaying, NowPlayingSource, PlaybackAction};
+use super::now_playing::{Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 
 /// Who owns the clock (spec 4.2, plan 5). The first that holds, in this order: the fake source
 /// with a track (control builds only pass one); Linea's player playing; the system playing;
@@ -12,26 +12,32 @@ pub struct SourceRouter {
     system: Option<Arc<dyn NowPlayingSource>>,
 }
 
+/// What a source said in one read.
+struct Read<'a> {
+    source: &'a dyn NowPlayingSource,
+    track: Option<NowPlaying>,
+    volume: Option<Loudness>,
+}
+
 impl SourceRouter {
     pub fn new(fake: Option<Arc<FakeSource>>, player: Option<Arc<dyn NowPlayingSource>>, system: Option<Arc<dyn NowPlayingSource>>) -> Self {
         Self { fake, player, system }
     }
 
-    /// The owner and its track, each source read once: the CLI may clear the fake, and the player
-    /// may pause, between two reads.
-    fn owner(&self) -> (Option<&dyn NowPlayingSource>, Option<NowPlaying>) {
-        if let Some(fake) = &self.fake {
-            if let Some(np) = fake.current() {
-                return (Some(fake.as_ref()), Some(np));
-            }
+    /// The owner, its track and its volume, each source read once: the CLI may clear the fake, and the player
+    /// may pause, between two reads. `None` with no source at all.
+    fn owner(&self) -> Option<Read<'_>> {
+        fn read(source: &dyn NowPlayingSource) -> Read<'_> {
+            let (track, volume) = source.with_volume();
+            Read { source, track, volume }
         }
-        let player = self.player.as_deref().map(|source| (source, source.current()));
-        let system = self.system.as_deref().map(|source| (source, source.current()));
-        let playing = |read: &Option<(&dyn NowPlayingSource, Option<NowPlaying>)>| {
-            read.as_ref().is_some_and(|(_, np)| np.as_ref().is_some_and(|np| np.playing))
-        };
-        let has_track = |read: &Option<(&dyn NowPlayingSource, Option<NowPlaying>)>| read.as_ref().is_some_and(|(_, np)| np.is_some());
-        let chosen = if playing(&player) {
+        if let Some(fake) = self.fake.as_deref().map(|fake| read(fake)).filter(|fake| fake.track.is_some()) {
+            return Some(fake);
+        }
+        let (player, system) = (self.player.as_deref().map(read), self.system.as_deref().map(read));
+        let playing = |read: &Option<Read>| read.as_ref().is_some_and(|read| read.track.as_ref().is_some_and(|np| np.playing));
+        let has_track = |read: &Option<Read>| read.as_ref().is_some_and(|read| read.track.is_some());
+        if playing(&player) {
             player
         } else if playing(&system) {
             system
@@ -39,8 +45,7 @@ impl SourceRouter {
             player
         } else {
             system
-        };
-        chosen.map_or((None, None), |(source, np)| (Some(source), np))
+        }
     }
 
     /// Pauses the system's player, and only when it is playing: Linea's own player is about to
@@ -55,11 +60,11 @@ impl SourceRouter {
 
 impl NowPlayingSource for SourceRouter {
     fn name(&self) -> &'static str {
-        self.owner().0.map_or("none", |source| source.name())
+        self.owner().map_or("none", |owner| owner.source.name())
     }
 
     fn current(&self) -> Option<NowPlaying> {
-        self.owner().1
+        self.owner()?.track
     }
 
     /// The system's word, the only one that comes late; the fake with a track owns the clock whatever the system says.
@@ -72,7 +77,19 @@ impl NowPlayingSource for SourceRouter {
         self.system.as_ref().is_some_and(|system| system.release())
     }
 
+    fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
+        self.owner().map_or((None, None), |owner| (owner.track, owner.volume))
+    }
+
+    fn ask_volume(&self) -> Option<u8> {
+        self.owner()?.source.ask_volume()
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.owner().is_some_and(|owner| owner.source.set_volume(percent))
+    }
+
     fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {
-        self.owner().0.is_some_and(|source| source.act(action, now_ms))
+        self.owner().is_some_and(|owner| owner.source.act(action, now_ms))
     }
 }

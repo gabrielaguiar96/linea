@@ -14,6 +14,7 @@ mod presence;
 mod tray;
 #[cfg(test)]
 mod tests;
+mod volume;
 
 pub use choose::choose;
 pub use latest::{spawn_poller, Latest, PollerHandle, EMPTY_GRACE_MS};
@@ -27,21 +28,22 @@ use own::OwnIdentity;
 use std::sync::Arc;
 
 /// The reader for this platform, started, which leaves out Linea's own session; `None` where there is none or it cannot
-/// start. `adapter` is where the Mac's mediaremote-adapter is (without it, no source there); elsewhere it is not read.
-pub fn system_source(adapter: Option<AdapterPaths>) -> Option<Arc<dyn NowPlayingSource>> {
-    source_but(OwnIdentity::current(), adapter)
+/// start. `adapter` is where the Mac's mediaremote-adapter is (without it, no source there), and `may_ask` whether the Mac may
+/// ask the person about the volume of another app, once they use it; elsewhere neither is read.
+pub fn system_source(adapter: Option<AdapterPaths>, may_ask: bool) -> Option<Arc<dyn NowPlayingSource>> {
+    source_but(OwnIdentity::current(), adapter, may_ask)
 }
 
 /// The same, leaving out only the sessions of `own`.
-pub fn source_but(own: OwnIdentity, adapter: Option<AdapterPaths>) -> Option<Arc<dyn NowPlayingSource>> {
+pub fn source_but(own: OwnIdentity, adapter: Option<AdapterPaths>, may_ask: bool) -> Option<Arc<dyn NowPlayingSource>> {
     #[cfg(not(target_os = "macos"))]
-    let _ = adapter;
+    let _ = (adapter, may_ask);
     #[cfg(target_os = "linux")]
     return Some(mpris::MprisSource::start(own));
     #[cfg(windows)]
     return Some(gsmtc::GsmtcSource::start(own));
     #[cfg(target_os = "macos")]
-    return mediaremote::MediaRemoteSource::start(adapter?, own).map(|source| source as Arc<dyn NowPlayingSource>);
+    return mediaremote::MediaRemoteSource::start(adapter?, own, may_ask).map(|source| source as Arc<dyn NowPlayingSource>);
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = own;

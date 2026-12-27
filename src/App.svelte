@@ -10,6 +10,8 @@
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
   import { forgetReading } from "./lib/LyricLines.svelte";
+  import type { VolumeFace } from "./lib/Volume.svelte";
+  import { VolumeControl, volumeShortcut } from "./lib/volume";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
@@ -27,7 +29,7 @@
   import { isPlaying } from "./lib/places";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
-  import { applyState, type Clock, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState } from "./lib/state";
+  import { applyState, type Clock, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState, type WireVolume } from "./lib/state";
   import { createTicker } from "./lib/ticker";
   import {
     compactFor,
@@ -68,6 +70,9 @@
     const tone = query.get("tone");
     return fixtureFor(query.get("fixture") ?? "", tone === "light" || tone === "white" || tone === "thumbnail" ? tone : "dark");
   })();
+
+  /** `&volume=open`: the rig sees the pill, which opens under the pointer or with the focus alone. */
+  const volumeHeld = fixture !== null && new URLSearchParams(location.search).get("volume") === "open";
 
   /** What the players say. */
   let heard = $state(initialView);
@@ -248,6 +253,20 @@
     });
   }
 
+  let loudness = $state<WireVolume | null>(null);
+  const loud = new VolumeControl(
+    (percent) => invoke<boolean>("set_volume", { percent }),
+    () => invoke<number | null>("ask_volume"),
+    (level) => (loudness = level),
+  );
+  /** The volume of whoever plays, for the forms that have a place for it: none in the first opening, whose song no player has. */
+  const volume = $derived.by((): VolumeFace | null => {
+    const level = fixture ? (fixture.onboarding ? null : fixture.volume === undefined ? 62 : fixture.volume) : demo !== null ? null : loudness;
+    if (level === null) return null;
+    if (fixture) return { level, held: volumeHeld, step: noop, to: noop, drag: noop, release: noop, mute: noop };
+    return { level, step: (by) => loud.step(by), to: (to) => loud.to(to), drag: (to) => loud.drag(to), release: () => loud.release(), mute: () => loud.mute() };
+  });
+
   /** "Try again" on lyrics that did not load: the track it was pressed on, from the press until the
    *  state shows its lyrics or the core answers "not found" (`retryShown`); shown only while that track
    *  is the one playing (the gallery's fixture sets it, since no one presses there). */
@@ -300,6 +319,8 @@
   let still = $state(true);
   /** The change of form the window is on: a later one takes its place on the way. */
   let turn = 0;
+  /** The desktop rounds the window and draws around it (`desktop.rs`): one frame, its own (`tokens.css`). */
+  let framed = false;
   /** The size the window was given for that way (`stretch_window`). */
   let stretched: Size | null = null;
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -328,6 +349,7 @@
     // A size that came from the desktop on the way stays too (`resize`).
     const now = straight ? null : await windowNow().catch(() => null);
     const theirs = now !== null && now.drag !== null;
+    if (theirs && framed) await invoke("outline_window", { content: null }).catch(() => {});
     const has = theirs ? now.size : await resize(to, straight ? null : stretched).catch(() => to);
     await pageIs(has);
     // Or as it landed, which nothing else says: until here the window's sizes are not heard (`onResize`).
@@ -336,7 +358,13 @@
     const dragged = landed !== null && landed.drag !== null;
     size = dragged ? landed.size : has;
     still = true;
-    if (theirs || dragged) inWindow(look);
+    // Asked again with the window heard: a border dragged between that answer and here told nobody.
+    inWindow(async () => {
+      const now = await windowNow().catch(() => null);
+      if (!still || mine !== turn || (now !== null && now.drag === null)) return;
+      if (now !== null) size = now.size;
+      await look();
+    });
   }
 
   /**
@@ -368,7 +396,7 @@
     mutate();
     flushSync();
     if (screen !== from) return landOn(to, mine);
-    await from.arrive(way, () => inWindow(() => landOn(to, mine)));
+    await from.arrive({ ...way, framed }, () => inWindow(() => landOn(to, mine)));
   }
   /** The window at `to` at once, with the new form in it. */
   function straight(to: Size, mutate: () => void) {
@@ -938,6 +966,7 @@
       // The size as the window has it: a page never shown may have none.
       const now = await windowNow();
       const tall = placeOf(now);
+      framed = document.documentElement.toggleAttribute("data-framed", now.framed);
       settings = { ...FIRST_SETTINGS, ...saved };
       size = tall;
       held = first;
@@ -1078,6 +1107,7 @@
     // between two of them is never seen closed.
     const [silent, away] = [!began, !heard.player?.shown || heard.player.current === null];
     heard = applyState(heard, next);
+    loud.hears(next.volume ?? null, next.nowPlaying?.source ?? null);
     began = begins(began, heard);
     // Linea's player takes over, from a cover or the tray: on to its own song, which the state may not have yet, never to
     // what was left paused elsewhere. Or another player began, and its lyrics are what the window is for.
@@ -1129,6 +1159,12 @@
       // During a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && !atHome) inWindow(look);
     };
+    const onVolumeKey = (event: KeyboardEvent) => {
+      const by = volume === null ? 0 : volumeShortcut(event, /Mac/.test(navigator.platform));
+      if (by === 0) return;
+      event.preventDefault();
+      volume?.step(by);
+    };
     const onVisibility = () => {
       // Back: what went by out of sight is caught up with before anyone sees it, still as hidden.
       if (hidden && !document.hidden) {
@@ -1141,12 +1177,14 @@
     const stopStrip = fixture ? Promise.resolve(() => {}) : listen<boolean>("linea://strip", (event) => onStrip(event.payload));
     if (!fixture) void stopStrip.then(() => (hears = true));
     window.addEventListener("resize", onResize);
+    window.addEventListener("keydown", onVolumeKey);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(lookAgain);
       ticker.setActive(false);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("keydown", onVolumeKey);
       void stop.then((unlisten) => unlisten());
       void stopSignIn.then((unlisten) => unlisten());
       void stopStrip.then((unlisten) => unlisten());
@@ -1207,6 +1245,7 @@
       {stage}
       player={queued}
       fixture={fixture !== null}
+      {volume}
       {forms}
       expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
       {panels}
@@ -1236,6 +1275,7 @@
         {panels}
         width={size.width}
         idle={surface === "idle"}
+        queueOnTop={surface !== "nolyrics"}
         searches={surface !== "home"}
         onHome={surface !== "home" ? onHome : undefined}
         onHide={hideWindow}
@@ -1261,6 +1301,7 @@
               covered={sheetShown}
               given={fixture?.home ?? null}
               {panel}
+              {volume}
               song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
@@ -1290,6 +1331,8 @@
               ad={player?.shown === true && player.ad}
               offline={fixture !== null}
               {panel}
+              queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }}
+              {volume}
             />
           {/if}
         {/snippet}

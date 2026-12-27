@@ -36,6 +36,8 @@
   import SyncPill from "./SyncPill.svelte";
   import Transport from "./Transport.svelte";
   import { lyricSeekFraction } from "./transport";
+  import QueueButton from "./QueueButton.svelte";
+  import Volume, { type VolumeFace } from "./Volume.svelte";
   import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
 
   /**
@@ -103,6 +105,7 @@
     onHide,
     onMinimize,
     onHome,
+    volume = null,
     tour = null,
   }: {
     surface: PlayingSurface;
@@ -169,6 +172,8 @@
     onMinimize: () => void;
     /** To Linea's Home; none where there is none. */
     onHome?: () => void;
+    /** Whoever plays has a volume to change; without one there is no speaker, and all the rest stays where it is. */
+    volume?: VolumeFace | null;
     /** The first opening (`onboarding/`): its way past the song, and what it has in the lyrics' place after that. */
     tour?: { onSkip?: () => void; instead?: Snippet } | null;
   } = $props();
@@ -214,7 +219,7 @@
   // the frame is painted. It goes by the text and that room alone, so it stays the same for as long as the line is sung,
   // and on the way to another form, whose room is not the bar's.
   let barRoom = 0;
-  const barWidth = $derived(surface === "bar" ? (barRoom = barTextWidth(size.width, hasTrack)) : barRoom);
+  const barWidth = $derived(surface === "bar" ? (barRoom = barTextWidth(size.width, hasTrack, volume !== null)) : barRoom);
   const barKey = $derived(`${barWidth} ${barText}`);
   let barMeasure = $state<HTMLElement | null>(null);
   let fontsLoaded = $state(0);
@@ -248,6 +253,8 @@
       next: hasTrack && (barTail !== null || barNext !== null),
       panel: panels.panel !== "lyrics",
       ad: page.ad,
+      volume: volume !== null,
+      queue: tour === null,
     }),
   );
   const shown = $derived(placed.shown);
@@ -257,6 +264,12 @@
   /** Where the bar's line is cut, in a bar with room for its end; `[]`: it is whole in its row, with "…" in one too low. */
   const barBreaks = $derived(barHasNext && cut !== null && cut.at !== null ? [cut.at] : []);
   const barRows = $derived({ text: cutAt(barText, barBreaks), pieces: piecesAt(pieces, barBreaks) });
+
+  let volumeOpen = $state(false);
+  /** Only where the speaker is: a bar that got too narrow for it, or a player with no volume, leaves `volumeOpen` as it was. */
+  const over = $derived(flight === null && volume !== null && placed.at.speaker > 0.001 && (volumeOpen || volume.held) ? placed.pill : null);
+  const covered = $derived(over?.covers ?? null);
+  const textLeaves = $derived(over?.text ?? false);
 
   // --- The way between two forms ---
   /** With no video's place to say it in, a failure is said in the artist's, with its way to try again. */
@@ -340,9 +353,10 @@
   const LATE_FRAME_MS = 50;
   /**
    * The flight to the form the window was just given, all in the turn that gave it: `way` is the window's own on the
-   * desktop, from its place and by how much, past a screen's edge; `onLanded`, once every piece is where it goes.
+   * desktop, from its place and by how much, past a screen's edge; `framed`, the desktop draws around it, and is told at
+   * each step how far the content goes; `onLanded`, once every piece is where it goes.
    */
-  export async function arrive(way: { from: [number, number]; by: [number, number] }, onLanded: () => void) {
+  export async function arrive(way: { from: [number, number]; by: [number, number]; framed: boolean }, onLanded: () => void) {
     flushSync();
     if (flight === null) return onLanded();
     lyricLines?.wholeRows();
@@ -386,6 +400,8 @@
         const share = over ? 1 : 1 - away(flight, clock);
         void invoke("place_window", { x: way.from[0] + way.by[0] * share, y: way.from[1] + way.by[1] * share });
       }
+      // The size at the end lets it go (`resize_window`).
+      if (way.framed && !over) void invoke("outline_window", { content: content() });
       if (over) {
         rest();
         onLanded();
@@ -624,17 +640,19 @@
 
   <!-- The title and the artist: in the bar, the title only while there is no line, nor the dots, in its place. -->
   {#if shown !== "bar" || flight !== null || (center !== "line" && !currentLine?.isInstrumental)}
-    <span class="text" dir="auto" style={text(at.titleX, at.titleY, at.titleW, at.titlePx, placed.at.titlePx)} style:font-weight={at.titleWeight} style:opacity={at.title < 1 ? Math.max(0, at.title) : undefined} data-contrast={shown === "bar" ? "current" : "meta"} data-content data-tauri-drag-region
+    <span class="text" class:leaves={textLeaves} class:rests={flight === null} dir="auto" style={text(at.titleX, at.titleY, at.titleW, at.titlePx, placed.at.titlePx)} style:font-weight={at.titleWeight} style:opacity={at.title < 1 ? Math.max(0, at.title) : undefined} data-contrast={textLeaves ? undefined : shown === "bar" ? "current" : "meta"} data-content data-tauri-drag-region
       >{shown === "bar" && center === "idle" ? t("nothingPlaying") : shownTitle}</span
     >
   {/if}
   {#if shownDetail !== "" && (shown !== "bar" || flight !== null)}
     <span
       class="text text--detail"
+      class:leaves={textLeaves}
+      class:rests={flight === null}
       style={text(at.artistX, at.artistY, at.artistW, at.artistPx, placed.at.artistPx)}
       style:font-weight={note?.alert ? STRIP_ALERT.weight : undefined}
       style:color={note?.alert ? "#fff" : `rgba(255,255,255,${Math.max(0, at.artist)})`}
-      data-contrast="meta"
+      data-contrast={textLeaves ? undefined : "meta"}
       data-content={note ? undefined : ""}
       data-player-note={note ? "" : undefined}
       data-note-alert={note?.alert ? "" : undefined}
@@ -654,17 +672,16 @@
 
   {#if at.transport > 0.001}
     <div class="transport-place" style="left:{at.transportX}px;top:{at.transportY}px;height:{at.transportH}px" style:opacity={at.transport < 1 ? at.transport : undefined} data-tauri-drag-region>
-      <Transport {isPlaying} size={shown === "bar" ? "bar" : placed.player?.stripShape === "row" ? "compact" : "regular"} glyphs={{ play: at.play, skip: at.skip, gap: at.gap }} {onPrevious} {onPlayPause} {onNext} />
+      <Transport {isPlaying} size={shown === "bar" ? "bar" : placed.player?.stripShape === "row" ? "compact" : "regular"} glyphs={{ play: at.play, skip: at.skip, gap: at.gap }} {onPrevious} {onPlayPause} {onNext} covered={covered === "queue" ? null : covered} />
     </div>
   {/if}
-
   {#if surface === "bar" || at.bar > 0}
     <!-- Never seen: the bar's line in the bar's own room and type, to see where it wraps. A pixel less, for what a line in
          pieces may take more. -->
     <div class="bar-measure" dir="auto" style="width:{Math.max(0, barWidth - 1)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight}" aria-hidden="true" bind:this={barMeasure}>{barText}</div>
   {/if}
   {#snippet sung(row: number)}
-    {#each barRows.pieces[row] ?? [] as { index, piece, text } (index)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={wordMark("current", piece.tone)} data-tauri-drag-region>{text}</span>{/each}
+    {#each barRows.pieces[row] ?? [] as { index, piece, text } (index)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={textLeaves ? undefined : wordMark("current", piece.tone)} data-tauri-drag-region>{text}</span>{/each}
   {/snippet}
   {#if at.bar > 0}
     <!-- The bar's own: its line, that line's end or the one after it, and the button that expands it. -->
@@ -672,10 +689,12 @@
       {@const scale = at.textPx / DOCK.linePx}
       <div
         class="bar-line"
+        class:leaves={textLeaves}
+        class:rests={flight === null}
         dir={cut?.dir ?? "auto"}
         style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
         style:opacity={flight === null ? undefined : barLineAlpha(at.bar)}
-        data-contrast={pieces.length > 0 ? undefined : "current"}
+        data-contrast={textLeaves || pieces.length > 0 ? undefined : "current"}
         data-content
         data-tauri-drag-region
       >
@@ -696,10 +715,12 @@
            does (`inactive`). Both in the same row, so that nothing moves from one lyric line to the next. -->
       <div
         class="bar-line"
+        class:leaves={textLeaves}
+        class:rests={flight === null}
         dir={ends ? cut?.dir : "auto"}
         style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};{ends ? `font-weight:${DOCK.endWeight}` : `color:rgba(255,255,255,${DOCK.nextAlpha})`}"
         style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
-        data-contrast={!ends ? "inactive" : pieces.length > 0 ? undefined : "current"}
+        data-contrast={textLeaves ? undefined : !ends ? "inactive" : pieces.length > 0 ? undefined : "current"}
         data-bar-row={ends ? "end" : "next"}
         data-content
         data-tauri-drag-region
@@ -730,10 +751,22 @@
     <div class="bar-edge" style:height="{DOCK_RESIZE_EDGE}px" aria-hidden="true"></div>
   {/if}
 
+  <!-- At the ends of the transport's row, each at a point of it: the queue, and the speaker, whose pill is over the rest, the bar's line too. -->
+  {#if at.queue > 0.001}
+    <div class="row-end" style="left:{at.queueX}px;top:{at.transportY}px" style:opacity={at.queue < 1 ? at.queue : undefined}>
+      <QueueButton queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }} size={at.queueSize} covered={covered === "queue"} />
+    </div>
+  {/if}
+  {#if volume && at.speaker > 0.001}
+    <div class="row-end" style="left:{at.speakerX}px;top:{at.transportY}px" style:opacity={at.speaker < 1 ? at.speaker : undefined}>
+      <Volume {volume} size={at.speakerSize} width={placed.pill.width} flat={clip} still={flight === null} bind:open={volumeOpen} />
+    </div>
+  {/if}
+
   {#if shown !== "bar" || chromeShown > 0.001}
     <!-- Across the window, above the lyrics, whose rectangle starts under it, and never over the video. -->
     <div class="chrome" class:yt__top={clip} style="width:{at.w}px;height:{TOP_BAR.height}px" style:opacity={chromeShown < 1 ? chromeShown : undefined} style:pointer-events={shown === "bar" ? "none" : undefined} data-regular-chrome={clip ? undefined : ""}>
-      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} {onHome} forms={chromeForms} panels={tour === null} onSkip={tour?.onSkip} />
+      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} {onHome} forms={chromeForms} panels={tour === null} queue={false} onSkip={tour?.onSkip} />
     </div>
   {/if}
 </div>
@@ -831,6 +864,12 @@
     white-space: nowrap;
     transform-origin: 0 0;
   }
+  .rests {
+    transition: opacity 0.16s ease;
+  }
+  .leaves {
+    opacity: 0;
+  }
   .text--detail {
     display: flex;
     align-items: center;
@@ -898,6 +937,10 @@
     display: flex;
     transform: translate(-50%, -50%);
   }
+  .row-end {
+    position: absolute;
+    width: 0;
+  }
   .transport-place > :global(.transport) {
     height: 100%;
   }
@@ -936,6 +979,9 @@
   @media (prefers-reduced-motion: reduce) {
     .text__spinner {
       animation: none;
+    }
+    .rests {
+      transition: none;
     }
   }
 </style>

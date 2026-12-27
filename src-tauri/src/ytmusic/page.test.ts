@@ -132,6 +132,65 @@ describe("the picture", () => {
   });
 });
 
+describe("how loud it plays", () => {
+  const at = (page: Page) => (page.player.isMuted() ? 0 : page.player.getVolume());
+  const asked = (page: Page) => page.calls.filter((call) => /olume|ute$/.test(call.name)).length;
+
+  test("nothing_is_said_of_it_until_it_is_told", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    page.player.setVolume(30);
+    await page.run(1_000);
+    expect([page.last().volume, at(page)]).toEqual([null, 30]);
+  });
+
+  test("it_holds_for_every_song_and_ad_that_comes_with_a_volume_of_its_own", async () => {
+    const page = await openPage({ volumes: [{ volume: 100, muted: true }, { volume: 5, muted: false }, { volume: 80, muted: false }] });
+    page.eval((l) => l.volume(40));
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the ad", (s) => s.song?.ad === true);
+    await page.run(POLL_MS);
+    expect(at(page)).toBe(40);
+    await page.until("the song", playing);
+    page.eval((l) => l.load(TWO, true, 0, 2));
+    await page.until("the next one", (s) => playing(s) && s.song!.loadId === 2);
+    expect(at(page)).toBe(40);
+    expect(page.read.every((s) => s.volume?.told === 40 && s.volume.now === 40), "none of that is of anybody").toBe(true);
+    const before = asked(page);
+    await page.run(5_000);
+    expect(asked(page), "asked for once").toBe(before);
+  });
+
+  test("muted_it_is_silent_from_the_first_moment_of_a_load", async () => {
+    const page = await openPage();
+    page.eval((l) => l.volume(0));
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    expect(page.calls.some((call) => call.name === "unMute")).toBe(false);
+    expect([at(page), page.last().volume]).toEqual([0, { told: 0, now: 0 }]);
+    page.eval((l) => l.volume(65));
+    expect(at(page)).toBe(65);
+  });
+
+  test("what_somebody_changes_in_the_player_is_said_and_left", async () => {
+    const page = await openPage();
+    page.eval((l) => l.volume(40));
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    await page.run(1_000);
+    page.player.setVolume(75);
+    await page.run(1_000);
+    expect([page.last().volume, at(page)]).toEqual([{ told: 40, now: 75 }, 75]);
+    page.player.mute();
+    await page.run(POLL_MS);
+    expect(page.last().volume).toEqual({ told: 40, now: 0 });
+    page.eval((l) => l.volume(0)); // the Rust side's answer to it
+    await page.run(1_000);
+    expect(page.last().volume).toEqual({ told: 0, now: 0 });
+  });
+});
+
 describe("a load", () => {
   test("it_plays_and_every_reading_names_it", async () => {
     const page = await openPage();
@@ -404,6 +463,58 @@ describe("nothing plays but what Linea asked for", () => {
   });
 });
 
+describe("the song that comes next, made ready", () => {
+  const PREPARE = "preloadVideoByPlayerVars";
+  /** `ONE` plays, and `TWO` was asked for ahead. */
+  const prepared = async (options = {}) => {
+    const page = await settled(options);
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    page.eval((l) => l.prepare(TWO));
+    return page;
+  };
+  /** How long after its `load` the song `id` sounds. */
+  const soundsIn = async (page: Page, id: string, loadId: number) => {
+    const from = page.dom.now;
+    page.eval((l) => l.load(id, true, 0, loadId));
+    await page.until("playing", (s) => playing(s) && s.song!.videoId === id);
+    return page.sounds.find((sound) => sound.videoId === id)!.fromMs - from;
+  };
+
+  test("the_song_that_plays_goes_on_as_if_nothing_was_asked", async () => {
+    const page = await prepared();
+    await page.run(5_000);
+    expect(page.calls.filter((call) => call.name === PREPARE)).toMatchObject([{ videoId: TWO }]);
+    expect(heard(page)).toEqual([ONE]);
+    expect(page.last()).toMatchObject({ again: null, song: { loadId: 1, videoId: ONE, state: PLAYING } });
+    expect(loads(page)).toHaveLength(1);
+  });
+
+  test("its_load_plays_at_once_with_nothing_else_heard_and_is_asked_for_once", async () => {
+    const page = await prepared();
+    await page.run(2_000);
+    const [ready, cold] = [await soundsIn(page, TWO, 2), await soundsIn(page, SONG, 3)];
+    expect(ready).toBeLessThan(cold / 2);
+    expect(heard(page)).toEqual([ONE, TWO, SONG]);
+    expect(loads(page)).toHaveLength(3);
+  });
+
+  test("another_song_chosen_over_it_plays_as_any_other_and_it_is_not_heard", async () => {
+    const page = await prepared();
+    await page.run(1_000);
+    page.eval((l) => l.load(SONG, true, 0, 2));
+    await page.run(5_000);
+    expect(heard(page)).toEqual([ONE, SONG]);
+  });
+
+  test("until_the_page_has_a_player_there_is_nobody_to_tell", async () => {
+    const page = await openPage({ playerAtMs: 2_000 });
+    page.eval((l) => l.prepare(TWO));
+    await page.run(5_000);
+    expect(page.calls).toEqual([]);
+  });
+});
+
 describe("the end of a song", () => {
   test.each([true, false])("the_pages_own_next_song_is_never_heard (signed in: %p)", async (signedIn) => {
     const page = signedIn ? await settled() : await openPage();
@@ -478,6 +589,39 @@ describe("play, pause, seek and stop", () => {
     await page.run(1_000);
     expect(playing(page.last())).toBe(true);
     expect(loads(page)).toHaveLength(1);
+  });
+
+  test("put_anew_in_the_output_the_song_or_the_ad_is_sought_to_where_it_is_and_nothing_else_is_asked", async () => {
+    for (const [id, ad] of [[ONE, false], ["lineaadbef1", true]] as const) {
+      const page = await openPage();
+      page.eval((l) => l.anew()); // with nothing on
+      page.eval((l) => l.load(id, true, 0, 1));
+      await page.until("it plays", (s) => s.song?.state === PLAYING && s.song.ad === ad);
+      const video = page.player.querySelector("video") as unknown as { currentTime: number };
+      const [at, asked, sought] = [video.currentTime, page.calls.length, [] as number[]];
+      Object.defineProperty(video, "currentTime", { get: () => at, set: (seconds: number) => sought.push(seconds) });
+      page.eval((l) => l.anew());
+      expect([sought, page.calls.length]).toEqual([[at], asked]);
+      await page.run(500);
+      expect(page.last()).toMatchObject({ again: null, song: { state: PLAYING, ad } });
+    }
+  });
+
+  test("one_whose_media_ended_in_an_error_waits_where_it_was_until_it_is_renewed", async () => {
+    const page = await openPage();
+    page.eval((l) => l.renew()); // with nothing on
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("it plays", (s) => playing(s) && s.song!.timeS > 2);
+    const video = page.player.querySelector("video") as unknown as { error: object | null };
+    const at = page.last().song!.timeS;
+    video.error = { code: 2 };
+    await page.run(3_000);
+    expect(page.last()).toMatchObject({ again: null, gaveUp: null, song: { state: BUFFERING, loadId: 1 } });
+    expect(page.last().song!.timeS).toBeLessThanOrEqual(at + 0.3);
+    page.eval((l) => l.renew());
+    video.error = null;
+    await page.until("it plays again", playing);
+    expect(loads(page).map(({ name, startSeconds }) => [name, startSeconds])).toEqual([["loadVideoById", 0], ["loadVideoById", expect.closeTo(at, 0)]]);
   });
 
   test("a_seek_before_the_player_takes_the_song_holds", async () => {
@@ -1023,6 +1167,23 @@ describe("only the video", () => {
     expect([isOnly(page), covered()]).toEqual([true, false]);
     page.eval((l) => (l.only(true, 10, false), l.only(false, 0, false)));
     expect(covered()).toBe(false);
+  });
+
+  test("where_the_processor_draws_the_page_a_clip_nobody_sees_is_not_drawn_once_it_gave_its_first_frame", async () => {
+    for (const soft of [true, false]) {
+      const page = await openPage({}, true, ORIGIN, false, { __LINEA_SOFT: soft });
+      const rests = () => page.dom.root.classList.contains("linea-rest");
+      page.eval((l) => (l.only(true, 10, false), l.load(ONE, true, 0, 1)));
+      expect(rests()).toBe(false); // its frames are still what says that it is there
+      await page.until("its first frame", (s) => s.song?.frame === true);
+      expect(rests()).toBe(soft);
+      page.eval((l) => l.only(true, 10, true));
+      expect(rests()).toBe(false);
+      page.eval((l) => l.only(true, 10, false));
+      expect(rests()).toBe(soft);
+      page.eval((l) => l.load(SONG, true, 0, 2));
+      expect(rests()).toBe(false); // the next one's
+    }
   });
 
   test("asked_before_the_page_has_a_player_it_holds_once_it_does", async () => {

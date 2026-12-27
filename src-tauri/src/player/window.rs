@@ -299,6 +299,12 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     crate::control::background::clear_main(&main)?;
     // Before the gestures: a press on the border is the border's, and goes no further.
     crate::pointer::watch(&main);
+    #[cfg(target_os = "linux")]
+    {
+        // Its first size is no change: until another comes, or a webview over it, it is drawn as WebKit draws it.
+        crate::ytmusic::native::draw_apart(main.as_ref(), 0.0)?;
+        crate::outline::watch(&main);
+    }
     app.state::<Links>().watch(main.as_ref());
     Ok(main)
 }
@@ -412,6 +418,7 @@ pub fn allow_popups_without_gesture(page: &Webview) {
 /// the session's end on Windows) and SIGTERM on Unix (the session's end on Linux). Idempotent.
 pub fn save_on_exit(context: &AppContext) {
     context.player.quit();
+    context.queue_file.settle();
 }
 
 /// [`save_on_exit`], for whatever the app holds.

@@ -2,10 +2,13 @@
 // Control CLI for a development build of Linea (`--features control`). Prints JSON on stdout.
 //
 //   linea-ctl state
-//   linea-ctl fake --title T --artist A --duration MS --position MS [--paused] [--audio FILE]
+//   linea-ctl fake --title T --artist A --duration MS --position MS [--paused] [--audio FILE] [--volume N [--asks allow|deny]]
 //     --audio: the sync's audio for this track (with LINEA_SYNC_OFFLINE=1); without it, none
+//     --volume: how loud its player is, 0 to 100; without it, a player that takes no volume
+//     --asks: nobody asked the person about that volume yet, and this is what they will answer the system's question
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
+//   linea-ctl volume N               (how loud what plays is from now on, 0 to 100, as the window's control asks for it)
 //   linea-ctl dom
 //   linea-ctl window [--size WxH | --drag WxH | --at X,Y | --hide | --show | --minimize]
 //     (--drag: resized as by the person dragging the border, the border held until the window has the
@@ -87,6 +90,11 @@ function required(f: Record<string, string | true>, name: string): string {
 function count(value: string | undefined, what: string): number {
   if (value === undefined || !/^\d+$/.test(value)) throw new Error(`${what} must be a whole number`);
   return Number(value);
+}
+
+function allows(answer: string): boolean {
+  if (answer !== "allow" && answer !== "deny") throw new Error("--asks must be allow or deny");
+  return answer === "allow";
 }
 
 const PLAYER_STATUSES = ["playing", "paused", "ended", "idle", "failed"];
@@ -241,10 +249,14 @@ export function buildRequest(argv: string[]): ControlRequest {
           positionMs: Number(required(f, "position")),
           playing: !f.paused,
           // The app's working directory is not this one.
+          ...(f.volume === undefined ? {} : { volume: count(required(f, "volume"), "--volume") }),
+          ...(f.asks === undefined ? {} : { asks: allows(required(f, "asks")) }),
           ...(f.audio === undefined ? {} : { audio: resolve(required(f, "audio")) }),
         },
       };
     }
+    case "volume":
+      return { method: "POST", path: `${PREFIX}volume`, body: { percent: count(rest[0], "volume N") } };
     case "action": {
       const [action, position] = rest;
       if (action === "seek") {

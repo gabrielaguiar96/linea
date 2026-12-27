@@ -1,11 +1,13 @@
 // The script of the fake YouTube Music page (ytmusic-fake.ts): a `#movie_player` that misbehaves the way the
 // real one was measured to (docs/spikes/ytmusic/results.md), and as much of the page around it as Linea uses.
 // The page puts its data in `window.ytmusicFake` first (`PageData` in ytmusic-fake.ts). It needs no network but
-// its own `fetch`, and no real media: the clock is `Date.now()`, and the frame count is made up from it.
+// its own `fetch`, and no real media (but for a song that `sounds`): the clock is `Date.now()`, and the frame count is made up from it.
 //
 // What it does, with the times measured:
 // - a load while something plays: 2 and -1 still under the old id (45 ms), 3 under the new one (60 ms), -1 and
 //   3 again (250 ms), then 1 (650 ms). A cue ends in 5;
+// - told of a song ahead (`preloadVideoByPlayerVars`, with its id alone), it says nothing and what plays goes on: the load of
+//   it then needs neither its answer nor its first bytes, and plays in `READY_MS`. What is ready is spent by its load;
 // - `stopVideo` says -1 and 5 before it returns;
 // - signed in, `restoreAtMs` after it opens it puts the account's last song over whatever is there, stopped at
 //   -1 (or playing by itself, with `restorePlays`);
@@ -53,6 +55,8 @@
   const TAKEN_MS = 60;
   const ANSWERED_MS = 250;
   const PLAYS_MS = 650;
+  const READY_MS = 200;
+  const ANSWERED_READY_MS = 80;
   const NEXT_MS = 600;
   const THERE_MS = 560;
   const TICK_MS = 50;
@@ -78,6 +82,14 @@
   const fitting = () => ["medium", "large", "hd720"].find((name) => LINES[name] * 1.2 >= window.innerHeight * window.devicePixelRatio) ?? "hd1080";
   const sizeOf = (name) => `${Math.round((LINES[name] * 16) / 9)}x${LINES[name]}@30`;
   let quality = "medium";
+  /** How loud its player is. A song or an ad may come with a volume of its own (`volumes`, one for each, in order). */
+  const loud = { volume: 100, muted: false };
+  const setLoud = (next) => {
+    Object.assign(loud, next);
+    // What is heard of it is the element's.
+    if (sounding !== null) [video.muted, video.volume] = [loud.muted, loud.volume / 100];
+  };
+  const comesAt = () => setLoud(fake.volumes?.shift());
   let chosen = held ? "tiny" : "auto";
   const videos = new Map(fake.catalog.videos.map((video) => [video.videoId, video]));
   const make = (tag, className, text) => {
@@ -151,7 +163,9 @@
   let pausedWhileLoading = false;
   let turn = 0; // a load, a stop: the timers of the one before do nothing
   let pageTurn = 0;
+  let playsMs = 0; // from the answer to the song, of the last load
   const refused = new Map();
+  const ready = new Set(); // songs asked for ahead
   const queue = [...(fake.pageQueue ?? fake.catalog.pageQueue)];
 
   const later = (ms, run) => {
@@ -193,7 +207,34 @@
     }, { once: true });
   };
   let sings = false; // the song's own source is there
-  const position = () => (since === null ? base : Math.min(current.durationS, base + ((Date.now() - since) / 1000) * rate));
+  /** With `sounds`, the song is the player's own `<video>`, as the real page's is: a tone, WebM/Opus in a media source, heard, whose
+   *  clock is the song's. Of any other the element only says what it would. */
+  let own = null; // what the browser itself has of the element, under what it says here
+  let sounding = null; // the load whose tone is in the element
+  const sound = () => {
+    if (sounding === turn) return void video.play();
+    const mine = (sounding = turn);
+    own ??= Object.fromEntries(["currentTime", "paused", "readyState", "videoWidth", "videoHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(name.startsWith("video") ? HTMLVideoElement.prototype : HTMLMediaElement.prototype, name)]));
+    const source = new MediaSource();
+    source.addEventListener("sourceopen", async () => {
+      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
+      const tone = await (await fetch("/fake/tone.webm")).arrayBuffer();
+      if (mine !== sounding) return;
+      buffer.addEventListener("updateend", () => source.readyState === "open" && source.endOfStream(), { once: true });
+      buffer.appendBuffer(tone);
+    }, { once: true });
+    video.src = URL.createObjectURL(source);
+    setLoud();
+    own.currentTime.set.call(video, base);
+    void video.play();
+  };
+  const hush = () => {
+    if (sounding === null) return;
+    sounding = null;
+    video.removeAttribute("src");
+    video.load();
+  };
+  const position = () => (sounding !== null ? own.currentTime.get.call(video) : since === null ? base : Math.min(current.durationS, base + ((Date.now() - since) / 1000) * rate));
   const hold = () => {
     if (since === null) return;
     frames += Math.floor((position() - base) * FPS);
@@ -236,6 +277,7 @@
     const held = fake.adsHeld.shift() ?? false;
     ad = { id: `fakead${String(++adNumber).padStart(5, "0")}`, totalMs: seconds * 1000, leftMs: seconds * 1000, since: Date.now(), paused: held, more, then };
     root.classList.add("ad-showing");
+    comesAt();
     publish("Linea advertiser", "An ad");
     if (current.sings) sing(5);
     playsOnce ||= !held;
@@ -259,6 +301,7 @@
     sings = true;
     playsOnce = true;
     publish(current.channel, current.title);
+    if (current.sounds && !pausedWhileLoading) sound();
     set(pausedWhileLoading ? S.PAUSED : S.PLAYING);
   };
   /** The video is in the player, and nothing is wrong with it: it starts. */
@@ -275,11 +318,13 @@
       plays();
     };
     if (current.adBeforeS) later(0, () => startAds(current.adBeforeS, go));
-    else later(PLAYS_MS - ANSWERED_MS, go);
+    else later(playsMs, go);
     set(S.BUFFERING);
   };
   const take = (videoId, startS) => {
     hold();
+    hush();
+    comesAt();
     current = videos.get(videoId) || { videoId, title: "", channel: "", durationS: 0, bad: "removed" };
     errorCode = null;
     answered = false;
@@ -305,6 +350,8 @@
     if (!fake.signedIn) pageTurn += 1;
     answered = false; // whatever is asked until then is about this load
     pausedWhileLoading = false;
+    const isReady = play && ready.delete(videoId);
+    playsMs = isReady ? READY_MS - ANSWERED_READY_MS : PLAYS_MS - ANSWERED_MS;
     later(LEFT_MS, () => {
       if (state === S.PLAYING) set(S.PAUSED);
       if (state !== S.UNSTARTED) set(S.UNSTARTED);
@@ -318,7 +365,7 @@
       state = S.UNSTARTED;
       startAds(current.adBeforeS, plays);
     });
-    later(ANSWERED_MS, () => {
+    later(isReady ? ANSWERED_READY_MS : ANSWERED_MS, () => {
       if (current.bad || fake.antiBot) {
         const says = () => ((answered = true), (errorCode = "auth"));
         if (fake.errorLagMs > 0) later(fake.errorLagMs, says);
@@ -411,6 +458,10 @@
     addEventListener: (name, listener) => listeners[name].push(listener),
     loadVideoById: (args) => load(args, true),
     cueVideoById: (args) => load(args, false),
+    preloadVideoByPlayerVars({ videoId, ...rest }) {
+      fake.calls.push({ name: "preloadVideoByPlayerVars", videoId, gesture: fake.gesture() });
+      if (Object.keys(rest).length === 0 && videoId !== current.videoId) ready.add(videoId);
+    },
     playVideo() {
       fake.calls.push({ name: "playVideo", gesture: fake.gesture() });
       if (!fake.gesture() && !playsOnce) return;
@@ -426,19 +477,21 @@
       fake.calls.push({ name: "pauseVideo", gesture: fake.gesture() });
       if (ad) return void (!ad.paused && (Object.assign(ad, { paused: true, leftMs: ad.leftMs - (Date.now() - ad.since) }), hear()));
       if (state === S.BUFFERING || !answered) pausedWhileLoading = true;
-      else if (state === S.PLAYING) set(S.PAUSED);
+      else if (state === S.PLAYING) sounding !== null && video.pause(), set(S.PAUSED);
     },
     seekTo(seconds) {
       fake.calls.push({ name: "seekTo", seconds, gesture: fake.gesture() });
       if (ad || current.bad || current.stuck) return;
       hold();
       base = Math.max(0, Math.min(current.durationS, seconds));
+      if (sounding !== null) own.currentTime.set.call(video, base);
       if (state === S.PLAYING) since = Date.now();
       else if (state === S.ENDED || state === S.CUED) plays();
     },
     stopVideo() {
       fake.calls.push({ name: "stopVideo", gesture: fake.gesture() });
       tone?.pause();
+      hush();
       turn += 1;
       if (!fake.signedIn) pageTurn += 1;
       ad = null;
@@ -456,7 +509,20 @@
       window.localStorage.setItem(QUALITY, JSON.stringify({ data: JSON.stringify({ quality: LINES[most] ?? 0, previousQuality: LINES[quality] }) }));
       setTimeout(() => chosen === most && most in LINES && (quality = most), RAISED_MS);
     },
-    unMute: () => fake.calls.push({ name: "unMute", gesture: fake.gesture() }),
+    setVolume(percent) {
+      fake.calls.push({ name: "setVolume", percent, gesture: fake.gesture() });
+      setLoud({ volume: percent });
+    },
+    mute() {
+      fake.calls.push({ name: "mute", gesture: fake.gesture() });
+      setLoud({ muted: true });
+    },
+    unMute() {
+      fake.calls.push({ name: "unMute", gesture: fake.gesture() });
+      setLoud({ muted: false });
+    },
+    getVolume: () => loud.volume,
+    isMuted: () => loud.muted,
     getPlayerState: () => state,
     getCurrentTime: () => position(),
     getDuration: () => (current.bad ? 0 : current.durationS),
@@ -480,7 +546,7 @@
     readyState: () => (ad?.stalled ? 2 : ad || state === S.PLAYING ? 4 : 0),
     videoWidth: () => (clip() ? 1280 : 0),
     videoHeight: () => (clip() ? 720 : 0),
-  })) Object.defineProperty(video, name, { get, configurable: true });
+  })) Object.defineProperty(video, name, { get: () => (sounding !== null ? own[name].get.call(video) : get()), set: (value) => sounding !== null && own[name].set?.call(video, value), configurable: true });
   let drawn = 0;
   const count = () => (clip() ? frames + (isPlaying() && since !== null ? Math.floor((position() - base) * FPS) : 0) : 0);
   video.getVideoPlaybackQuality = () => {

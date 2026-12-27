@@ -13,6 +13,7 @@ on:
       - scripts/ci/**
       - scripts/headless/**
       - scripts/macos/**
+      - scripts/windows/**
       - "!scripts/macos/build-crispasr.sh"
       - .github/workflows/media.yml
   push:
@@ -25,6 +26,7 @@ on:
       - scripts/ci/**
       - scripts/headless/**
       - scripts/macos/**
+      - scripts/windows/**
       - "!scripts/macos/build-crispasr.sh"
       - .github/workflows/media.yml
   workflow_dispatch:
@@ -80,6 +82,10 @@ jobs:
           save-if: false
       - uses: oven-sh/setup-bun@v2
       - run: cargo clippy -p linea-media --all-targets -- -D warnings
+      # For the volume of an app, which is Windows' mixer's: it is of a device, and the machine has none.
+      - name: Something to play on
+        run: pwsh scripts/windows/audio-output.ps1
+        timeout-minutes: 5
       - run: cargo test -p linea-media
       - run: cargo build -p linea-media --example probe
       - run: bun install --frozen-lockfile

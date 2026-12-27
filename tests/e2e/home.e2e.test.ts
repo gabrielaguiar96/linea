@@ -10,7 +10,7 @@ import { HOME_SIZE } from "../../src/home/home";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
-import { CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
+import { NOBODY, CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
@@ -34,6 +34,13 @@ const plays = (id: string) =>
     const now = await state();
     return now.nowPlaying?.videoId === id && now.player?.status.status === "playing";
   });
+/** A shelf down, as a notch of the wheel leaves it: where Home comes to rest. */
+const shelfDown = async () => {
+  const at = () => evaluate("String(document.querySelector('[data-home]').scrollTop)");
+  await evaluate("(document.querySelector('[data-home]').scrollTo(0, 60), '')");
+  await until("Home at rest, a shelf down", async () => (await evaluate("(() => { const home = document.querySelector('[data-home]'); return String(Math.abs(home.scrollTop - home.querySelector('.row').getBoundingClientRect().height) < 1); })()")) === "true", 5_000);
+  return Number(await at());
+};
 type Box = { x: number; y: number; width: number; height: number };
 const log = () => {
   const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
@@ -68,9 +75,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // A row of a song names no picture over 120 px: its card asks for the one it is drawn at, on a sharp screen.
     await until("a song's cover, sharp", async () => {
       await evaluate("(document.querySelector('[data-home] [aria-label*=\"Linea song one\"]')?.scrollIntoView(), '')");
-      return (await evaluate("String(document.querySelector('[data-home] [aria-label*=\"Linea song one\"] img')?.naturalWidth)")) === "360";
+      return (await evaluate("String(document.querySelector('[data-home] [aria-label*=\"Linea song one\"] img')?.naturalWidth)")) === "240";
     });
-    expect(youtube.pictureHits().filter((path) => path.startsWith("/yt3/lineasong01="))).toEqual(["/yt3/lineasong01=w360-h360-l90-rj"]);
+    expect(youtube.pictureHits().filter((path) => path.startsWith("/yt3/lineasong01="))).toEqual(["/yt3/lineasong01=w240-h240-l90-rj"]);
     await ctlOk("click", `[data-home] [aria-label*="Linea player one"]`);
     await plays("lineaplay01");
     // The first song, with no clip shown yet: loaded with the page as big as the window a clip is first seen in.
@@ -172,7 +179,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test("the_queue_over_home_hides_neither_an_ad_nor_what_was_there", async () => {
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
-    await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = 'half a thought'; field.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-home]').scrollTo(0, 60); return ''; })()");
+    await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = 'half a thought'; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()");
+    const down = await shelfDown();
     // Over what is there: a player emptied and played is one that opens, and leads to its song.
     await ctlOk("player", "add", "--id", "lineaadlong", "--title", "Linea long ad", "--channel", "Linea E2E", "--duration", "20000");
     await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadlong")));
@@ -192,7 +200,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(home).toBe("hidden");
     await ctlOk("click", "[data-player-tab=queue]");
     await until("the shelves", async () => (await evaluate("getComputedStyle(document.querySelector('[data-home]')).visibility")) === "visible", 5_000);
-    expect(await evaluate("JSON.stringify([document.querySelector('[data-home-search]').value, document.querySelector('[data-home]').scrollTop])")).toBe('["half a thought",60]');
+    expect(await evaluate("JSON.stringify([document.querySelector('[data-home-search]').value, document.querySelector('[data-home]').scrollTop])")).toBe(JSON.stringify(["half a thought", down]));
     expect(await adAt()).toEqual(before);
     await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()");
     await ctlOk("player", "clear");
@@ -343,7 +351,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       evaluate(`(() => { const field = document.querySelector('[data-home-search]'); field.value = ${JSON.stringify(text)}; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()`);
     const scrolled = () => evaluate("(() => { const home = document.querySelector('[data-home]'); return JSON.stringify([getComputedStyle(home).visibility, home.scrollTop]); })()");
     const found = () => evaluate("String(document.querySelectorAll('[data-home-found] [data-result-index]').length)");
-    await evaluate("(document.querySelector('[data-home]').scrollTo(0, 60), '')");
+    const down = await shelfDown();
     const apart = "(() => { const field = document.querySelector('form[data-in-bar]').getBoundingClientRect(); return String(field.width > 100 && [...document.querySelectorAll('[data-optic=top-bar] button')].every((b) => { const r = b.getBoundingClientRect(); return r.right <= field.left || field.right <= r.left; })); })()";
     await until("the field is between the bar's buttons", async () => (await evaluate(apart)) === "true", 2_000);
     const [dir, display] = [process.env.LINEA_FORMS_SHOTS, process.env.DISPLAY];
@@ -352,10 +360,10 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(await found()).toBe("0"); // typing alone asks for nothing
     await ctlOk("click", "[data-action=homeSearch]");
     await until("the results", async () => Number(await found()) >= 2);
-    expect(await scrolled()).toBe('["hidden",60]');
+    expect(await scrolled()).toBe(JSON.stringify(["hidden", down]));
     await ctlOk("click", "[data-action=clearHomeSearch]");
     await until("the shelves", async () => (await found()) === "0");
-    expect(await scrolled()).toBe('["visible",60]');
+    expect(await scrolled()).toBe(JSON.stringify(["visible", down]));
     await query("linea player one");
     await ctlOk("click", "[data-action=homeSearch]");
     await until("the result", async () => (await found()) === "1");
@@ -384,6 +392,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       const head = JSON.parse(await evaluate("(() => { const r = document.querySelector('[data-sign-in] header').getBoundingClientRect(); return JSON.stringify([r.left, r.bottom, r.width]); })()")) as number[];
       return at.height >= 419 && [at.x, at.y, at.width].every((side, i) => Math.abs(side - head[i]) <= 1.5);
     }, 5_000);
+    // From its top, whatever its field did as it loaded.
+    const scrolled = (await ctlOk("player", "sheet", "[document.documentElement.scrollHeight > innerHeight, scrollY]")) as { value: string };
+    expect(JSON.parse(scrolled.value)).toEqual([true, 0]);
   }
 
   test("the_sign_in_is_a_sheet_that_cancel_closes", async () => {
@@ -391,7 +402,15 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
     const before = (await ctlOk("window")) as { width: number; height: number };
     const from = (await state()).positionMs ?? 0;
-    await sheetOpens();
+    ytmusic.options.signInMs = 1_000; // its place is known before it comes
+    try {
+      await sheetOpens();
+    } finally {
+      ytmusic.options.signInMs = 0;
+    }
+    // It loaded out of sight at the size it is seen at: no frame of it is of another.
+    const born = (await ctlOk("player", "sheet", "String(window.bornWidth === innerWidth)")) as { value: string };
+    expect(born.value).toContain("true");
     expect(((await ctlOk("window")) as typeof before).height).toBeGreaterThanOrEqual(538);
     await ctlOk("click", "[data-action=signInCancel]");
     await until("closed", async () => (await signIn()) === "closed");
@@ -400,6 +419,58 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // The music went on under it.
     expect((await state()).positionMs ?? 0).toBeGreaterThan(from);
   }, 120_000);
+
+  test.if(process.platform !== "darwin")("a_sign_in_whose_first_page_does_not_come_says_so", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    ytmusic.options.signInGone = true;
+    try {
+      await until("nobody is in", async () => (await evaluate("document.querySelector('[data-account]')?.dataset.account ?? ''")) === "out");
+      await ctlOk("click", "[data-action=account]");
+      await ctlOk("click", "[data-action=signIn]");
+      // Far from the 30 s a page has to come.
+      await until("it failed", async () => (await signIn()) === "failed", 10_000);
+    } finally {
+      ytmusic.options.signInGone = false;
+    }
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
+
+  test("a_first_page_that_comes_with_an_error_of_its_own_is_shown", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    ytmusic.options.signInRefuses = true;
+    try {
+      await sheetOpens();
+    } finally {
+      ytmusic.options.signInRefuses = false;
+    }
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
+
+  test("a_load_of_the_sheet_refused_or_cut_short_leaves_it_open_and_one_that_fails_says_so", async () => {
+    const goes = (to: string) => ctlOk("player", "sheet", `(location.href = ${JSON.stringify(to)}, '')`);
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    await sheetOpens();
+    const refusals = () => log().split("a page that is not Google's: refused").length;
+    const before = refusals();
+    await goes("/signin/away");
+    await until("refused", async () => refusals() > before);
+    await Bun.sleep(700);
+    expect([await signIn(), (await sheet()).value]).toEqual(["open", expect.stringContaining("Fazer login")]);
+    // Stopped by the page itself: WebView2 runs nothing it is asked for while a page is on its way.
+    await ctlOk("player", "sheet", "(setTimeout(() => window.stop(), 300), '')");
+    await goes("/signin/never");
+    await Bun.sleep(1000);
+    expect([await signIn(), (await sheet()).value]).toEqual(["open", expect.stringContaining("Fazer login")]);
+    // A Mac says nothing of a load that fails.
+    if (process.platform !== "darwin") {
+      await goes(NOBODY);
+      await until("it failed", async () => (await signIn()) === "failed");
+    }
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
 
   test("an_ad_waits_for_the_sheet_to_be_closed_to_be_seen", async () => {
     const at = async () => ((await ctlOk("player", "page", "1")) as { at: { x: number; width: number } }).at;

@@ -11,7 +11,7 @@ import { demoView, type Offer, songFrom, songLines } from "../onboarding/onboard
 import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
 import { instrumentalDisplayLines } from "./instrumental";
-import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
+import type { PlayerStatus, QueueItem, SearchResult, SyncStatus, WireVolume } from "./state";
 
 export type FixtureLine = {
   id: string;
@@ -270,6 +270,8 @@ export type PfbFixture = {
   noLyricsCause?: "track" | "stalled";
   /** "Tentar de novo" em curso (no app, do toque até a resposta do núcleo): a galeria o liga direto. */
   retrying?: boolean;
+  /** O volume de quem toca (padrão 62, o do desenho); `"unasked"`: ninguém sabe ainda; `null`: não há volume que mude. */
+  volume?: WireVolume | null;
 };
 
 export type YouTubeFixture = {
@@ -404,6 +406,12 @@ const BASE: Omit<PfbFixture, "name" | "cover"> = {
   currentLineId: "l3",
 };
 
+const VOLUME_LINES: FixtureLine[] = [0, 1, 2, 3].flatMap((verse) =>
+  ["Dê o play", "em qualquer player", "e a letra aparece aqui", "Numa coluna só", "numa barra", "do jeito que você quiser", "sempre no tempo da música"].map((text, i) => ({ id: `v${7 * verse + i}`, text, timestampMs: (7 * verse + i) * 8_000 })),
+);
+const volumeAt = (line: number) => ({ currentLineId: `v${line}`, positionMs: 84_000 });
+const VOLUME_BASE: Omit<PfbFixture, "name"> = { ...BASE, cover: COVERS.dark, coverIsImage: true, title: "Primeira música", artist: "Linea", lines: VOLUME_LINES, durationMs: 227_000, regular: WITH_CLIP, withHome: true };
+
 /** Um cartão do Início; `list`: um álbum ou uma playlist. */
 const HOME_ITEM = (id: string, title: string, cover: string | null, list?: string): HomeItem => ({
   opens: list === undefined ? { type: "video", videoId: id, kind: "song" } : { type: "collection", id },
@@ -441,8 +449,142 @@ const HOME_SHELVES: HomeState = {
     },
   ],
 };
+/** Prateleiras curtas, que dividem a linha quando cabem. */
+const HOME_SHORT: HomeState = {
+  ...HOME_SHELVES,
+  signedIn: true,
+  shelves: [
+    { title: "Do seu gosto", items: [HOME_ITEM("RDlinea", "Meu mix", COVERS.addressedToTheStars, "Mix")] },
+    { title: "Retrospectivas do ano que passou", items: [HOME_ITEM("PLa", "2026", COVERS.light, ""), HOME_ITEM("PLb", "2025", null, ""), HOME_ITEM("PLc", "2024", COVERS.perAspera, "")] },
+    ...HOME_SHELVES.shelves,
+  ],
+};
 /** What an account's Home opens with: its cards have a title alone. */
 const HOME_GRID = { title: "Seleção rápida", items: HOME_SHELVES.shelves[0].items.map((item) => ({ ...item, detail: "" })) };
+/** Uma prateleira de `título | artistas`, com as capas em roda; `list`: álbuns e playlists. */
+const HOME_SHELF = (title: string, list: boolean, cards: string[]) => ({
+  title,
+  items: cards.map((card, at) => {
+    const [name, detail] = card.split(" | ");
+    const covers = [COVERS.dark, COVERS.standardDeviations, COVERS.perAspera, COVERS.addressedToTheStars, COVERS.ashes, COVERS.light];
+    return { ...HOME_ITEM(`linea-${title}-${at}`, name, covers[(at + title.length) % covers.length], list ? "" : undefined), detail };
+  }),
+});
+/** Um Início cheio. As duas primeiras prateleiras são as que o YouTube Music dá a quem não entrou (lidas em 2026-12-27);
+ *  as outras têm o que ele costuma ter: duplas, títulos de duas linhas, uma prateleira curta. */
+const HOME_FULL: HomeState = {
+  ...HOME_SHELVES,
+  shelves: [
+    HOME_SHELF("Músicas para churrasco", true, [
+      "Resenha Pagode | Ferrugem, Grupo Menos É Mais, Sorriso Maroto, Yan",
+      "Brega das antigas | Pablo, Waldik Soriano, Lairton e Seus Teclados, Léo Magalhães",
+      "Músicas para churrasco | Marília Mendonça, Grupo Menos É Mais, Simone Mendes, Zé Vaqueiro",
+      "Topnejo | Panda, MJ Records, Zé Neto & Cristiano, Gusttavo Lima",
+      "Quentura Forró | Wesley Safadão, Zé Vaqueiro, Talita Mel, Léo Foguete",
+      "Funk em Alta | MC MENO K, MC Ryan SP, Mc Lele JP, MC Jacaré",
+      "Forró das antigas | Noda de Caju, Calcinha Preta, Banda Magníficos, Limão Com Mel",
+      "Tremidão | Felipe Amorim, NATTAN, DG e Batidão Stronda, Zé Felipe",
+      "Festa do Piseiro | Zé Vaqueiro, NATTAN, Tarcísio do Acordeon, Xand Avião",
+      "Sertanejo anos 90 | Continental, Leandro & Leonardo, Chitãozinho & Xororó, Zezé Di Camargo & Luciano",
+    ]),
+    HOME_SHELF("Mixes de músicas", false, [
+      "Resenha 011 (part. DLIMA7, Davi Motta, Iguzin e MC Davi) | DG e Batidão Stronda, Mc Livinho, MC Jvila e Mc Don Juan",
+      "Pela Última Vez (Ao Vivo) | Grupo Menos É Mais e NATTAN",
+      "Flash (Minha Mente) 💠 | Hugo & Guilherme e Zé Vaqueiro",
+      "Sonho de Amor (Ao Vivo) | Natanzinho Lima",
+      "Mega Hair (Ao Vivo) | Netto Brito e Luan Pereira",
+      "Super Herói (Ao Vivo) | Rey Vaqueiro",
+      "BATE COXA | PEDRO SAMPAIO, Mc Iguinho Ct, Gordinho Bolado e MC Marsha",
+      "Seu Polícia (Ao Vivo) | Zé Neto & Cristiano",
+      "Flower In A Hurricane [From GTAVI: Original Score] (part. King Gizzard & The Lizard Wizard) | Justice, Tame Impala, SZA e Grand Theft Auto VI",
+      "Tomara (Ao Vivo) | Pablo",
+      "Um Centímetro | Toque Dez e Juninho Moraes",
+      "O Que Eu Faço Amanhã (Ao Vivo) | Ferrugem",
+      "Cê Tá Preparada (Ao Vivo) | Tayrone e Marilia Mendonça",
+      "Resenha 075 - 3.0 (part. Petter Ferraz, Leozinho O Fofinho Do Arrocha, Erminio Felix e Levi Costa) | Thay Oliveira, íkaro Mendes, Wilson Castro e Gabriel Fidelis",
+      "Peão Todo Tatuado | Jeninho e Mariana Fagundes",
+      "Botadinha em Goiania (Ao Vivo) | igor ferrari",
+      "Eu Me Apaixonei | Vitinho Imperador",
+      "Página De Ex (Ao Vivo) | Mari Fernandez",
+      "Amor Dos Outros (Ao Vivo) | Henrique & Juliano",
+      "Saudade da Minha Terra / 60 Dias Apaixonado | Surra de Modão, Marlon, Junior Ferreira e Melão",
+    ]),
+    HOME_SHELF("Maiores sucessos de hoje", true, [
+      "Reino | Get Worship, Get Records, Julliany Souza, Bruna Karla",
+      "Arrocha e Seresta | Netto Brito, Natanzinho Lima, Heitor Costa",
+      "Diretoria Brazil Hits | DG e Batidão Stronda, Zé Vaqueiro, Resenha 011",
+      "Aparelhagem | Joelma, Manu Bahtidão, Gaby Amarantos",
+      "Tremidão | Felipe Amorim, Nattan, Zé Felipe",
+      "Hits do Momento | Marina Sena, Pedro Sampaio, Anitta, Luísa Sonza",
+      "Funk Hits | MC Ryan SP, MC Hariel, DJ GBR",
+      "Novidades da Semana | Liniker, Jão, Duda Beat, Terno Rei",
+    ]),
+    HOME_SHELF("Escolhas rápidas", false, [
+      "Evidências (Ao Vivo) | Chitãozinho & Xororó",
+      "Gravity | Josh Woodward",
+      "Medida Certa - Ao Vivo | Jorge & Mateus",
+      "Garota de Ipanema | Antônio Carlos Jobim, Vinicius de Moraes",
+      "Tempo Perdido | Legião Urbana",
+      "The Night We Met | Lord Huron",
+      "Oceano | Djavan",
+      "Ainda Bem | Marisa Monte",
+      "Coração Partido (Corazón Partío) | Grupo Menos É Mais",
+    ]),
+    HOME_SHELF("Retrospectivas", true, ["Retrospectiva 2026 | ", "Retrospectiva 2025 | ", "Retrospectiva 2024 | "]),
+    HOME_SHELF("Músicas calmas", true, [
+      "Café da Manhã | Tiago Iorc, Anavitória, Melim",
+      "Piano para Dormir | Yiruma, Ludovico Einaudi, Ólafur Arnalds",
+      "Bossa Nova Essencial | João Gilberto, Nara Leão, Stan Getz",
+      "Chuva | Rain Sounds",
+      "Acústico | Nando Reis, Marisa Monte, Seu Jorge",
+      "Lo-fi para Estudar | Lofi Girl, Idealism",
+      "MPB no Fim de Tarde | Caetano Veloso, Gal Costa, Maria Bethânia",
+    ]),
+    HOME_SHELF("Mixes para você", true, [
+      "Meu mix 1 | Terno Rei, O Terno, Boogarins",
+      "Meu mix 2 | Lagum, Vitor Kley",
+      "Meu mix 3 | Emicida, Criolo, Racionais MC's",
+      "Meu mix 4 | Rita Lee, Os Mutantes",
+      "Meu mix 5 | Djavan, Ivan Lins",
+      "Meu mix 6 | Tim Maia, Jorge Ben Jor",
+      "Meu mix 7 | Novos Baianos",
+      "Mix de descobertas | Tulipa Ruiz, Céu",
+    ]),
+  ],
+};
+/** Os textos difíceis: títulos e nomes compridos, chinês, japonês, coreano e árabe. */
+const HOME_WORDS: HomeState = {
+  ...HOME_SHELVES,
+  shelves: [
+    HOME_SHELF("Porque você ouviu Chitãozinho & Xororó e Zezé Di Camargo & Luciano", true, [
+      "The Dark Side of the Moon | Pink Floyd",
+      "Saboteurs, um título comprido demais para caber | Josh Woodward",
+      "Symphony No. 9 in D Minor | Orquestra Sinfônica do Estado de São Paulo, Marin Alsop",
+      "Retrospectivas | Otorrinolaringologistas, Ana",
+      "Bohemian Rhapsody (Remastered 2011) | Queen",
+      "Álbum duplo | Álbum • Josh Woodward",
+      "Supercalifragilisticexpialidocious | Julie Andrews, Dick Van Dyke",
+    ]),
+    HOME_SHELF("人気の曲", false, [
+      "夜に駆ける | YOASOBI",
+      "群青日和と長い長い曲の名前 | 東京事変、椎名林檎、宇多田ヒカル",
+      "月亮代表我的心 | 鄧麗君、周杰倫、王菲",
+      "봄날 | 방탄소년단, 아이유, 태연",
+      "青花瓷 | 周杰倫",
+      "Lemon | 米津玄師",
+      "사랑을 했다 | iKON",
+    ]),
+    HOME_SHELF("أغاني اليوم", false, [
+      "أنت عمري | أم كلثوم، محمد عبد الوهاب، عبد الحليم حافظ",
+      "تملي معاك | عمرو دياب",
+      "حبيبي يا نور العين | عمرو دياب، نانسي عجرم",
+      "فيروزيات الصباح | فيروز، وديع الصافي، صباح",
+      "على بابي واقف قمرين | ملحم بركات",
+      "كيفك إنت | فيروز",
+      "سألوني الناس | فيروز، زياد الرحباني",
+    ]),
+  ],
+};
 const HOME_BASE: Omit<PfbFixture, "name"> = { ...BASE, cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "home", home: HOME_SHELVES };
 
 /** A música da primeira abertura, no verso `verse`, cantado até a metade. */
@@ -600,21 +742,23 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-song-account": { ...HOME_BASE, name: "home-song-account", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true } },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
   "home-grid": { ...HOME_BASE, name: "home-grid", home: { ...HOME_SHELVES, signedIn: true, shelves: [HOME_GRID, ...HOME_SHELVES.shelves] } },
+  "home-full": { ...HOME_BASE, name: "home-full", home: HOME_FULL },
+  "home-full-song": { ...HOME_BASE, name: "home-full-song", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true } },
+  /** O mesmo, com o que o Início diz embaixo: tem lugar próprio, e as prateleiras ficam com o resto. */
+  "home-full-update": { ...HOME_BASE, name: "home-full-update", home: { ...HOME_FULL, update: { kind: "available", version: "0.2.0" } } },
+  "home-full-update-ready": { ...HOME_BASE, name: "home-full-update-ready", home: { ...HOME_FULL, update: { kind: "ready", version: "0.2.0" } } },
+  "home-full-song-update": { ...HOME_BASE, name: "home-full-song-update", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true, update: { kind: "available", version: "0.2.0" } } },
+  "home-full-song-update-ready": { ...HOME_BASE, name: "home-full-song-update-ready", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true, update: { kind: "ready", version: "0.2.0" } } },
+  "home-full-list-failed": { ...HOME_BASE, name: "home-full-list-failed", home: { ...HOME_FULL, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
+  "home-full-song-list-failed": { ...HOME_BASE, name: "home-full-song-list-failed", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
+  "home-full-still-in": { ...HOME_BASE, name: "home-full-still-in", home: { ...HOME_FULL, stillIn: true } },
+  "home-full-song-still-in": { ...HOME_BASE, name: "home-full-song-still-in", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true, stillIn: true } },
+  "home-words": { ...HOME_BASE, name: "home-words", home: HOME_WORDS },
+  "home-words-song": { ...HOME_BASE, name: "home-words-song", title: "群青日和と長い長い曲の名前", artist: "東京事変、椎名林檎、宇多田ヒカル", cover: COVERS.dark, hasTrack: true, home: HOME_WORDS },
   "home-found": { ...HOME_BASE, name: "home-found", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, search: { query: "josh woodward", results: YT_RESULTS } } },
   "home-found-nothing": { ...HOME_BASE, name: "home-found-nothing", home: { ...HOME_SHELVES, search: { query: "xqzvk", results: [] } } },
-  "home-short": {
-    ...HOME_BASE,
-    name: "home-short",
-    home: {
-      ...HOME_SHELVES,
-      signedIn: true,
-      shelves: [
-        { title: "Do seu gosto", items: [HOME_ITEM("RDlinea", "Meu mix", COVERS.addressedToTheStars, "Mix")] },
-        { title: "Retrospectivas do ano que passou", items: [HOME_ITEM("PLa", "2026", COVERS.light, ""), HOME_ITEM("PLb", "2025", null, ""), HOME_ITEM("PLc", "2024", COVERS.perAspera, "")] },
-        ...HOME_SHELVES.shelves,
-      ],
-    },
-  },
+  "home-short": { ...HOME_BASE, name: "home-short", home: HOME_SHORT },
+  "home-short-list-failed": { ...HOME_BASE, name: "home-short-list-failed", home: { ...HOME_SHORT, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
   "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
   /** A versão nova (só no Linux): a do `.deb`, e a do AppImage num desktop sem bandeja. */
   "home-update": { ...HOME_BASE, name: "home-update", home: { ...HOME_SHELVES, signedIn: true, update: { kind: "available", version: "0.2.0" } } },
@@ -828,6 +972,13 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** "Música | Vídeo" na barra, com letra e sem. */
   "playing-clip-choice": { ...BASE, name: "playing-clip-choice", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP },
   "nolyrics-clip-choice": { ...BASE, name: "nolyrics-clip-choice", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none", regular: WITH_CLIP },
+  /** O volume, com o texto e os tamanhos do desenho aprovado (direção A): nas duas alturas, na barra, mudo e sem volume que mude. */
+  "playing-volume": { ...VOLUME_BASE, name: "playing-volume", ...volumeAt(3) },
+  "playing-wide-volume": { ...VOLUME_BASE, name: "playing-wide-volume", surface: "twoColumn", ...volumeAt(5) },
+  "dock-volume": { ...VOLUME_BASE, name: "dock-volume", surface: "dock", ...volumeAt(5) },
+  "playing-muted": { ...VOLUME_BASE, name: "playing-muted", ...volumeAt(3), volume: 0 },
+  "playing-volume-unasked": { ...VOLUME_BASE, name: "playing-volume-unasked", ...volumeAt(3), volume: "unasked" },
+  "playing-no-volume": { ...VOLUME_BASE, name: "playing-no-volume", ...volumeAt(3), volume: null },
   /** A mesma escolha com a casa ao lado, como o app a tem: a barra com todos os botões. */
   "playing-all-buttons": { ...BASE, name: "playing-all-buttons", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP, withHome: true },
   "playing-no-choice": { ...BASE, name: "playing-no-choice", cover: COVERS.dark, coverIsImage: true, withHome: true },

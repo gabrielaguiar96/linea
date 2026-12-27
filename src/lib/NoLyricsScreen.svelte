@@ -3,8 +3,11 @@
   import { type Snippet, onDestroy } from "svelte";
   import { PagePlace } from "../player/pagePlace.svelte";
   import Backdrop from "./Backdrop.svelte";
+  import { fittedRow } from "./places";
+  import QueueButton, { type QueueFace } from "./QueueButton.svelte";
+  import Volume, { type VolumeFace } from "./Volume.svelte";
   import { t } from "./i18n";
-  import { BOTTOM_BLOCK, EMPTY_COVER, NO_LYRICS, SWITCH_MS, TOP_BAR, TOP_SCRIM } from "./look";
+  import { BOTTOM_BLOCK, EMPTY_COVER, ENDS, NO_LYRICS, SWITCH_MS, TOP_BAR, TOP_SCRIM } from "./look";
   import type { NoLyricsCause } from "./lyricsPhase";
   import ProgressBar from "./ProgressBar.svelte";
   import { type Stamp, stamped } from "./stamp";
@@ -53,6 +56,8 @@
     ad = false,
     offline = false,
     panel = undefined,
+    queue = null,
+    volume = null,
   }: {
     title: string;
     artist: string;
@@ -78,12 +83,17 @@
     /** The snapshot rig: nothing is invoked. */
     offline?: boolean;
     panel?: Snippet;
+    /** The queue's button and the volume, at the ends of the transport's row; no volume, no speaker. */
+    queue?: QueueFace | null;
+    volume?: VolumeFace | null;
   } = $props();
 
   // svelte-ignore state_referenced_locally
   const page = new PagePlace(() => ad, offline);
   /** As wide as the window is: it is this form's own a moment after the song, and a tiling desktop keeps its own. */
   let width = $state<number>(NO_LYRICS.cover);
+  const row = $derived(fittedRow(width - 2 * BOTTOM_BLOCK.marginX));
+  let volumeOpen = $state(false);
   const adPlace = $derived({ x: 0, y: TOP_BAR.height, width, height: panel ? (NO_LYRICS.cover * 9) / 16 : NO_LYRICS.cover - TOP_BAR.height });
   $effect(() => page.keep(adPlace, false));
   onDestroy(() => page.destroy());
@@ -253,7 +263,9 @@
   ></div>
   <ProgressBar song={title} {positionMs} {durationMs} {onSeek} />
   <div class="nls__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
-    <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
+    {#if queue}<div class="nls__end" style:left="{-ENDS.queueInk * row.size}px"><QueueButton {queue} size={row.size} /></div>{/if}
+    <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} covered={volume && (volumeOpen || volume.held) ? row.pill.covers : null} />
+    {#if volume}<div class="nls__end" style:right="0"><Volume {volume} size={row.size} width={row.pill.width} bind:open={volumeOpen} /></div>{/if}
   </div>
   {#if !panel}<div class="nls__spare" data-tauri-drag-region></div>{/if}
 {/snippet}
@@ -409,7 +421,13 @@
     flex-grow: 1;
     flex-shrink: 0;
   }
+  .nls__end {
+    position: absolute;
+    top: 50%;
+    width: 0;
+  }
   .nls__transport {
+    position: relative;
     display: flex;
     justify-content: center;
   }

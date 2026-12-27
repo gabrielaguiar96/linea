@@ -41,6 +41,7 @@
     account,
     onSkip = undefined,
     panels = true,
+    queue = true,
   }: {
     panel: PlayerPanel;
     onPanel: (panel: PlayerPanel) => void;
@@ -58,6 +59,8 @@
     onSkip?: () => void;
     /** The panels' tabs: none in the first opening. */
     panels?: boolean;
+    /** ≡: none where the transport's row has it (`QueueButton.svelte`). */
+    queue?: boolean;
   } = $props();
 
   const TABS: Record<Exclude<PlayerPanel, "lyrics">, { icon: "queue" | "search"; label: () => string }> = {
@@ -135,7 +138,7 @@
           {/each}
         </div>
       {/if}
-      {#each GROUPS.filter(([tab]) => panels && (searches || tab !== "search")) as group (group[0])}
+      {#each GROUPS.filter(([tab]) => panels && (tab === "queue" ? queue : searches)) as group (group[0])}
         <div class="group" role="tablist">
           {#each group.map((id) => ({ id, icon: TABS[id].icon, label: TABS[id].label() })) as tab (tab.id)}
             <button
@@ -283,7 +286,7 @@
       padding: 0 5px;
     }
   }
-  /* Ten buttons at most, and 60 px of what is not one: the bar's two sides (20), the pill's (4), the house's gap (8), the
+  /* As wide as ten buttons leave each other, all of them there with nobody's transport for the queue to be by: 60 px of what is not one: the bar's two sides (20), the pill's (4), the house's gap (8), the
      two between the groups on the right (16) and what is left between the bar's two halves (12). Home's bar has the
      search's field between the two, and keeps its own. */
   @container (max-width: 379px) {

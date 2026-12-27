@@ -232,6 +232,8 @@ pub struct Wants {
     /// How many times the person moved on: asked for a song, closed the window or left the mode. What they had asked for
     /// before then, and is still on its way, is not wanted any more. Never by the queue going on by itself.
     pub moved_on: u64,
+    /// How loud it plays, 0 (mute) to 100: whatever the engine plays is at this. `None`, only of no player: nobody says.
+    pub volume: Option<u8>,
 }
 
 /// The player as the UI and the control CLI see it (`AppState.player`).
@@ -331,4 +333,6 @@ pub enum PlayerCommand {
     Pause,
     Seek { position_ms: u64 },
     Stop,
+    /// How loud from now on, 0 (mute) to 100 ([`Wants::volume`]).
+    Volume { percent: u8 },
 }

@@ -149,11 +149,11 @@ jobs:
           shared-key: dev-linux
           save-if: false
       - uses: oven-sh/setup-bun@v2
-      - run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg curl
+      - run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg curl sway xwayland x11-utils
         timeout-minutes: 15
       - run: bun install --frozen-lockfile && bun run build
       - id: ready
-        run: cargo build -p linea --features control,tauri/custom-protocol
+        run: cargo build -p linea --features control,tauri/custom-protocol && cargo build -p linea-media --example mpris-player
       - name: The seams the release guard looks for are the ones a control build has
         run: sh scripts/release/guard.sh --present target/debug/linea
       # The lyric sources are a local fake (tests/e2e/lyrics-fake.ts) for the app's whole life: the
@@ -176,6 +176,16 @@ jobs:
           LINEA_LRCLIB_URL: http://127.0.0.1:17911
           LINEA_NETEASE_URL: http://127.0.0.1:17911
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
+      # A Wayland desktop of its own (sway), where the app starts with what COSMIC says of itself.
+      - name: The window on a Wayland desktop end-to-end in the background (sway, no screen, no audio)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        env:
+          LINEA_E2E: "1"
+          LINEA_E2E_WAYLAND: "1"
+          LINEA_HEADLESS_WAYLAND: "1"
+          LINEA_LRCLIB_URL: http://127.0.0.1:17912
+          LINEA_NETEASE_URL: http://127.0.0.1:17912
+        run: sh scripts/headless/run-linux.sh "bun test tests/e2e/wayland.e2e.test.ts"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
