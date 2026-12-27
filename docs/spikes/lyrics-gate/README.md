@@ -14,6 +14,9 @@ parte do tempo, com áudio, é a de `docs/spikes/sync-gate/`.
   alfabeto, instrumentais, ao vivo, remasterizadas, remixes, nomes com "&", vírgula e "The", de uma palavra, com traço e com ano. Metade vem do
   catálogo da Apple, com os nomes como estão lá (nas de número ímpar, o sufixo escrito como no Spotify), e metade do YouTube, pela
   mesma regra de antes. Nenhuma música das outras duas amostras nem dos exemplos da revisão.
+- `writing.json`: 76 faixas para ver qual dos textos da mesma música é escolhido: as mais ouvidas da Apple em 26/12/2026 no Brasil, nos
+  Estados Unidos, no México, na Coreia e no Japão, com lançamentos recentes, e "Waschesalon". Não tem referências: o que conta é o
+  `text` de cada linha da saída, antes e depois, e quem julga os que mudaram é quem lê.
 
 Só há metadados. `reference` é o número no LRCLIB da letra conferida à mão; `null`, a música não tem letra.
 
@@ -30,7 +33,7 @@ dentro), e o antes e o depois usam as mesmas.
 
 ```sh
 cargo build -p linea-core --example lyrics_gate
-bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do repo> <saída.jsonl> [--offline] [--blind | --blind-2]
+bun scripts/lyrics-gate/run.ts target/debug/examples/lyrics_gate <pasta fora do repo> <saída.jsonl> [--offline] [--blind | --blind-2 | --writing]
 ```
 
 ## Resultado (2026-12-26)
@@ -68,6 +71,37 @@ A terceira amostra (60), com o código que passou pela revisão de fora:
 | de outra música | 1 (2%) | 0 |
 
 A de outra música na primeira passada (307) era a própria música, em letras latinas em vez de japonesas: pela medida, conta como de outra.
+
+## Qual dos textos da mesma música (2026-12-27)
+
+As pessoas mandam ao LRCLIB o que ouvem, e o mesmo erro é mandado de novo com outras durações: "Bush's salon" por "Waschesalon", em cinco
+dos seis registros. Quantas vezes um texto está lá não diz nada. Quem decide é um lugar só, `crates/linea-core/src/lyrics/wording.rs`:
+
+1. Só contam as palavras em disputa, as que um texto tem e o outro não, e só quando são cinco ou mais de cada lado.
+2. O texto que o YouTube Music mostra para aquele vídeo, que vem da editora, decide quando toma um lado (três vezes mais palavras de um do que do outro).
+3. Sem ele, decidem o do NetEase e o título cantado, se um não disser o contrário do outro.
+4. Sem ninguém de fora que tome um lado, fica o texto que as outras regras escolheram.
+
+Uma letra guardada por uma regra mais velha é procurada de novo quando a música toca, e só sai se vier outra. Basta uma vez, a não ser que
+falte a resposta de uma fonte ou que ganhe a letra do NetEase sem disputa, que nunca é guardada.
+
+| amostra | faixas | mudou o texto | melhor | igual | pior |
+|---|---|---|---|---|---|
+| `writing.json` | 76 | 7 | 7 | 0 | 0 |
+| `tracks.json` | 109 | 1 | 1 | 0 | 0 |
+| `blind.json` | 40 | 1 | 0 | 1 | 0 |
+| `blind-2.json` | 60 | 0 | 0 | 0 | 0 |
+| **todas** | **285** | **9** | **8** | **1** | **0** |
+
+- **O que mudou, lido**: 401, 405, 421, 433, 436, 450 e 476 em `writing.json`; 032 (mais completa, com as falas) e 213 (um "ぁ" a menos e os versos
+  partidos em outros lugares). Os desfechos das outras três amostras são os mesmos antes e depois.
+- **O texto do YouTube Music faltou** nas três amostras antigas e em "Waschesalon": ele recusou as perguntas no meio da medida. Nelas a escolha
+  foi só pelo NetEase e pelo título, o caso mais fraco da regra.
+- **Até a letra**, simulado com as respostas guardadas entregues no tempo que as fontes levam (perto de 0,3 s cada), 76 faixas: mediana de
+  596 ms antes e 716 ms depois, a pior em 1,9 s nos dois. Com o dobro da demora, 1191 e 1341 ms, a pior em 2,8 s nos dois. É a busca a mais.
+- **Perguntas ao LRCLIB por música nova**: de 3,2 para 4,2 em `writing.json` e de 4,4 para 5,7 em `tracks.json`.
+- **O que o áudio ouviu não serve de desempate**: das faixas com letra e palavras ouvidas guardadas só duas eram comuns, e em "Waschesalon" o
+  reconhecimento ouviu mais palavras do texto errado do que do certo (8 a 4 no peso da regra). Ele erra onde as pessoas erram.
 
 ## O que derrubava o número
 
