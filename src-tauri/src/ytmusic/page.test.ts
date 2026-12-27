@@ -480,6 +480,39 @@ describe("play, pause, seek and stop", () => {
     expect(loads(page)).toHaveLength(1);
   });
 
+  test("put_anew_in_the_output_the_song_or_the_ad_is_sought_to_where_it_is_and_nothing_else_is_asked", async () => {
+    for (const [id, ad] of [[ONE, false], ["lineaadbef1", true]] as const) {
+      const page = await openPage();
+      page.eval((l) => l.anew()); // with nothing on
+      page.eval((l) => l.load(id, true, 0, 1));
+      await page.until("it plays", (s) => s.song?.state === PLAYING && s.song.ad === ad);
+      const video = page.player.querySelector("video") as unknown as { currentTime: number };
+      const [at, asked, sought] = [video.currentTime, page.calls.length, [] as number[]];
+      Object.defineProperty(video, "currentTime", { get: () => at, set: (seconds: number) => sought.push(seconds) });
+      page.eval((l) => l.anew());
+      expect([sought, page.calls.length]).toEqual([[at], asked]);
+      await page.run(500);
+      expect(page.last()).toMatchObject({ again: null, song: { state: PLAYING, ad } });
+    }
+  });
+
+  test("one_whose_media_ended_in_an_error_waits_where_it_was_until_it_is_renewed", async () => {
+    const page = await openPage();
+    page.eval((l) => l.renew()); // with nothing on
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("it plays", (s) => playing(s) && s.song!.timeS > 2);
+    const video = page.player.querySelector("video") as unknown as { error: object | null };
+    const at = page.last().song!.timeS;
+    video.error = { code: 2 };
+    await page.run(3_000);
+    expect(page.last()).toMatchObject({ again: null, gaveUp: null, song: { state: BUFFERING, loadId: 1 } });
+    expect(page.last().song!.timeS).toBeLessThanOrEqual(at + 0.3);
+    page.eval((l) => l.renew());
+    video.error = null;
+    await page.until("it plays again", playing);
+    expect(loads(page).map(({ name, startSeconds }) => [name, startSeconds])).toEqual([["loadVideoById", 0], ["loadVideoById", page.last().song!.timeS < at ? expect.anything() : expect.closeTo(at, 0)]]);
+  });
+
   test("a_seek_before_the_player_takes_the_song_holds", async () => {
     const page = await openPage();
     page.eval((l) => (l.load(ONE, true, 0, 1), l.seek(9_000)));

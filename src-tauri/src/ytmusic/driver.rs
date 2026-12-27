@@ -4,7 +4,7 @@ use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
 use tauri::{PhysicalSize, Url};
 
 use super::place::{bounds, place, Bounds, Kept, Rect};
-use super::reading::{Failure, Reader, Snapshot};
+use super::reading::{state, Failure, Reader, Snapshot};
 
 /// The page is read this often.
 pub const READ_MS: u64 = 250;
@@ -58,6 +58,15 @@ pub enum Event {
     Awaited,
     /// Linea's window is in view again.
     Seen,
+    /// The page plays, and nothing of it comes out of the computer (output.rs).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Unheard,
+    /// What the page played went with the sound server, and there is another one (output.rs).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Cut,
+    /// The sound server went and did not come back (output.rs).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    SoundGone,
     /// Every [`READ_MS`], while the driver [`listens`](Driver::listens).
     Tick,
     /// What the page said to the `Effect::Read` of this `turn`; `None` when that was no snapshot.
@@ -345,6 +354,18 @@ impl Driver {
         self.playing_since.is_some()
     }
 
+    /// Whether what the page has is to sound now: a song that ended, or that is not wanted playing, is not.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn is_to_sound(&self, now: Now) -> bool {
+        let there = self.last.as_ref().and_then(|page| page.song.as_ref()).filter(|_| self.page == Page::Ready && self.load.is_some());
+        now.wants.plays && there.is_some_and(|song| song.ad || state(song.state) != ReportedState::Ended)
+    }
+
+    /// Whether the page plays, the song or an ad, by the last it said.
+    fn plays(&self) -> bool {
+        self.page == Page::Ready && self.last.as_ref().and_then(|page| page.song.as_ref()).is_some_and(|song| state(song.state) == ReportedState::Playing)
+    }
+
     /// Whether somebody is signed in to the page that is there now.
     pub fn has_account(&self) -> bool {
         hears(self.page) && self.last.as_ref().is_some_and(|page| page.signed_in)
@@ -399,6 +420,13 @@ impl Driver {
                 }
             }
             Event::Seen => self.looked_at(now, &mut fx),
+            Event::Unheard if self.plays() => fx.push(Effect::Tell("anew()".into())),
+            Event::Unheard => {}
+            // Paused too: it waits where it was. One on its way finds the server that is there.
+            Event::Cut if self.page == Page::Ready && self.load.is_some() => fx.push(Effect::Tell("renew()".into())),
+            Event::Cut => {}
+            Event::SoundGone if self.is_to_sound(now) => self.fail("sound-gone", false, now, &mut fx),
+            Event::SoundGone => {}
             Event::Awaited if now.wants.awaits.is_some() => self.happens(Happens::Needed, None, now, &mut fx),
             Event::Awaited => {}
             Event::Tick => self.tick(now, &mut fx),
@@ -1282,6 +1310,66 @@ mod tests {
     }
 
     #[test]
+    fn what_plays_and_is_not_heard_is_put_anew_in_the_output_and_nothing_else_is() {
+        let mut rig = Rig::playing();
+        assert!(rig.driver.plays());
+        assert_eq!(rig.on(Event::Unheard), [tell("anew()")]);
+        rig.reads(with(|_, song| song.ad = true));
+        assert!(rig.driver.plays(), "an ad is to be heard too");
+        for state in [-1, 0, 2, 3, 5] {
+            rig.reads(with(|_, song| song.state = state));
+            assert!(!rig.driver.plays(), "{state}");
+            assert_eq!(rig.on(Event::Unheard), [], "{state}");
+        }
+        for mut rig in [Rig::new(), Rig::ready(), Rig::asleep()] {
+            assert!(!rig.driver.plays());
+            assert_eq!(rig.on(Event::Unheard), []);
+        }
+    }
+
+    #[test]
+    fn a_song_that_went_with_the_sound_server_is_given_again_playing_or_paused() {
+        for mut rig in [Rig::playing(), Rig::asleep()] {
+            let ready = rig.driver.page == Page::Ready;
+            assert_eq!(rig.on(Event::Cut), if ready { vec![tell("renew()")] } else { vec![] }, "one that sleeps has nothing to hear");
+        }
+        let mut rig = Rig::playing();
+        rig.now.wants.plays = false;
+        rig.command(PlayerCommand::Pause);
+        assert_eq!(rig.on(Event::Cut), [tell("renew()")]);
+        rig.command(PlayerCommand::Stop);
+        assert_eq!(rig.on(Event::Cut), []);
+        assert_eq!(Rig::new().on(Event::Cut), []);
+    }
+
+    #[test]
+    fn with_no_sound_server_for_too_long_a_song_wanted_playing_fails_and_the_page_stays() {
+        let mut rig = Rig::playing();
+        assert_eq!(rig.on(Event::SoundGone), [Effect::Move(None), tell("stop()"), Effect::Fail(Some(7), "sound-gone")]);
+        assert_eq!((rig.driver.page, rig.on(Event::SoundGone)), (Page::Ready, vec![]), "once");
+        let mut rig = Rig::playing();
+        rig.now.wants.plays = false;
+        assert_eq!(rig.on(Event::SoundGone), []);
+    }
+
+    #[test]
+    fn a_song_is_to_sound_only_while_it_is_wanted_playing_in_a_page_that_has_it() {
+        let mut rig = Rig::playing();
+        for (state, sounds) in [(1, true), (3, true), (-1, true), (0, false)] {
+            rig.reads(with(|_, song| song.state = state));
+            assert_eq!(rig.driver.is_to_sound(rig.now), sounds, "{state}");
+        }
+        rig.reads(with(|_, song| (song.state, song.ad) = (0, true)));
+        assert!(rig.driver.is_to_sound(rig.now), "an ad after the song");
+        rig.now.wants.plays = false;
+        assert!(!rig.driver.is_to_sound(rig.now), "paused, over or failed");
+        for mut rig in [Rig::new(), Rig::ready(), Rig::asleep()] {
+            rig.now.wants.plays = true;
+            assert!(!rig.driver.is_to_sound(rig.now));
+        }
+    }
+
+    #[test]
     fn a_page_that_sleeps_with_its_song_paused_wakes_up_when_it_is_needed() {
         type Wants = fn(&mut Rig) -> Vec<Effect>;
         let play: Wants = |rig| {
@@ -1696,6 +1784,9 @@ mod tests {
             Event::Prepare,
             Event::Awaited,
             Event::Seen,
+            Event::Unheard,
+            Event::Cut,
+            Event::SoundGone,
             Event::Tick,
             Event::Answer { turn: 0, page: None },
             Event::Answer { turn: 0, page: Some(idle()) },

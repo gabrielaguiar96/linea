@@ -13,7 +13,7 @@ export const UNPLAYABLE_REASONS: Record<Unplayable, StringKey> = {
 };
 
 /** What each failure of the YouTube Music page says (`Failure::reason`, `ytmusic-crashed` and the queue's own
- *  `UNPLAYABLE_RUN`, Rust), in the video's place and with "Try again"; any other (an error code nobody knows,
+ *  `UNPLAYABLE_RUN`, Rust), and `sound-gone`, the computer's own sound, in the video's place and with "Try again"; any other (an error code nobody knows,
  *  `player-error-<n>`) says only that the player failed, in the strip. */
 export const PAGE_FAILURES: Partial<Record<string, StringKey>> = {
   "ytmusic-offline": "ytmusicOffline",
@@ -21,6 +21,7 @@ export const PAGE_FAILURES: Partial<Record<string, StringKey>> = {
   "ytmusic-refused": "ytmusicRefused",
   "ytmusic-crashed": "ytmusicCrashed",
   "unplayable-run": "ytmusicRefusedRun",
+  "sound-gone": "soundGone",
 };
 
 /** An item's title and channel to show: `null` where there is none, or only the video's id stands for it, which says
