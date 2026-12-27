@@ -1025,6 +1025,23 @@ describe("only the video", () => {
     expect(covered()).toBe(false);
   });
 
+  test("where_the_processor_draws_the_page_a_clip_nobody_sees_is_not_drawn_once_it_gave_its_first_frame", async () => {
+    for (const soft of [true, false]) {
+      const page = await openPage({}, true, ORIGIN, false, { __LINEA_SOFT: soft });
+      const rests = () => page.dom.root.classList.contains("linea-rest");
+      page.eval((l) => (l.only(true, 10, false), l.load(ONE, true, 0, 1)));
+      expect(rests()).toBe(false); // its frames are still what says that it is there
+      await page.until("its first frame", (s) => s.song?.frame === true);
+      expect(rests()).toBe(soft);
+      page.eval((l) => l.only(true, 10, true));
+      expect(rests()).toBe(false);
+      page.eval((l) => l.only(true, 10, false));
+      expect(rests()).toBe(soft);
+      page.eval((l) => l.load(SONG, true, 0, 2));
+      expect(rests()).toBe(false); // the next one's
+    }
+  });
+
   test("asked_before_the_page_has_a_player_it_holds_once_it_does", async () => {
     const page = await openPage();
     const { parent } = page.player;

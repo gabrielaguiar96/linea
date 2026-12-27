@@ -487,7 +487,7 @@ impl Worker {
         let window = self.app.get_window("main").ok_or(tauri::Error::WindowNotFound)?;
         let engine = self.engine.clone();
         let builder = WebviewBuilder::new(format!("{LABEL}{number}"), WebviewUrl::External(home))
-            .initialization_script(format!("window.__LINEA_ORIGIN = {};\n{SCRIPT}", Value::from(self.site.origin.as_str())))
+            .initialization_script(format!("window.__LINEA_ORIGIN = {};\nwindow.__LINEA_SOFT = {};\n{SCRIPT}", Value::from(self.site.origin.as_str()), cfg!(target_os = "linux")))
             .transparent(true)
             // The person may be typing in Linea's search.
             .focused(false)

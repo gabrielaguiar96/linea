@@ -1,7 +1,7 @@
 // Linea's side of the YouTube Music page: runs at the start of every document of the page's webview, after song.js
 // and picture.js and in one function with them (`SCRIPT` in mod.rs), and does something only in the page itself (`window.__LINEA_ORIGIN`,
-// which the Rust side sets first). The page has no way into Linea: the Rust side evaluates `window.__linea.*`, and
-// takes only what `snapshot` and `answers` return.
+// which the Rust side sets first, and `__LINEA_SOFT`: whether the processor draws the page). The page has no way into
+// Linea: the Rust side evaluates `window.__linea.*`, and takes only what `snapshot` and `answers` return.
 //
 //   snapshot()                       what the page is doing, read every 250 ms (`Snapshot` in reading.rs)
 //   load(id, play, startMs, loadId)  a song, playing or waiting at `startMs`
@@ -112,6 +112,7 @@ const tick = (event = {}) => {
   now = next;
   // Until the song's first frame Linea's cover, under the page, is what shows.
   root().classList.toggle("linea-wait", !(next.song && next.song.frame));
+  rest();
   for (const [name, arg] of asks) DO[name](arg);
   // (WebKitGTK never calls `requestVideoFrameCallback`.) Out of sight nothing is drawn: the next reading looks.
   if (watching || document.hidden || !awaitsFrame(now.song)) return;
@@ -121,6 +122,13 @@ const tick = (event = {}) => {
 
 /** Whether a screen of Linea's shows the clip, the last one that kept a place for it. */
 let clipGoes = false;
+/** Where the page is drawn by the processor (Linux: `native::add_soft`), a video that nobody is to see is not drawn at
+ *  all: it costs as much there as one that is seen. Only once it gave its first frame, or with none to give: before that
+ *  its frames are what says that the song is there. An ad's is always drawn. */
+const rest = () => {
+  const { song } = now;
+  root().classList.toggle("linea-rest", Boolean(window.__LINEA_SOFT && song && (song.clip === false || (song.frame && !clipGoes))));
+};
 const ASKED_EVERY_MS = 250;
 let shows = null;
 let looksAgain = false;
@@ -205,32 +213,40 @@ const CSS = `
   /* Linea's cover, under the page, is what shows until the song's first frame and wherever its clip does not go
      (linea-cover). Never 0: WebKit stops drawing. */
   html.linea-video:is(.linea-wait, .linea-cover) .linea-player:not(.ad-showing) { opacity: 0.001 !important; }
+  html.linea-video.linea-rest .linea-player:not(.ad-showing) video { visibility: hidden !important; }
 `;
 let isolates = false;
+const onTop = (p) => p.classList.contains("linea-player") && p.matches(":popover-open");
 const isolated = () => {
   const p = player();
-  return Boolean(p && isolates && p.classList.contains("linea-player") && p.matches(":popover-open") && p.getClientRects().length > 0);
+  return Boolean(p && isolates && onTop(p) && p.getClientRects().length > 0);
 };
+/** Runs at every change the page makes to itself, so it asks for nothing that takes a layout, as where the player is. */
 const isolate = () => {
   const p = player();
-  if (!p || !isolates || isolated()) return;
+  if (!p || !isolates || onTop(p)) return;
   p.classList.add("linea-player");
   p.popover = "manual";
   if (!p.matches(":popover-open")) p.showPopover();
 };
 // The page moves its player between its screens, and a moved popover closes: opened again before anything is drawn.
 let watched = false;
+const dress = () => {
+  if (document.getElementById("linea-style")) return;
+  const style = document.createElement("style");
+  style.id = "linea-style";
+  style.textContent = CSS;
+  root().append(style);
+};
 const keepOnly = () => {
-  if (!document.getElementById("linea-style")) {
-    const style = document.createElement("style");
-    style.id = "linea-style";
-    style.textContent = CSS;
-    root().append(style);
-  }
+  dress();
   if (watched) return;
   watched = true;
   new MutationObserver(isolate).observe(root(), { childList: true, subtree: true });
 };
+// Nobody sees the page before its video: from its first moment it draws nothing of its own, which on Linux is the
+// processor's work, just as Linea opens.
+if (root()) dress(), root().classList.add("linea-video");
 
 // ---- what only the page can ask for ----
 
@@ -508,6 +524,7 @@ window.__linea = {
     keepOnly();
     root().classList.toggle("linea-video", on);
     root().classList.toggle("linea-cover", on && !clip);
+    rest();
     root().classList.toggle("linea-round", on && radius > 0);
     root().style.setProperty("--linea-radius", `${radius}px`);
     const p = player();
