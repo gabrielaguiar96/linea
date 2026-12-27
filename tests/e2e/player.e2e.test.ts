@@ -488,7 +488,8 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await is(40);
       // Dragged from a quarter of it to three, and a notch of the wheel. The pointer is the test's: no system captures it.
       await over("pointerenter");
-      expect(await until(async () => Number(await evaluate("String(document.querySelector('.track').getBoundingClientRect().width)")) > 40)).toBe(true);
+      // Open, and done opening: a quarter of a track that still grows is another place by the time the press lands.
+      expect(await until(async () => (await evaluate("String((() => { const pill = document.querySelector('[data-volume-open] .pill'); return !!pill && pill.getAnimations({ subtree: true }).length === 0 && pill.querySelector('.track').getBoundingClientRect().width > 40; })())")) === "true")).toBe(true);
       const drag = (name: string, share: number) => evaluate(`(() => { const slider = document.querySelector('[data-volume] [role=slider]'); slider.setPointerCapture = () => {}; const r = slider.firstElementChild.getBoundingClientRect(); slider.dispatchEvent(new PointerEvent('${name}', { bubbles: true, button: 0, clientX: r.left + r.width * ${share} })); return ''; })()`);
       await drag("pointerdown", 0.25);
       await is(25);
