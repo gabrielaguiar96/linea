@@ -185,6 +185,17 @@ describe("the queue and the volume, at the ends of the transport's row", () => {
     youtube: Array.from({ length: 60 }, (_, i) => 480 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 423 + 50 * i])),
     bar: [320, 360, 420, 600, 712, 1200].flatMap((width) => [54, 70, 90].map((height) => [width, height])),
   };
+  test("an ad is under no pill, with the clip's place or none", () => {
+    for (const [surface, sizes] of Object.entries(SIZES) as [PlayingSurface, number[][]][]) {
+      for (const [width, height] of sizes) {
+        const placed = placesOf({ ...asked(surface, width, height), ad: true });
+        if (!placed.ad) continue;
+        const pill = pillOf(placed);
+        const clear = pill.top >= placed.ad.y + placed.ad.height || pill.left >= placed.ad.x + placed.ad.width;
+        expect({ surface, width, height, clear }).toEqual({ surface, width, height, clear: true });
+      }
+    }
+  });
   test("at every size nothing of the row is over the rest, and the open pill leaves the pause and the video alone", () => {
     for (const [surface, sizes] of Object.entries(SIZES) as [PlayingSurface, number[][]][]) {
       for (const [width, height] of sizes) {

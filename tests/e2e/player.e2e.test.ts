@@ -466,6 +466,20 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       // From anywhere in the window.
       await key("body", "ArrowDown", process.platform === "darwin" ? "{ metaKey: true }" : "{ ctrlKey: true }");
       await is(40);
+      // Dragged from a quarter of it to three, and a notch of the wheel. The pointer is the test's: no system captures it.
+      await over("pointerenter");
+      expect(await until(async () => Number(await evaluate("String(document.querySelector('.track').getBoundingClientRect().width)")) > 40)).toBe(true);
+      const drag = (name: string, share: number) => evaluate(`(() => { const slider = document.querySelector('[data-volume] [role=slider]'); slider.setPointerCapture = () => {}; const r = slider.firstElementChild.getBoundingClientRect(); slider.dispatchEvent(new PointerEvent('${name}', { bubbles: true, button: 0, clientX: r.left + r.width * ${share} })); return ''; })()`);
+      await drag("pointerdown", 0.25);
+      await is(25);
+      await drag("pointermove", 0.75);
+      await is(75);
+      await drag("pointerup", 0.75);
+      await evaluate("(() => { document.querySelector('[data-volume]').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); return ''; })()");
+      await is(80);
+      await over("pointerleave");
+      await ctlOk("volume", "40");
+      await is(40);
 
       // The next song, the ad before it and the one after come at other volumes: it is the person's that sounds.
       await ctlOk("action", "next");

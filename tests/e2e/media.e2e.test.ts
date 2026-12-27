@@ -7,6 +7,7 @@
 // real ones). LINEA_E2E_MEDIA=1 selects it, and then a missing piece of the setup fails it:
 //   LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:17911 LINEA_NETEASE_URL=http://127.0.0.1:17911 \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
+// The volume's tests have a player of their own: cargo build -p linea-media --example mpris-player
 import { describe, expect, test } from "bun:test";
 import { run } from "../../tools/linea-ctl";
 import { launchChrome } from "../media/cdp";
@@ -18,7 +19,16 @@ const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
 /** `ctl` that must work: a failure says the app's answer. */
 const ctlOk = okWith(ctl);
-type State = { activeLine: number | null; nowPlaying: { source: string; title: string } | null; lyrics: { status: string } };
+/** The answer once it is `right`, or the last one after 5 s. */
+const until = async <T>(ask: () => Promise<T>, right: (answer: T) => boolean): Promise<T> => {
+  let answer = await ask();
+  for (let i = 0; i < 50 && !right(answer); i += 1) {
+    await Bun.sleep(100);
+    answer = await ask();
+  }
+  return answer;
+};
+type State = { volume: number | null; activeLine: number | null; nowPlaying: { source: string; title: string } | null; lyrics: { status: string } };
 const state = async () => (await ctl("state")).output as State;
 
 const lrclibUrl = process.env.LINEA_LRCLIB_URL;
@@ -71,6 +81,66 @@ describe.if(process.env.LINEA_E2E_MEDIA === "1")("system player, in the backgrou
       await browser.close();
       tone.stop();
       lrclib.stop();
+    }
+  }, 60_000);
+
+  /** A silent player on the same bus (`cargo build -p linea-media --example mpris-player`). */
+  function musicPlayer(name: string, volume: number) {
+    const child = Bun.spawn(["target/debug/examples/mpris-player", name, String(volume)], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    let said = "";
+    void (async () => {
+      for await (const piece of child.stdout) said += new TextDecoder().decode(piece);
+    })();
+    return {
+      said: async () => said,
+      byHand: async (to: number) => {
+        child.stdin.write(`${to}\n`);
+        await child.stdin.flush();
+      },
+      close: async () => {
+        await child.stdin.end();
+        await child.exited;
+      },
+    };
+  }
+  const drawn = async () => ((await ctlOk("eval", "document.querySelector('[data-volume]')?.dataset.volume ?? 'none'")) as { value: string }).value;
+  const plays = (source: string) => until(async () => (await state()).nowPlaying?.source ?? "nobody", (now) => now === source);
+
+  test("the_window_turns_the_volume_of_a_player_that_takes_one", async () => {
+    await ctlOk("fake", "--clear");
+    const player = musicPlayer("rhythmbox", 0.35);
+    try {
+      expect(await plays("mpris:rhythmbox")).toBe("mpris:rhythmbox");
+      expect(await until(async () => (await state()).volume, (v) => v === 35)).toBe(35);
+      expect(await until(drawn, (v) => v === "35")).toBe("35");
+      await ctlOk("volume", "60");
+      expect(await until(player.said, (said) => said.includes("written"))).toBe("ready\nwritten 0.6\n");
+      expect(await until(drawn, (v) => v === "60")).toBe("60");
+      // The speaker of the window: silence is the player's, and what comes back is what was heard.
+      await ctlOk("click", "[data-action=mute]");
+      expect(await until(async () => (await state()).volume, (v) => v === 0)).toBe(0);
+      await ctlOk("click", "[data-action=mute]");
+      expect(await until(async () => (await state()).volume, (v) => v === 60)).toBe(60);
+      expect(await player.said()).toBe("ready\nwritten 0.6\nwritten 0\nwritten 0.6\n");
+      // Turned in the player itself.
+      await player.byHand(0.82);
+      expect(await until(drawn, (v) => v === "82")).toBe("82");
+    } finally {
+      await player.close();
+    }
+  }, 60_000);
+
+  test("a_player_whose_volume_does_nothing_has_no_speaker", async () => {
+    await ctlOk("fake", "--clear");
+    const player = musicPlayer("spotify", 1);
+    try {
+      expect(await plays("mpris:spotify")).toBe("mpris:spotify");
+      expect(await until(drawn, (v) => v === "none")).toBe("none");
+      expect((await state()).volume).toBeNull();
+      expect((await ctl("volume", "30")).code).not.toBe(0);
+      expect(await player.said()).toBe("ready\n");
+    } finally {
+      await player.close();
     }
   }, 60_000);
 });
