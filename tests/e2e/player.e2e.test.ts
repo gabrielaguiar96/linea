@@ -450,13 +450,23 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await inForm("one");
       await ctlOk("volume", "40");
       await is(40);
-      // As far as the pointer over the icon goes: the pill opens, and the next button it goes over leaves.
+      // As far as the pointer over the icon goes: the pill opens, and whichever button it goes over leaves.
       const over = (name: string) => evaluate(`(() => { document.querySelector('[data-volume]').dispatchEvent(new PointerEvent('${name}')); return ''; })()`);
       const key = (at: string, name: string, more = "{}") => evaluate(`(() => { document.querySelector('${at}').dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true, ...${more} })); return ''; })()`);
       await over("pointerenter");
       expect(await until(() => there("[data-volume-open]"))).toBe(true);
-      const nextLeft = () => there("[data-action=next].covered");
-      expect(await until(nextLeft)).toBe(true);
+      /** What leaves for the pill, and what it is over that did not. */
+      const underPill = async () =>
+        JSON.parse(
+          await evaluate(`(() => {
+            const pill = document.querySelector('[data-volume] .pill').getBoundingClientRect();
+            const seen = (node) => { for (let at = node; at; at = at.parentElement) if (Number(getComputedStyle(at).opacity) < 0.01) return false; return true; };
+            const icons = [...document.querySelectorAll('button svg')].filter((icon) => !icon.closest('[data-volume]') && seen(icon));
+            const under = icons.filter((icon) => { const r = icon.getBoundingClientRect(); return r.width > 0 && r.right > pill.left + 1 && r.left < pill.right - 1 && r.bottom > pill.top + 1 && r.top < pill.bottom - 1; });
+            return JSON.stringify({ leaves: document.querySelectorAll('.covered').length, wide: pill.width > 100, under: under.map((icon) => icon.closest('button').dataset.action ?? icon.closest('button').ariaLabel) });
+          })()`),
+        ) as { leaves: number; wide: boolean; under: string[] };
+      expect(await until(async () => Bun.deepEquals(await underPill(), { leaves: 1, wide: true, under: [] }))).toBe(true);
       await key("[data-volume] [role=slider]", "ArrowUp");
       await is(45);
       await ctlOk("click", "[data-action=mute]");
@@ -465,7 +475,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await is(45);
       await over("pointerleave");
       expect(await until(async () => !(await there("[data-volume-open]")))).toBe(true);
-      expect(await nextLeft()).toBe(false);
+      expect((await underPill()).leaves).toBe(0);
       // From anywhere in the window.
       await key("body", "ArrowDown", process.platform === "darwin" ? "{ metaKey: true }" : "{ ctrlKey: true }");
       await is(40);
