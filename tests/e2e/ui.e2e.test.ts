@@ -455,6 +455,32 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await surfaceIs("column")).toBe(true);
   }, TEST_LIMIT);
 
+  test("a volume nobody was asked about shows no level, and the system's question comes as the person first uses it", async () => {
+    const drawn = () => evaluate("document.querySelector('[data-volume]')?.dataset.volume ?? ''");
+    const heard = async () => ((await ctlOk("state")) as { volume: number | string | null }).volume;
+    const fake = (title: string, ...volume: string[]) => ctlOk("fake", "--title", title, "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000", ...volume);
+    await fake("the cure", "--volume", "48", "--asks", "allow");
+    expect(await until(async () => (await drawn()) === "unasked")).toBe(true);
+    // Neither the pointer over it nor time asks.
+    await evaluate("(() => { document.querySelector('[data-volume]').dispatchEvent(new PointerEvent('pointerenter')); return ''; })()");
+    expect(await until(async () => (await evaluate("String(document.querySelector('[data-volume-open]') !== null)")) === "true")).toBe(true);
+    expect(await evaluate("document.querySelector('[data-volume] [role=slider]').getAttribute('aria-valuenow') ?? 'none'")).toBe("none");
+    await Bun.sleep(1_000);
+    expect((await heard())).toBe("unasked");
+    // A press of the icon does, and is then done: silence, and back to the level the player was at.
+    await ctlOk("click", "[data-action=mute]");
+    expect(await until(async () => (await drawn()) === "0" && (await heard()) === 0)).toBe(true);
+    await ctlOk("click", "[data-action=mute]");
+    expect(await until(async () => (await drawn()) === "48" && (await heard()) === 48)).toBe(true);
+
+    // They say no: a player with no volume, as any other.
+    await fake("drivers license", "--volume", "48", "--asks", "deny");
+    expect(await until(async () => (await drawn()) === "unasked")).toBe(true);
+    await ctlOk("click", "[data-action=mute]");
+    expect(await until(async () => (await evaluate("String(document.querySelector('[data-volume]') === null)")) === "true")).toBe(true);
+    expect((await heard())).toBeNull();
+  }, 60_000);
+
   test("a player with a volume has a speaker, and one with none leaves the row as it was", async () => {
     // Whatever is on: the play keeps its place, and the queue its own.
     const row = async () => JSON.parse(await evaluate("JSON.stringify(['[data-volume]', '[data-action=playPause]', '[data-player-tab=queue]'].map((at) => { const r = document.querySelector(at)?.getBoundingClientRect(); return r ? Math.round(r.left) : null; }))")) as (number | null)[];

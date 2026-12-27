@@ -209,6 +209,8 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "volume-home-360": VOLUME,
   "volume-home-360-open": VOLUME,
   "playing-muted": VOLUME,
+  "playing-volume-unasked": VOLUME,
+  "playing-volume-unasked-open": VOLUME,
   "playing-no-volume": VOLUME,
   "onboarding-mark": ONBOARDING,
   "onboarding-line": ONBOARDING,

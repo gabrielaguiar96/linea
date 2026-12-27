@@ -1,8 +1,11 @@
 <script lang="ts" module>
+  import type { WireVolume } from "./state";
+
   /** The volume of whoever plays: how loud (0 is a mute), and what the person does to it (`VolumeControl`). */
   export interface VolumeFace {
-    level: number;
-    step: (percent: number) => void;
+    level: WireVolume;
+    step: (by: number) => void;
+    to: (percent: number) => void;
     drag: (percent: number) => void;
     release: () => void;
     mute: () => void;
@@ -60,7 +63,8 @@
   let inside = false;
   /** The finger that opened it does not mute as well. */
   let opened = false;
-  const level = $derived(Math.round(volume.level));
+  /** `null`: nobody knows it until the person uses it. The speaker is as one that sounds, and the level has no fill. */
+  const level = $derived(volume.level === "unasked" ? null : Math.round(volume.level));
   const opens = $derived(still && (open || volume.held === true));
   const icon = $derived(t(level === 0 ? "unmute" : "mute"));
   /** Where the icon's box ends past its ink. */
@@ -113,15 +117,17 @@
     const by = Math.trunc(wheeled);
     if (by === 0) return;
     wheeled -= by;
-    volume.step(level + by);
+    volume.step(by);
   }
 
   function key(event: KeyboardEvent) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const to = { ArrowRight: level + STEP, ArrowUp: level + STEP, ArrowLeft: level - STEP, ArrowDown: level - STEP, Home: 0, End: 100 }[event.key];
-    if (to === undefined) return;
+    const by = { ArrowRight: STEP, ArrowUp: STEP, ArrowLeft: -STEP, ArrowDown: -STEP }[event.key];
+    const to = { Home: 0, End: 100 }[event.key];
+    if (by !== undefined) volume.step(by);
+    else if (to !== undefined) volume.to(to);
+    else return;
     event.preventDefault();
-    volume.step(to);
   }
   const mac = /Mac/.test(navigator.platform);
   /** ⌘↑ and ⌘↓ on a Mac, whose Ctrl with them is the system's, and Ctrl elsewhere: from anywhere but where one types. */
@@ -130,7 +136,7 @@
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]")) return;
     event.preventDefault();
-    volume.step(level + (event.key === "ArrowUp" ? STEP : -STEP));
+    volume.step(event.key === "ArrowUp" ? STEP : -STEP);
     show();
     leaves();
   }
@@ -146,7 +152,7 @@
   class:flat
   style:width="{width}px"
   style:right="{-VOLUME_PILL.past}px"
-  data-volume={level}
+  data-volume={level ?? "unasked"}
   data-volume-open={opens ? "" : undefined}
   onpointerenter={(event) => {
     inside = event.pointerType !== "touch";
@@ -178,7 +184,7 @@
     <svg class="speaker" viewBox="0 0 24 24" width={size} height={size} style:right="{VOLUME_PILL.past - over}px" aria-hidden="true" data-contrast="control">
       <path class="speaker__body" d="M3.3 9.4H6.6L11 5.6V18.4L6.6 14.6H3.3Z" />
       <path class="speaker__part" style:opacity={level === 0 ? 0 : 1} d="M14.6 9.2a4 4 0 0 1 0 5.6" />
-      <path class="speaker__part" style:opacity={level === 0 ? 0 : level > 50 ? 1 : 0.32} d="M17.4 6.6a7.7 7.7 0 0 1 0 10.8" />
+      <path class="speaker__part" style:opacity={level === 0 ? 0 : level === null || level > 50 ? 1 : 0.32} d="M17.4 6.6a7.7 7.7 0 0 1 0 10.8" />
       <path class="speaker__part" style:opacity={level === 0 ? 1 : 0} d="M15.2 9.4l5.2 5.2M20.4 9.4l-5.2 5.2" />
     </svg>
   </button>
@@ -190,8 +196,8 @@
     aria-label={t("volume")}
     aria-valuemin="0"
     aria-valuemax="100"
-    aria-valuenow={level}
-    aria-valuetext={level === 0 ? t("muted") : `${level}%`}
+    aria-valuenow={level ?? undefined}
+    aria-valuetext={level === null ? t("levelUnknown") : level === 0 ? t("muted") : `${level}%`}
     onpointerdown={grab}
     onpointermove={(event) => grabbed && volume.drag(at(event))}
     onpointerup={letGo}
@@ -199,7 +205,7 @@
     onlostpointercapture={letGo}
     onkeydown={key}
   >
-    <div class="track" bind:this={track} style:height="{VOLUME_PILL.track}px"><i style:width="{level}%"></i></div>
+    <div class="track" bind:this={track} style:height="{VOLUME_PILL.track}px"><i style:width="{level ?? 0}%"></i></div>
   </div>
 </div>
 

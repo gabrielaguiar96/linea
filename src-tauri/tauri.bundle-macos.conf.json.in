@@ -5,7 +5,9 @@
       "signingIdentity": "-",
       "frameworks": ["@ADAPTER@/MediaRemoteAdapter.framework"],
       "files": {
-        "Resources/mediaremote-adapter.pl": "@ADAPTER@/mediaremote-adapter.pl"
+        "Resources/mediaremote-adapter.pl": "@ADAPTER@/mediaremote-adapter.pl",
+        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings",
+        "Resources/pt-BR.lproj/InfoPlist.strings": "macos/pt-BR.lproj/InfoPlist.strings"
       }
     }
   }

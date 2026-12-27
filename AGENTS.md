@@ -251,10 +251,16 @@ person wrote for the video, only correct their timing.
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **The volume is of whoever plays, by one fixed table** (`NowPlayingSource::volume`): Linea's own player on the three systems, and
-  on Linux the MPRIS players that take one (`linea_media::mpris`, `NO_VOLUME` has the exceptions). A player with none has no
+  on Linux the MPRIS players that take one (`linea_media::mpris`, `NO_VOLUME` has the exceptions); on macOS Spotify and Apple Music, by
+  Apple Events (`mediaremote/apple_events.rs`); on Windows the app's audio sessions, all of them, but a browser's, which are every
+  tab's (`gsmtc/mixer.rs`). A player with none has no
   speaker in the window, and nothing is tried to find out. Only Linea's own player remembers a level (`Queue::volume`, never a
   mute, so it never opens silent). The page is told it before each song, ad and new page (`page.js`, `keepLoud`), and another one it says
-  after that is somebody's, which Linea follows. `Wants::muted` says a silence was asked for in Linea: nothing may take it for a fault.
+  after that is somebody's, which Linea follows.
+- **macOS asks the person before Linea may even read Spotify's volume**, and what brings its question is their first use of the
+  speaker, never a look (`Loudness::Unasked`, "unasked" in the state, until then: a speaker with no level). `ask_volume` is the one
+  way to the question; reads, changes and control builds never ask. A no is a player with no volume, until it is changed in the
+  system's settings. The texts are in `src-tauri/Info.plist` and `src-tauri/macos/*.lproj`.
 - **The volume's pill** (`src/lib/Volume.svelte`) opens in the transport's row, never over the video nor, but under the smallest covers, the
   pause; its place and the queue's button's, at the row's other end, are `places.ts`'s. At Home the queue's button stays in the top bar.
 - **The queue's next song is made ready before it begins** (`crates/linea-core/src/playback/ahead.rs`): its lyrics, into the
@@ -295,7 +301,7 @@ person wrote for the video, only correct their timing.
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | sheet | look | crash | audio`,
   `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`; `volume N` is what the window's speaker asks for, and
-  `fake --volume N` gives the fake player one. `--size` is a size asked for by the
+  `fake --volume N [--asks allow|deny]` gives the fake player one (with `--asks`, one the person is yet to be asked about). `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the window fits to the clip. None simulates input. `hold --before | --after | --end` makes the app's next
   resize of its window wait, as on a slow machine (`src-tauri/src/control/hold.rs`), for a test to act meanwhile, 60 s at

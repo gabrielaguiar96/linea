@@ -152,7 +152,9 @@ impl AppContext {
         let engine = Engine::start(app, ends.page.clone());
         let waits = engine.clone();
         let waits = Arc::new(move || waits.awaited());
-        Ok(Self::assemble(player_sink(app.clone(), engine.clone()), waits, &crate::settings::config_dir(), linea_media::system_source(crate::helpers::adapter_paths()), Some(engine), ends))
+        // The builds that tests drive ask the person nothing.
+        let system = linea_media::system_source(crate::helpers::adapter_paths(), cfg!(not(feature = "control")));
+        Ok(Self::assemble(player_sink(app.clone(), engine.clone()), waits, &crate::settings::config_dir(), system, Some(engine), ends))
     }
 
     /// The context over `sink` and `waits` (`YouTubePlayer::whose_wait_is_told_to`), the files in `config` and the platform's `system` source. The saved queue

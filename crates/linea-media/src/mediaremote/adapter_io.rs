@@ -4,12 +4,14 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
+use linea_core::playback::{Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 
+use super::apple_events::{takes_a_volume, MacMixer};
 use super::stream::{run_stream, spawn_adapter, StreamControl};
 use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_stream_line, process_runs, AdapterPaths, Feed, RecheckGate, SOURCE_PREFIX};
 use crate::latest::{now_ms, Latest};
 use crate::own::{is_own_session, OwnIdentity};
+use crate::volume::Kept;
 
 const PERL: &str = "/usr/bin/perl";
 /// After a seek, re-read with `get` at +0.5 s, +1.5 s and +3 s.
@@ -55,11 +57,12 @@ fn spawn_recheck(shared: Arc<Shared>) {
 /// The macOS source: the adapter's `stream`, kept in a cache.
 pub struct MediaRemoteSource {
     shared: Arc<Shared>,
+    kept: Kept<MacMixer>,
 }
 
 impl MediaRemoteSource {
-    /// `None` when the adapter is not at `paths`.
-    pub fn start(paths: AdapterPaths, own: OwnIdentity) -> Option<Arc<Self>> {
+    /// `None` when the adapter is not at `paths`. `may_ask`: the person may be asked about another app's volume.
+    pub fn start(paths: AdapterPaths, own: OwnIdentity, may_ask: bool) -> Option<Arc<Self>> {
         if !paths.present() {
             tracing::warn!("no system source: mediaremote-adapter missing at {}, {}", paths.framework.display(), paths.script.display());
             return None;
@@ -86,7 +89,13 @@ impl MediaRemoteSource {
             tracing::warn!(%error, "cannot start the mediaremote reader");
             return None;
         }
-        Some(Arc::new(Self { shared }))
+        let plays = shared.clone();
+        let who = move || {
+            let track = plays.feed.current(now_ms()).filter(|track| takes_a_volume(&track.source))?;
+            Some((i32::try_from(plays.feed.pid_of(&track)?).ok()?, track.playing))
+        };
+        let kept = Kept::start(MacMixer { may_ask }, Box::new(who));
+        Some(Arc::new(Self { shared, kept }))
     }
 }
 
@@ -111,6 +120,18 @@ impl NowPlayingSource for MediaRemoteSource {
 
     fn release(&self) -> bool {
         self.shared.feed.latest.release()
+    }
+
+    fn volume(&self) -> Option<Loudness> {
+        self.kept.volume.get()
+    }
+
+    fn ask_volume(&self) -> Option<u8> {
+        self.kept.volume.ask()
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.kept.volume.set(percent)
     }
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {

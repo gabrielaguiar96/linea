@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::cell::{BrowserCell, Seen};
 use super::report::{BrowserReport, Names};
-use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
+use crate::playback::{advanced_ms, now_ms, Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 
 /// The two clocks read the same `<video>`, the system's by way of the browser: this far apart, they are two videos.
 pub const BROWSER_MAX_SKEW_MS: u64 = 5_000;
@@ -218,8 +218,12 @@ impl NowPlayingSource for EnrichedSource {
         self.inner.release()
     }
 
-    fn volume(&self) -> Option<u8> {
+    fn volume(&self) -> Option<Loudness> {
         self.inner.volume()
+    }
+
+    fn ask_volume(&self) -> Option<u8> {
+        self.inner.ask_volume()
     }
 
     fn set_volume(&self, percent: u8) -> bool {

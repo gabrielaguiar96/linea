@@ -1,0 +1,2 @@
+/* What macOS says as it asks whether Linea may control Spotify or Apple Music (crates/linea-media/src/mediaremote/apple_events.rs). */
+"NSAppleEventsUsageDescription" = "So that the volume control in Linea can change how loud Spotify and Apple Music play.";

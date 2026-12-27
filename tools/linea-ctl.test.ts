@@ -35,6 +35,10 @@ describe("buildRequest", () => {
     expect(buildRequest(["action", "seek", "5000"]).body).toEqual({ action: "seek", positionMs: 5000 });
     expect(buildRequest(["volume", "40"])).toMatchObject({ path: "/__linea_control/volume", body: { percent: 40 } });
     expect(() => buildRequest(["volume", "loud"])).toThrow();
+    const asked = ["fake", "--title", "t", "--artist", "a", "--duration", "1", "--position", "0", "--volume", "48", "--asks"];
+    expect(buildRequest([...asked, "allow"]).body).toMatchObject({ volume: 48, asks: true });
+    expect(buildRequest([...asked, "deny"]).body).toMatchObject({ asks: false });
+    expect(() => buildRequest([...asked, "maybe"])).toThrow();
     expect(buildRequest(["action", "next"]).body).toEqual({ action: "next" });
     expect(buildRequest(["action", "previous"]).body).toEqual({ action: "previous" });
   });

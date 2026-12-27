@@ -80,13 +80,27 @@ describe("macOS bundle config", () => {
     expect(conf.bundle.macOS.entitlements).toBe("Entitlements.plist");
   });
 
-  test("Entitlements.plist holds only the JIT entitlements", () => {
+  test("Entitlements.plist holds the JIT's entitlements and the one that lets macOS ask about Spotify's volume, no more", () => {
     const path = join(TAURI, "Entitlements.plist");
     expect(existsSync(path)).toBe(true);
     expect(plistKeys(path).sort()).toEqual([
+      "com.apple.security.automation.apple-events",
       "com.apple.security.cs.allow-jit",
       "com.apple.security.cs.allow-unsigned-executable-memory",
     ]);
+  });
+
+  // Without its text macOS asks nothing and answers no for the person.
+  test("what macOS says as it asks is in the app's two languages", () => {
+    const files = JSON.parse(readFileSync(join(TAURI, "tauri.bundle-macos.conf.json.in"), "utf8")).bundle.macOS.files as Record<string, string>;
+    const said = (language: string) => {
+      const file = files[`Resources/${language}.lproj/InfoPlist.strings`]!;
+      return /^"NSAppleEventsUsageDescription" = "(.+)";$/m.exec(readFileSync(join(TAURI, file), "utf8"))?.[1];
+    };
+    expect(said("en")).toContain("Spotify and Apple Music");
+    expect(said("pt-BR")).toContain("Spotify e do Apple Music");
+    // In any other language, the app's own: English.
+    expect(readFileSync(join(TAURI, "Info.plist"), "utf8")).toContain(`<key>NSAppleEventsUsageDescription</key>\n  <string>${said("en")}</string>`);
   });
 
   test("Info.plist carries no security entitlements", () => {

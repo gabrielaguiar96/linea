@@ -195,6 +195,21 @@ repositório: o dono dela é o plano 8, Task 1 (sem ela, o AppImage não toca: e
   no iframe, decisão 7 do dono) e o `widget_referrer` chega como pedido (`https://app.linea.desktop`), sem
   `gporigin`. Antes, no Windows, a IFrame API o trocava pelo Referer da página (`http://tauri.localhost/`).
 
+## Volume de outros apps
+
+O `com.apple.security.automation.apple-events` ficou de fora da assinatura (`48e7fbb4`) porque nada no app falava com outro. Entrou
+com o controle de volume, em 2026-12-27, por decisão do dono, e serve só para isto: ler e mudar o `sound volume` do Spotify e do Apple
+Music no macOS (`crates/linea-media/src/mediaremote/apple_events.rs`), que não têm outra porta. Sem o entitlement, o hardened runtime
+nega sem perguntar; sem o `NSAppleEventsUsageDescription`, o macOS também.
+
+- **Quem pergunta é o macOS, uma vez por app, no primeiro uso do volume** (arrastar, a roda, as teclas ou o mudo). Até para ler o
+  nível é preciso a permissão: antes dela o alto-falante aparece sem nível, e nada é lido.
+- **Negada, o alto-falante some** para aquele app, e o Linea não pergunta de novo. Liberada nos Ajustes (Privacidade e Segurança,
+  Automação), volta sozinho. A resposta é do sistema, e o Linea não guarda nada dela.
+- A build de controle, a dos testes, nunca pergunta.
+- **Novos, sem origem no repo antigo:** `crates/linea-media/src/volume.rs`, `mediaremote/apple_events.rs`, `gsmtc/mixer.rs`,
+  `gsmtc/wasapi.rs` (no Windows, as sessões de áudio do app, sem permissão nenhuma) e `src-tauri/macos/*.lproj`.
+
 ## Inventário das branches nunca mergeadas (spec 7.1)
 
 São 25 branches remotas fora do master. Só 4 commits trazem correção de produto que ainda falta:
@@ -202,7 +217,7 @@ São 25 branches remotas fora do master. Só 4 commits trazem correção de prod
 | Commit | O que é | Destino |
 |---|---|---|
 | `f31057fe` | Letras: identidade corrigida no mesmo vídeo, `LyricTimingQuality`, cache v4 | **Trazer.** Fonte dos arquivos de letra (plano 1) |
-| `48e7fbb4` | Assinatura macOS: entitlements separados do `Info.plist` | **Trazer** só a config (plano 1, Task 1), sem `automation.apple-events` |
+| `48e7fbb4` | Assinatura macOS: entitlements separados do `Info.plist` | **Trazer** só a config (plano 1, Task 1), sem `automation.apple-events` (que entrou depois, em 2026-12-27, com o volume: ver "Volume de outros apps") |
 | `5fa935bc` | Fundo compartilhado do painel flutuante (`FloatingPanel.svelte`) | **Trazer** no plano da UI flutuante |
 | `3e474418` | Ação de superfície tipada (`resolveSurfaceAction`) | **Trazer só o padrão** no plano da UI; os comandos dependiam do player antigo |
 

@@ -59,6 +59,15 @@ look() {
     fi
   done
 
+  # Asking for Spotify's volume: the hardened runtime needs the entitlement, and macOS a text, in the person's language.
+  codesign -d --entitlements - --xml "$linea" 2>/dev/null | plutil -extract 'com\.apple\.security\.automation\.apple-events' raw - | grep -qx true ||
+    fail "the app may not ask to control another"
+  for language in en pt-BR; do
+    [ -n "$(plutil -extract NSAppleEventsUsageDescription raw "$contents/Resources/$language.lproj/InfoPlist.strings")" ] ||
+      fail "macOS has nothing to say in $language as it asks"
+  done
+  [ -n "$(plutil -extract NSAppleEventsUsageDescription raw "$contents/Info.plist")" ] || fail "macOS has nothing to say as it asks"
+
   sh "$HERE/guard.sh" "$linea"
 
   for binary in "$linea" "$crispasr" "$framework/MediaRemoteAdapter"; do

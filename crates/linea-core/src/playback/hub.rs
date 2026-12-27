@@ -9,7 +9,7 @@ use super::active_line::active_line_index;
 use super::ahead::{Ahead, Givers, Wanted};
 use super::auxiliary::{read, AuxPrefs, Reader, Reading};
 use super::bell::Bell;
-use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
+use super::now_playing::{now_ms, Loudness, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, Tries};
 use crate::artwork::{song_art, ArtworkProvider, PictureAhead};
 use crate::browser::{BrowserCell, BrowserState};
@@ -122,8 +122,8 @@ impl CoverOwner {
 pub struct AppState {
     pub now_playing: Option<NowPlaying>,
     pub position_ms: Option<u64>,
-    /// How loud what plays is, 0 (mute) to 100; `None` when nothing plays, or its player takes no volume from Linea.
-    pub volume: Option<u8>,
+    /// How loud what plays is; `None` when nothing plays, or its player takes no volume from Linea.
+    pub volume: Option<Loudness>,
     pub lyrics: LyricsState,
     pub active_line: Option<usize>,
     pub artwork: ArtworkState,

@@ -501,6 +501,7 @@ fn router_prefers_the_fake_while_it_has_a_track() {
 #[test]
 fn the_volume_is_the_one_of_whoever_has_the_clock() {
     use crate::player::{Queue, YouTubePlayer};
+    use Loudness::At;
     let fake = Arc::new(FakeSource::default());
     let item = serde_json::from_value(serde_json::json!({ "videoId": "a", "title": "A", "from": "innertube" })).unwrap();
     let queue = Queue { items: vec![item], current: Some(0), volume: 30, ..Queue::default() };
@@ -510,11 +511,27 @@ fn the_volume_is_the_one_of_whoever_has_the_clock() {
     assert_eq!((router.volume(), router.set_volume(50)), (None, false), "the system's player takes none");
     player.show();
     *system.track.lock().unwrap() = None;
-    assert_eq!((router.volume(), router.set_volume(50), player.volume()), (Some(30), true, Some(50)));
+    assert_eq!((router.volume(), router.set_volume(50), player.volume()), (Some(At(30)), true, Some(At(50))));
     fake.set(Some(now_playing("the cure", 0, 0, true)));
     assert_eq!((router.volume(), router.set_volume(80)), (None, false));
-    fake.plays_at(Some(10));
-    assert_eq!((router.set_volume(80), router.volume(), player.volume()), (true, Some(80), Some(50)));
+    fake.plays_at(FakeVolume::At(10));
+    assert_eq!((router.ask_volume(), router.set_volume(80), router.volume(), player.volume()), (Some(10), true, Some(At(80)), Some(At(50))));
+}
+
+#[test]
+fn a_volume_nobody_was_asked_about_is_known_only_once_the_person_uses_it() {
+    let fake = Arc::new(FakeSource::default());
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    let router = SourceRouter::new(Some(fake.clone()), None, None);
+    let unasked = |allows| fake.plays_at(FakeVolume::Unasked { at: 40, allows });
+    unasked(true);
+    assert_eq!((router.volume(), serde_json::json!(router.volume())), (Some(Loudness::Unasked), serde_json::json!("unasked")));
+    assert_eq!((router.ask_volume(), router.volume(), serde_json::json!(router.volume())), (Some(40), Some(Loudness::At(40)), serde_json::json!(40)));
+    assert_eq!((router.set_volume(70), router.volume()), (true, Some(Loudness::At(70))));
+    // They said no: the player is one that takes none.
+    unasked(false);
+    assert_eq!((router.set_volume(70), router.volume()), (false, Some(Loudness::Unasked)), "a change is no question");
+    assert_eq!((router.ask_volume(), router.volume(), router.set_volume(70)), (None, None, false));
 }
 
 #[test]
