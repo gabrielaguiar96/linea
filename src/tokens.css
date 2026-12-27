@@ -120,6 +120,12 @@ html {
   background: transparent;
 }
 
+/* The desktop rounds the window by itself, at a radius of its own, and draws its line there (COSMIC): a second corner
+   inside that one left a gap between the two. */
+html[data-framed] {
+  --panel-radius: 0px;
+}
+
 #app {
   overflow: hidden;
   border-radius: var(--panel-radius);
