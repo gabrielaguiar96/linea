@@ -91,15 +91,18 @@
   $effect(() => session.subscribe((view) => (search = view)));
   const searched = $derived(isSearch(search));
   const invites = $derived(invitation(home, update, failed !== null || searched || panel !== undefined));
-  /** What is said at the bottom has its own room there, as the song's bar has: the shelves have the rest, and an ad is over it. */
-  const said = $derived(panel === undefined && (failed !== null || home?.stillIn === true || invites !== null));
-  const foot = $derived(footOf(song !== null, said));
-  const saidAt = $derived(footOf(song !== null, false) + 16);
+  /** What is said at the bottom has its own room there, as the song's bar has, and the shelves have the rest: also under a
+   *  list, which it may not be said over, so that they are where they were once it closes. */
+  const keeps = $derived(failed !== null || home?.stillIn === true || invitation(home, update, false) !== null);
+  const foot = $derived(footOf(song !== null, keeps));
   const grid = $derived(gridOf({ width, height }, foot));
+  /** It is there to be read: a list ends above it, and an ad is over it. */
+  const said = $derived(panel === undefined && (failed !== null || home?.stillIn === true || invites !== null));
+  const saidAt = $derived(footOf(song !== null, false) + 16);
   const adAt = $derived(adBox({ width, height }, footOf(true, said)));
   $effect(() => page.keep(covered ? null : adAt, false));
   /** A list, the search's or the queue, ends above the ad: its rows have buttons as far as the edge. */
-  const listBottom = $derived(foot + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
+  const listBottom = $derived(footOf(song !== null, said) + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
   const step = $derived(grid.side + grid.gap);
   const family = $derived(scroller ? getComputedStyle(scroller).fontFamily : "sans-serif");
   const headMeasure = $derived(measureIn(family, HEAD.one));

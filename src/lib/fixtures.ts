@@ -728,7 +728,9 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-full-song": { ...HOME_BASE, name: "home-full-song", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true } },
   /** O mesmo, com o que o Início diz embaixo: tem lugar próprio, e as prateleiras ficam com o resto. */
   "home-full-update": { ...HOME_BASE, name: "home-full-update", home: { ...HOME_FULL, update: { kind: "available", version: "0.2.0" } } },
+  "home-full-update-ready": { ...HOME_BASE, name: "home-full-update-ready", home: { ...HOME_FULL, update: { kind: "ready", version: "0.2.0" } } },
   "home-full-song-update": { ...HOME_BASE, name: "home-full-song-update", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true, update: { kind: "available", version: "0.2.0" } } },
+  "home-full-song-update-ready": { ...HOME_BASE, name: "home-full-song-update-ready", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true, update: { kind: "ready", version: "0.2.0" } } },
   "home-full-list-failed": { ...HOME_BASE, name: "home-full-list-failed", home: { ...HOME_FULL, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
   "home-full-song-list-failed": { ...HOME_BASE, name: "home-full-song-list-failed", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
   "home-full-still-in": { ...HOME_BASE, name: "home-full-still-in", home: { ...HOME_FULL, stillIn: true } },

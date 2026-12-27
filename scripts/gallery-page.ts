@@ -167,6 +167,8 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "home-full-song": HOME,
   "home-full-song-360": HOME,
   "home-full-update": HOME,
+  "home-full-update-ready": HOME,
+  "home-full-song-update-ready": HOME,
   "home-full-song-update": HOME,
   "home-full-list-failed": HOME,
   "home-full-song-list-failed": HOME,

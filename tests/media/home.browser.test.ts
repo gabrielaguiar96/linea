@@ -106,7 +106,7 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
   });
 
   /** What is under the shelves of a fixture. */
-  const footIn = (fixture: string) => footOf(fixture.includes("-song"), /-(update|list-failed|still-in)$/.test(fixture));
+  const footIn = (fixture: string) => footOf(fixture.includes("-song"), /-(update|update-ready|list-failed|still-in)$/.test(fixture));
   const frame = () => browser.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
   const resize = (width: number, height: number) => browser.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   /** The Home as it is in a window of this size, once it has it. */
@@ -129,7 +129,7 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
 
   for (const language of ["pt-BR", "en-US"]) {
     // Whatever is said has the same room: a new version in every window, and the others in the narrowest, where their words are longest.
-    for (const [fixture, narrow] of ["", "-update", "-list-failed", "-still-in"].flatMap((said) => ["home-full", "home-full-song"].map((home) => [home + said, /failed|still/.test(said)] as const))) {
+    for (const [fixture, narrow] of ["", "-update", "-update-ready", "-list-failed", "-still-in"].flatMap((said) => ["home-full", "home-full-song"].map((home) => [home + said, /ready|failed|still/.test(said)] as const))) {
       test(`${fixture} in ${language}: nothing is cut in any window`, async () => {
         await open(fixture, language);
         const wrong: [string, Read][] = [];
@@ -214,6 +214,25 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
     expect(await pitchNow()).toBe(plain.pitch);
     expect(await rested(downOf)).toBeCloseTo(plain.pitch, 0);
     expect((await browser.evaluate<Read>(READ))!.half).toEqual([]);
+  });
+
+  test("the_queue_over_the_shelves_leaves_them_where_they_were_under_what_is_said", async () => {
+    await resize(712, 470);
+    await open("home-full-song-update");
+    const { covers, side, gap } = gridOf({ width: 712, height: 470 }, footOf(true, true));
+    // At the ends, which more covers and shelves in the window would bring nearer.
+    await browser.evaluate("document.querySelector('[data-home]').scrollTo({ top: 1e6, behavior: 'instant' })");
+    await browser.evaluate("document.querySelector('[data-home] .shelf').scrollTo({ left: 1e6, behavior: 'instant' })");
+    const were = [await rested(downOf), await rested(acrossOf)];
+    expect(were[1]).toBeCloseTo((10 - covers) * (side + gap), 0);
+    const queue = () => browser.evaluate("document.querySelector('[data-player-tab=queue]').click()");
+    await queue();
+    await frame();
+    expect(await browser.evaluate("!!document.querySelector('[data-regular-panel]') && !document.querySelector('[data-home-said]')")).toBe(true);
+    await queue();
+    await frame();
+    expect(await browser.evaluate("!document.querySelector('[data-regular-panel]') && !!document.querySelector('[data-home-said]')")).toBe(true);
+    expect([await rested(downOf), await rested(acrossOf)]).toEqual(were);
   });
 
   test("small_steps_with_a_pause_are_not_carried_off_and_end_on_a_whole_shelf", async () => {

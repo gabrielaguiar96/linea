@@ -320,6 +320,8 @@ export const SHOTS: Shot[] = [
   { fixture: "home-full-song", width: 360, height: 600, group: "home", tones: ["dark"], check: true, name: "home-full-song-360", optics: BAR },
   { fixture: "home-full-update", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-full-song-update", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-full-update-ready", width: 420, height: 600, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-full-song-update-ready", width: 360, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-full-list-failed", width: 420, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-full-song-list-failed", width: 360, height: 600, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-full-still-in", width: 360, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
