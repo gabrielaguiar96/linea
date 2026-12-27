@@ -11,6 +11,7 @@ import { WIDE_SIZE } from "../../src/lib/design";
 import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
 import { startLyricsFake, THE_CURE } from "./lyrics-fake";
+import { invoked, placedOnScreen } from "./screen-place";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -18,7 +19,7 @@ const ctlOk = okWith(ctl);
 const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
 
 type Size = { width: number; height: number };
-type Node = { shell?: string; window?: number; window_properties?: { class: string }; geometry: Size; nodes: Node[]; floating_nodes: Node[] };
+type Node = { shell?: string; window?: number; window_properties?: { class: string }; rect: Size & { x: number; y: number }; geometry: Size; nodes: Node[]; floating_nodes: Node[] };
 
 function said(command: string[]): string {
   const { exitCode, stdout, stderr } = Bun.spawnSync(command);
@@ -93,6 +94,23 @@ describe.if(process.env.LINEA_E2E_WAYLAND === "1")("the window on a Wayland desk
   test("the_strip_on_a_video_never_goes_there", async () => {
     await until(async () => ((await ctl("state")).output as { browser: { attachBlocked: string | null } | null }).browser?.attachBlocked === "platform");
   });
+
+  // COSMIC puts no window where it asks to be, and takes the asking for the size the window had: two columns by the screen's
+  // edge went back to one.
+  test("a_window_that_grows_past_the_screens_edge_is_never_asked_to_move", async () => {
+    const { rect, geometry } = onDesktop();
+    const screen = (JSON.parse(said(["swaymsg", "-t", "get_outputs", "-r"])) as { rect: Size }[])[0].rect;
+    try {
+      said(["swaymsg", "[class=Linea]", "move", "absolute", "position", String(screen.width - geometry.width), "0"]);
+      // The page of the app has to see it there: it is what says how far past the edge the window would go.
+      await until(async () => (await placedOnScreen(evaluate)).window.x === screen.width - geometry.width);
+      const way = await invoked<{ by: [number, number]; size: Size }>(evaluate, "stretch_window", { content: geometry, to: { ...WIDE_SIZE } });
+      expect(way).toMatchObject({ by: [0, 0], size: { width: WIDE_SIZE.width } });
+    } finally {
+      await invoked(evaluate, "resize_window", { width: geometry.width, height: geometry.height });
+      said(["swaymsg", "[class=Linea]", "move", "absolute", "position", String(rect.x), String(rect.y)]);
+    }
+  }, HANG);
 
   test("every_form_has_the_size_the_app_gives_it_and_the_frame_goes_with_the_content", async () => {
     const one = onDesktop().geometry;

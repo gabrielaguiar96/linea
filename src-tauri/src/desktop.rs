@@ -17,6 +17,11 @@ pub struct Desktop {
     /// the window draws. The page then rounds nothing, and the window says where its content ends (`outline`). COSMIC does
     /// (`clip_floating_windows`, on by default).
     pub frames: bool,
+    /// A window that asks for a place goes there. No Wayland one can ask; and COSMIC never gives an X11 one the place, but takes the
+    /// asking for a change of size, to the one of the last picture the window gave it (`configure_request`, cosmic-comp 2a9fa03):
+    /// asked just after a size, before the first picture of it, a place undoes that size (measured: two columns that went back to
+    /// the width of one).
+    pub places: bool,
 }
 
 /// The session's own word, by the variables it gives. `GDK_BACKEND` is where a person, or a session, says what GTK's programs
@@ -26,7 +31,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Desktop {
     let allowed = given("GDK_BACKEND").is_none_or(|list| list.split(',').any(|backend| backend == "x11" || backend == "*"));
     let x11 = given("DISPLAY").is_some() && allowed;
     let cosmic = given("XDG_CURRENT_DESKTOP").is_some_and(|names| names.split(':').any(|name| name.eq_ignore_ascii_case("COSMIC")));
-    Desktop { x11, wayland: given("WAYLAND_DISPLAY").is_some(), frames: cosmic }
+    Desktop { x11, wayland: given("WAYLAND_DISPLAY").is_some(), frames: cosmic, places: x11 && !cosmic }
 }
 
 static DESKTOP: LazyLock<Desktop> = LazyLock::new(|| read(|name| std::env::var(name).ok()));
@@ -65,9 +70,9 @@ mod tests {
     #[test]
     fn an_x_server_is_used_wherever_there_is_one() {
         let cosmic = [("DISPLAY", ":1"), ("WAYLAND_DISPLAY", "wayland-1"), ("GDK_BACKEND", "wayland,x11"), ("XDG_CURRENT_DESKTOP", "COSMIC")];
-        assert_eq!(of(&cosmic), Desktop { x11: true, wayland: true, frames: true });
-        assert_eq!(of(&[("DISPLAY", ":0"), ("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")]), Desktop { x11: true, wayland: true, frames: false });
-        assert_eq!(of(&[("DISPLAY", ":0")]), Desktop { x11: true, wayland: false, frames: false });
+        assert_eq!(of(&cosmic), Desktop { x11: true, wayland: true, frames: true, places: false });
+        assert_eq!(of(&[("DISPLAY", ":0"), ("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")]), Desktop { x11: true, wayland: true, frames: false, places: true });
+        assert_eq!(of(&[("DISPLAY", ":0")]), Desktop { x11: true, wayland: false, frames: false, places: true });
         // The AppImage's own start says so.
         assert!(of(&[("DISPLAY", ":0"), ("GDK_BACKEND", "x11")]).x11);
         assert!(of(&[("DISPLAY", ":0"), ("GDK_BACKEND", "wayland,*")]).x11);
@@ -75,9 +80,9 @@ mod tests {
 
     #[test]
     fn without_one_or_where_gtk_was_told_wayland_alone_it_is_wayland() {
-        assert_eq!(of(&[("WAYLAND_DISPLAY", "wayland-1"), ("GDK_BACKEND", "wayland,x11"), ("XDG_CURRENT_DESKTOP", "COSMIC")]), Desktop { x11: false, wayland: true, frames: true });
+        assert_eq!(of(&[("WAYLAND_DISPLAY", "wayland-1"), ("GDK_BACKEND", "wayland,x11"), ("XDG_CURRENT_DESKTOP", "COSMIC")]), Desktop { x11: false, wayland: true, frames: true, places: false });
         assert!(!of(&[("DISPLAY", ""), ("WAYLAND_DISPLAY", "wayland-1")]).x11);
         let told = of(&[("DISPLAY", ":1"), ("WAYLAND_DISPLAY", "wayland-1"), ("GDK_BACKEND", "wayland"), ("XDG_CURRENT_DESKTOP", "COSMIC")]);
-        assert_eq!(told, Desktop { x11: false, wayland: true, frames: true });
+        assert_eq!(told, Desktop { x11: false, wayland: true, frames: true, places: false });
     }
 }

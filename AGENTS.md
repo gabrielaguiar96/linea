@@ -232,7 +232,8 @@ person wrote for the video, only correct their timing.
   there is a `DISPLAY`, a Wayland desktop's XWayland too, unless `GDK_BACKEND` leaves X11 out (`wayland` alone). COSMIC tells every
   Wayland window that floats that it is tiled, and GTK 3 then never changes its size. COSMIC also frames every window (round
   corners, a line, a shadow): there the page rounds nothing of its own (`data-framed`), and while a change of form has the window
-  bigger than what it shows, `outline.rs` says at each drawing where the content ends. The others are told nothing. At a scale
+  bigger than what it shows, `outline.rs` says at each drawing where the content ends. The others are told nothing. And it puts no
+  window where it asks to be, but takes the asking for the size the window had: there none is asked to move (`Desktop::places`). At a scale
   that is not whole X11 gives the whole one under it: Linea is drawn smaller than asked for, and never zoomed and cut.
 - **What plays is the YouTube Music page** (`src-tauri/src/ytmusic/`), a second webview of the `main` window: `page.js`
   runs in it and takes orders from Rust alone, `driver.rs` decides, `place.rs` says when it may be seen. The page of the
