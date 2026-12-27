@@ -247,8 +247,8 @@ shootVolume() {
   shoot "$1-open" 1
   ctl eval "(document.querySelector('[data-volume]').dispatchEvent(new PointerEvent('pointerleave')), '')" >/dev/null
 }
-ctl volume 62 >/dev/null
 playFirst
+ctl volume 62 >/dev/null # of what plays: with nothing playing there is no volume to change
 ctl click "[data-action=oneColumn]" >/dev/null
 waitSize 600 600 # out of the mini-player, as above, and with nothing on its way
 waitSurface column
