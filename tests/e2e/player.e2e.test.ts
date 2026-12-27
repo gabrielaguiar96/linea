@@ -450,7 +450,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await inForm("one");
       await ctlOk("volume", "40");
       await is(40);
-      // As far as the pointer over the icon goes: the pill opens, and whichever button it goes over leaves.
+      // As far as the pointer over the icon goes: the pill opens, and a button that it goes over leaves.
       const over = (name: string) => evaluate(`(() => { document.querySelector('[data-volume]').dispatchEvent(new PointerEvent('${name}')); return ''; })()`);
       const key = (at: string, name: string, more = "{}") => evaluate(`(() => { document.querySelector('${at}').dispatchEvent(new KeyboardEvent('keydown', { key: '${name}', bubbles: true, cancelable: true, ...${more} })); return ''; })()`);
       await over("pointerenter");
@@ -466,7 +466,13 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
             return JSON.stringify({ leaves: document.querySelectorAll('.covered').length, wide: pill.width > 100, under: under.map((icon) => icon.closest('button').dataset.action ?? icon.closest('button').ariaLabel) });
           })()`),
         ) as { leaves: number; wide: boolean; under: string[] };
-      expect(await until(async () => Bun.deepEquals(await underPill(), { leaves: 1, wide: true, under: [] }))).toBe(true);
+      const pillIs = async (leaves: number) => {
+        await until(async () => Bun.deepEquals(await underPill(), { leaves, wide: true, under: [] }), 5_000);
+        expect(await underPill()).toEqual({ leaves, wide: true, under: [] });
+      };
+      await pillIs(0); // there is room for all
+      await sized(400, 560);
+      await pillIs(1);
       await key("[data-volume] [role=slider]", "ArrowUp");
       await is(45);
       await ctlOk("click", "[data-action=mute]");
@@ -476,6 +482,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await over("pointerleave");
       expect(await until(async () => !(await there("[data-volume-open]")))).toBe(true);
       expect((await underPill()).leaves).toBe(0);
+      await sized(FORMS.one.size.width, FORMS.one.size.height);
       // From anywhere in the window.
       await key("body", "ArrowDown", process.platform === "darwin" ? "{ metaKey: true }" : "{ ctrlKey: true }");
       await is(40);
