@@ -290,10 +290,22 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("Home whole, from a column dragged smaller", async () => (await sized()) === [HOME_SIZE.width, HOME_SIZE.height].join("x"), 10_000);
     await ctlOk("click", "[data-action=backToSong]");
     await until("the column as it was dragged", async () => (await surface()) === "column" && (await sized()) === "500x540", 10_000);
-    await ctlOk("window", "--drag", "600x600");
     // Let go of, and kept.
     const saved = join(process.env.LINEA_CONFIG_DIR!, "settings.json");
-    await until("the column's size kept", async () => JSON.stringify(JSON.parse(readFileSync(saved, "utf8")).lastColumnSize) === "[600,600]", 10_000);
+    const kept = (size: string) => until(`the column's ${size} kept`, async () => JSON.parse(readFileSync(saved, "utf8")).lastColumnSize?.join("x") === size, 10_000);
+    await ctlOk("window", "--drag", "560x580");
+    await kept("560x580");
+    // Also with the window just there, and the page not told yet.
+    await home();
+    await ctlOk("hold", "--after");
+    await ctlOk("click", "[data-action=backToSong]");
+    await until("the column's size given", async () => ((await ctlOk("hold")) as { resizeHeld: boolean }).resizeHeld);
+    expect(await sized()).toBe("560x580");
+    await ctlOk("window", "--drag", "600x600");
+    await ctlOk("hold", "--end");
+    await kept("600x600");
+    const drawn = () => evaluate("(() => { const at = document.getElementById('linea').getBoundingClientRect(); return `${at.width}x${at.height}`; })()");
+    await until("the column drawn as it was dragged", async () => (await surface()) === "column" && (await drawn()) === "600x600", 10_000);
     await ctlOk("click", "[data-action=twoColumns]");
     await until("the clip's screen", async () => (await surface()) === "youtube");
     await home();

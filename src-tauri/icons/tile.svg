@@ -1,0 +1,13 @@
+<!-- The mark on a tile with no margins: Windows, Linux, and the browsers' small ones, where the Mac's would come out smaller
+     than the icons beside it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Linea</title>
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#4667F6"/>
+      <stop offset="1" stop-color="#1A2BBD"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="976" height="976" rx="222" fill="url(#ground)"/>
+  <path d="M179.9 794.9C261.9 794.9 335.7 778.5 425.9 663.7C524.3 540.7 614.5 442.3 614.5 343.9C614.5 270.1 573.5 229.1 516.1 229.1C425.9 229.1 376.7 376.7 376.7 565.3C376.7 721.1 442.3 794.9 565.3 794.9C663.7 794.9 753.9 794.9 844.1 794.9" fill="none" stroke="#FFFFFF" stroke-width="98" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -7,7 +7,7 @@
  */
 
 import type { Account, HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
-import type { Offer, Scene, Shown } from "../onboarding/onboarding";
+import { demoView, type Offer, songFrom, songLines } from "../onboarding/onboarding";
 import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
 import { instrumentalDisplayLines } from "./instrumental";
@@ -236,8 +236,8 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home" | "attached";
   /** O Início, sem rede. */
   home?: HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice };
-  /** A primeira abertura sobre o Início: uma cena dela, parada, no instante `ms` da música. */
-  onboarding?: { scene: Scene; shown?: Shown; ms?: number; offer?: Offer; account?: Account };
+  /** A primeira abertura: a marca, parada no instante `ink`, ou "Seus players" no lugar da letra. */
+  onboarding?: { ink?: number; places?: boolean; offer?: Offer; account?: Account };
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -445,6 +445,12 @@ const HOME_SHELVES: HomeState = {
 const HOME_GRID = { title: "Seleção rápida", items: HOME_SHELVES.shelves[0].items.map((item) => ({ ...item, detail: "" })) };
 const HOME_BASE: Omit<PfbFixture, "name"> = { ...BASE, cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "home", home: HOME_SHELVES };
 
+/** A música da primeira abertura, no verso `verse`, cantado até a metade. */
+const DEMO_LINES = songLines("pt-BR") as FixtureLine[];
+const demoAt = (verse: number) => ({ currentLineId: DEMO_LINES[verse].id, positionMs: DEMO_LINES[verse].timestampMs + 1_000 });
+const DEMO_SONG = demoView("pt-BR", DEMO_LINES, "", songFrom(0));
+const DEMO_BASE: Omit<PfbFixture, "name"> = { ...BASE, cover: COVERS.dark, title: DEMO_SONG.title!, artist: DEMO_SONG.artist!, lines: DEMO_LINES, durationMs: DEMO_SONG.clock!.durationMs, ...demoAt(2) };
+
 export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** Tocando, na coluna (tela 1, 380×600): a letra grande à esquerda e o bloco de baixo. */
   "playing-column": { ...BASE, name: "playing-column", cover: COVERS.dark },
@@ -621,16 +627,18 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
   "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },
   "home-loading": { ...HOME_BASE, name: "home-loading", home: { ...HOME_SHELVES, shelves: [] } },
-  "onboarding-mark": { ...HOME_BASE, name: "onboarding-mark", onboarding: { scene: "mark" } },
-  "onboarding-lyric": { ...HOME_BASE, name: "onboarding-lyric", onboarding: { scene: "lyric", ms: 8_900 } },
-  "onboarding-one": { ...HOME_BASE, name: "onboarding-one", onboarding: { scene: "forms", shown: "one", ms: 8_900 } },
-  "onboarding-two": { ...HOME_BASE, name: "onboarding-two", onboarding: { scene: "forms", shown: "two", ms: 8_900 } },
-  "onboarding-bar": { ...HOME_BASE, name: "onboarding-bar", onboarding: { scene: "forms", shown: "bar", ms: 8_900 } },
-  "onboarding-strip": { ...HOME_BASE, name: "onboarding-strip", onboarding: { scene: "forms", shown: "strip", ms: 8_900, offer: "new" } },
-  "onboarding-places": { ...HOME_BASE, name: "onboarding-places", onboarding: { scene: "places" } },
+  /** A primeira abertura: a marca, a linha que ela vira e se abre, a música do Linea em cada forma e "Seus players". */
+  "onboarding-mark": { ...DEMO_BASE, name: "onboarding-mark", surface: "twoColumn", onboarding: { ink: 2_000 } },
+  "onboarding-line": { ...DEMO_BASE, name: "onboarding-line", surface: "twoColumn", onboarding: { ink: 3_050 } },
+  "onboarding-opens": { ...DEMO_BASE, name: "onboarding-opens", surface: "twoColumn", onboarding: { ink: 3_960 } },
+  "onboarding-two": { ...DEMO_BASE, name: "onboarding-two", surface: "twoColumn", onboarding: {} },
+  "onboarding-one": { ...DEMO_BASE, name: "onboarding-one", surface: "oneColumn", ...demoAt(3), onboarding: {} },
+  "onboarding-bar": { ...DEMO_BASE, name: "onboarding-bar", surface: "dock", ...demoAt(4), onboarding: {} },
+  "onboarding-places": { ...DEMO_BASE, name: "onboarding-places", surface: "twoColumn", ...demoAt(8), onboarding: { places: true } },
+  "onboarding-places-one": { ...DEMO_BASE, name: "onboarding-places-one", surface: "oneColumn", ...demoAt(8), onboarding: { places: true, offer: "new" } },
   /** Com a extensão na loja, e a conta já conectada. */
-  "onboarding-places-store": { ...HOME_BASE, name: "onboarding-places-store", onboarding: { scene: "places", offer: "new", account: "in" } },
-  "onboarding-play": { ...HOME_BASE, name: "onboarding-play", onboarding: { scene: "play", ms: 700 } },
+  "onboarding-places-store": { ...DEMO_BASE, name: "onboarding-places-store", surface: "twoColumn", ...demoAt(8), onboarding: { places: true, offer: "new", account: "in" } },
+  "onboarding-sheet": { ...DEMO_BASE, name: "onboarding-sheet", surface: "twoColumn", ...demoAt(8), signIn: "opening", onboarding: { places: true } },
   idle: { ...BASE, name: "idle", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle" },
   "idle-extension": { ...BASE, name: "idle-extension", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle", invited: true },
   /** Sem letra (tela 6, 320×528): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */

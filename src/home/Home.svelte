@@ -41,7 +41,6 @@
     onPlayed,
     onSong,
     onAccount,
-    onCovers,
     onSignOut,
     onPlayPause,
     onPrevious,
@@ -66,8 +65,6 @@
     onSong: () => void;
     /** Whose Home it is, whenever that changes: the way in or out is in the window's bar. */
     onAccount: (account: Account) => void;
-    /** The first covers there are, whenever they change. */
-    onCovers?: (urls: readonly string[]) => void;
     onSignOut: () => void;
     onPlayPause: () => void;
     onPrevious: () => void;
@@ -110,10 +107,6 @@
     return () => {
       cancelled = true;
     };
-  });
-  $effect(() => {
-    const urls = (home?.shelves ?? []).flatMap((shelf) => shelf.items.flatMap((item) => item.thumbnailUrl ?? []));
-    onCovers?.(urls.slice(0, 3));
   });
   /** The list whose songs are on their way, and the one that did not open. */
   let opening = $state<string | null>(null);
@@ -336,7 +329,7 @@
 
 {#if song}
   <div class="song" style:height="{HOME.bar}px" data-home-song>
-    <div class="song__progress"><ProgressBar positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
+    <div class="song__progress"><ProgressBar song={`${song.title}\n${song.artist}`} positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
     <button class="song__back" type="button" aria-label="{t('backToSong')}: {song.title}" title={t("backToSong")} data-action="backToSong" onclick={onSong}>
       <span class="song__cover">{#if song.cover}<img src={song.cover} alt="" />{:else}<StrokeIcon name="note" size={20} />{/if}</span>
       <span class="song__text"><b data-contrast="meta">{song.title}</b><span data-contrast="meta">{song.artist}</span></span>

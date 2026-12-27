@@ -85,9 +85,10 @@ person wrote for the video, only correct their timing.
   LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:17911 \
     LINEA_NETEASE_URL=http://127.0.0.1:17911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
   ```
-- The first opening (`src/onboarding/`) is over Home until `onboarded` is in `settings.json`. Every runner seeds
-  `{"onboarded":true}` in the config it makes, so the suites start on the app's own screens; the tests of the opening
-  start apps that never had it. An app with an empty config shows it.
+- The first opening (`src/onboarding/`) is the window itself, with a song of Linea's own (`demo` in `App.svelte`: no player
+  hears of it and none of its settings are kept), until `onboarded` is in `settings.json`; with a song on already, only its
+  mark is. Every runner seeds `{"onboarded":true}` in the config it makes, so the suites start on the app's own screens;
+  the tests of the opening start apps that never had it. An app with an empty config shows it.
 - Linea's Home (`src/home/`, `src-tauri/src/ytmusic/home.rs`), which the app opens on with nothing playing: its shelves are
   YouTube Music's, asked for by the page. Its own app instance; the runners give a run that names no page an address
   where nothing answers, so that no test fills it from the real one. `LINEA_E2E_HOME=1` selects its suite:
@@ -373,8 +374,9 @@ person wrote for the video, only correct their timing.
   `stage-windows.ps1`), and one that looks at the result (`verify-macos.sh`, `verify-linux.sh`, `verify-windows.ps1`).
   The Linux ones also open and play in a clean container (`verify-linux-clean.sh`, needs docker). The least Linux is Ubuntu
   24.04 or Debian 13.
-- **Icons**: the two drawings are `src-tauri/icons/app-icon.svg` and `menu-bar.svg` (macOS's menu bar never has the app's icon);
-  `sh scripts/release/make-icons.sh` writes all the others from them.
+- **Icons**: the mark is one line that turns into a written L. Its three drawings are in `src-tauri/icons`: `app-icon.svg` (the
+  Mac's), `tile.svg` (with no margins: the other systems' and the browsers' small ones) and `menu-bar.svg` (the shape alone).
+  `sh scripts/release/make-icons.sh` writes all the others from them, the extension's too.
 - **Updates** (`src-tauri/src/update/`, `app_exit.rs`): found and downloaded by themselves, installed only as the app ends, by
   the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. The window says it on the Home of
   Linux alone (`notice.rs`): what is only told, and what waits where no tray can end the app. Every way out of the app goes

@@ -5,9 +5,9 @@
 /// (`scripts/ports.test.ts`).
 pub const BRIDGE_PORT: u16 = 17931;
 pub const MAX_BODY_BYTES: usize = 16_384;
-/// The extension's id in Chrome, which comes from the public `key` of `extension/manifest.json`. The Edge store gives its
-/// own, which joins it here once there is one.
-pub const EXTENSION_ORIGINS: &[&str] = &["chrome-extension://knllgekikelfkmejimajgamkgbailjpm"];
+/// The extension's id in the Chrome Web Store, and in any Chrome it is loaded in from here: it comes from the public `key` of
+/// `extension/manifest.json`, which is the store item's. The Edge store gives its own, which joins it here once there is one.
+pub const EXTENSION_ORIGINS: &[&str] = &["chrome-extension://cojppmhjacgllgoflabpgbdegeajbjjk"];
 
 /// What a request says of itself, before its body.
 #[derive(Debug, Clone, Copy)]

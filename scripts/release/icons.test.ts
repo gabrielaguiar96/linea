@@ -1,4 +1,4 @@
-// The packages' icons are Linea's, on nothing: a ground of any color is a square in the Dock and in the taskbar.
+// The packages' icons, and the extension's, are Linea's, on nothing: a ground of any color is a square in the Dock and in the taskbar.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,17 +46,16 @@ function images(file: string): Image[] {
 
 test("every_icon_is_lineas_on_nothing", () => {
   expect(conf.bundle.icon.length).toBeGreaterThan(3);
-  for (const file of [...conf.bundle.icon, "icons/icon.png"]) {
+  for (const file of [...conf.bundle.icon, "icons/icon.png", ...[16, 32, 48, 128].map((size) => `../extension/icons/icon-${size}.png`)]) {
     const all = images(file);
     expect(all.length).toBeGreaterThan(0);
     for (const { size, at } of all) {
       const said = `${file}, ${size}`;
       expect([said, at(0, 0)[3], at(0.999, 0)[3]]).toEqual([said, 0, 0]);
-      // The dark tile, and on it the line that plays.
-      const [tile, line] = [at(0.5, 0.2), at(0.35, 0.5)];
-      expect([said, tile[3], Math.max(...tile.slice(0, 3)) < 60]).toEqual([said, 255, true]);
-      // (Thinner than a pixel at 16, it is still the blue of the tile.)
-      expect([said, line[2] > 80 && line[2] > 1.5 * line[0]]).toEqual([said, true]);
+      // The blue tile, and across it the white foot of the L.
+      const [tile, foot] = [at(0.22, 0.3), Array.from({ length: size }, (_, y) => at(0.65, y / size)[0])];
+      expect([said, tile[3], tile[2] > 150 && tile[2] > 2 * tile[0]]).toEqual([said, 255, true]);
+      expect([said, Math.max(...foot) > 200]).toEqual([said, true]);
     }
   }
 });
@@ -67,5 +66,6 @@ test("the_menu_bar_has_a_shape_of_one_color", () => {
   expect(size).toBe(36);
   const seen = Array.from({ length: size * size }, (_, i) => at((i % size) / size, Math.floor(i / size) / size));
   expect(seen.filter(([r, g, b, a]) => a > 0 && r + g + b > 0)).toEqual([]);
-  expect([at(0, 0)[3], at(0.5, 8 / 36)[3]]).toEqual([0, 255]);
+  // The foot of the L.
+  expect([at(0, 0)[3], at(0.65, 30.5 / 36)[3]]).toEqual([0, 255]);
 });
