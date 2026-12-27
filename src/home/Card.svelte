@@ -51,7 +51,7 @@
     {#if cover}<img class:comes src={cover} alt="" draggable="false" />{:else if cover === null}<StrokeIcon name="note" size={32} strokePx={EMPTY_COVER.strokePx} />{/if}
     {#if opening}<i class="card__wait"></i>{/if}
   </span>
-  <span class="card__title" style="font-size:{WORDS[type].title.px}px;line-height:{WORDS[type].title.line}px;margin-top:{SHELF.under}px;-webkit-line-clamp:{words.titleLines}" data-contrast="meta">{words.title}</span>
+  <span class="card__title" dir="auto" style="font-size:{WORDS[type].title.px}px;line-height:{WORDS[type].title.line}px;margin-top:{SHELF.under}px;-webkit-line-clamp:{words.titleLines}" data-contrast="meta">{words.title}</span>
   {#if words.names.length > 0}
     <span class="card__detail" style="font-size:{WORDS[type].detail.px}px;line-height:{WORDS[type].detail.line}px" data-contrast="meta"><Names {words} /></span>
   {/if}
@@ -126,6 +126,7 @@
   }
   .card__title {
     display: -webkit-box;
+    text-align: left;
     overflow: hidden;
     font-weight: 600;
     overflow-wrap: anywhere;

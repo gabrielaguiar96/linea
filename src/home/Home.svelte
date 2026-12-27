@@ -314,7 +314,7 @@
           {@const long = !headFits(shelf.title, span - (turns ? TURNS : 0))}
           <section class:whole={!turns} style:width={turns ? "100%" : `${span}px`}>
             <header>
-              <h2 class:long style="font-size:{HEAD[long ? 'two' : 'one'].px}px;line-height:{HEAD[long ? 'two' : 'one'].line}px" title={shelf.title} data-contrast="meta">{shelf.title}</h2>
+              <h2 class:long dir="auto" style="font-size:{HEAD[long ? 'two' : 'one'].px}px;line-height:{HEAD[long ? 'two' : 'one'].line}px" title={shelf.title} data-contrast="meta">{shelf.title}</h2>
               {#if turns}
                 <!-- The arrow keys go everywhere: these are the mouse's. -->
                 <button class="turn" type="button" tabindex="-1" aria-label={t("showPrevious")} title={t("showPrevious")} onclick={(event) => turn(event, -1)}><StrokeIcon name="previousPage" contrast="control" /></button>
@@ -451,6 +451,7 @@
     min-width: 0;
     margin: 0;
     font-weight: 650;
+    text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

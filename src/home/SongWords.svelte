@@ -15,7 +15,7 @@
 </script>
 
 <span class="words" bind:clientWidth={width}>
-  <b style="font-size:{WORDS[type].title.px}px;line-height:{WORDS[type].title.line}px;-webkit-line-clamp:{words.titleLines}" data-contrast="meta">{words.title}</b>
+  <b dir="auto" style="font-size:{WORDS[type].title.px}px;line-height:{WORDS[type].title.line}px;-webkit-line-clamp:{words.titleLines}" data-contrast="meta">{words.title}</b>
   {#if words.names.length > 0}
     <span style="font-size:{WORDS[type].detail.px}px;line-height:{WORDS[type].detail.line}px" data-contrast="meta"><Names {words} /></span>
   {/if}
@@ -29,6 +29,7 @@
   }
   b {
     display: -webkit-box;
+    text-align: left;
     overflow: hidden;
     font-weight: 600;
     overflow-wrap: anywhere;

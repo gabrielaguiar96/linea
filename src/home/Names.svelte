@@ -6,12 +6,16 @@
 </script>
 
 {#if words.nameLines > words.names.length}
-  <span class="broken" style:-webkit-line-clamp={words.nameLines}>{words.names[0]}</span>
+  <span class="broken" dir="auto" style:-webkit-line-clamp={words.nameLines}>{words.names[0]}</span>
 {:else}
-  {#each words.names as line, at (at)}<span class="line">{line}</span>{/each}
+  {#each words.names as line, at (at)}<span class="line" dir="auto">{line}</span>{/each}
 {/if}
 
 <style>
+  /* Each in its own script's direction, for its commas, and all from the cover's left. */
+  span {
+    text-align: left;
+  }
   .broken {
     display: -webkit-box;
     overflow: hidden;
