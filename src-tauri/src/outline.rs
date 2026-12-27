@@ -16,8 +16,8 @@ thread_local! {
     static CONTENT: Cell<Option<Content>> = const { Cell::new(None) };
     /// What was last said to be past it, at the right and at the foot.
     static SAID: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
-    /// What was, when the window asked for another size, until it has it.
-    static HELD: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+    /// The window's size and what was past its content, when it asked for another size, until it has it.
+    static HELD: Cell<Option<Held>> = const { Cell::new(None) };
 }
 
 /// The page says a step before it draws it, and what the compositor has by then is of a step or more before: the border goes
@@ -58,14 +58,15 @@ pub fn watch(main: &tauri::WebviewWindow) {
     // this same turn, so that the two go together, and draws nothing until the window has the size, and until then what is seen is the drawing from before.
     window.connect_check_resize(|window| {
         if let Some(surface) = window.window().filter(|_| CONTENT.get().is_some()) {
-            HELD.set(Some(SAID.get()));
+            HELD.set(Some(((surface.width(), surface.height()), SAID.get())));
             say(&surface, (0, 0));
         }
     });
     // The compositor has the size by now, and shows the drawing from before until there is one of that size.
-    window.connect_configure_event(|window, _| {
+    window.connect_configure_event(|window, event| {
         if let (Some(held), Some(surface)) = (HELD.take().filter(|_| CONTENT.get().is_some()), window.window()) {
-            say_now(&surface, held);
+            let (width, height) = event.size();
+            say_now(&surface, until_drawn(held, (width as i32, height as i32)));
         }
         false
     });
@@ -99,6 +100,17 @@ fn say_now(surface: &gtk::gdk::Window, past: (i32, i32)) {
     surface.display().flush();
 }
 
+/// A window's size, and what was past its content at the right and at the foot.
+type Held = ((i32, i32), (i32, i32));
+
+/// What to say from when the window has the size `now` until it is drawn at it: what was, as the drawing from before is what is
+/// seen; and never more than is past that content in the new size, whose drawing may come first: past all of the window, the
+/// compositor shows none of it.
+fn until_drawn((size, past): Held, now: (i32, i32)) -> (i32, i32) {
+    let side = |size: i32, past: i32, now: i32| past.min(now - (size - past)).max(0);
+    (side(size.0, past.0, now.0), side(size.1, past.1, now.1))
+}
+
 /// How much of a window of size `surface` is past `content`, at its right and at its foot. A part of a pixel is content.
 fn beyond(surface: (i32, i32), content: Size) -> (i32, i32) {
     let past = |has: i32, content: f64| (has - content.ceil() as i32).max(0);
@@ -122,6 +134,15 @@ pub fn set(window: &Window, content: Option<Size>) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn until_a_new_size_is_drawn_what_was_past_the_content_never_passes_the_window() {
+        // To the bar, whose 70 px have none of the 530 past them; and as it grows, what is seen is still all of the old one.
+        assert_eq!(until_drawn(((600, 600), (0, 530)), (600, 70)), (0, 0));
+        assert_eq!(until_drawn(((600, 600), (0, 0)), (820, 600)), (0, 0));
+        assert_eq!(until_drawn(((820, 600), (220, 0)), (960, 600)), (220, 0));
+        assert_eq!(until_drawn(((820, 600), (220, 0)), (700, 600)), (100, 0));
+    }
 
     #[test]
     fn what_the_content_does_not_reach_is_past_it() {

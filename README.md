@@ -99,7 +99,8 @@ Google's and YouTube's sites left in Linea.
   timing they came with, or show with none.
 - Some songs have no lyrics in any of the sources. Linea never makes them up from the audio.
 - On Linux with Wayland, Linea's window runs under XWayland, where your desktop has it. Whether it stays above the others is up
-  to your desktop: COSMIC lets no window of XWayland do so.
+  to your desktop: COSMIC lets no window of XWayland do so. At a scale that is not whole, such as 150%, Linea is drawn smaller
+  than the other windows.
 - There is no version for Intel Macs, or for Windows and Linux on ARM.
 
 ## Development
