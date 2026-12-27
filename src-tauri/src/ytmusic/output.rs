@@ -2,20 +2,24 @@
 //!
 //! **What goes wrong.** PipeWire's PulseAudio server (`pipewire-pulse`, 1.0.5 and every one before it) counts what a stream
 //! has played in its main loop, told by its audio thread through a queue of 32 KB. With the main loop stopped for longer than
-//! the queue holds (0.3 s with a quantum of 64: a disk or a memory with too much to do), what does not fit is lost from the
-//! count for good. GStreamer's sink, WebKit's here, says at which sample of the stream each piece goes, by that count: every
+//! the queue holds (some 200 pieces of all that plays: 0.27 s with a quantum of 64, and half of it with another program heard
+//! too; a disk or a memory with too much to do stops it as long), what does not fit is lost from the count for good. GStreamer's sink, WebKit's here, says at which sample of the stream each piece goes, by that count: every
 //! piece goes from then on to where the server has already been. The page's clock runs, and nothing is heard, until the stream
 //! is flushed or another one is made: pausing does neither, and a seek flushes it.
 //!
 //! **What is done.** The page cannot see it: its clock is right again, and the sound it decodes is there. So the server is
 //! asked something every [`ASKED_EVERY`] while the page plays. One that answers late ([`LATE`]), or that went, is in
-//! [`Rule::Doubt`]: once it answers in time, what comes out of the page's own stream is listened to, for [`LISTENS`]. With not
+//! [`Rule::Doubt`], which costs nothing to a song that is heard: once it answers in time, what comes out of the page's own stream is listened to, for [`LISTENS`]. With not
 //! one sample in it the page puts its song anew in the output, at the same place (`page.js`, `anew`), and is listened to again,
 //! for as long as the stop took besides: GStreamer's clock ran on through the stop, never goes back, and holds the song still
 //! until the stream comes to where it was (5.6 s after a stop of 6).
 //!
-//! So a silence of the song's own is nothing to it: the server answers. Nor is a song that is paused, or that the person
-//! silenced: its stream says so, and it is not listened to.
+//! So a silence of the song's own is nothing to it while the server answers in time. One that falls on a late answer, with not
+//! one sample for all of [`LISTENS`], is put anew as a lost song would be, in the silence itself. A song that is paused, or that
+//! the person silenced, is not listened to: its stream says so.
+//!
+//! **What this is not.** A server that is started again ends the page's media with an error of its own, and no seek brings
+//! that back: it is for who plays the song.
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read};
 use std::os::unix::net::UnixStream;
@@ -24,15 +28,15 @@ use std::time::{Duration, Instant};
 
 use pulseaudio::protocol::{self, Command, CommandReply, Prop, ProtocolError};
 
-const ASKED_EVERY: Duration = Duration::from_millis(100);
-/// An answer takes under 1 ms. The shortest stop that silences a song is of 0.3 s, and a question falls at most
-/// [`ASKED_EVERY`] into it.
-const LATE: Duration = Duration::from_millis(150);
+const ASKED_EVERY: Duration = Duration::from_millis(50);
+/// An answer takes under 1 ms. A question falls at most [`ASKED_EVERY`] into a stop, so none of 80 ms or more goes unseen: the
+/// shortest that silences a song, with a quantum of 64 and three programs heard, is of 90.
+const LATE: Duration = Duration::from_millis(30);
 const LISTENS: Duration = Duration::from_millis(1_000);
 /// How many times in a row the song is put anew in the output before it is left as it is: with a server that answers in
 /// time, one is enough.
 const TIMES: u32 = 3;
-/// A server that went, or is not there, is looked for this often.
+/// A server that went, or is not there, is looked for this often, and so is a stream that is to be heard.
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// One that says nothing for this long is as good as gone.
 const GONE: Duration = Duration::from_secs(60);
@@ -170,7 +174,12 @@ fn watch(heard: &Receiver<bool>, anew: impl Fn()) {
             },
         };
         let what = there.answers().and_then(|after| match rule.on(Happens::Answers(after)) {
-            Do::Listen(until) => there.listens(until).map(|heard| rule.on(Happens::Heard(heard))),
+            Do::Listen(until) => there.listens(until).map(|heard| {
+                if heard == Heard::NotDue {
+                    wait = LOOKS_EVERY;
+                }
+                rule.on(Happens::Heard(heard))
+            }),
             other => Ok(other),
         });
         match what {
@@ -232,10 +241,13 @@ impl Server {
     /// Listens to the stream of ours that is to be heard now.
     fn listens(&mut self, until: Duration) -> Said<Heard> {
         let streams: protocol::SinkInputInfoList = self.ask(&Command::GetSinkInputInfoList)?;
+        let due: Vec<_> = streams.iter().filter(|stream| is_due(stream)).collect();
+        if due.is_empty() {
+            return Ok(Heard::NotDue);
+        }
         let parents = parents();
-        let ours = |stream: &&protocol::SinkInputInfo| process_of(stream).is_some_and(|process| descends(process, std::process::id(), &parents));
-        let Some(stream) = streams.iter().filter(ours).filter(|stream| is_due(stream)).max_by_key(|stream| stream.index) else { return Ok(Heard::NotDue) };
-        hears(stream.index, until)
+        let ours = |stream: &&&protocol::SinkInputInfo| process_of(stream).is_some_and(|process| descends(process, std::process::id(), &parents));
+        due.iter().filter(ours).max_by_key(|stream| stream.index).map_or(Ok(Heard::NotDue), |stream| hears(stream.index, until))
     }
 }
 
