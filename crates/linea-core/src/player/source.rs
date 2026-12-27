@@ -1185,7 +1185,7 @@ impl YouTubePlayer {
     }
 
     /// The app is quitting (the tray's Quit, the OS ending the app or the session): it stops like
-    /// [`hide`], and this thread writes the save itself before returning, never waiting for a command
+    /// [`hide`], and this thread gives the persist the save itself before returning, never waiting for a command
     /// another thread is delivering (a `Show` may need the very thread that is quitting). The rule:
     /// - quit's save is the last: the saves still queued are dropped (each save is the whole queue,
     ///   and quit's, the state read after the outbox closed, is the newest) and none reaches the
