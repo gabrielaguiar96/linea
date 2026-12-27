@@ -80,7 +80,9 @@ fn sessions(app: &App) -> Result<Vec<(ISimpleAudioVolume, bool)>> {
                 let Some(process) = (id != 0).then(|| Process::open(id)).flatten() else { continue };
                 if app.has(&process.path(), process.family().as_deref()) {
                     let sounds = control.GetState().is_ok_and(|state| state == AudioSessionStateActive);
-                    of_app.push((control.cast()?, sounds));
+                    if let Ok(volume) = control.cast() {
+                        of_app.push((volume, sounds));
+                    }
                 }
             }
         }
@@ -96,21 +98,23 @@ fn read(app: &App) -> Result<Option<u8>> {
     Ok(loudness(&read.collect::<Vec<_>>()))
 }
 
-/// Every session of the app, so that it is as loud on whichever it goes on. Whether there was one.
+/// Every session of the app, so that it is as loud on whichever it goes on. Whether one took it: one that goes away
+/// meanwhile leaves the others to it.
 fn write(app: &App, percent: u8) -> Result<bool> {
     let _com = Com::here();
-    let of_app = sessions(app)?;
     let (level, muted) = told(percent);
-    for (volume, _) in &of_app {
+    let mut took = false;
+    for (volume, _) in sessions(app)? {
         // SAFETY: as above; no event context, since nobody here listens.
-        unsafe {
-            if let Some(level) = level {
-                volume.SetMasterVolume(level, std::ptr::null())?;
-            }
-            volume.SetMute(muted, std::ptr::null())?;
+        let told = unsafe {
+            level.map_or(Ok(()), |level| volume.SetMasterVolume(level, std::ptr::null())).and_then(|()| volume.SetMute(muted, std::ptr::null()))
+        };
+        match told {
+            Ok(()) => took = true,
+            Err(error) => tracing::debug!(%error, "a session did not take the volume"),
         }
     }
-    Ok(!of_app.is_empty())
+    Ok(took)
 }
 
 pub(super) struct WindowsMixer;
