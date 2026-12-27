@@ -116,7 +116,8 @@ person wrote for the video, only correct their timing.
   nowhere, `scripts/headless/sound.sh`: nothing sounds, and nothing of the computer's is reached): a song that the server lost is
   put anew in the output, and one whose server went is given to the page again once there is another, both by the rule of
   `src-tauri/src/ytmusic/output.rs`. It needs PipeWire up to 1.0, WirePlumber 0.4,
-  pipewire-pulse, `pactl` and `cc`, as in Ubuntu 24.04:
+  pipewire-pulse, `pactl` and `cc`, as in Ubuntu 24.04, and a route out: without one the page gives a song up in 2 s, for want of
+  a network (`own-network.sh` in the place of `run-linux.sh` has one that leads nowhere):
   ```sh
   LINEA_E2E=1 LINEA_E2E_SOUND=1 LINEA_HEADLESS_SOUND=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
     LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \

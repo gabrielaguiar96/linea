@@ -188,7 +188,8 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     await Bun.sleep(3_000);
     const [again, ...more] = (await loads()).slice(asked);
     expect([again, more]).toEqual([expect.objectContaining({ name: "loadVideoById", videoId: SONG }), []]);
-    expect(again.startSeconds).toBeGreaterThanOrEqual(before);
+    // Of the page's last reading, of which there are four a second.
+    expect(again.startSeconds).toBeGreaterThan(before - 0.5);
     expect(again.startSeconds).toBeLessThan(before + 2);
     expect(isHeardSince(Date.now() - 500)).toBe(true);
   }, 3 * HANG);
