@@ -72,6 +72,14 @@ impl NowPlayingSource for SourceRouter {
         self.system.as_ref().is_some_and(|system| system.release())
     }
 
+    fn volume(&self) -> Option<u8> {
+        self.owner().0?.volume()
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.owner().0.is_some_and(|source| source.set_volume(percent))
+    }
+
     fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {
         self.owner().0.is_some_and(|source| source.act(action, now_ms))
     }

@@ -122,6 +122,8 @@ impl CoverOwner {
 pub struct AppState {
     pub now_playing: Option<NowPlaying>,
     pub position_ms: Option<u64>,
+    /// How loud what plays is, 0 (mute) to 100; `None` when nothing plays, or its player takes no volume from Linea.
+    pub volume: Option<u8>,
     pub lyrics: LyricsState,
     pub active_line: Option<usize>,
     pub artwork: ArtworkState,
@@ -681,6 +683,7 @@ impl PlaybackHub {
     pub fn state(&self, now_ms: u64) -> AppState {
         let mut now_playing = self.shared.source.current();
         let position_ms = now_playing.as_ref().map(|np| np.position_now(now_ms));
+        let volume = now_playing.as_ref().and_then(|_| self.shared.source.volume());
         // The source is read live, the lyrics follow at the next tick: between the two, never pair
         // a track with the previous track's lyrics.
         // A song gone on in its other recording is the same track, at once.
@@ -705,7 +708,7 @@ impl PlaybackHub {
         // Read outside the hub's lock: the two locks never nest.
         let player = self.shared.player.as_ref().map(|player| player.state());
         let browser = self.shared.browser.as_ref().map(|cell| cell.state(now_ms));
-        AppState { now_playing, position_ms, lyrics, active_line, artwork, player, browser }
+        AppState { now_playing, position_ms, volume, lyrics, active_line, artwork, player, browser }
     }
 
     /// What the person wants under the lyrics, from now on. It holds at once for lyrics that were read; others are read at

@@ -132,6 +132,65 @@ describe("the picture", () => {
   });
 });
 
+describe("how loud it plays", () => {
+  const at = (page: Page) => (page.player.isMuted() ? 0 : page.player.getVolume());
+  const asked = (page: Page) => page.calls.filter((call) => /olume|ute$/.test(call.name)).length;
+
+  test("nothing_is_said_of_it_until_it_is_told", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    page.player.setVolume(30);
+    await page.run(1_000);
+    expect([page.last().volume, at(page)]).toEqual([null, 30]);
+  });
+
+  test("it_holds_for_every_song_and_ad_that_comes_with_a_volume_of_its_own", async () => {
+    const page = await openPage({ volumes: [{ volume: 100, muted: true }, { volume: 5, muted: false }, { volume: 80, muted: false }] });
+    page.eval((l) => l.volume(40));
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the ad", (s) => s.song?.ad === true);
+    await page.run(POLL_MS);
+    expect(at(page)).toBe(40);
+    await page.until("the song", playing);
+    page.eval((l) => l.load(TWO, true, 0, 2));
+    await page.until("the next one", (s) => playing(s) && s.song!.loadId === 2);
+    expect(at(page)).toBe(40);
+    expect(page.read.every((s) => s.volume?.told === 40 && s.volume.now === 40), "none of that is of anybody").toBe(true);
+    const before = asked(page);
+    await page.run(5_000);
+    expect(asked(page), "asked for once").toBe(before);
+  });
+
+  test("muted_it_is_silent_from_the_first_moment_of_a_load", async () => {
+    const page = await openPage();
+    page.eval((l) => l.volume(0));
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    expect(page.calls.some((call) => call.name === "unMute")).toBe(false);
+    expect([at(page), page.last().volume]).toEqual([0, { told: 0, now: 0 }]);
+    page.eval((l) => l.volume(65));
+    expect(at(page)).toBe(65);
+  });
+
+  test("what_somebody_changes_in_the_player_is_said_and_left", async () => {
+    const page = await openPage();
+    page.eval((l) => l.volume(40));
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    await page.run(1_000);
+    page.player.setVolume(75);
+    await page.run(1_000);
+    expect([page.last().volume, at(page)]).toEqual([{ told: 40, now: 75 }, 75]);
+    page.player.mute();
+    await page.run(POLL_MS);
+    expect(page.last().volume).toEqual({ told: 40, now: 0 });
+    page.eval((l) => l.volume(0)); // the Rust side's answer to it
+    await page.run(1_000);
+    expect(page.last().volume).toEqual({ told: 0, now: 0 });
+  });
+});
+
 describe("a load", () => {
   test("it_plays_and_every_reading_names_it", async () => {
     const page = await openPage();

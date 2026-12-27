@@ -4,7 +4,7 @@ use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
 use tauri::{PhysicalSize, Url};
 
 use super::place::{bounds, place, Bounds, Kept, Rect};
-use super::reading::{Failure, Reader, Snapshot};
+use super::reading::{Failure, Reader, Snapshot, Volume};
 
 /// The page is read this often.
 pub const READ_MS: u64 = 250;
@@ -102,6 +102,8 @@ pub enum Effect {
     Reload(u64),
     /// What the player was told had failed is over (`YouTubePlayer::go_on`).
     GoOn,
+    /// The page plays this loud, and nobody in Linea asked for it (`YouTubePlayer::sounds_at`).
+    SoundsAt(u8),
     Fail(Option<u64>, &'static str),
 }
 
@@ -459,6 +461,7 @@ impl Driver {
                 (self.load, self.adrift) = (None, false);
                 ("stop()".into(), false)
             }
+            PlayerCommand::Volume { percent } => (format!("volume({percent})"), false),
             PlayerCommand::Show => return,
         };
         let is_load = words.starts_with("load(");
@@ -629,6 +632,7 @@ impl Driver {
             if !page.only {
                 fx.push(self.only());
             }
+            self.is_as_loud(page.volume, now, fx); // before it has a song to play
             if let Some(session) = now.wants.awaits {
                 fx.push(Effect::Ready(session));
             }
@@ -665,6 +669,17 @@ impl Driver {
             let anew = self.page != Page::Ready || !has_player || failure == Failure::Changed && !offline;
             self.fail(failure.reason(), anew, now, fx);
             self.adrift = offline && !anew;
+        }
+    }
+
+    /// The page is told how loud it plays until it says it knows: one that just came up, or one an order missed. What it
+    /// says of the last it was told is Linea's; anything else, somebody changed there.
+    fn is_as_loud(&self, page: Option<Volume>, now: Now, fx: &mut Vec<Effect>) {
+        let Some(wanted) = now.wants.volume else { return };
+        match page {
+            Some(Volume { told, now }) if told == wanted && now == wanted => {}
+            Some(Volume { told, now }) if told == wanted => fx.push(Effect::SoundsAt(now.min(100))),
+            _ => fx.push(Effect::Tell(format!("volume({wanted})"))),
         }
     }
 
@@ -822,6 +837,38 @@ mod tests {
         assert!(!rig.driver.hears(), "it wakes up");
         rig.reads(Some(snapshot()));
         assert!(rig.driver.hears());
+    }
+
+    #[test]
+    fn a_page_is_told_how_loud_it_plays_before_it_has_a_song_and_until_it_knows() {
+        let mut rig = Rig::new();
+        rig.now.wants.volume = Some(40);
+        assert_eq!(rig.command(PlayerCommand::Volume { percent: 40 }), [], "it is no reason to have a page");
+        rig.awaited(1);
+        rig.document("https://music.youtube.com/");
+        let new = Snapshot { volume: None, ..idle() };
+        assert_eq!(rig.reads(Some(new.clone())), [tell("volume(40)"), Effect::Ready(1)]);
+        assert_eq!(rig.reads(Some(new)), [tell("volume(40)"), Effect::Ready(1)], "it was not heard");
+        assert_eq!(rig.reads(Some(at(40, 40))), [Effect::Ready(1)]);
+        rig.now.wants.volume = Some(0);
+        assert_eq!(rig.command(PlayerCommand::Volume { percent: 0 }), [tell("volume(0)")]);
+        assert_eq!(rig.reads(Some(at(40, 40))), [tell("volume(0)"), Effect::Ready(1)], "a reading from before it is of nobody else");
+        assert_eq!(rig.reads(Some(at(0, 0))), [Effect::Ready(1)]);
+    }
+
+    #[test]
+    fn another_volume_than_the_one_the_page_was_told_is_somebodys() {
+        let mut rig = Rig::ready();
+        rig.awaited(1);
+        rig.now.wants.volume = Some(40);
+        assert_eq!(rig.reads(Some(at(40, 75))), [Effect::SoundsAt(75), Effect::Ready(1)]);
+        rig.now.wants.volume = Some(75); // the player's answer
+        assert_eq!(rig.reads(Some(at(40, 75))), [tell("volume(75)"), Effect::Ready(1)]);
+        assert_eq!(rig.reads(Some(at(75, 75))), [Effect::Ready(1)]);
+    }
+
+    fn at(told: u8, now: u8) -> Snapshot {
+        Snapshot { volume: Some(Volume { told, now }), ..idle() }
     }
 
     #[test]

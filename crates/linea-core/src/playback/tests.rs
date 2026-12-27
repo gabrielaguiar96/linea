@@ -272,7 +272,7 @@ async fn stale_resolution_is_dropped_after_track_change() {
 
 #[test]
 fn app_state_serializes_in_camel_case() {
-    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle(), player: None, browser: None };
+    let state = AppState { now_playing: None, position_ms: Some(1), volume: None, lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle(), player: None, browser: None };
     let wire = serde_json::to_value(&state).unwrap();
     assert_eq!(wire["positionMs"], 1);
     assert_eq!(wire["activeLine"], 0);
@@ -496,6 +496,25 @@ fn router_prefers_the_fake_while_it_has_a_track() {
     assert_eq!(router.current().unwrap().title, "the cure");
     fake.set(None);
     assert_eq!(router.current().unwrap().source, "mpris:test");
+}
+
+#[test]
+fn the_volume_is_the_one_of_whoever_has_the_clock() {
+    use crate::player::{Queue, YouTubePlayer};
+    let fake = Arc::new(FakeSource::default());
+    let item = serde_json::from_value(serde_json::json!({ "videoId": "a", "title": "A", "from": "innertube" })).unwrap();
+    let queue = Queue { items: vec![item], current: Some(0), volume: 30, ..Queue::default() };
+    let player = Arc::new(YouTubePlayer::new(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {})));
+    let system = system_playing("drivers license");
+    let router = SourceRouter::new(Some(fake.clone()), Some(player.clone()), Some(system.clone()));
+    assert_eq!((router.volume(), router.set_volume(50)), (None, false), "the system's player takes none");
+    player.show();
+    *system.track.lock().unwrap() = None;
+    assert_eq!((router.volume(), router.set_volume(50), player.volume()), (Some(30), true, Some(50)));
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    assert_eq!((router.volume(), router.set_volume(80)), (None, false));
+    fake.plays_at(Some(10));
+    assert_eq!((router.set_volume(80), router.volume(), player.volume()), (true, Some(80), Some(50)));
 }
 
 #[test]

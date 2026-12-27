@@ -218,6 +218,14 @@ impl NowPlayingSource for EnrichedSource {
         self.inner.release()
     }
 
+    fn volume(&self) -> Option<u8> {
+        self.inner.volume()
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.inner.set_volume(percent)
+    }
+
     fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {
         self.inner.act(action, now_ms)
     }

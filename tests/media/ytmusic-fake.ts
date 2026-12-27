@@ -95,9 +95,11 @@ export interface PageOptions {
   errorLagMs: number;
   /** A tone really plays from the first load to a stop, so that the system shows the page's session. Only where it may be heard. */
   real: boolean;
+  /** The volume each song or ad that comes brings with it, in order; with none left, there is no change. */
+  volumes: { volume: number; muted: boolean }[];
 }
 
-export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, playerAtMs: 0, slowMs: 0, reloadsAtMs: null, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [], real: false };
+export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, playerAtMs: 0, slowMs: 0, reloadsAtMs: null, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [], volumes: [], real: false };
 
 /** What was heard: a song, or an ad over it, from when to when (`toMs`: `null` while it goes on). */
 export interface Sound {

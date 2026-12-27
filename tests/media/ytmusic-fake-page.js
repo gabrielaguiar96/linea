@@ -78,6 +78,9 @@
   const fitting = () => ["medium", "large", "hd720"].find((name) => LINES[name] * 1.2 >= window.innerHeight * window.devicePixelRatio) ?? "hd1080";
   const sizeOf = (name) => `${Math.round((LINES[name] * 16) / 9)}x${LINES[name]}@30`;
   let quality = "medium";
+  /** How loud its player is. A song or an ad may come with a volume of its own (`volumes`, one for each, in order). */
+  const loud = { volume: 100, muted: false };
+  const comesAt = () => Object.assign(loud, fake.volumes?.shift());
   let chosen = held ? "tiny" : "auto";
   const videos = new Map(fake.catalog.videos.map((video) => [video.videoId, video]));
   const make = (tag, className, text) => {
@@ -236,6 +239,7 @@
     const held = fake.adsHeld.shift() ?? false;
     ad = { id: `fakead${String(++adNumber).padStart(5, "0")}`, totalMs: seconds * 1000, leftMs: seconds * 1000, since: Date.now(), paused: held, more, then };
     root.classList.add("ad-showing");
+    comesAt();
     publish("Linea advertiser", "An ad");
     if (current.sings) sing(5);
     playsOnce ||= !held;
@@ -280,6 +284,7 @@
   };
   const take = (videoId, startS) => {
     hold();
+    comesAt();
     current = videos.get(videoId) || { videoId, title: "", channel: "", durationS: 0, bad: "removed" };
     errorCode = null;
     answered = false;
@@ -456,7 +461,20 @@
       window.localStorage.setItem(QUALITY, JSON.stringify({ data: JSON.stringify({ quality: LINES[most] ?? 0, previousQuality: LINES[quality] }) }));
       setTimeout(() => chosen === most && most in LINES && (quality = most), RAISED_MS);
     },
-    unMute: () => fake.calls.push({ name: "unMute", gesture: fake.gesture() }),
+    setVolume(percent) {
+      fake.calls.push({ name: "setVolume", percent, gesture: fake.gesture() });
+      loud.volume = percent;
+    },
+    mute() {
+      fake.calls.push({ name: "mute", gesture: fake.gesture() });
+      loud.muted = true;
+    },
+    unMute() {
+      fake.calls.push({ name: "unMute", gesture: fake.gesture() });
+      loud.muted = false;
+    },
+    getVolume: () => loud.volume,
+    isMuted: () => loud.muted,
     getPlayerState: () => state,
     getCurrentTime: () => position(),
     getDuration: () => (current.bad ? 0 : current.durationS),

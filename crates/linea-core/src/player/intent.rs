@@ -100,7 +100,7 @@ impl Intent {
             PlayerCommand::Play => true,
             PlayerCommand::Pause | PlayerCommand::Stop => false,
             PlayerCommand::Load { play, .. } => return *self = Intent { plays: *play, ..Intent::default() },
-            PlayerCommand::Seek { .. } | PlayerCommand::Show => return,
+            PlayerCommand::Seek { .. } | PlayerCommand::Show | PlayerCommand::Volume { .. } => return,
         };
         self.settling = Some(Wait::from(now_ms));
         self.just_paused = None;

@@ -22,6 +22,13 @@ pub fn control_media(context: tauri::State<'_, AppContext>, action: String, posi
     parse_action(&action, position_ms).is_some_and(|action| context.router.act(action, now_ms()))
 }
 
+/// The player that owns the clock plays this loud from now on, 0 (mute) to 100. `false` when it takes no volume.
+/// Off the window's thread, which a player that hangs would hold; the page waits for one before it asks for the next.
+#[tauri::command(async)]
+pub fn set_volume(context: tauri::State<'_, AppContext>, percent: u8) -> bool {
+    context.router.set_volume(percent.min(100))
+}
+
 /// "Try again" on lyrics that did not load: the core resolves them once, now (`PlaybackHub::retry_lyrics`).
 /// `true` when they are found. Always `Ok`: an async command that takes `State` must answer a `Result`
 /// in Tauri 2 (like `player_search`).

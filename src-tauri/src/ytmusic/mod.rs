@@ -434,6 +434,7 @@ impl Worker {
                 context.player.reload(load_id);
             }
             Effect::GoOn => context.player.go_on(),
+            Effect::SoundsAt(percent) => context.player.sounds_at(percent),
             // Whoever listens goes on: the song may be tried again, and nobody would listen to it anew.
             Effect::Fail(load_id, reason) => {
                 tracing::warn!(reason, "the YouTube Music page failed");
