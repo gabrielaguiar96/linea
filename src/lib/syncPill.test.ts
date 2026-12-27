@@ -5,13 +5,13 @@ import { SYNC_CUE_MS, SYNC_PILL_BAND, shownSyncPill, syncPill, syncPillIsCue, sy
 describe("syncPill", () => {
   const RUNNING = [{ status: "finding-audio" }, { status: "downloading-audio" }, { status: "preparing", percent: 41.6 }, { status: "transcribing" }] as const;
 
-  test("a running sync says only that it is syncing, but for the first time's download, over lyrics with or without timing", () => {
-    // The owner's decision (2026-12-17): "Sincronizando", the step out of the text; and of 2026-12-26: the one long download is said.
+  test("a running sync says only that it is syncing, over lyrics with or without timing", () => {
+    // The owner's decisions: "Sincronizando", the step out of the text (2026-12-17), and nothing of the first time's
+    // download, which means nothing to who listens (2026-12-27).
     for (const sync of RUNNING) {
       for (const synced of [false, true]) {
-        const downloads = sync.status === "preparing";
-        expect(syncPill(true, synced, sync, "pt-BR")).toBe(downloads ? "Primeira vez: baixando 500 MB" : "Sincronizando");
-        expect(syncPill(true, synced, sync, "en")).toBe(downloads ? "First time: downloading 500 MB" : "Syncing");
+        expect(syncPill(true, synced, sync, "pt-BR")).toBe("Sincronizando");
+        expect(syncPill(true, synced, sync, "en")).toBe("Syncing");
       }
     }
   });
@@ -19,7 +19,7 @@ describe("syncPill", () => {
   test("the step is in the label, the whole sentence the text stands for", () => {
     expect(syncPillLabel(false, { status: "finding-audio" }, "pt-BR")).toBe("Sincronizando pelo áudio · procurando o vídeo");
     expect(syncPillLabel(false, { status: "downloading-audio" }, "pt-BR")).toBe("Sincronizando pelo áudio · baixando");
-    expect(syncPillLabel(true, { status: "preparing", percent: 41.6 }, "pt-BR")).toBe("Sincronizando pelo áudio · preparando o modelo 42%");
+    expect(syncPillLabel(true, { status: "preparing", percent: 41.6 }, "pt-BR")).toBe("Sincronizando pelo áudio · preparando 42%");
     expect(syncPillLabel(false, { status: "transcribing" }, "pt-BR")).toBe("Sincronizando pelo áudio · ouvindo");
     expect(syncPillLabel(true, { status: "transcribing" }, "en")).toBe("Syncing to the audio · listening");
     // A done sync's label says what it did; a pill whose text says it all has none.

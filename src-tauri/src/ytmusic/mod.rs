@@ -338,6 +338,7 @@ impl Worker {
                 Event::Command(PlayerCommand::Stop) => self.audio.plays(None),
                 Event::Document(_) => {
                     self.audio.another_page();
+                    context.player.asks_anew();
                     self.engine.gave_home.store(false, Ordering::SeqCst);
                 }
                 _ => {}
@@ -386,6 +387,7 @@ impl Worker {
         match effect {
             Effect::Open => {
                 self.engine.gave_home.store(false, Ordering::SeqCst);
+                context.player.asks_anew();
                 if let Err(error) = self.open() {
                     tracing::warn!(%error, "the YouTube Music page did not open");
                 }
