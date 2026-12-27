@@ -115,9 +115,6 @@ export const MARKED_BOXES = `(() => {
     if (el.closest("[inert]")) return;
     const rect = rectOf(el);
     if (!rect) return;
-    // What the Home says at its bottom may be over its shelves until it is pressed, and what is under it is read then.
-    const over = document.querySelector("[data-home-over]")?.getBoundingClientRect();
-    if (over && el.closest("[data-home]") && rect.y < over.bottom && rect.y + rect.height > over.top && rect.x < over.right && rect.x + rect.width > over.left) return;
     const color = colorOf(el);
     for (let a = el; a; a = a.parentElement) color.a *= +getComputedStyle(a).opacity;
     const text = el.getAttribute("aria-label") || el.textContent.trim().replace(/\\s+/g, " ").slice(0, 40) || el.tagName.toLowerCase();

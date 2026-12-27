@@ -19,7 +19,7 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { type Account, accountOf, adBox, arrowTo, HEAD, HOME, homeGrid, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, SHELF, spanOf, type UpdateNotice } from "./home";
+  import { type Account, accountOf, adBox, arrowTo, footOf, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, SHELF, spanOf, type UpdateNotice } from "./home";
   import { measureIn } from "./measure.svelte";
   import { firstFor, rests } from "./rest";
   import SongWords from "./SongWords.svelte";
@@ -27,7 +27,7 @@
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar: whole ones, as
-   * many as the window has room for, and it scrolls from one to the next (`homeGrid`, `rests`). Pressing a cover plays it
+   * many as the window has room for, and it scrolls from one to the next (`gridOf`, `rests`). Pressing a cover plays it
    * (`onPlayed`, once it does). The last run's are there at once, and stay: new ones take their place the next time the
    * screen opens, or now if those are too old and nobody did anything to them (`outdated`); the next ones are asked for near
    * the end. The search in the bar has their place until it is cleared.
@@ -80,18 +80,26 @@
   const offline = untrack(() => given !== null);
   let home = $state<HomeState | null>(untrack(() => given));
   const page = new PagePlace(() => ad, offline);
-  const adAt = $derived(adBox({ width, height }));
-  $effect(() => page.keep(covered ? null : adAt, false));
   onDestroy(() => page.destroy());
-  /** What is said at the bottom is above the song's bar, and above an ad. */
-  const above = $derived((song ? HOME.bar : 0) + 16 + (page.ad && song ? adAt.height + HOME.ad.margin : 0));
-  /** A list, the search's or the queue, ends above the ad: its rows have buttons as far as the edge. */
-  const listBottom = $derived((song ? HOME.bar : 0) + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
   const shows = $derived.by(() => (homeShows(home) === "failed" && again ? "loading" : homeShows(home)));
   let scroller = $state<HTMLElement | null>(null);
   let update = $state<UpdateNotice | null>(untrack(() => given?.update ?? null));
-  const placed = $derived(homeGrid({ width, height }, song !== null, home?.stillIn === true || invitation(home, update, false) !== null));
-  const [grid, foot] = $derived([placed.grid, placed.foot]);
+  /** The list that did not open. */
+  let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
+  const session = untrack(() => createSearchSession(offline ? null : (query) => invoke<SearchResult[]>("player_search", { query }), given?.search));
+  let search = $state<SearchView>(session.get());
+  $effect(() => session.subscribe((view) => (search = view)));
+  const searched = $derived(isSearch(search));
+  const invites = $derived(invitation(home, update, failed !== null || searched || panel !== undefined));
+  /** What is said at the bottom has its own room there, as the song's bar has: the shelves have the rest, and an ad is over it. */
+  const said = $derived(panel === undefined && (failed !== null || home?.stillIn === true || invites !== null));
+  const foot = $derived(footOf(song !== null, said));
+  const saidAt = $derived(footOf(song !== null, false) + 16);
+  const grid = $derived(gridOf({ width, height }, foot));
+  const adAt = $derived(adBox({ width, height }, footOf(true, said)));
+  $effect(() => page.keep(covered ? null : adAt, false));
+  /** A list, the search's or the queue, ends above the ad: its rows have buttons as far as the edge. */
+  const listBottom = $derived(foot + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
   const step = $derived(grid.side + grid.gap);
   const family = $derived(scroller ? getComputedStyle(scroller).fontFamily : "sans-serif");
   const headMeasure = $derived(measureIn(family, HEAD.one));
@@ -134,9 +142,8 @@
       cancelled = true;
     };
   });
-  /** The list whose songs are on their way, and the one that did not open. */
+  /** The list whose songs are on their way. */
   let opening = $state<string | null>(null);
-  let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
   let presses = 0;
 
   /** The person asked again: it is being looked for, until there is an answer. */
@@ -201,24 +208,21 @@
   });
 
   async function play(item: HomeItem) {
-    if (offline) return;
     const key = keyOf(item);
     if (opening === key) return; // its songs are on their way
+    // Asked for again, it is said until there is an answer: the shelves do not take its room only to give it back.
+    if (offline || (failed && keyOf(failed) !== key)) failed = null;
+    if (offline) return;
     const press = ++presses;
-    failed = null;
     opening = key;
     // `null`: something else was asked for while its songs came, and that plays.
     const player = await invoke<WirePlayer | null>("music_open", { item }).catch(() => "failed" as const);
     if (press !== presses) return; // another one was pressed since
     opening = null;
-    if (player === "failed") failed = item;
-    else if (player !== null) onPlayed(player.queue[player.current ?? -1]?.videoId ?? null);
+    failed = player === "failed" ? item : null;
+    if (player !== "failed" && player !== null) onPlayed(player.queue[player.current ?? -1]?.videoId ?? null);
   }
 
-  const session = untrack(() => createSearchSession(offline ? null : (query) => invoke<SearchResult[]>("player_search", { query }), given?.search));
-  let search = $state<SearchView>(session.get());
-  $effect(() => session.subscribe((view) => (search = view)));
-  const searched = $derived(isSearch(search));
   /** A result is about to play: another press waits. */
   let choosing = false;
   async function choose(result: SearchResult) {
@@ -237,7 +241,6 @@
     void heard.then(look);
     return () => void heard.then((unlisten) => unlisten());
   });
-  const invites = $derived(invitation(home, update, failed !== null || page.ad || searched || panel !== undefined));
 
   $effect(() => {
     if (home) onAccount(accountOf(home));
@@ -285,7 +288,7 @@
   class:leaving
   style:top="{TOP_BAR.height}px"
   style:bottom="{foot}px"
-  style:padding-bottom="{grid.left + (placed.floats && grid.shelves > 1 ? grid.pitch : 0)}px"
+  style:padding-bottom="{grid.left}px"
   style:--side="{HOME.sideX}px"
   style:--gap="{grid.gap}px"
   style:--cover="{grid.side}px"
@@ -348,22 +351,22 @@
 </div>
 
 {#if invites === "available"}
-  <Invite bottom={above} name="update" text={t("updateAvailable").replace("{version}", update!.version)} button={t("updateNews")} action="updateNews" onPress={() => void (offline || invoke("update_open_release"))} />
+  <Invite bottom={saidAt} name="update" text={t("updateAvailable").replace("{version}", update!.version)} button={t("updateNews")} action="updateNews" onPress={() => void (offline || invoke("update_open_release"))} />
 {:else if invites === "ready"}
-  <Invite bottom={above} name="update" text={t("updateReady").replace("{version}", update!.version)} button={t("updateRestart")} action="updateRestart" onPress={() => void (offline || invoke("update_restart"))} />
+  <Invite bottom={saidAt} name="update" text={t("updateReady").replace("{version}", update!.version)} button={t("updateRestart")} action="updateRestart" onPress={() => void (offline || invoke("update_restart"))} />
 {/if}
 
 {#if home?.stillIn && !failed && !panel}
-  <div class="notice" role="alert" data-home-over style:bottom="{above}px">
+  <div class="notice" role="alert" data-home-said style:bottom="{saidAt}px">
     <span data-contrast="meta">{t("signOutFailed")}</span>
     <button type="button" data-action="retrySignOut" onclick={onSignOut}>{t("retry")}</button>
   </div>
 {/if}
 
 {#if failed && !panel}
-  <div class="notice" role="alert" data-home-over style:bottom="{above}px">
+  <div class="notice" role="alert" data-home-said style:bottom="{saidAt}px">
     <span data-contrast="meta">{t("listFailed")}</span>
-    <button type="button" data-action="retryList" onclick={() => failed && void play(failed)}>{t("retry")}</button>
+    <button type="button" data-action="retryList" aria-busy={opening === keyOf(failed)} onclick={() => failed && void play(failed)}>{t("retry")}</button>
   </div>
 {/if}
 
@@ -569,6 +572,9 @@
     font-weight: 550;
     line-height: 17px;
     transform: translateX(-50%);
+  }
+  .notice button[aria-busy="true"] {
+    opacity: 0.5;
   }
   .notice button {
     flex: none;

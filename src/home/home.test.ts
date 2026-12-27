@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TOP_BAR } from "../lib/look";
-import { accountOf, adBox, arrowTo, begins, fieldAt, gridOf, homeGrid, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
+import { accountOf, adBox, arrowTo, begins, fieldAt, footOf, gridOf, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
@@ -16,13 +16,13 @@ test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
 describe("the grid of the window", () => {
   const widths = [360, 420, 440, 600, 712, 820, 1000, 1280, 1400, 2000];
   const heights = [HOME_MIN.height, 420, 470, 520, 600, 700, 900, 1200];
-  const all = widths.flatMap((width) => heights.flatMap((height) => [false, true].map((song) => ({ width, height, song }))));
+  const all = widths.flatMap((width) => heights.flatMap((height) => [false, true].flatMap((song) => [false, true].map((said) => ({ width, height, song, said })))));
 
   test("whole_shelves_fill_the_height_and_whole_covers_the_width_from_margin_to_margin", () => {
-    for (const { width, height, song } of all) {
-      const grid = homeGrid({ width, height }, song, false).grid;
-      const at = `${width}x${height}${song ? ", a song" : ""}`;
-      expect([at, grid.shelves * grid.pitch + grid.left]).toEqual([at, height - TOP_BAR.height - (song ? HOME.bar : 0)]);
+    for (const { width, height, song, said } of all) {
+      const grid = gridOf({ width, height }, footOf(song, said));
+      const at = `${width}x${height}${song ? ", a song" : ""}${said ? ", a notice" : ""}`;
+      expect([at, grid.shelves * grid.pitch + grid.left]).toEqual([at, height - TOP_BAR.height - footOf(song, said)]);
       expect(grid.left).toBeLessThan(grid.shelves);
       expect(spanOf(grid, grid.covers)).toBeCloseTo(width - 2 * HOME.sideX);
       expect(grid.gap).toBeGreaterThanOrEqual(14);
@@ -33,8 +33,9 @@ describe("the grid of the window", () => {
   });
 
   test("the_words_at_their_tallest_end_before_the_next_shelf", () => {
-    for (const { width, height, song } of all) {
-      const grid = homeGrid({ width, height }, song, false).grid;
+    for (const { width, height, song, said } of all) {
+      const grid = gridOf({ width, height }, footOf(song, said));
+      if (grid.words === "none") continue;
       const { title, detail } = WORDS[grid.words];
       for (const titles of [1, 2, 3]) {
         const words = titles * title.line + (SHELF.lines - titles) * detail.line;
@@ -46,7 +47,7 @@ describe("the grid of the window", () => {
 
   test("what_it_is_as_it_opens_and_with_a_song", () => {
     const seen = (width: number, height: number, song: boolean) => {
-      const { shelves, covers, side } = homeGrid({ width, height }, song, false).grid;
+      const { shelves, covers, side } = gridOf({ width, height }, footOf(song, false));
       return [shelves, covers, side];
     };
     expect(seen(712, 470, false)).toEqual([2, 6, 98]);
@@ -55,17 +56,20 @@ describe("the grid of the window", () => {
     expect(seen(360, 600, true)).toEqual([2, 3, 94]);
   });
 
-  test("what_is_said_at_the_bottom_has_its_own_room_where_the_same_covers_leave_it", () => {
-    expect(homeGrid({ width: 712, height: 470 }, false, true)).toEqual({ ...homeGrid({ width: 712, height: 470 }, false, false), floats: true });
-    let under = 0;
-    for (const { width, height, song } of all) {
-      const [plain, said] = [homeGrid({ width, height }, song, false), homeGrid({ width, height }, song, true)];
-      expect([said.grid.shelves, said.grid.covers]).toEqual([plain.grid.shelves, plain.grid.covers]);
-      expect(said.floats).toBe(said.foot === plain.foot);
-      expect(said.grid.shelves * said.grid.pitch + said.grid.left).toBe(height - TOP_BAR.height - said.foot);
-      if (!said.floats) under += 1;
-    }
-    expect(under).toBeGreaterThan(0);
+  test("what_is_said_at_the_bottom_takes_its_room_as_the_songs_bar_does", () => {
+    expect([footOf(false, false), footOf(true, false), footOf(false, true), footOf(true, true)]).toEqual([0, HOME.bar, HOME.said, HOME.bar + HOME.said]);
+    const seen = (song: boolean) => {
+      const { shelves, covers, side } = gridOf({ width: 712, height: 470 }, footOf(song, true));
+      return [shelves, covers, side];
+    };
+    expect(seen(false)).toEqual([1, 3, 212]);
+    expect(seen(true)).toEqual([1, 4, 155]);
+  });
+
+  test("only_the_lowest_windows_leave_the_words_out_and_only_over_what_is_said", () => {
+    const bare = all.filter(({ width, height, song, said }) => gridOf({ width, height }, footOf(song, said)).words === "none");
+    expect(bare.length).toBeGreaterThan(0);
+    for (const { height, said } of bare) expect([said, height < 420]).toEqual([true, true]);
   });
 
   test("a_window_some_system_made_smaller_still_has_covers", () => {
@@ -175,6 +179,7 @@ describe("the arrows", () => {
 test("an_ad_is_in_the_corner_above_the_songs_bar_and_whole_in_a_narrow_window", () => {
   expect(adBox({ width: 820, height: 560 })).toEqual({ x: 484, y: 560 - HOME.bar - 16 - 180, width: 320, height: 180 });
   expect(adBox({ width: 320, height: 560 })).toEqual({ x: 16, y: 560 - HOME.bar - 16 - 162, width: 288, height: 162 });
+  expect(adBox({ width: 820, height: 560 }, footOf(true, true)).y).toBe(560 - HOME.bar - HOME.said - 16 - 180); // over what is said
   // A tiling window manager may give less than the least: whole, and under the window's bar.
   for (const height of [300, 260, 200, 100]) {
     const box = adBox({ width: 820, height });

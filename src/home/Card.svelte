@@ -5,7 +5,7 @@
   import { nearView } from "../lib/nearView";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import { pictureAt } from "../player/thumb";
-  import { HOME, type HomeItem, SHELF, WORDS, type WordsType } from "./home";
+  import { type Grid, HOME, type HomeItem, SHELF, WORDS } from "./home";
   import { measuresIn } from "./measure.svelte";
   import Names from "./Names.svelte";
   import { wordsIn } from "./words";
@@ -13,9 +13,9 @@
   /**
    * One cover of the Home, with its title and its second line: pressing it plays it. While a list's songs are on their
    * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, for the `side` it is drawn at, and with none it is the
-   * empty cover's note. The words are whole in the lines there are (`wordsIn`); all of them are in its label.
+   * empty cover's note. The words, if it has any, are whole in the lines there are (`wordsIn`); all of them are in its label.
    */
-  let { item, side, family, type, opening, onPlay }: { item: HomeItem; side: number; family: string; type: WordsType; opening: boolean; onPlay: () => void } = $props();
+  let { item, side, family, type, opening, onPlay }: { item: HomeItem; side: number; family: string; type: Grid["words"]; opening: boolean; onPlay: () => void } = $props();
 
   /** `undefined`: its picture has not come yet, and its place is empty. */
   let cover = $state<string | null | undefined>(undefined);
@@ -33,7 +33,7 @@
       cover = dataUrl;
     });
   });
-  const words = $derived(wordsIn(item, side - 0.5, { most: SHELF.lines, titles: 3 }, measuresIn(family, type)));
+  const words = $derived(wordsIn(item, side - 0.5, { most: SHELF.lines, titles: 3 }, measuresIn(family, type === "none" ? "small" : type)));
   const label = $derived(t(item.detail ? "playCardBy" : "playCard").replace("{title}", item.title).replace("{detail}", item.detail));
 </script>
 
@@ -51,9 +51,11 @@
     {#if cover}<img class:comes src={cover} alt="" draggable="false" />{:else if cover === null}<StrokeIcon name="note" size={32} strokePx={EMPTY_COVER.strokePx} />{/if}
     {#if opening}<i class="card__wait"></i>{/if}
   </span>
-  <span class="card__title" dir="auto" style="font-size:{WORDS[type].title.px}px;line-height:{WORDS[type].title.line}px;margin-top:{SHELF.under}px;-webkit-line-clamp:{words.titleLines}" data-contrast="meta">{words.title}</span>
-  {#if words.names.length > 0}
-    <span class="card__detail" style="font-size:{WORDS[type].detail.px}px;line-height:{WORDS[type].detail.line}px" data-contrast="meta"><Names {words} /></span>
+  {#if type !== "none"}
+    <span class="card__title" dir="auto" style="font-size:{WORDS[type].title.px}px;line-height:{WORDS[type].title.line}px;margin-top:{SHELF.under}px;-webkit-line-clamp:{words.titleLines}" data-contrast="meta">{words.title}</span>
+    {#if words.names.length > 0}
+      <span class="card__detail" style="font-size:{WORDS[type].detail.px}px;line-height:{WORDS[type].detail.line}px" data-contrast="meta"><Names {words} /></span>
+    {/if}
   {/if}
 </button>
 

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { build } from "vite";
-import { gridOf, HOME, homeGrid, spanOf } from "../../src/home/home";
+import { footOf, gridOf, HOME, spanOf } from "../../src/home/home";
 import { textRows } from "../../src/lib/textRows";
 import { type Browser, launchChrome } from "./cdp";
 
@@ -17,7 +17,8 @@ const SHOTS = process.env.LINEA_HOME_SHOTS;
 setDefaultTimeout(120_000);
 
 const WIDTHS = [360, 420, 600, 712, 1000, 1400];
-const HEIGHTS = [470, 520, 600, 700, 900];
+/** The least a window may be, and the ones people have. */
+const HEIGHTS = [320, 400, 470, 520, 600, 700, 900];
 
 /**
  * What is wrong with the Home at each place it rests at, from the first shelf to the last. `cut`: text that ends in "…",
@@ -47,6 +48,13 @@ const READ = `(() => {
   const box = home.getBoundingClientRect();
   const song = document.querySelector("[data-home-song]")?.getBoundingClientRect();
   if (song && song.top < box.bottom - 0.5) half.push("the song's bar is over the shelves");
+  const said = document.querySelector("[data-home-said]");
+  if (said) {
+    const r = said.getBoundingClientRect();
+    if (r.top < box.bottom - 0.5) half.push("what is said is over the shelves");
+    if (r.bottom > (song ? song.top : innerHeight) + 0.5 || r.left < 0 || r.right > innerWidth) half.push("what is said is under an edge");
+    for (const el of said.children) if (wide(el) || el.scrollHeight > el.clientHeight + 1 || el.getBoundingClientRect().bottom > r.bottom || el.getBoundingClientRect().right > r.right) cut.push(el.textContent);
+  }
   const [top, bottom, left, right] = [box.top + 3, box.bottom - 4, box.left + ${HOME.sideX}, box.right - ${HOME.sideX}];
   const pitch = home.querySelector(".row").getBoundingClientRect().height;
   let places = 0;
@@ -97,12 +105,14 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
     rmSync(dist, { recursive: true, force: true });
   });
 
+  /** What is under the shelves of a fixture. */
+  const footIn = (fixture: string) => footOf(fixture.includes("-song"), /-(update|list-failed|still-in)$/.test(fixture));
   const frame = () => browser.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
   const resize = (width: number, height: number) => browser.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   /** The Home as it is in a window of this size, once it has it. */
-  async function readAt(width: number, height: number, song: boolean): Promise<Read> {
+  async function readAt(width: number, height: number, fixture: string): Promise<Read> {
     await resize(width, height);
-    const { pitch, side } = homeGrid({ width, height }, song, false).grid;
+    const { pitch, side } = gridOf({ width, height }, footIn(fixture));
     const there = `document.querySelector("[data-home] .row").offsetHeight === ${pitch} && document.querySelector(".card__cover").offsetWidth === ${side}`;
     for (let tries = 0; tries < 100 && !(await browser.evaluate(there)); tries += 1) await frame();
     expect(await browser.evaluate(there)).toBe(true);
@@ -118,13 +128,14 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
   }
 
   for (const language of ["pt-BR", "en-US"]) {
-    for (const fixture of ["home-full", "home-full-song"]) {
+    // Whatever is said has the same room: a new version in every window, and the others in the narrowest, where their words are longest.
+    for (const [fixture, narrow] of ["", "-update", "-list-failed", "-still-in"].flatMap((said) => ["home-full", "home-full-song"].map((home) => [home + said, /failed|still/.test(said)] as const))) {
       test(`${fixture} in ${language}: nothing is cut in any window`, async () => {
         await open(fixture, language);
         const wrong: [string, Read][] = [];
-        for (const width of WIDTHS) {
+        for (const width of narrow ? [360, 420] : WIDTHS) {
           for (const height of HEIGHTS) {
-            const read = await readAt(width, height, fixture.endsWith("song"));
+            const read = await readAt(width, height, fixture);
             expect(read.covers).toBeGreaterThan(40);
             if (read.cut.length + read.names.length + read.half.length > 0) wrong.push([`${width}x${height}`, read]);
             if (SHOTS) {
@@ -146,8 +157,8 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
       const wrong: [string, Read][] = [];
       for (const width of WIDTHS) {
         for (const height of HEIGHTS) {
-          const read = await readAt(width, height, fixture.endsWith("song"));
-          if (homeGrid({ width, height }, fixture.endsWith("song"), false).grid.side < 160) read.cut = read.cut.filter((text) => !TOO_LONG.includes(text));
+          const read = await readAt(width, height, fixture);
+          if (gridOf({ width, height }, footIn(fixture)).side < 160) read.cut = read.cut.filter((text) => !TOO_LONG.includes(text));
           if (read.cut.length + read.names.length + read.half.length > 0) wrong.push([`${width}x${height}`, read]);
         }
       }
@@ -186,6 +197,23 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
     await wheel(0, 9_000);
     const last = (await rested(downOf)) / gridOf({ width: 712, height: 600 }).pitch;
     expect(last).toBeCloseTo(Math.round(last), 1);
+  });
+
+  test("what_is_said_gives_its_room_back_and_the_shelf_on_the_screen_stays", async () => {
+    const [plain, less] = [gridOf({ width: 712, height: 600 }, footOf(true, false)), gridOf({ width: 712, height: 600 }, footOf(true, true))];
+    expect(plain.pitch).not.toBe(less.pitch);
+    await resize(712, 600);
+    await open("home-full-song-list-failed");
+    const pitchNow = () => browser.evaluate<number>("document.querySelector('[data-home] .row').offsetHeight");
+    expect(await pitchNow()).toBe(less.pitch);
+    await wheel(0, 53);
+    expect(await rested(downOf)).toBeCloseTo(less.pitch, 0);
+    await browser.evaluate("document.querySelector('[data-action=retryList]').click()");
+    await frame();
+    expect(await browser.evaluate("document.querySelector('[data-home-said]') === null")).toBe(true);
+    expect(await pitchNow()).toBe(plain.pitch);
+    expect(await rested(downOf)).toBeCloseTo(plain.pitch, 0);
+    expect((await browser.evaluate<Read>(READ))!.half).toEqual([]);
   });
 
   test("small_steps_with_a_pause_are_not_carried_off_and_end_on_a_whole_shelf", async () => {

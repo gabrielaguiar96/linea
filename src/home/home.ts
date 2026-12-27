@@ -40,7 +40,7 @@ export const HOME = {
   coverRadius: 9,
   /** The song's bar at the bottom, while there is one. */
   bar: 64,
-  /** What is said at the bottom while it is true, as a new version, and the room around it. */
+  /** What is said at the bottom while it is true, as a new version or what failed, and the room around it. */
   said: 76,
   /** An ad, over the shelves in the corner above that bar: 16:9, this wide, and this far from the edges. */
   ad: { width: 320, margin: 16 },
@@ -52,14 +52,17 @@ export const HOME = {
  *  ask, so a computer long without a network is left alone, for a minute at most. */
 export const retryAfterMs = (failures: number): number => Math.min(5_000 * 2 ** (failures - 1), 60_000);
 
-/** Where an ad goes in a Home of this size. */
-export function adBox(of: { width: number; height: number }) {
+/** What is under the shelves, each in a room of its own: the song's bar, and over it what is said while it is (`HOME.said`). */
+export const footOf = (song: boolean, said: boolean): number => (song ? HOME.bar : 0) + (said ? HOME.said : 0);
+
+/** Where an ad goes in a Home of this size, over what is under its shelves. */
+export function adBox(of: { width: number; height: number }, foot: number = HOME.bar) {
   const { width: most, margin } = HOME.ad;
   // Under the window's bar too, in one some system made lower than `HOME_MIN`.
-  const tall = of.height - TOP_BAR.height - HOME.bar - 2 * margin;
+  const tall = of.height - TOP_BAR.height - foot - 2 * margin;
   const width = Math.max(0, Math.min(most, of.width - 2 * margin, (tall * 16) / 9));
   const height = (width * 9) / 16;
-  return { x: of.width - margin - width, y: of.height - HOME.bar - margin - height, width, height };
+  return { x: of.width - margin - width, y: of.height - foot - margin - height, width, height };
 }
 
 /** The search's field in the window's bar, as drawn; under `short` it says less, and under `least` there is no room for it. */
@@ -80,7 +83,7 @@ export type UpdateNotice = { kind: "available" | "ready"; version: string };
 
 /**
  * What the pill at the bottom says: a new version, which is rare and gone once taken. `busy`: something else has the
- * place, or the eyes (an ad, the search, what failed).
+ * place, or the eyes (the search, the queue, what failed).
  */
 export function invitation(home: HomeState | null, update: UpdateNotice | null, busy: boolean): UpdateNotice["kind"] | null {
   return busy || home?.stillIn ? null : (update?.kind ?? null);
@@ -152,8 +155,12 @@ const SMALL = 116;
  */
 export const SHELF = { above: 4, head: 24, lift: 6, under: 8, lines: 4, below: 8 } as const;
 /** What a shelf has besides its covers, with its words at their tallest. */
-const around = ({ title, detail }: { title: Type; detail: Type }) =>
-  SHELF.above + SHELF.head + SHELF.lift + SHELF.under + Math.max(2 * title.line + 2 * detail.line, 3 * title.line + detail.line) + SHELF.below;
+function around(words: Grid["words"]): number {
+  const bare = SHELF.above + SHELF.head + SHELF.lift + SHELF.below;
+  if (words === "none") return bare;
+  const { title, detail } = WORDS[words];
+  return bare + SHELF.under + Math.max(2 * title.line + 2 * detail.line, 3 * title.line + detail.line);
+}
 
 /** The cover it goes for, and the least one. The gaps between covers are never under `gap`. */
 const COVER = { best: 165, least: 88, gap: 14 } as const;
@@ -171,11 +178,12 @@ export interface Grid {
   left: number;
   /** Over a shelf's title. */
   above: number;
-  words: WordsType;
+  /** `none`: the covers alone. In the lowest windows, what is said at the bottom leaves no room for a cover and its words. */
+  words: WordsType | "none";
 }
 
 /**
- * The grid of a window's Home with this much under its shelves : a whole number of shelves is its height, and a whole
+ * The grid of a window's Home with this much under its shelves (`footOf`): a whole number of shelves is its height, and a whole
  * number of covers, from margin to margin, its width. Of those there are, the one whose covers are nearest to `COVER.best`
  * with the least room to spare. It depends on the window alone, never on what the shelves have: more of them, or their
  * words, move nothing.
@@ -185,14 +193,14 @@ export function gridOf(of: { width: number; height: number }, foot = 0): Grid {
   const tall = of.height - TOP_BAR.height - foot;
   const sideFor = (covers: number) => Math.floor((wide - (covers - 1) * COVER.gap) / covers);
   let best: (Grid & { cost: number }) | null = null;
-  for (const words of ["regular", "small"] as const) {
-    const rest = around(WORDS[words]);
-    const least = words === "small" ? COVER.least : SMALL;
+  for (const words of ["regular", "small", "none"] as const) {
+    if (words === "none" && best !== null) break;
+    const rest = around(words);
+    const least = words === "regular" ? SMALL : COVER.least;
     for (let shelves = 1; shelves * (rest + least) <= tall; shelves += 1) {
       const pitch = Math.floor(tall / shelves);
       for (let covers = 2; sideFor(covers) >= least; covers += 1) {
-        const side = Math.min(sideFor(covers), pitch - rest);
-        if (words === "small" && side >= SMALL) continue;
+        const side = Math.min(sideFor(covers), pitch - rest, words === "small" ? SMALL - 1 : Infinity);
         const gap = (wide - covers * side) / (covers - 1);
         const spare = pitch - rest - side;
         const cost = 2 * Math.abs(Math.log(side / COVER.best)) + Math.max(0, gap - 18) / 20 + Math.max(0, spare - 14) / 40;
@@ -207,21 +215,7 @@ export function gridOf(of: { width: number; height: number }, foot = 0): Grid {
   // Lower or narrower than Linea lets a window be, as some system may make it: the least covers, and it scrolls.
   const covers = Math.max(2, Math.floor((wide + COVER.gap) / (COVER.least + COVER.gap)));
   const side = Math.max(1, sideFor(covers));
-  return { shelves: 1, covers, side, gap: COVER.gap, pitch: around(WORDS.small) + side, left: 0, above: SHELF.above, words: "small" };
-}
-
-/**
- * The Home's grid and what is under it (`foot`): the song's bar, and what is said at the bottom where the same shelves and
- * covers leave it room. Where they do not, it `floats` over them until it is pressed: what is on the screen never turns
- * into something else because a new version was found.
- */
-export function homeGrid(of: { width: number; height: number }, song: boolean, said: boolean): { grid: Grid; foot: number; floats: boolean } {
-  const foot = song ? HOME.bar : 0;
-  const grid = gridOf(of, foot);
-  if (!said) return { grid, foot, floats: false };
-  const under = gridOf(of, foot + HOME.said);
-  const same = under.shelves === grid.shelves && under.covers === grid.covers && under.shelves * under.pitch + under.left === of.height - TOP_BAR.height - foot - HOME.said;
-  return same ? { grid: under, foot: foot + HOME.said, floats: false } : { grid, foot, floats: true };
+  return { shelves: 1, covers, side, gap: COVER.gap, pitch: around("small") + side, left: 0, above: SHELF.above, words: "small" };
 }
 
 /** The width of `covers` of them, with the gaps between. */
