@@ -128,6 +128,8 @@ pub fn run() {
             app.manage(context);
             #[cfg(feature = "control")]
             control::server::start_playing(&app.state::<AppContext>());
+            #[cfg(target_os = "linux")]
+            desktop::a_page_pixel_is_a_window_pixel();
             player::window::build_main(app.handle())?;
             attached::follow(app.handle());
             opening::show_anyway(app.handle());

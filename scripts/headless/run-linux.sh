@@ -143,6 +143,10 @@ if [ "${LINEA_HEADLESS_WAYLAND:-}" = 1 ]; then
   sway_start "$XVFB_DIR" || exit 3
   export DISPLAY="$SWAY_DISPLAY" WAYLAND_DISPLAY="$SWAY_WAYLAND" SWAYSOCK="$SWAY_SOCK" XDG_RUNTIME_DIR="$XVFB_DIR/run"
   export XDG_CURRENT_DESKTOP=COSMIC GDK_BACKEND=wayland,x11
+  # The dots per inch COSMIC gives X11's programs at a scale of 1.5.
+  export XDG_CONFIG_HOME="$XVFB_DIR/gtk"
+  mkdir -p "$XDG_CONFIG_HOME/gtk-3.0"
+  printf '[Settings]\ngtk-xft-dpi=%s\n' $((144 * 1024)) > "$XDG_CONFIG_HOME/gtk-3.0/settings.ini"
   LINEA_SHOT=
 else
   xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3

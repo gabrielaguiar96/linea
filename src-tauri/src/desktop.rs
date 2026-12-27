@@ -43,6 +43,17 @@ pub fn choose() {
     }
 }
 
+/// Once GTK has its display, before the first window. A desktop at a scale that is not whole gives X11's programs the whole one
+/// under it and letters of more dots per inch (COSMIC at 1.5: 1, and 144 for 96), and WebKit takes these as a zoom of the page:
+/// it was drawn for 713 px in the 475 it was left with, and cut. A pixel of the page is one of the window's, as on every system.
+pub fn a_page_pixel_is_a_window_pixel() {
+    use gtk::prelude::ObjectExt;
+    if let Some(settings) = gtk::Settings::default().filter(|_| desktop().x11) {
+        // GTK counts it in 1024ths. What the program says of it stays, whatever the desktop says later.
+        settings.set_property("gtk-xft-dpi", 96 * 1024);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

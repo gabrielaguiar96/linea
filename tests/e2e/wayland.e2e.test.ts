@@ -84,6 +84,12 @@ describe.if(process.env.LINEA_E2E_WAYLAND === "1")("the window on a Wayland desk
     expect(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--panel-radius').trim()")).toBe("0px");
   });
 
+  test("a_pixel_of_the_page_is_one_of_the_window_at_a_scale_that_is_not_whole", async () => {
+    // (`run-linux.sh` gives the session the letters of a scale of 1.5.)
+    const { width, height } = onDesktop().geometry;
+    expect(await evaluate("JSON.stringify([innerWidth, innerHeight, devicePixelRatio])")).toBe(JSON.stringify([width, height, 1]));
+  });
+
   test("the_strip_on_a_video_never_goes_there", async () => {
     await until(async () => ((await ctl("state")).output as { browser: { attachBlocked: string | null } | null }).browser?.attachBlocked === "platform");
   });
