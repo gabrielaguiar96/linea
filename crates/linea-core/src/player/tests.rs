@@ -3694,7 +3694,6 @@ fn the_volume_goes_to_the_engine_and_the_queue_file_keeps_the_last_one_heard() {
     assert_eq!(rig.saved.lock().unwrap().last().unwrap().volume, 35);
     assert!(rig.player.set_volume(0));
     assert_eq!((rig.player.volume(), rig.player.wants().volume), (Some(Loudness::At(0)), Some(0)));
-    assert!(rig.player.wants().muted);
     rig.player.quit();
     let saved = rig.saved.lock().unwrap().last().unwrap().clone();
     assert_eq!(YouTubePlayer::new(saved, Arc::new(|_| {}), Arc::new(|_: &Queue| {})).volume(), Some(Loudness::At(35)), "it never opens silent");
@@ -3723,12 +3722,7 @@ fn a_volume_changed_in_the_page_is_the_players_and_is_no_order() {
     rig.player.set_volume(200);
     assert_eq!(rig.player.volume(), Some(Loudness::At(100)));
     rig.player.sounds_at(0);
-    assert_eq!((rig.player.volume(), rig.player.wants().muted), (Some(Loudness::At(0)), false), "nobody asked for that silence");
-    rig.player.set_volume(0);
-    rig.player.sounds_at(0);
-    assert!(rig.player.wants().muted);
-    rig.player.sounds_at(20);
-    assert!(!rig.player.wants().muted);
+    assert_eq!(rig.player.volume(), Some(Loudness::At(0)));
 }
 
 #[test]

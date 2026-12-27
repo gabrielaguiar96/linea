@@ -244,7 +244,7 @@ person wrote for the video, only correct their timing.
   tab's (`gsmtc/mixer.rs`). A player with none has no
   speaker in the window, and nothing is tried to find out. Only Linea's own player remembers a level (`Queue::volume`, never a
   mute, so it never opens silent). The page is told it before each song, ad and new page (`page.js`, `keepLoud`), and another one it says
-  after that is somebody's, which Linea follows. `Wants::muted` says a silence was asked for in Linea: nothing may take it for a fault.
+  after that is somebody's, which Linea follows.
 - **macOS asks the person before Linea may even read Spotify's volume**, and what brings its question is their first use of the
   speaker, never a look (`Loudness::Unasked`, "unasked" in the state, until then: a speaker with no level). `ask_volume` is the one
   way to the question; reads, changes and control builds never ask. A no is a player with no volume, until it is changed in the

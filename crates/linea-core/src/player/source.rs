@@ -145,8 +145,6 @@ struct Inner {
     heard: Option<HeardLines>,
     /// How loud it plays, 0 (mute) to 100. The queue keeps the last one that was heard ([`Queue::volume`]).
     volume: u8,
-    /// That 0 was asked for here ([`Wants::muted`]).
-    muted: bool,
 }
 
 /// What a step decided at `now`: the commands in order, then the save.
@@ -307,7 +305,6 @@ impl Inner {
             }
             PlayerCommand::Volume { percent } => {
                 self.turn_up_to(percent, fx);
-                self.muted = percent == 0;
                 fx.commands.push(command);
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
@@ -678,7 +675,6 @@ impl YouTubePlayer {
     pub fn new(queue: Queue, sink: CommandSink, persist: QueueSink) -> Self {
         let inner = Inner {
             volume: queue.volume,
-            muted: false,
             queue,
             last: None,
             clip: None,
@@ -1262,7 +1258,7 @@ impl YouTubePlayer {
     }
 
     pub fn wants(&self) -> Wants {
-        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders, moved_on: inner.moved_on, volume: Some(inner.volume), muted: inner.muted })
+        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders, moved_on: inner.moved_on, volume: Some(inner.volume) })
     }
 
     /// The engine itself failed, by no fault of the song: the queue stops where it is with `Failed { reason }`, and
@@ -1305,10 +1301,7 @@ impl YouTubePlayer {
 
     /// The engine plays this loud, and nobody in Linea asked for it: somebody changed it there.
     pub fn sounds_at(&self, percent: u8) {
-        self.step(|inner, fx| {
-            inner.turn_up_to(percent, fx);
-            inner.muted &= percent == 0;
-        });
+        self.step(|inner, fx| inner.turn_up_to(percent, fx));
     }
 
     /// Another page is there to answer: what the one before took with it, or failed as it went, is asked for again at once,
