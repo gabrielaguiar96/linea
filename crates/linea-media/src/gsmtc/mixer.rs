@@ -41,8 +41,9 @@ impl App {
     }
 }
 
-/// Whether a session in this state (`AudioSessionState`) sounds now, or would. `None` of one that is over (2, expired): Windows
-/// still lists it, with the level it had, and nothing will ever sound in it.
+/// Whether a session in this state (`AudioSessionState`) sounds now, or would. `None` of one that is over (2, expired), as
+/// it may be by the time it is asked: Windows takes it off its list as its process ends. One whose sound an app let go is
+/// a paused one for as long as that app is open.
 pub(crate) fn sounds(state: i32) -> Option<bool> {
     match state {
         0 => Some(false),
