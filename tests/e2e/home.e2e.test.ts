@@ -125,8 +125,21 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the song's screen", async () => (await surface()) === "column");
   }, 120_000);
 
-  /** The background is one cover, and it is the picture at `of`. */
-  const behind = async (of: string) => (await evaluate(`(() => { const [img, ...more] = [...document.querySelectorAll('[data-home-backdrop] img')].map((i) => i.src); const cover = document.querySelector(${JSON.stringify(of)}); return String(more.length === 0 && !!img && img === cover?.src); })()`)) === "true";
+  /** The background's covers, the last on top, and the one at `of`: the size each came at, and its colours at the top and at the foot, which tell one cover from another. */
+  const covers = async (of: string) =>
+    JSON.parse(
+      await evaluate(`JSON.stringify((() => {
+        const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const at = (img, y) => { ink.drawImage(img, 0, y, 1, 1, 0, 0, 1, 1); return [...ink.getImageData(0, 0, 1, 1).data].join(); };
+        const told = (img) => img && img.complete && img.naturalWidth > 0 ? { side: img.naturalWidth, looks: at(img, 0) + ' ' + at(img, img.naturalHeight - 1) } : null;
+        return { behind: [...document.querySelectorAll('[data-home-backdrop] img')].map(told), of: told(document.querySelector(${JSON.stringify(of)})) };
+      })())`),
+    ) as { behind: ({ side: number; looks: string } | null)[]; of: { side: number; looks: string } | null };
+  /** The background is one cover, and it is the one at `of`: at the size it was asked for, which a card made bigger or smaller since may not have. */
+  const behind = async (of: string) => {
+    const seen = await covers(of);
+    return seen.behind.length === 1 && seen.of !== null && seen.behind[0]?.looks === seen.of.looks;
+  };
   const FIRST = "[data-home] section .card__cover img";
 
   test("the_background_is_the_songs_cover_and_passes_to_the_next_ones", async () => {
@@ -524,7 +537,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     signedInLog();
     // The background goes with the Home: with no song it is the first cover of the person's, wherever else it has the last one's.
     await ctlOk("player", "clear");
-    await until("the first cover behind", () => behind(FIRST));
+    await until("the first cover behind", () => behind(FIRST)).finally(async () => console.log(`MEASURE the person's first cover ${process.platform}: ${JSON.stringify(await covers(FIRST))}`));
     // A card of the grid says no artist: the page does, and the lyrics are looked for with it.
     await ctlOk("click", `[data-home] section [aria-label$="Linea song one"]`);
     await plays("lineasong01");
