@@ -28,14 +28,11 @@ pub fn ask_the_kernel_for_the_network() {
 /// the app). wry gives the webview its first address as it builds it, so the setting is changed in between, as the
 /// webview is put in the window.
 pub fn add_soft(window: &Window, builder: WebviewBuilder<Wry>, position: impl Into<Position>, size: impl Into<Size>) -> tauri::Result<Webview> {
-    let (tx, added) = std::sync::mpsc::channel();
     let (into, position, size) = (window.clone(), position.into(), size.into());
-    window.run_on_main_thread(move || {
-        let softened = Softened::new();
-        let _ = tx.send(into.add_child(builder, position, size));
-        drop(softened);
-    })?;
-    added.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?
+    super::on_main(window, move || {
+        let _softened = Softened::new();
+        into.add_child(builder, position, size)
+    })
 }
 
 /// While it lives, on GTK's thread, every webview put in a container draws without acceleration from then on.

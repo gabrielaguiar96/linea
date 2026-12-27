@@ -10,7 +10,7 @@ import { HOME_SIZE } from "../../src/home/home";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
-import { CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
+import { NOBODY, CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
@@ -419,6 +419,58 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // The music went on under it.
     expect((await state()).positionMs ?? 0).toBeGreaterThan(from);
   }, 120_000);
+
+  test.if(process.platform !== "darwin")("a_sign_in_whose_first_page_does_not_come_says_so", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    ytmusic.options.signInGone = true;
+    try {
+      await until("nobody is in", async () => (await evaluate("document.querySelector('[data-account]')?.dataset.account ?? ''")) === "out");
+      await ctlOk("click", "[data-action=account]");
+      await ctlOk("click", "[data-action=signIn]");
+      // Far from the 30 s a page has to come.
+      await until("it failed", async () => (await signIn()) === "failed", 10_000);
+    } finally {
+      ytmusic.options.signInGone = false;
+    }
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
+
+  test("a_first_page_that_comes_with_an_error_of_its_own_is_shown", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    ytmusic.options.signInRefuses = true;
+    try {
+      await sheetOpens();
+    } finally {
+      ytmusic.options.signInRefuses = false;
+    }
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
+
+  test("a_load_of_the_sheet_refused_or_cut_short_leaves_it_open_and_one_that_fails_says_so", async () => {
+    const goes = (to: string) => ctlOk("player", "sheet", `(location.href = ${JSON.stringify(to)}, '')`);
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    await sheetOpens();
+    const refusals = () => log().split("a page that is not Google's: refused").length;
+    const before = refusals();
+    await goes("/signin/away");
+    await until("refused", async () => refusals() > before);
+    await Bun.sleep(700);
+    expect([await signIn(), (await sheet()).value]).toEqual(["open", expect.stringContaining("Fazer login")]);
+    // Stopped by the page itself: WebView2 runs nothing it is asked for while a page is on its way.
+    await ctlOk("player", "sheet", "(setTimeout(() => window.stop(), 300), '')");
+    await goes("/signin/never");
+    await Bun.sleep(1000);
+    expect([await signIn(), (await sheet()).value]).toEqual(["open", expect.stringContaining("Fazer login")]);
+    // A Mac says nothing of a load that fails.
+    if (process.platform !== "darwin") {
+      await goes(NOBODY);
+      await until("it failed", async () => (await signIn()) === "failed");
+    }
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
 
   test("an_ad_waits_for_the_sheet_to_be_closed_to_be_seen", async () => {
     const at = async () => ((await ctlOk("player", "page", "1")) as { at: { x: number; width: number } }).at;

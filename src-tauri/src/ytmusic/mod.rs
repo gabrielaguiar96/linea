@@ -541,6 +541,13 @@ impl Worker {
     }
 }
 
+/// `does` in one turn of the window's thread, and what came of it.
+fn on_main<T: Send + 'static>(window: &tauri::Window, does: impl FnOnce() -> tauri::Result<T> + Send + 'static) -> tauri::Result<T> {
+    let (tx, done) = std::sync::mpsc::channel();
+    window.run_on_main_thread(move || drop(tx.send(does())))?;
+    done.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?
+}
+
 /// Where the clip goes before Linea's screen has had a place for it: the whole window it is seen in, at its last size or
 /// at the first, since the screen alone knows how much of it is the clip's.
 fn first_place(window: Option<[u32; 2]>) -> Rect {

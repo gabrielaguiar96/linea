@@ -382,6 +382,9 @@ const STYLE = `
 /** As tall as Google's, more than its place in the sheet, with the keyboard in the field as it loads. `bornWidth`: the width it had before it was seen. */
 const SIGN_IN = `<script>window.bornWidth = innerWidth</script><h1>Fazer login</h1><p style="height:140px">Use sua conta</p><form method="post" action="/signin"><input name="who" autofocus style="height:54px"><div style="height:260px"></div><button>Avançar</button></form>`;
 
+/** Where nothing listens. A port browsers refuse, as 1, would be no load at all. */
+export const NOBODY = "http://127.0.0.1:17919/";
+
 /** The cookie each of Google's pages comes back with. */
 const COOKIES = { consent: "fake-consent=1", signin: "fake-account=1" };
 
@@ -389,8 +392,8 @@ export interface YtmusicFake {
   url: string;
   /** What the next page to open is like; `signedIn` is the cookie's, not this. `signInLost`: the sign-in leaves no cookie.
    *  `documentMs`, `listMs`, `signInMs`: how long the page's document, the songs of a list, and Google's page take to be
-   *  answered. `noMore`: the Home's next part never is. */
-  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; signInMs: number; noMore: boolean };
+   *  answered. `signInGone`: Google's page is somewhere nothing answers. `signInRefuses`: it comes as a 403. `noMore`: the Home's next part never is. */
+  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; signInMs: number; signInGone: boolean; signInRefuses: boolean; noMore: boolean };
   /** Every sound the page made, in order. */
   sounds: () => Sound[];
   /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
@@ -407,7 +410,7 @@ export interface YtmusicFake {
 /** `pictures`: where the thumbnails come from, when the app only takes them from there; else from this page. */
 export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}, pictures: string | null = null): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
-  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, signInMs: 0, noMore: false, ...given };
+  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, signInMs: 0, signInGone: false, signInRefuses: false, noMore: false, ...given };
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
   const said: { now: { videoId: string; ad: boolean } | null; atMs: number; nth: number }[] = [];
   const sounds = (): Sound[] => {
@@ -449,8 +452,12 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);
         if (url.pathname === "/signin") {
           await Bun.sleep(options.signInMs);
-          return html(SIGN_IN);
+          if (options.signInGone) return Response.redirect(NOBODY, 303);
+          return options.signInRefuses ? new Response(SIGN_IN, { status: 403, headers: { "Content-Type": "text/html; charset=utf-8" } }) : html(SIGN_IN);
         }
+        // Where the sign-in may not go, reached through its own site; and a page of it that never is answered.
+        if (url.pathname === "/signin/away") return Response.redirect("http://example.invalid/", 303);
+        if (url.pathname === "/signin/never") return new Promise<Response>(() => {});
         if (url.pathname === "/back") {
           return new Response(null, { status: 303, headers: { Location: "/", "Set-Cookie": `${COOKIES.consent}; Path=/; Max-Age=86400` } });
         }
