@@ -103,7 +103,7 @@ pub(super) fn as_it_came(track: &LyricsTrackRequest) -> Option<(String, String)>
 }
 
 /// The other artists and titles the track may be kept under, asked for along with the likeliest: under the artist's whole name,
-/// where one writing of it is the likeliest; as an "Artist: Song" where the title was not read as one; and without the recording its
+/// where one writing of it is the likeliest, or where the title names another ("Rebecca Black - Waschesalon" by "rebecca"); as an "Artist: Song" where the title was not read as one; and without the recording its
 /// title says ("Song - Remastered 2011").
 pub(super) fn other_names(track: &LyricsTrackRequest) -> Vec<(String, String)> {
     let title = clean_youtube_title(&track.title);
@@ -115,8 +115,8 @@ pub(super) fn other_names(track: &LyricsTrackRequest) -> Vec<(String, String)> {
     };
     let studio = without_recording(song).map(|studio| (artist, studio));
     let names = studio.into_iter().chain(other).map(|(artist, song)| (artist, strip_feature_suffix(song)));
-    let whole = as_it_came(track).is_none().then(|| likeliest_name(track).1).map(|title| (as_written(&track.artist), title));
-    whole.into_iter().chain(names).filter(|(artist, _)| !artist.is_empty()).collect()
+    let whole = (as_written(&track.artist), likeliest_name(track).1);
+    std::iter::once(whole).chain(names).filter(|(artist, _)| !artist.is_empty()).collect()
 }
 
 /// `artist` without what makes a channel of it.

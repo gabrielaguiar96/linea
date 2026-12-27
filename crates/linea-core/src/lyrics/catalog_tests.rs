@@ -93,19 +93,22 @@ impl LyricsProvider for Empty {
 }
 
 fn playing(title: &str, artist: &str, seconds: u64) -> LyricsTrackRequest {
+    NowPlaying { title: title.into(), artist: artist.into(), duration_ms: Some(seconds * 1000), ..now_playing() }.to_request()
+}
+
+fn now_playing() -> NowPlaying {
     NowPlaying {
         source: "youtube".into(),
-        title: title.into(),
-        artist: artist.into(),
+        title: String::new(),
+        artist: String::new(),
         album: None,
-        duration_ms: Some(seconds * 1000),
+        duration_ms: None,
         position_ms: 0,
         position_at_ms: 0,
         playing: true,
         video_id: None,
         rate_permille: None,
     }
-    .to_request()
 }
 
 fn first_line(out: &Resolution) -> Option<&str> {
@@ -199,12 +202,11 @@ async fn a_video_longer_than_its_song_finds_the_lyrics() {
     // Where there is one of the same length, it is the one.
     let live = song("Glass Bee", "Mara Vale", 245, "good evening everyone");
     assert_eq!(found(playing("Glass Bee", "Mara Vale", 245), &[kept, live]).await.as_deref(), Some("good evening everyone"));
-    // It is asked for by its names, and needs no search: one that gives nothing takes nothing from it.
+    // It is found by its names, and needs no search: one that gives nothing takes nothing from it, and it is asked for again.
     let of_the_names = lrclib_of(vec![kept]);
-    let (url, asked) = serve(Box::new(move |target| if target.starts_with("/api/search") { (429, String::new()) } else { of_the_names(target) })).await;
+    let (url, _) = serve(Box::new(move |target| if target.starts_with("/api/search") { (429, String::new()) } else { of_the_names(target) })).await;
     let hit = LrclibProvider::with_base_url(url).fetch(&playing("Glass Bee", "Mara Vale", 245)).await.unwrap().unwrap();
-    assert_eq!(hit.document.lines[0].text, "walking down the road");
-    assert!(!asked.lock().unwrap().iter().any(|target| target.starts_with("/api/search")));
+    assert_eq!((hit.document.lines[0].text.as_str(), hit.unanswered), ("walking down the road", true));
 }
 
 #[tokio::test]
@@ -696,4 +698,67 @@ async fn a_duet_is_the_seconds_song_too() {
 #[tokio::test]
 async fn two_channels_are_not_one_artist() {
     assert_eq!(found(playing("Glass Bee", "嵐 LIVE", 200), &[song("Glass Bee", "米津玄師 LIVE", 200, "walking")]).await, None);
+}
+
+/// The real answers for "Waschesalon" (2026-12-27): LRCLIB's six records, five of them with the text somebody misheard, and
+/// NetEase's. Of each text only the four lines that tell them apart are here.
+#[tokio::test]
+async fn a_text_misheard_and_sent_five_times_loses_to_the_one_written_right() {
+    let sources = |netease: bool| -> Answer {
+        let records: Vec<serde_json::Value> = serde_json::from_str(include_str!("fixtures/waschesalon-lrclib.json")).unwrap();
+        let of_netease: serde_json::Value = serde_json::from_str(include_str!("fixtures/waschesalon-netease.json")).unwrap();
+        Box::new(move |target| {
+            if target.starts_with("/api/search/get") {
+                return (200, if netease { of_netease["search"].to_string() } else { r#"{"code":200,"result":{}}"#.into() });
+            }
+            if target.starts_with("/api/song/lyric") {
+                return (200, of_netease["lyric"].to_string());
+            }
+            if target.starts_with("/api/search") {
+                return (200, serde_json::to_string(&records).unwrap());
+            }
+            let is = |record: &serde_json::Value, field: &str, name: &str| param(target, name) == record[field].as_str().map(str::to_lowercase);
+            let near = |record: &serde_json::Value| {
+                let length = param(target, "duration").map(|seconds| seconds.parse::<f64>().unwrap());
+                length.is_none_or(|length| record["duration"].as_f64().is_some_and(|own| (own - length).abs() <= 2.0))
+            };
+            let found = records.iter().find(|record| is(record, "trackName", "track_name") && is(record, "artistName", "artist_name") && near(record));
+            found.map_or((404, String::new()), |record| (200, record.to_string()))
+        })
+    };
+    // As YouTube Music's page says it, by the hub's own door; and with NetEase silent, by the title alone.
+    let track = NowPlaying { title: "Rebecca Black - Waschesalon (Official Visualizer)".into(), artist: "rebecca\u{2063}\u{2064}\u{2063}".into(), album: Some("Age of the Exhibitionist".into()), duration_ms: Some(192_700), ..now_playing() };
+    for netease in [true, false] {
+        let (url, _) = serve(sources(netease)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(url.clone())), Arc::new(NetEaseProvider::with_base_url(url)), LyricsCache::open(dir.path().to_path_buf()));
+        let request = track.clone().readable().to_request();
+        assert_eq!(request.artist, "rebecca");
+        for origin in [ResolutionOrigin::Lrclib, ResolutionOrigin::Cache] {
+            let out = resolver.resolve(&request).await;
+            assert_eq!((out.origin, out.document.unwrap().catalog_id), (origin, Some(38_557_095)), "NetEase: {netease}");
+        }
+    }
+}
+
+/// "Resenha dos Amigos 2.0" (2026-12-27): the song's page credits four guests in its title, and the record written right credits
+/// none, so a search by the whole title does not find it.
+#[tokio::test]
+async fn the_other_texts_of_a_song_are_looked_for_without_its_guests() {
+    let record = |id: i64, title: &str, words: &str| {
+        let shared = "[00:01.00]walking down the long road at night with nobody near\n[00:05.00]to hear me call your name again";
+        serde_json::json!({ "id": id, "trackName": title, "artistName": "Mara Vale", "albumName": "", "duration": 200.0, "instrumental": false, "plainLyrics": null, "syncedLyrics": format!("{shared}\n[00:09.00]{words}") }).to_string()
+    };
+    let heard = record(1, "Laundromat (feat. Ana Reis)", "bush salon chocolate pound soap contort");
+    let sung = record(2, "Laundromat", "laundromat roulette melt pushbutton called crunch");
+    let answer: Answer = Box::new(move |target| match target {
+        search if search.starts_with("/api/search?") => (200, if search.contains("feat") { format!("[{heard}]") } else { format!("[{heard},{sung}]") }),
+        song if song.starts_with("/api/get") => (200, heard.clone()),
+        _ => (200, r#"{"code":200,"result":{}}"#.into()),
+    });
+    let (url, _) = serve(answer).await;
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(url.clone())), Arc::new(NetEaseProvider::with_base_url(url)), LyricsCache::open(dir.path().to_path_buf()));
+    let track = NowPlaying { title: "Laundromat (feat. Ana Reis)".into(), artist: "Mara Vale".into(), duration_ms: Some(200_000), ..now_playing() };
+    assert_eq!(resolver.resolve(&track.to_request()).await.document.unwrap().catalog_id, Some(2));
 }

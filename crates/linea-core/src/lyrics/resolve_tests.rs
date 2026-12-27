@@ -35,6 +35,7 @@ mod cross_validation_tests {
             calibration_offset_ms: 0,
             length_ms: None,
             catalog_id: None,
+            chosen_by: 0,
         }
     }
 
@@ -140,6 +141,7 @@ mod wrong_track_guard_tests {
             calibration_offset_ms: 0,
             length_ms: None,
             catalog_id: None,
+            chosen_by: 0,
         }
     }
 
@@ -293,6 +295,7 @@ mod wrong_track_guard_tests {
             calibration_offset_ms: 0,
             length_ms: None,
             catalog_id: None,
+            chosen_by: 0,
         };
         assert!(
             !matches!(
@@ -624,6 +627,7 @@ mod lrclib_content_recall_bypass {
             calibration_offset_ms: 0,
             length_ms: None,
             catalog_id: None,
+            chosen_by: 0,
         }
     }
 
@@ -684,6 +688,10 @@ mod resolver_tests {
         async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
             Ok(self.1.clone())
         }
+    }
+
+    fn by_the_rule(document: LyricDocument) -> LyricDocument {
+        LyricDocument { chosen_by: crate::lyrics::wording::RULE, ..document }
     }
 
     struct HangingProvider;
@@ -888,7 +896,7 @@ mod resolver_tests {
     async fn resolve_serves_cache_without_calling_providers() {
         let dir = tempfile::tempdir().unwrap();
         let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
-        cache.put(&request(), &hit("lrclib").unwrap().document).unwrap();
+        cache.put(&request(), &by_the_rule(hit("lrclib").unwrap().document)).unwrap();
         let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), cache);
         let out = r.resolve(&request()).await;
         assert_eq!(out.origin, ResolutionOrigin::Cache);
@@ -906,7 +914,7 @@ mod resolver_tests {
         assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Lrclib);
         let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()));
         let again = r.resolve(&request()).await;
-        assert_eq!((again.origin, again.document), (ResolutionOrigin::Cache, Some(found.document)));
+        assert_eq!((again.origin, again.document), (ResolutionOrigin::Cache, Some(by_the_rule(found.document))));
     }
 
     /// A minute without a word is a solo, not other lyrics: it does not send the song to the network each time it comes back.
@@ -920,6 +928,73 @@ mod resolver_tests {
         assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Lrclib);
         let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()));
         assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Cache);
+    }
+
+    const SHARED: &str = "all the pretty girls in the foreground of my mind and the long way home at night with nobody near";
+    const HEARD: &str = "bush salon chocolate pound soap contort";
+    const SUNG: &str = "laundromat roulette melt pushbutton called crunch";
+
+    /// `source`'s text of the song, under its names.
+    fn worded(source: &str, lines: &[&str]) -> ProviderHit {
+        let mut found = ProviderHit { exact: true, ..hit(source).unwrap() };
+        for (i, line) in found.document.lines.iter_mut().enumerate() {
+            line.text = lines.get(i).copied().unwrap_or("it will never be the cure").into();
+        }
+        found
+    }
+
+    fn sung(out: &crate::lyrics::Resolution) -> bool {
+        out.document.as_ref().unwrap().text().contains("laundromat")
+    }
+
+    /// What was kept before the rule is looked for again, once: a text written wrong goes, and nothing good is lost to a source that
+    /// does not answer, or that has the song no more.
+    #[tokio::test(start_paused = true)]
+    async fn what_an_older_rule_kept_is_looked_for_again_once() {
+        let (heard, right) = (worded("lrclib", &[SHARED, HEARD]), worded("lrclib", &[SHARED, SUNG]));
+        let both = || StaticProvider("lrclib", Some(ProviderHit { others: vec![right.clone()], ..heard.clone() }));
+        let kept = || {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+            cache.put(&request(), &heard.document).unwrap();
+            (cache, dir)
+        };
+        let again = |cache: &crate::lyrics::cache::LyricsCache| Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), cache.clone());
+
+        let (cache, _dir) = kept();
+        let out = Resolver::new(Arc::new(both()), Arc::new(StaticProvider("netease", Some(worded("netease", &[SHARED, SUNG])))), cache.clone()).resolve(&request()).await;
+        assert_eq!((out.origin, sung(&out)), (ResolutionOrigin::Lrclib, true));
+        let out = again(&cache).resolve(&request()).await;
+        assert_eq!((out.origin, sung(&out)), (ResolutionOrigin::Cache, true), "and only once");
+
+        // Nobody answers: what was kept, and it is asked for again the next time.
+        let (cache, _dir) = kept();
+        let out = Resolver::new(Arc::new(FailingProvider), Arc::new(FailingProvider), cache.clone()).resolve(&request()).await;
+        assert_eq!((out.origin, out.document, out.provider_failed), (ResolutionOrigin::Cache, Some(heard.document.clone()), false));
+        assert_eq!(cache.get(&request()).unwrap().chosen_by, 0);
+
+        // They have it no more: what was kept stays, for good.
+        let out = Resolver::new(Arc::new(StaticProvider("lrclib", None)), Arc::new(StaticProvider("netease", None)), cache.clone()).resolve(&request()).await;
+        assert_eq!(out.document.as_ref(), Some(&heard.document));
+        assert_eq!(again(&cache).resolve(&request()).await.document, Some(by_the_rule(heard.document.clone())));
+    }
+
+    /// NetEase's own text, where LRCLIB has only the one written wrong: YouTube Music's says so, and it is waited for only then.
+    #[tokio::test(start_paused = true)]
+    async fn youtube_musics_text_tells_which_is_written_right() {
+        let resolve = |ytm: Option<ProviderHit>, after_ms: u64, netease: ProviderHit| async move {
+            with_ytm(StaticProvider("lrclib", Some(worded("lrclib", &[SHARED, HEARD]))), StaticProvider("netease", Some(netease)), (ytm, after_ms), Some("lineaTest01")).await.0
+        };
+        let other = || worded("netease", &[SHARED, SUNG]);
+        let out = resolve(Some(worded("ytm", &[SHARED, SUNG])), 900, other()).await;
+        assert_eq!((out.origin, sung(&out), out.elapsed_ms), (ResolutionOrigin::NetEase, true, 900));
+        let out = resolve(Some(worded("ytm", &[SHARED, HEARD])), 900, other()).await;
+        assert_eq!((out.origin, sung(&out)), (ResolutionOrigin::Lrclib, false));
+        // One that never comes holds nothing past what is left of the three seconds; one text needs nobody.
+        let out = resolve(None, 60_000, other()).await;
+        assert_eq!((out.origin, out.elapsed_ms), (ResolutionOrigin::Lrclib, 2_300));
+        let out = resolve(None, 60_000, worded("netease", &[SHARED, HEARD])).await;
+        assert_eq!((out.origin, out.elapsed_ms), (ResolutionOrigin::Lrclib, 0));
     }
 
     #[tokio::test(start_paused = true)]

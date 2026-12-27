@@ -60,6 +60,22 @@ fn is_optional(ch: char) -> bool {
         | 0x00AD | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x2069 | 0xFE00..=0xFE0F | 0xFEFF)
 }
 
+/// `text` without the characters nobody sees and that change nothing around them, nor the space at its ends: some artists are
+/// told from others of the same name by them ("rebecca" and three U+2063), and no catalog has them. A joiner stays where it shapes
+/// what is written: inside an emoji (👩‍🚀) and between letters that join (Persian, Hindi). The marks of direction stay too.
+pub fn visible(text: &str) -> String {
+    let shapes = |ch: char| !ch.is_ascii() && !ch.is_whitespace() && main_script(&ch.to_string()) != Some(0x0000);
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text.chars().filter(|ch| !matches!(*ch as u32, 0x00AD | 0x180E | 0x200B | 0x2060..=0x2064 | 0x206A..=0x206F | 0xFEFF)).peekable();
+    while let Some(ch) = rest.next() {
+        let is_joiner = |ch: char| matches!(ch, '\u{200C}' | '\u{200D}');
+        if !is_joiner(ch) || kept.chars().last().is_some_and(shapes) && rest.peek().is_some_and(|next| shapes(*next) && !is_joiner(*next)) {
+            kept.push(ch);
+        }
+    }
+    kept.trim().to_string()
+}
+
 /// A letter whose other spelling Unicode does not know as the same, in the one spelling kept.
 fn plain_letter(ch: char) -> Option<&'static str> {
     Some(match ch {
@@ -255,10 +271,37 @@ fn pairs(word: &str) -> Vec<String> {
     }
 }
 
+/// What two texts are told apart by, however each is spaced, and how much each weighs: a word weighs 2; of a script with no spaces, or
+/// that people space in their own way (Hangul: "장미 백송이", "장미백송이"), a pair of letters weighs 1. "Dancin'" is "dancing".
+pub(crate) fn spelled(text: &str) -> std::collections::HashMap<String, usize> {
+    let glues = |word: &String| is_run(word) || word.chars().any(is_hangul);
+    text.lines()
+        .flat_map(|line| {
+            let words = words(&whole_endings(line));
+            words.chunk_by(|a, b| glues(a) && glues(b)).flat_map(|chunk| if glues(&chunk[0]) { pairs(&chunk.concat()).into_iter().map(|pair| (pair, 1)).collect::<Vec<_>>() } else { chunk.iter().map(|word| (word.clone(), 2)).collect() }).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// `line` with the ending its words are sung without: "in'" is "ing".
+fn whole_endings(line: &str) -> String {
+    let mut whole = String::with_capacity(line.len());
+    for (at, ch) in line.char_indices() {
+        let ends = matches!(ch, '\'' | '’') && !line[at + ch.len_utf8()..].starts_with(char::is_alphanumeric);
+        let cut = ends && whole.chars().count() > 3 && whole.ends_with("in") && whole.chars().rev().nth(2).is_some_and(char::is_alphabetic);
+        whole.push(if cut { 'g' } else { ch });
+    }
+    whole
+}
+
+/// What two texts are compared by: their words, and of what is written with no spaces, the pairs of letters.
+fn pieces(text: &str) -> HashSet<String> {
+    words(text).into_iter().flat_map(|word| if is_run(&word) { pairs(&word) } else { vec![word] }).collect()
+}
+
 /// How much two texts share, from 0 (nothing) to 1 (the same words): of all their words, how many are in both. What is
 /// written with no spaces goes by pairs of letters: any two songs share most of the letters.
 pub fn overlap(left: &str, right: &str) -> f64 {
-    let pieces = |text: &str| words(text).into_iter().flat_map(|word| if is_run(&word) { pairs(&word) } else { vec![word] }).collect::<HashSet<_>>();
     let (left, right) = (pieces(left), pieces(right));
     if left.is_empty() || right.is_empty() {
         return 0.0;

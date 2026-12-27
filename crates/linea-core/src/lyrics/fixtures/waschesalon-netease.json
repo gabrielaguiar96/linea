@@ -1,0 +1,28 @@
+{
+ "search": {
+  "result": {
+   "songs": [
+    {
+     "id": 3397359880,
+     "name": "Waschesalon",
+     "artists": [
+      {
+       "id": 73370,
+       "name": "Rebecca Black"
+      }
+     ],
+     "duration": 192931
+    }
+   ],
+   "songCount": 1
+  },
+  "code": 200
+ },
+ "lyric": {
+  "lrc": {
+   "version": 1,
+   "lyric": "[00:25.750] I'm getting freaky with strangers like this is chat roulette\n[00:29.750] Melt my face, DJ Pushbutton\n[00:39.840] Waschesalon, where the girls go lovin'\n[01:36.050] Just made a million off my so-called mediocrity\n[02:58.393] I fell in love at the Waschesalon"
+  },
+  "code": 200
+ }
+}

@@ -53,6 +53,14 @@ impl NowPlaying {
         self.duration_ms.map_or(position, |duration| position.min(duration))
     }
 
+    /// With its names as they are seen ([`crate::text::visible`]). Everything that plays, and what comes next, comes in the hub by here:
+    /// what is searched for, compared, kept and shown is this.
+    pub fn readable(self) -> Self {
+        use crate::text::visible;
+        let album = self.album.as_deref().map(visible).filter(|album| !album.is_empty());
+        Self { title: visible(&self.title), artist: visible(&self.artist), album, ..self }
+    }
+
     /// The song, whatever channel noise its title or artist carries, and whichever of its videos plays.
     pub fn identity(&self) -> String {
         crate::identity::document_identity(&self.title, &self.artist)

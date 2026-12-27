@@ -50,7 +50,7 @@ impl LyricsProvider for YtmLyrics {
             lines,
             ..Default::default()
         };
-        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false }))
+        Ok(Some(ProviderHit { document, exact: true, duration_ms: None, unanswered: false, instrumental: false, others: Vec::new() }))
     }
 }
 
