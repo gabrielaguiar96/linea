@@ -20,17 +20,22 @@ const enabled = process.env.LINEA_E2E_SOUND === "1";
 const SONG = "lineasounds";
 const SECONDS = 60;
 const HANG = 20_000;
-/** From the server's first answer to the song heard again: a second of listening, the seek, and what a busy machine adds. */
-const BACK_MS = 5_000;
+/** pipewire-pulse gets over some 1.1 s of a stop with sound.sh's quantum: the song is lost well before this one is over. */
+const STOP_MS = 4_000;
+/** From the server's first answer to the song heard again: a second of listening, what the sink's clock ran on in the stop
+ *  (as long as the stop, at most), and what a busy machine adds. */
+const BACK_MS = STOP_MS + 4_000;
 
-/** The loudest sample of each 50 ms of the output, as it comes. */
+/** The loudest sample of each 50 ms of the output, with when it came. A busy machine gives some late, and loses some. */
 const PART_MS = 50;
 const heard: { atMs: number; peak: number }[] = [];
 const isHeardSince = (sinceMs: number) => heard.some(({ atMs, peak }) => atMs >= sinceMs && peak > 0);
-const isSilentSince = (sinceMs: number, forMs: number) => {
-  const parts = heard.filter(({ atMs }) => atMs >= sinceMs && atMs < sinceMs + forMs);
-  return parts.length >= (forMs / PART_MS) * 0.6 && parts.every(({ peak }) => peak === 0);
-};
+/** The loudest of that time, which is over, and of which half at least came. */
+function loudest(fromMs: number, toMs: number) {
+  const parts = heard.filter(({ atMs }) => atMs >= fromMs && atMs < toMs);
+  if (parts.length < (toMs - fromMs) / PART_MS / 2) throw new Error(`only ${parts.length} parts of 50 ms came in ${toMs - fromMs} ms`);
+  return Math.max(...parts.map(({ peak }) => peak));
+}
 
 const page = async <T>(expression: string) => {
   const { code, output } = await ctl("player", "page", expression);
@@ -110,16 +115,16 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     await plays();
     const loads = () => page<number>("window.ytmusicFake.calls.filter(({ name }) => name === 'loadVideoById').length");
     const [before, asked] = [await position(), await loads()];
-    const back = stops(3_000);
+    const back = stops(STOP_MS);
     await Bun.sleep(back - Date.now());
-    expect(isSilentSince(back - 1_500, 1_000)).toBe(true);
+    expect(loudest(back - 1_500, back)).toBe(0);
     expect(await until(() => isHeardSince(back), BACK_MS)).toBe(true);
     console.log(`heard again ${heard.find(({ atMs, peak }) => atMs >= back && peak > 0)!.atMs - back} ms after the server is back`);
     expect(await seeks()).toBeGreaterThan(0);
     // The same load of the same song, from about there: never from its start, nor further than the time that went by.
     expect(await loads()).toBe(asked);
     expect(await position()).toBeGreaterThan(before);
-    expect(await position()).toBeLessThan(before + (Date.now() - back + 3_000) / 1000 + 2);
+    expect(await position()).toBeLessThan(before + (Date.now() - back + STOP_MS) / 1000 + 2);
     // And it stays.
     const since = Date.now();
     await Bun.sleep(2_500);
@@ -146,9 +151,9 @@ describe.skipIf(!enabled)("what comes out of the computer", () => {
     await Bun.sleep(1_500);
     await page(`(${VIDEO}.muted = true, 0)`);
     await Bun.sleep(500);
-    const back = stops(2_000);
+    const back = stops(STOP_MS);
     await Bun.sleep(back - Date.now() + 3_000);
-    expect(isSilentSince(back, 2_500)).toBe(true);
+    expect(loudest(back, back + 3_000)).toBe(0);
     expect(await seeks()).toBe(0);
     await page(`(${VIDEO}.muted = false, 0)`);
     const since = Date.now();

@@ -12,8 +12,9 @@
 #   LINEA_SOUND_OUTPUT   the output's name
 #   LINEA_SOUND_PULSE    pipewire-pulse's pid: SIGUSR2 stops its main loop, and nothing else of it, for as many ms as the
 #                        file LINEA_SOUND_STOP says (stop-main-loop.c)
-# The quantum is 64 (1.3 ms), as a synthesizer or a recording program asks for: the smaller it is, the shorter the stop that
-# pipewire-pulse does not get over (src-tauri/src/ytmusic/output.rs).
+# The quantum is 256 (5.3 ms). The smaller it is, the shorter the stop that pipewire-pulse does not get over
+# (src-tauri/src/ytmusic/output.rs): some 0.3 s with 64, as a synthesizer asks for, and 1.1 s with this one, which a busy
+# machine keeps up with.
 # Needs pipewire, wireplumber 0.4, pipewire-pulse, pactl and cc: as in Ubuntu 24.04.
 sound_start() {
   _sound_dir="$1"
@@ -24,7 +25,7 @@ sound_start() {
   chmod 700 "$LINEA_SOUND_DIR"
   cc -shared -fPIC -o "$_sound_dir/stop-main-loop.so" "$ROOT/scripts/headless/stop-main-loop.c" || return 1
   cat > "$_sound_dir/config/pipewire/pipewire.conf.d/linea.conf" <<C
-context.properties = { default.clock.rate = 48000 default.clock.quantum = 64 default.clock.min-quantum = 64 default.clock.max-quantum = 64 }
+context.properties = { default.clock.rate = 48000 default.clock.quantum = 256 default.clock.min-quantum = 256 default.clock.max-quantum = 256 }
 context.objects = [
   { factory = adapter args = { factory.name = support.null-audio-sink node.name = $LINEA_SOUND_OUTPUT media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] monitor.channel-volumes = true } }
 ]
