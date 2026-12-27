@@ -355,7 +355,13 @@
     const dragged = landed !== null && landed.drag !== null;
     size = dragged ? landed.size : has;
     still = true;
-    if (theirs || dragged) inWindow(look);
+    // Asked again with the window heard: a border dragged between that answer and here told nobody.
+    inWindow(async () => {
+      const now = await windowNow().catch(() => null);
+      if (!still || mine !== turn || (now !== null && now.drag === null)) return;
+      if (now !== null) size = now.size;
+      await look();
+    });
   }
 
   /**

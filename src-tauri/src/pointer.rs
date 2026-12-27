@@ -75,6 +75,12 @@ impl Sizes {
         self.coming = (!from.near(to)).then_some(to);
     }
 
+    /// A size came by the border's drag since `before`: one the program gave may still land with the border held.
+    #[cfg(feature = "control")]
+    fn dragged_since(&self, before: Option<Instant>) -> bool {
+        self.at != before && self.drag.is_some_and(|drag| !drag.over)
+    }
+
     /// The drag as it is now, its border still `held` or not.
     fn drag(&mut self, held: bool, now: Instant) -> Option<Drag> {
         let settled = self.at.is_none_or(|at| now.saturating_duration_since(at) >= SETTLED);
@@ -375,13 +381,13 @@ pub mod held {
         DOWN.load(Ordering::SeqCst)
     }
 
-    /// Holds the border while `resize` runs and until the window has another size, then lets go. Whether it had one.
+    /// Holds the border while `resize` runs and until the window has another size by it, then lets go. Whether it had one.
     pub fn during(resize: impl FnOnce() -> bool) -> bool {
         let before = super::sizes().at;
         DOWN.store(true, Ordering::SeqCst);
         let start = Instant::now();
         let resized = resize();
-        let came = || super::sizes().at != before;
+        let came = || super::sizes().dragged_since(before);
         while resized && !came() && start.elapsed() < COMES_WITHIN {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -481,6 +487,25 @@ mod tests {
         window.comes(OPEN);
         window.dragged(size(960.0, 560.0));
         assert_eq!(window.settled(), over(OPEN));
+    }
+
+    #[cfg(feature = "control")]
+    #[test]
+    fn a_size_the_program_gave_that_lands_with_the_border_held_does_not_let_go_of_it() {
+        let mut window = Rig::opened();
+        window.0.asked(OPEN, COLUMN);
+        let before = window.0.at;
+        assert!(!window.0.dragged_since(before));
+        window.dragged(COLUMN);
+        assert!(!window.0.dragged_since(before));
+        window.dragged(size(560.0, 580.0));
+        assert!(window.0.dragged_since(before));
+        assert_eq!(window.settled(), over(COLUMN));
+        // Another drag, after that one.
+        let before = window.0.at;
+        assert!(!window.0.dragged_since(before));
+        window.dragged(size(600.0, 600.0));
+        assert!(window.0.dragged_since(before));
     }
 
     #[test]
