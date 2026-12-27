@@ -5,6 +5,7 @@
 //! window with no title bar they draw nothing, and KWin and Mutter take the word as a new size for the window.
 use std::cell::Cell;
 
+use gtk::gdk::prelude::WindowExtManual;
 use gtk::prelude::{ContainerExt, WidgetExt};
 use tauri::Window;
 
