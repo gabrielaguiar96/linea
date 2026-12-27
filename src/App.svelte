@@ -330,10 +330,13 @@
     const theirs = now !== null && now.drag !== null;
     const has = theirs ? now.size : await resize(to, straight ? null : stretched).catch(() => to);
     await pageIs(has);
+    // Or as it landed, which nothing else says: until here the window's sizes are not heard (`onResize`).
+    const landed = await windowNow().catch(() => null);
     if (mine !== turn) return;
-    size = has;
+    const dragged = landed !== null && landed.drag !== null;
+    size = dragged ? landed.size : has;
     still = true;
-    if (theirs) inWindow(look);
+    if (theirs || dragged) inWindow(look);
   }
 
   /**
