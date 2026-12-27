@@ -1,0 +1,64 @@
+// Where a list that scrolls comes to rest: on whole shelves, and on whole covers. One rule for every way of scrolling
+// (the wheel, a trackpad, the keys, the arrows of a shelf): it goes as it goes, and once it stops, it slides to the place
+// it was going to. The styles' own snap takes a notch of the wheel, shorter than half a shelf, back to where it was.
+
+/** Less than this is no move. */
+const NOTHING = 4;
+/** With no scroll for this long, it stopped: over a frame or two of a slow computer. */
+const STOPPED_MS = 120;
+
+/**
+ * The place to rest at, of the ones `step` apart and up to `end`: after a move shorter than a step, the next one that way;
+ * after a longer one, the nearest.
+ */
+export function restAt(from: number, now: number, step: number, end: number): number {
+  const by = now - from;
+  const short = Math.abs(by) < step;
+  const place = Math.abs(by) < NOTHING ? Math.round(from / step) : short ? (by > 0 ? Math.floor(from / step + 0.01) + 1 : Math.ceil(from / step - 0.01) - 1) : Math.round(now / step);
+  return Math.max(0, Math.min(place * step, end));
+}
+
+export interface Rests {
+  axis: "x" | "y";
+  /** From a place to the next, in px. */
+  step: number;
+  /** With no slide. */
+  calm: () => boolean;
+}
+
+/** A Svelte action: `node` comes to rest at whole steps, and stays at the same one when they change size. */
+export function rests(node: HTMLElement, given: Rests): { update(next: Rests): void; destroy(): void } {
+  let { axis, step, calm } = given;
+  let from = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const at = () => (axis === "x" ? node.scrollLeft : node.scrollTop);
+  const end = () => (axis === "x" ? node.scrollWidth - node.clientWidth : node.scrollHeight - node.clientHeight);
+  const go = (to: number, behavior: ScrollBehavior) => node.scrollTo({ [axis === "x" ? "left" : "top"]: to, behavior });
+  const settle = () => {
+    // Not laid out: there is nowhere to be.
+    if (node.clientHeight === 0) return;
+    const to = restAt(from, at(), step, end());
+    from = to;
+    if (Math.abs(at() - to) > 0.5) go(to, calm() ? "instant" : "smooth");
+  };
+  const moved = () => {
+    clearTimeout(timer);
+    timer = setTimeout(settle, STOPPED_MS);
+  };
+  node.addEventListener("scroll", moved, { passive: true });
+  return {
+    update(next) {
+      const was = Math.round(from / step);
+      const changed = next.step !== step;
+      ({ axis, step, calm } = next);
+      if (!changed) return;
+      clearTimeout(timer);
+      from = Math.max(0, Math.min(was * step, end()));
+      go(from, "instant");
+    },
+    destroy() {
+      clearTimeout(timer);
+      node.removeEventListener("scroll", moved);
+    },
+  };
+}

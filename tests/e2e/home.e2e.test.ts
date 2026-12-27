@@ -34,6 +34,13 @@ const plays = (id: string) =>
     const now = await state();
     return now.nowPlaying?.videoId === id && now.player?.status.status === "playing";
   });
+/** A shelf down, as a notch of the wheel leaves it: where Home comes to rest. */
+const shelfDown = async () => {
+  const at = () => evaluate("String(document.querySelector('[data-home]').scrollTop)");
+  await evaluate("(document.querySelector('[data-home]').scrollTo(0, 60), '')");
+  await until("Home at rest, a shelf down", async () => (await evaluate("(() => { const home = document.querySelector('[data-home]'); return String(Math.abs(home.scrollTop - home.querySelector('.row').getBoundingClientRect().height) < 1); })()")) === "true", 5_000);
+  return Number(await at());
+};
 type Box = { x: number; y: number; width: number; height: number };
 const log = () => {
   const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
@@ -68,9 +75,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // A row of a song names no picture over 120 px: its card asks for the one it is drawn at, on a sharp screen.
     await until("a song's cover, sharp", async () => {
       await evaluate("(document.querySelector('[data-home] [aria-label*=\"Linea song one\"]')?.scrollIntoView(), '')");
-      return (await evaluate("String(document.querySelector('[data-home] [aria-label*=\"Linea song one\"] img')?.naturalWidth)")) === "360";
+      return (await evaluate("String(document.querySelector('[data-home] [aria-label*=\"Linea song one\"] img')?.naturalWidth)")) === "240";
     });
-    expect(youtube.pictureHits().filter((path) => path.startsWith("/yt3/lineasong01="))).toEqual(["/yt3/lineasong01=w360-h360-l90-rj"]);
+    expect(youtube.pictureHits().filter((path) => path.startsWith("/yt3/lineasong01="))).toEqual(["/yt3/lineasong01=w240-h240-l90-rj"]);
     await ctlOk("click", `[data-home] [aria-label*="Linea player one"]`);
     await plays("lineaplay01");
     // The first song, with no clip shown yet: loaded with the page as big as the window a clip is first seen in.
@@ -172,7 +179,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test("the_queue_over_home_hides_neither_an_ad_nor_what_was_there", async () => {
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
-    await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = 'half a thought'; field.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-home]').scrollTo(0, 60); return ''; })()");
+    await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = 'half a thought'; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()");
+    const down = await shelfDown();
     // Over what is there: a player emptied and played is one that opens, and leads to its song.
     await ctlOk("player", "add", "--id", "lineaadlong", "--title", "Linea long ad", "--channel", "Linea E2E", "--duration", "20000");
     await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadlong")));
@@ -192,7 +200,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(home).toBe("hidden");
     await ctlOk("click", "[data-player-tab=queue]");
     await until("the shelves", async () => (await evaluate("getComputedStyle(document.querySelector('[data-home]')).visibility")) === "visible", 5_000);
-    expect(await evaluate("JSON.stringify([document.querySelector('[data-home-search]').value, document.querySelector('[data-home]').scrollTop])")).toBe('["half a thought",60]');
+    expect(await evaluate("JSON.stringify([document.querySelector('[data-home-search]').value, document.querySelector('[data-home]').scrollTop])")).toBe(JSON.stringify(["half a thought", down]));
     expect(await adAt()).toEqual(before);
     await evaluate("(() => { const field = document.querySelector('[data-home-search]'); field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()");
     await ctlOk("player", "clear");
@@ -343,7 +351,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       evaluate(`(() => { const field = document.querySelector('[data-home-search]'); field.value = ${JSON.stringify(text)}; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()`);
     const scrolled = () => evaluate("(() => { const home = document.querySelector('[data-home]'); return JSON.stringify([getComputedStyle(home).visibility, home.scrollTop]); })()");
     const found = () => evaluate("String(document.querySelectorAll('[data-home-found] [data-result-index]').length)");
-    await evaluate("(document.querySelector('[data-home]').scrollTo(0, 60), '')");
+    const down = await shelfDown();
     const apart = "(() => { const field = document.querySelector('form[data-in-bar]').getBoundingClientRect(); return String(field.width > 100 && [...document.querySelectorAll('[data-optic=top-bar] button')].every((b) => { const r = b.getBoundingClientRect(); return r.right <= field.left || field.right <= r.left; })); })()";
     await until("the field is between the bar's buttons", async () => (await evaluate(apart)) === "true", 2_000);
     const [dir, display] = [process.env.LINEA_FORMS_SHOTS, process.env.DISPLAY];
@@ -352,10 +360,10 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(await found()).toBe("0"); // typing alone asks for nothing
     await ctlOk("click", "[data-action=homeSearch]");
     await until("the results", async () => Number(await found()) >= 2);
-    expect(await scrolled()).toBe('["hidden",60]');
+    expect(await scrolled()).toBe(JSON.stringify(["hidden", down]));
     await ctlOk("click", "[data-action=clearHomeSearch]");
     await until("the shelves", async () => (await found()) === "0");
-    expect(await scrolled()).toBe('["visible",60]');
+    expect(await scrolled()).toBe(JSON.stringify(["visible", down]));
     await query("linea player one");
     await ctlOk("click", "[data-action=homeSearch]");
     await until("the result", async () => (await found()) === "1");

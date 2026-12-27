@@ -1,0 +1,42 @@
+<script lang="ts">
+  import { WORDS, type WordsType } from "./home";
+  import { measuresIn } from "./measure.svelte";
+  import Names from "./Names.svelte";
+  import { wordsIn } from "./words";
+
+  /** The song in the Home's bar: its title and who sings it, in the three lines the bar has; smaller where that is what it takes. */
+  let { title, artist, family }: { title: string; artist: string; family: string } = $props();
+
+  let width = $state(0);
+  const wordsAt = (type: WordsType) => wordsIn({ title, detail: artist }, width - 0.5, { most: 3, titles: 2 }, measuresIn(family, type));
+  const regular = $derived(wordsAt("regular"));
+  const type = $derived<WordsType>(regular.titleLines > 1 || regular.nameLines > 1 || regular.title !== title ? "small" : "regular");
+  const words = $derived(type === "small" ? wordsAt("small") : regular);
+</script>
+
+<span class="words" bind:clientWidth={width}>
+  <b style="font-size:{WORDS[type].title.px}px;line-height:{WORDS[type].title.line}px;-webkit-line-clamp:{words.titleLines}" data-contrast="meta">{words.title}</b>
+  {#if words.names.length > 0}
+    <span style="font-size:{WORDS[type].detail.px}px;line-height:{WORDS[type].detail.line}px" data-contrast="meta"><Names {words} /></span>
+  {/if}
+</span>
+
+<style>
+  .words {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  b {
+    display: -webkit-box;
+    overflow: hidden;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+  }
+  .words > span {
+    display: block;
+    min-width: 0;
+    color: rgba(255, 255, 255, 0.68);
+  }
+</style>

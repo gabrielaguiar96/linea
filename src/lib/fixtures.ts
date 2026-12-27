@@ -443,6 +443,107 @@ const HOME_SHELVES: HomeState = {
 };
 /** What an account's Home opens with: its cards have a title alone. */
 const HOME_GRID = { title: "Seleção rápida", items: HOME_SHELVES.shelves[0].items.map((item) => ({ ...item, detail: "" })) };
+/** Uma prateleira de `título | artistas`, com as capas em roda; `list`: álbuns e playlists. */
+const HOME_SHELF = (title: string, list: boolean, cards: string[]) => ({
+  title,
+  items: cards.map((card, at) => {
+    const [name, detail] = card.split(" | ");
+    const covers = [COVERS.dark, COVERS.standardDeviations, COVERS.perAspera, COVERS.addressedToTheStars, COVERS.ashes, COVERS.light];
+    return { ...HOME_ITEM(`linea-${title}-${at}`, name, covers[(at + title.length) % covers.length], list ? "" : undefined), detail };
+  }),
+});
+/** Um Início cheio como o do YouTube Music: playlists com muitos artistas, duplas e nomes que pedem duas linhas. */
+const HOME_FULL: HomeState = {
+  ...HOME_SHELVES,
+  shelves: [
+    HOME_SHELF("Música para churrasco", true, [
+      "Topnejo | Panda, MJ Records, Zé Neto & Cristiano, Luan Santana",
+      "Resenha Pagode | Ferrugem, Sorriso Maroto, Grupo Menos É Mais, Alcione",
+      "All Time Samba Classics | Clara Nunes, Beth Carvalho, Cartola, Martinho da Vila",
+      "Festa Sertaneja | Ana Castela, CountryBeat, DJ Ari SL, Mari Fernandez",
+      "Modas de Viola | Mayck & Lyan, Tião Carreiro & Pardinho, Almir Sater",
+      "Churrasco com os Amigos | Jorge & Mateus, Gusttavo Lima, Henrique & Juliano",
+      "Pagode 90 | Raça Negra, Só Pra Contrariar, Exaltasamba, Molejo",
+      "Forró Pé de Serra | Luiz Gonzaga, Dominguinhos, Trio Nordestino",
+      "Rock Nacional | Legião Urbana, Os Paralamas do Sucesso, Titãs",
+      "Axé Retrô | Banda Eva, Chiclete com Banana, É o Tchan",
+    ]),
+    HOME_SHELF("Maiores sucessos de hoje", true, [
+      "Reino | Get Worship, Get Records, Julliany Souza, Bruna Karla",
+      "Arrocha e Seresta | Netto Brito, Natanzinho Lima, Heitor Costa",
+      "Diretoria Brazil Hits | DG e Batidão Stronda, Zé Vaqueiro, Resenha 011",
+      "Aparelhagem | Joelma, Manu Bahtidão, Gaby Amarantos",
+      "Tremidão | Felipe Amorim, Nattan, Zé Felipe",
+      "Hits do Momento | Marina Sena, Pedro Sampaio, Anitta, Luísa Sonza",
+      "Funk Hits | MC Ryan SP, MC Hariel, DJ GBR",
+      "Novidades da Semana | Liniker, Jão, Duda Beat, Terno Rei",
+    ]),
+    HOME_SHELF("Escolhas rápidas", false, [
+      "Evidências (Ao Vivo) | Chitãozinho & Xororó",
+      "Gravity | Josh Woodward",
+      "Medida Certa - Ao Vivo | Jorge & Mateus",
+      "Garota de Ipanema | Antônio Carlos Jobim, Vinicius de Moraes",
+      "Tempo Perdido | Legião Urbana",
+      "The Night We Met | Lord Huron",
+      "Oceano | Djavan",
+      "Ainda Bem | Marisa Monte",
+      "Coração Partido (Corazón Partío) | Grupo Menos É Mais",
+    ]),
+    HOME_SHELF("Retrospectivas", true, ["Retrospectiva 2026 | ", "Retrospectiva 2025 | ", "Retrospectiva 2024 | "]),
+    HOME_SHELF("Músicas calmas", true, [
+      "Café da Manhã | Tiago Iorc, Anavitória, Melim",
+      "Piano para Dormir | Yiruma, Ludovico Einaudi, Ólafur Arnalds",
+      "Bossa Nova Essencial | João Gilberto, Nara Leão, Stan Getz",
+      "Chuva | Rain Sounds",
+      "Acústico | Nando Reis, Marisa Monte, Seu Jorge",
+      "Lo-fi para Estudar | Lofi Girl, Idealism",
+      "MPB no Fim de Tarde | Caetano Veloso, Gal Costa, Maria Bethânia",
+    ]),
+    HOME_SHELF("Mixes para você", true, [
+      "Meu mix 1 | Terno Rei, O Terno, Boogarins",
+      "Meu mix 2 | Lagum, Vitor Kley",
+      "Meu mix 3 | Emicida, Criolo, Racionais MC's",
+      "Meu mix 4 | Rita Lee, Os Mutantes",
+      "Meu mix 5 | Djavan, Ivan Lins",
+      "Meu mix 6 | Tim Maia, Jorge Ben Jor",
+      "Meu mix 7 | Novos Baianos",
+      "Mix de descobertas | Tulipa Ruiz, Céu",
+    ]),
+  ],
+};
+/** Os textos difíceis: títulos e nomes compridos, chinês, japonês, coreano e árabe. */
+const HOME_WORDS: HomeState = {
+  ...HOME_SHELVES,
+  shelves: [
+    HOME_SHELF("Porque você ouviu Chitãozinho & Xororó e Zezé Di Camargo & Luciano", true, [
+      "The Dark Side of the Moon | Pink Floyd",
+      "Saboteurs, um título comprido demais para caber | Josh Woodward",
+      "Symphony No. 9 in D Minor | Orquestra Sinfônica do Estado de São Paulo, Marin Alsop",
+      "Retrospectivas | Otorrinolaringologistas, Ana",
+      "Bohemian Rhapsody (Remastered 2011) | Queen",
+      "Álbum duplo | Álbum • Josh Woodward",
+      "Supercalifragilisticexpialidocious | Julie Andrews, Dick Van Dyke",
+    ]),
+    HOME_SHELF("人気の曲", false, [
+      "夜に駆ける | YOASOBI",
+      "群青日和と長い長い曲の名前 | 東京事変、椎名林檎、宇多田ヒカル",
+      "月亮代表我的心 | 鄧麗君、周杰倫、王菲",
+      "봄날 | 방탄소년단, 아이유, 태연",
+      "青花瓷 | 周杰倫",
+      "Lemon | 米津玄師",
+      "사랑을 했다 | iKON",
+    ]),
+    HOME_SHELF("أغاني اليوم", false, [
+      "أنت عمري | أم كلثوم، محمد عبد الوهاب، عبد الحليم حافظ",
+      "تملي معاك | عمرو دياب",
+      "حبيبي يا نور العين | عمرو دياب، نانسي عجرم",
+      "فيروزيات الصباح | فيروز، وديع الصافي، صباح",
+      "على بابي واقف قمرين | ملحم بركات",
+      "كيفك إنت | فيروز",
+      "سألوني الناس | فيروز، زياد الرحباني",
+    ]),
+  ],
+};
 const HOME_BASE: Omit<PfbFixture, "name"> = { ...BASE, cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "home", home: HOME_SHELVES };
 
 /** A música da primeira abertura, no verso `verse`, cantado até a metade. */
@@ -600,6 +701,10 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-song-account": { ...HOME_BASE, name: "home-song-account", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true } },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
   "home-grid": { ...HOME_BASE, name: "home-grid", home: { ...HOME_SHELVES, signedIn: true, shelves: [HOME_GRID, ...HOME_SHELVES.shelves] } },
+  "home-full": { ...HOME_BASE, name: "home-full", home: HOME_FULL },
+  "home-full-song": { ...HOME_BASE, name: "home-full-song", title: "Evidências (Ao Vivo em São Paulo)", artist: "Chitãozinho & Xororó, Zezé Di Camargo & Luciano", cover: COVERS.dark, hasTrack: true, home: { ...HOME_FULL, signedIn: true } },
+  "home-words": { ...HOME_BASE, name: "home-words", home: HOME_WORDS },
+  "home-words-song": { ...HOME_BASE, name: "home-words-song", title: "群青日和と長い長い曲の名前", artist: "東京事変、椎名林檎、宇多田ヒカル", cover: COVERS.dark, hasTrack: true, home: HOME_WORDS },
   "home-found": { ...HOME_BASE, name: "home-found", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, search: { query: "josh woodward", results: YT_RESULTS } } },
   "home-found-nothing": { ...HOME_BASE, name: "home-found-nothing", home: { ...HOME_SHELVES, search: { query: "xqzvk", results: [] } } },
   "home-short": {

@@ -31,7 +31,7 @@ export const ROW_TEXTS = `Array.from(document.querySelectorAll(".row__title, .ro
  * `color`: stroke icons have `fill="none"`, so they count by the stroke). The alpha is multiplied by the
  * `opacity` of the element and of each ancestor. `floors` is the nearest `[data-floors]` ancestor's (the
  * backdrop whose floors measure it). `inTopBar` marks the descendants of `[data-optic=top-bar]`; `inList`,
- * those of a `[data-list]` scroller (the queue's and the search's). A text field is its content box, in its typed
+ * those of a `[data-list]` scroller (the queue's and the search's) or of the Home. A text field is its content box, in its typed
  * text's color, or its placeholder's while empty.
  * `clips` are the rects of the element and of the ancestors that clip it (up its containing blocks) whose
  * overflow is not `visible`, each with `scrollsX` / `scrollsY` when that axis's overflow is `auto` or
@@ -115,6 +115,9 @@ export const MARKED_BOXES = `(() => {
     if (el.closest("[inert]")) return;
     const rect = rectOf(el);
     if (!rect) return;
+    // What the Home says went wrong is over its shelves until it is pressed, and what is under it is read then.
+    const over = document.querySelector("[data-home-failed]")?.getBoundingClientRect();
+    if (over && el.closest("[data-home]") && rect.y < over.bottom && rect.y + rect.height > over.top && rect.x < over.right && rect.x + rect.width > over.left) return;
     const color = colorOf(el);
     for (let a = el; a; a = a.parentElement) color.a *= +getComputedStyle(a).opacity;
     const text = el.getAttribute("aria-label") || el.textContent.trim().replace(/\\s+/g, " ").slice(0, 40) || el.tagName.toLowerCase();
@@ -137,7 +140,7 @@ export const MARKED_BOXES = `(() => {
         const [a, b] = [put.getBoundingClientRect(), button.getBoundingClientRect()];
         return a.left < b.right && b.left < a.right;
       })),
-      inList: !!el.closest("[data-list]"),
+      inList: !!el.closest("[data-list], [data-home]"),
       clips: clipsOf(el),
     });
   });

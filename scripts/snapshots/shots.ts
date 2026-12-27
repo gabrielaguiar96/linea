@@ -313,6 +313,13 @@ export const SHOTS: Shot[] = [
   { fixture: "home-failed", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet", width: 712, height: 538, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet-failed", width: 440, height: 560, group: "home", tones: ["dark"], check: true, optics: BAR },
+  // Full, as an account's is: whole shelves and whole words at each size, with a song and without.
+  { fixture: "home-full", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-full", width: 1000, height: 700, group: "home", tones: ["dark"], check: true, name: "home-full-1000", optics: BAR },
+  { fixture: "home-full-song", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-full-song", width: 360, height: 600, group: "home", tones: ["dark"], check: true, name: "home-full-song-360", optics: BAR },
+  { fixture: "home-words", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-words-song", width: 420, height: 640, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-loading", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "onboarding-mark", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: false, optics: NONE },
   { fixture: "onboarding-line", width: 712, height: 470, group: "onboarding", tones: ["dark"], check: false, optics: NONE },
