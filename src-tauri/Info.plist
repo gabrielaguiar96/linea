@@ -4,5 +4,7 @@
 <dict>
   <key>NSHumanReadableCopyright</key>
   <string>MIT License</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>So that the volume control in Linea can change how loud Spotify and Apple Music play.</string>
 </dict>
 </plist>
