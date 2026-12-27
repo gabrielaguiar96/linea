@@ -9,6 +9,8 @@
 //   play() pause() seek(ms) stop()   of that song; after `stop` there is none
 //   anew()                           what plays, the song or an ad, goes on from where it is, put anew in the system's output
 //   renew()                          the song is loaded again, from where it is, playing or paused: what it had is gone
+//   volume(percent)                  how loud whatever it plays is, 0 (mute) to 100, from now on; `snapshot().volume` says
+//                                    `{ told, now }`: another `now` is of somebody who changed it here
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
@@ -85,10 +87,35 @@ const see = () => {
   };
 };
 
+/** How loud Linea told the page to play (`null`: not yet), and whether what plays was `heard` so: from there on another volume
+ *  is of somebody who changed it. Until then it is the player's own, which a song, an ad and a new player may each bring. */
+const loud = { told: null, heard: false, of: null };
+const volumeNow = () => (ask("isMuted") ? 0 : Math.round(number(ask("getVolume"))));
+const sound = () => {
+  loud.heard = false;
+  if (loud.told > 0) ask("setVolume", loud.told), ask("unMute");
+  else ask("mute");
+};
+const keepLoud = () => {
+  if (loud.told === null || !listened) return;
+  const { song } = now;
+  const ad = listened.classList.contains("ad-showing");
+  const there = Boolean(song && song.phase === "on" && (ad || [PLAYING, PAUSED].includes(ask("getPlayerState"))));
+  const of = [listened, song && song.loadId, ad, there];
+  if (loud.of?.some((one, i) => one !== of[i]) ?? true) loud.heard = false;
+  loud.of = of;
+  if (loud.heard) return;
+  if (volumeNow() === loud.told) loud.heard = there;
+  else sound();
+};
+
 const DO = {
   load({ id, play, atS }) {
     ask(play ? "loadVideoById" : "cueVideoById", { videoId: id, startSeconds: atS });
-    if (play) ask("unMute"), ask("playVideo");
+    // As loud as it was told, before it sounds: a player may come to a song muted, or at a volume of its own.
+    if (loud.told === null) play && ask("unMute");
+    else sound();
+    if (play) ask("playVideo");
   },
   play: () => ask("playVideo"),
   pause: () => ask("pauseVideo"),
@@ -116,6 +143,7 @@ const tick = (event = {}) => {
   // Until the song's first frame Linea's cover, under the page, is what shows.
   root().classList.toggle("linea-wait", !(next.song && next.song.frame));
   for (const [name, arg] of asks) DO[name](arg);
+  keepLoud();
   // (WebKitGTK never calls `requestVideoFrameCallback`.) Out of sight nothing is drawn: the next reading looks.
   if (watching || document.hidden || !awaitsFrame(now.song)) return;
   watching = true;
@@ -486,6 +514,7 @@ window.__linea = {
       signedIn: signedIn(),
       online: navigator.onLine,
       only: isolated(),
+      volume: loud.told === null ? null : { told: loud.told, now: loud.heard ? volumeNow() : loud.told },
       ...tell(now.song, Date.now()),
     };
   },
@@ -511,6 +540,11 @@ window.__linea = {
     if (video) video.currentTime = video.currentTime;
   },
   renew: () => tick({ renew: {} }),
+  volume(percent) {
+    loud.told = percent;
+    sound();
+    keepLoud();
+  },
 
   only(on, radius, clip) {
     isolates = on;

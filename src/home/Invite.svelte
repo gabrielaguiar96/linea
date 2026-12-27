@@ -22,8 +22,9 @@
     border-radius: 26px;
     color: #fff;
     background: rgba(48, 42, 50, 0.74);
-    backdrop-filter: blur(26px) saturate(1.4);
+    /* In this order: the build drops the one without a prefix where it comes first. */
     -webkit-backdrop-filter: blur(26px) saturate(1.4);
+    backdrop-filter: blur(26px) saturate(1.4);
     box-shadow:
       0 14px 40px rgba(0, 0, 0, 0.4),
       inset 0 0 0 0.5px rgba(255, 255, 255, 0.2);

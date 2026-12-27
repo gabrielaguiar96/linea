@@ -12,7 +12,20 @@ fn spotify_props() -> MprisPlayerProps {
         length_us: Some(180_000_000),
         can_control: true,
         can_seek: true,
+        volume: Some(0.5),
     }
+}
+
+#[test]
+fn mpris_volume_is_of_the_players_that_take_one() {
+    let at = |source: &str, volume: Option<f64>| volume_of(source, &MprisPlayerProps { volume, ..spotify_props() });
+    assert_eq!([0.0, 0.004, 0.255, 1.0, 1.4, -1.0].map(|volume| at("mpris:vlc", Some(volume))), [0, 0, 26, 100, 100, 0].map(Some));
+    assert_eq!([at("mpris:vlc", None), at("mpris:vlc", Some(f64::NAN)), at("gsmtc:vlc.exe", Some(0.5))], [None; 3]);
+    for source in ["spotify", "chromium.instance1234", "Chromium.instance1", "brave.instance7", "firefox.instance_1_42", "plasma-browser-integration", "org.webkit.app-0a1b.Sandboxed.WebProcess"] {
+        assert_eq!(at(&format!("mpris:{source}"), Some(0.5)), None, "{source}");
+    }
+    let fixed = MprisPlayerProps { can_control: false, ..spotify_props() };
+    assert_eq!(volume_of("mpris:vlc", &fixed), None);
 }
 
 #[test]

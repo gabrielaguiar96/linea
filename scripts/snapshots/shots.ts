@@ -35,6 +35,8 @@ export type Shot = {
    * the second line at it, or, too tall for the slot, held at the fade's end with the second under the anchor.
    */
   first?: FirstLine;
+  /** The volume's pill, open, as under the pointer. */
+  volume?: "open";
 };
 
 const BOTH: Shot["tones"] = ["dark", "light"];
@@ -63,8 +65,8 @@ const CURRENT_ROW: DomFact[] = [
   { selector: ".row.is-current .row__now", count: 1, attrs: { role: "img" } },
   { selector: ".row.is-current [data-action=queueUp], .row.is-current [data-action=queueDown], .row.is-current [data-action=queueRemove]", count: 0 },
 ];
-/** The pill of a sync preparing the model at 42%: the first time's download, the step whole in its name and title, the ring at 42. */
-const PILL_AT_42 = "Sincronizando pelo áudio · preparando o modelo 42%";
+/** The pill of a sync preparing at 42%: the step whole in its name and title, the ring at 42. */
+const PILL_AT_42 = "Sincronizando pelo áudio · preparando 42%";
 /** The retry running (spec 5.2, item 6): its state on one row, `NO_LYRICS.statusRow` high, over the pill, still `NO_LYRICS.retry`. */
 const RETRYING_ROW: DomFact[] = [
   { selector: ".nls__status[data-no-lyrics=retrying]", count: 1, height: NO_LYRICS.statusRow },
@@ -73,7 +75,7 @@ const RETRYING_ROW: DomFact[] = [
 
 const PILL_PERCENT: DomFact[] = [
   { selector: "[data-sync-status]", count: 1, attrs: { role: "status", "aria-label": PILL_AT_42, title: PILL_AT_42 } },
-  { selector: "[data-sync-status] .pill__text", count: 1, text: "Primeira vez: baixando 500 MB" },
+  { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
   { selector: "[data-sync-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
 ];
 
@@ -102,7 +104,33 @@ const UNTITLED_ROW: DomFact[] = [
   { selector: "[data-queue-index='4'] [data-channel], [data-queue-index='4'] .row__length", count: 0 },
 ];
 /** Every button the app's top bar has while a song with a clip plays. */
-const ALL_BUTTONS: DomFact[] = [{ selector: "[data-optic=top-bar] button", count: 10 }];
+const ALL_BUTTONS: DomFact[] = [{ selector: "[data-optic=top-bar] button", count: 9 }];
+const VOLUME_AT: (Omit<Shot, "tones" | "group" | "check" | "volume">)[] = [
+  { fixture: "playing-volume", width: 348, height: 360, name: "volume-column", optics: BAR_AND_BLOCK },
+  { fixture: "playing-volume", width: 320, height: 420, name: "volume-column-320", optics: BAR_AND_BLOCK },
+  { fixture: "playing-volume", width: 600, height: 600, name: "volume-column-600", optics: BAR_AND_BLOCK },
+  { fixture: "playing-wide-volume", width: 712, height: 520, name: "volume-wide", optics: BAR },
+  { fixture: "playing-wide-volume", width: 700, height: 390, name: "volume-wide-small", optics: BAR },
+  { fixture: "playing-wide-volume", width: 1440, height: 900, name: "volume-wide-1440", optics: BAR },
+  { fixture: "dock-volume", width: 712, height: 70, name: "volume-bar", optics: NONE },
+  { fixture: "dock", width: 360, height: 70, name: "volume-bar-360", optics: NONE },
+  { fixture: "youtube-beside-lyrics", width: 960, height: 530, name: "volume-clip", optics: BAR },
+  { fixture: "youtube-beside-lyrics", width: 799, height: 423, name: "volume-clip-row", optics: BAR },
+  { fixture: "youtube-below-lyrics", width: 520, height: 700, name: "volume-clip-below", optics: BAR },
+  { fixture: "youtube-below-lyrics", width: 480, height: 536, name: "volume-clip-below-480", optics: BAR },
+  { fixture: "nolyrics", width: 320, height: 488, name: "volume-nolyrics", optics: BAR_AND_BLOCK },
+  { fixture: "home-song", width: 820, height: 560, name: "volume-home", optics: BAR },
+  { fixture: "home-song", width: 360, height: 560, name: "volume-home-360", optics: BAR },
+];
+const VOLUMES: Shot[] = [
+  ...VOLUME_AT.flatMap((shot): Shot[] => [
+    { ...shot, group: "volume", tones: ["dark"], check: true },
+    { ...shot, group: "volume", tones: BOTH, check: true, name: `${shot.name}-open`, volume: "open" },
+  ]),
+  { fixture: "playing-muted", width: 348, height: 360, group: "volume", tones: BOTH, check: true, optics: BAR_AND_BLOCK, volume: "open" },
+  { fixture: "playing-no-volume", width: 348, height: 360, group: "volume", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: [{ selector: "[data-volume]", count: 0 }] },
+];
+
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
   { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
@@ -147,6 +175,9 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-wide-deep", width: 1100, height: 531, group: "wide", tones: ["dark"], check: true, name: "playing-wide-deep-1100", optics: BAR },
   { fixture: "playing-wide-deep", width: 712, height: 480, group: "wide", tones: ["dark"], check: true, name: "playing-wide-deep-712", optics: BAR },
   { fixture: "playing-wide-deep", width: 1440, height: 900, group: "wide", tones: ["dark"], check: true, optics: BAR },
+  // The volume, open and with none to change, in every form: at the sizes of its drawing (direction A), the least ones, and
+  // where the drawing has none: under a small cover, by the clip, with no lyrics, in Home's bar and with an ad.
+  ...VOLUMES,
   // The surface by the width: the column up to 639 px, side by side from 640.
   { fixture: "playing-auto", width: 600, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-600", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 640, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-640", optics: BAR },
@@ -155,11 +186,11 @@ export const SHOTS: Shot[] = [
   // The bar (screen 4) and the locked bar with nothing playing: measured, the gate of Task 5.
   { fixture: "dock", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("end", "place") },
   // A line longer than the bar's room ends in the row under it, however many pieces it is in and with no line after it;
-  // one that fits has the next line there. "Everything falls into place" fits from 600 px.
+  // one that fits has the next line there. "Everything falls into place" fits from 600 px, "Everyone to a season" from 460.
   { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE, dom: barRow("end") },
   { fixture: "dock-long-words", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("end", "place when the choir sings") },
   { fixture: "dock-long-last", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE, dom: barRow("end", "place at the end of the night") },
-  { fixture: "dock-short", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("next", "Everything falls into place") },
+  { fixture: "dock-short", width: 460, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("next", "Everything falls into place") },
   ...[320, 360].flatMap((width): Shot[] => [
     { fixture: "dock", width, height: 70, group: "dock", tones: BOTH, check: true, name: `dock-${width}`, optics: NONE, dom: barRow("end") },
     { fixture: "dock-rtl", width, height: 70, group: "dock", tones: BOTH, check: true, name: `dock-rtl-${width}`, optics: NONE, dom: [...barRow("end"), { selector: ".bar-line", count: 2, attrs: { dir: "rtl" } }] },

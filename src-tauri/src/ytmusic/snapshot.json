@@ -4,6 +4,7 @@
   "signedIn": true,
   "online": true,
   "only": true,
+  "volume": { "told": 70, "now": 70 },
   "song": {
     "loadId": 7,
     "videoId": "lineaplay01",

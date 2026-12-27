@@ -10,6 +10,8 @@
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
   import { forgetReading } from "./lib/LyricLines.svelte";
+  import type { VolumeFace } from "./lib/Volume.svelte";
+  import { VolumeControl } from "./lib/volume";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
@@ -68,6 +70,9 @@
     const tone = query.get("tone");
     return fixtureFor(query.get("fixture") ?? "", tone === "light" || tone === "white" || tone === "thumbnail" ? tone : "dark");
   })();
+
+  /** `&volume=open`: the rig sees the pill, which opens under the pointer or with the focus alone. */
+  const volumeHeld = fixture !== null && new URLSearchParams(location.search).get("volume") === "open";
 
   /** What the players say. */
   let heard = $state(initialView);
@@ -247,6 +252,16 @@
       if (!applied && generation === actionGeneration) clearHolds();
     });
   }
+
+  let loudness = $state<number | null>(null);
+  const loud = new VolumeControl((percent) => invoke<boolean>("set_volume", { percent }), (percent) => (loudness = percent));
+  /** The volume of whoever plays, for the forms that have a place for it: none in the first opening, whose song no player has. */
+  const volume = $derived.by((): VolumeFace | null => {
+    const level = fixture ? (fixture.onboarding ? null : fixture.volume === undefined ? 62 : fixture.volume) : demo !== null ? null : loudness;
+    if (level === null) return null;
+    if (fixture) return { level, held: volumeHeld, step: noop, drag: noop, release: noop, mute: noop };
+    return { level, step: (to) => loud.step(to), drag: (to) => loud.drag(to), release: () => loud.release(), mute: () => loud.mute() };
+  });
 
   /** "Try again" on lyrics that did not load: the track it was pressed on, from the press until the
    *  state shows its lyrics or the core answers "not found" (`retryShown`); shown only while that track
@@ -1078,6 +1093,7 @@
     // between two of them is never seen closed.
     const [silent, away] = [!began, !heard.player?.shown || heard.player.current === null];
     heard = applyState(heard, next);
+    loud.hears(next.volume ?? null, next.nowPlaying?.source ?? null);
     began = begins(began, heard);
     // Linea's player takes over, from a cover or the tray: on to its own song, which the state may not have yet, never to
     // what was left paused elsewhere. Or another player began, and its lyrics are what the window is for.
@@ -1207,6 +1223,7 @@
       {stage}
       player={queued}
       fixture={fixture !== null}
+      {volume}
       {forms}
       expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
       {panels}
@@ -1236,6 +1253,7 @@
         {panels}
         width={size.width}
         idle={surface === "idle"}
+        queueOnTop={surface !== "nolyrics"}
         searches={surface !== "home"}
         onHome={surface !== "home" ? onHome : undefined}
         onHide={hideWindow}
@@ -1261,6 +1279,7 @@
               covered={sheetShown}
               given={fixture?.home ?? null}
               {panel}
+              {volume}
               song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
@@ -1290,6 +1309,8 @@
               ad={player?.shown === true && player.ad}
               offline={fixture !== null}
               {panel}
+              queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }}
+              {volume}
             />
           {/if}
         {/snippet}

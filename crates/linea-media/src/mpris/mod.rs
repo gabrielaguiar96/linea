@@ -31,6 +31,8 @@ pub(crate) struct MprisPlayerProps {
     pub length_us: Option<i64>,
     pub can_control: bool,
     pub can_seek: bool,
+    /// 1.0 is full, and some go past it.
+    pub volume: Option<f64>,
 }
 
 const BUS_PREFIX: &str = "org.mpris.MediaPlayer2.";
@@ -44,6 +46,18 @@ pub(crate) fn player_label_for(bus_name: &str) -> String {
 /// `mpris:spotify` → `org.mpris.MediaPlayer2.spotify`; `None` for another platform's source.
 pub(crate) fn bus_name_for_source(source: &str) -> Option<String> {
     source.strip_prefix(SOURCE_PREFIX).map(|label| format!("{BUS_PREFIX}{label}"))
+}
+
+/// The players whose `Volume` does nothing, by the start of their name on the bus: Chromium and what is made of it always say
+/// 1.0 and drop what is written, and the rest was reported or was not seen to work. A tab has no volume of its own either.
+const NO_VOLUME: [&str; 13] =
+    ["spotify", "chromium", "chrome", "google-chrome", "brave", "msedge", "microsoft-edge", "vivaldi", "opera", "firefox", "plasma-browser-integration", "org.webkit.app-", "kdeconnect"];
+
+/// How loud the player of `source` plays, 0 to 100: only of one that Linea may turn up or down.
+pub(crate) fn volume_of(source: &str, props: &MprisPlayerProps) -> Option<u8> {
+    let label = source.strip_prefix(SOURCE_PREFIX)?.to_ascii_lowercase();
+    let takes = props.can_control && !NO_VOLUME.iter().any(|name| label.starts_with(name));
+    props.volume.filter(|volume| takes && volume.is_finite()).map(|volume| (volume.clamp(0.0, 1.0) * 100.0).round() as u8)
 }
 
 fn trimmed(value: Option<&str>) -> Option<String> {

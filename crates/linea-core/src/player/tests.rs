@@ -3683,3 +3683,60 @@ fn the_song_that_plays_chosen_again_starts_again() {
     rig.player.queue(QueueOp::Play { index: 0 });
     assert_eq!(rig.take(), [load("a", true, 0)]);
 }
+
+#[test]
+fn the_volume_goes_to_the_engine_and_the_queue_file_keeps_the_last_one_heard() {
+    let rig = Rig::new(Queue { volume: 60, ..queue_of(&["a"]) });
+    assert_eq!((rig.player.volume(), rig.player.wants().volume), (Some(60), Some(60)));
+    rig.at(T + 1_000);
+    assert!(rig.player.set_volume(35));
+    assert_eq!(rig.take(), [PlayerCommand::Volume { percent: 35 }], "with no page too: whoever has one decides");
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().volume, 35);
+    assert!(rig.player.set_volume(0));
+    assert_eq!((rig.player.volume(), rig.player.wants().volume), (Some(0), Some(0)));
+    assert!(rig.player.wants().muted);
+    rig.player.quit();
+    let saved = rig.saved.lock().unwrap().last().unwrap().clone();
+    assert_eq!(YouTubePlayer::new(saved, Arc::new(|_| {}), Arc::new(|_: &Queue| {})).volume(), Some(35), "it never opens silent");
+}
+
+#[test]
+fn a_drag_of_the_volume_is_not_a_save_for_each_step() {
+    let rig = Rig::new(queue_of(&["a"]));
+    let saves = rig.saves();
+    for step in 0..50 {
+        rig.at(T + 1_000 + u64::from(step) * 10);
+        rig.player.set_volume(90 - step);
+    }
+    assert_eq!(rig.saves(), saves + 1);
+    rig.player.quit();
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().volume, 41);
+}
+
+#[test]
+fn a_volume_changed_in_the_page_is_the_players_and_is_no_order() {
+    let rig = Rig::new(queue_of(&["a"]));
+    let before = rig.player.wants();
+    rig.player.sounds_at(20);
+    assert_eq!(rig.player.wants(), Wants { volume: Some(20), ..before });
+    assert_eq!(rig.take(), []);
+    rig.player.set_volume(200);
+    assert_eq!(rig.player.volume(), Some(100));
+    rig.player.sounds_at(0);
+    assert_eq!((rig.player.volume(), rig.player.wants().muted), (Some(0), false), "nobody asked for that silence");
+    rig.player.set_volume(0);
+    rig.player.sounds_at(0);
+    assert!(rig.player.wants().muted);
+    rig.player.sounds_at(20);
+    assert!(!rig.player.wants().muted);
+}
+
+#[test]
+fn a_queue_file_with_no_volume_or_a_strange_one_is_at_full_and_clearing_keeps_it() {
+    let read = |volume: serde_json::Value| Queue::from_json(serde_json::json!({ "items": [], "volume": volume }).to_string().as_bytes()).unwrap().0.volume;
+    assert_eq!([read(0.into()), read(101.into()), read((-3).into()), read("loud".into()), read(7.into())], [100, 100, 100, 100, 7]);
+    assert_eq!(Queue::from_json(b"{}").unwrap().0.volume, 100);
+    let mut queue = Queue { volume: 7, ..queue_of(&["a"]) };
+    queue.apply(&QueueOp::Clear);
+    assert_eq!(queue.volume, 7);
+}

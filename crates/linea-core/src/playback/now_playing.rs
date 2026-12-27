@@ -110,6 +110,15 @@ pub trait NowPlayingSource: Send + Sync {
     fn release(&self) -> bool {
         false
     }
+    /// How loud the player whose track this is plays, 0 to 100; 0 is mute. `None`: it takes no volume from Linea, and the
+    /// screens have no control for it. Which players do is a fixed table of each source's, never found out by trying.
+    fn volume(&self) -> Option<u8> {
+        None
+    }
+    /// Ask that player to play this loud, 0 to 100. `false` when it takes none.
+    fn set_volume(&self, _percent: u8) -> bool {
+        false
+    }
     /// Ask the player to act at `now_ms`. `false` when nothing is playing or the player can't.
     fn act(&self, _action: PlaybackAction, _now_ms: u64) -> bool {
         false

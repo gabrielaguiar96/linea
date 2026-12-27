@@ -2,10 +2,12 @@
 // Control CLI for a development build of Linea (`--features control`). Prints JSON on stdout.
 //
 //   linea-ctl state
-//   linea-ctl fake --title T --artist A --duration MS --position MS [--paused] [--audio FILE]
+//   linea-ctl fake --title T --artist A --duration MS --position MS [--paused] [--audio FILE] [--volume N]
 //     --audio: the sync's audio for this track (with LINEA_SYNC_OFFLINE=1); without it, none
+//     --volume: how loud its player is, 0 to 100; without it, a player that takes no volume
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
+//   linea-ctl volume N               (how loud what plays is from now on, 0 to 100, as the window's control asks for it)
 //   linea-ctl dom
 //   linea-ctl window [--size WxH | --drag WxH | --at X,Y | --hide | --show | --minimize]
 //     (--drag: resized as by the person dragging the border, the border held until the window has the
@@ -241,10 +243,13 @@ export function buildRequest(argv: string[]): ControlRequest {
           positionMs: Number(required(f, "position")),
           playing: !f.paused,
           // The app's working directory is not this one.
+          ...(f.volume === undefined ? {} : { volume: count(required(f, "volume"), "--volume") }),
           ...(f.audio === undefined ? {} : { audio: resolve(required(f, "audio")) }),
         },
       };
     }
+    case "volume":
+      return { method: "POST", path: `${PREFIX}volume`, body: { percent: count(rest[0], "volume N") } };
     case "action": {
       const [action, position] = rest;
       if (action === "seek") {

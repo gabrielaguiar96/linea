@@ -6,11 +6,17 @@ use super::now_playing::{NowPlaying, NowPlayingSource, PlaybackAction};
 #[derive(Debug, Default)]
 pub struct FakeSource {
     inner: Mutex<Option<NowPlaying>>,
+    volume: Mutex<Option<u8>>,
 }
 
 impl FakeSource {
     pub fn set(&self, now_playing: Option<NowPlaying>) {
         *self.inner.lock().unwrap_or_else(|e| e.into_inner()) = now_playing;
+    }
+
+    /// How loud it plays from now on; `None`, as at first: a player that takes no volume.
+    pub fn plays_at(&self, volume: Option<u8>) {
+        *self.volume.lock().unwrap_or_else(|e| e.into_inner()) = volume;
     }
 }
 
@@ -21,6 +27,14 @@ impl NowPlayingSource for FakeSource {
 
     fn current(&self) -> Option<NowPlaying> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn volume(&self) -> Option<u8> {
+        *self.volume.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.volume.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|volume| *volume = percent.min(100)).is_some()
     }
 
     /// Apply a transport action at `now_ms`, re-anchoring the position so the clock stays exact.

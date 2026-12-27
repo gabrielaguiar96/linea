@@ -4,11 +4,13 @@
   import { onDestroy, onMount, type Snippet, untrack } from "svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
-  import { TOP_BAR, TRANSPORT } from "../lib/look";
+  import { ENDS, TOP_BAR, TRANSPORT } from "../lib/look";
+  import { pillOver, transportWidth } from "../lib/places";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import StateMessage from "../lib/StateMessage.svelte";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import Transport from "../lib/Transport.svelte";
+  import Volume, { type VolumeFace } from "../lib/Volume.svelte";
   import type { SearchResult, WirePlayer } from "../lib/state";
   import { createSearchSession, type SearchView } from "../player/search";
   import { VIDEO_RADIUS } from "../player/layout";
@@ -43,6 +45,7 @@
     given = null,
     panel = undefined,
     song,
+    volume = null,
     onPlayed,
     onSong,
     onAccount,
@@ -64,6 +67,8 @@
     panel?: Snippet;
     /** What plays, or waits, in any player. `coverComes`: its cover is not here yet. */
     song: { title: string; artist: string; cover: string | null; coverComes: boolean; isPlaying: boolean; positionMs: number; durationMs: number } | null;
+    /** Its player's volume, before the transport as in the bar; the queue's button is the window's bar's here. */
+    volume?: VolumeFace | null;
     /** The song that plays now, or is about to. */
     onPlayed: (videoId: string | null) => void;
     /** Back to the song's own screen. */
@@ -78,6 +83,14 @@
   } = $props();
 
   const offline = untrack(() => given !== null);
+  /** In a window narrower than this the song's bar keeps its room for the words. */
+  const NARROW = 440;
+  /** The song's bar, across, with what is `between` the transport's buttons. */
+  const bar = $derived(width < NARROW ? { left: 10, gap: 8, between: 18, right: 10 } : { left: 12, gap: 16, between: TRANSPORT.compact.gap, right: 20 });
+  /** The volume opens over the title, never over the cover, of 44 px and 11 from it. */
+  const pill = $derived(pillOver(width - bar.right - transportWidth(TRANSPORT.compact.play, TRANSPORT.compact.skip, bar.between) - bar.gap, bar.left + 44 + 11));
+  let volumeOpen = $state(false);
+  const textLeaves = $derived(pill.text && volume !== null && (volumeOpen || (volume.held ?? false)));
   let home = $state<HomeState | null>(untrack(() => given));
   const page = new PagePlace(() => ad, offline);
   onDestroy(() => page.destroy());
@@ -109,8 +122,6 @@
   const longMeasure = $derived(measureIn(family, HEAD.two));
   /** The two arrows beside a title. */
   const TURNS = 2 * 28;
-  /** In a window narrower than this the song's bar keeps its room for the words. */
-  const NARROW = 440;
   /** A shelf's title is in one line, or in two smaller ones. */
   const headFits = (title: string, room: number) => headMeasure(title) <= room;
   /** How many covers wide each shelf is: its own, and as many more as its title asks for. */
@@ -380,13 +391,14 @@
 {/if}
 
 {#if song}
-  <div class="song" class:narrow={width < NARROW} style:height="{HOME.bar}px" data-home-song>
+  <div class="song" style:height="{HOME.bar}px" style:--gap="{bar.gap}px" style:--left="{bar.left}px" style:--right="{bar.right}px" data-home-song>
     <div class="song__progress"><ProgressBar song={`${song.title}\n${song.artist}`} positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
     <button class="song__back" type="button" aria-label="{t('backToSong')}: {song.title}" title={[song.title, song.artist].filter(Boolean).join(" · ")} data-action="backToSong" onclick={onSong}>
       <span class="song__cover">{#if song.cover}<img src={song.cover} alt="" />{:else}<StrokeIcon name="note" size={20} />{/if}</span>
-      <SongWords title={song.title} artist={song.artist} {family} />
+      <SongWords title={song.title} artist={song.artist} leaves={textLeaves} {family} />
     </button>
-    <Transport isPlaying={song.isPlaying} size="compact" glyphs={width < NARROW ? { ...TRANSPORT.compact, gap: 18 } : undefined} {onPrevious} {onPlayPause} {onNext} />
+    {#if volume}<div class="song__volume" style:width="{ENDS.ink * ENDS.row}px"><Volume {volume} size={ENDS.row} width={pill.width} bind:open={volumeOpen} /></div>{/if}
+    <Transport isPlaying={song.isPlaying} size="compact" glyphs={{ ...TRANSPORT.compact, gap: bar.between }} {onPrevious} {onPlayPause} {onNext} />
   </div>
 {/if}
 
@@ -600,15 +612,11 @@
     left: 0;
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: var(--gap);
     box-sizing: border-box;
-    padding: 4px 20px 0 12px;
+    padding: 4px var(--right) 0 var(--left);
     color: #fff;
     background: rgba(0, 0, 0, 0.28);
-  }
-  .narrow {
-    gap: 8px;
-    padding-inline: 10px;
   }
   .song__progress {
     position: absolute;
@@ -629,6 +637,11 @@
     font: inherit;
     text-align: start;
     cursor: pointer;
+  }
+  .song__volume {
+    position: relative;
+    flex: none;
+    height: 0;
   }
   .song__cover {
     display: grid;

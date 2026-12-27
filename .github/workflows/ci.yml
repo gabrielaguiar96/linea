@@ -153,7 +153,7 @@ jobs:
         timeout-minutes: 15
       - run: bun install --frozen-lockfile && bun run build
       - id: ready
-        run: cargo build -p linea --features control,tauri/custom-protocol
+        run: cargo build -p linea --features control,tauri/custom-protocol && cargo build -p linea-media --example mpris-player
       - name: The seams the release guard looks for are the ones a control build has
         run: sh scripts/release/guard.sh --present target/debug/linea
       # The lyric sources are a local fake (tests/e2e/lyrics-fake.ts) for the app's whole life: the

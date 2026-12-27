@@ -455,6 +455,23 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await surfaceIs("column")).toBe(true);
   }, TEST_LIMIT);
 
+  test("a player with a volume has a speaker, and one with none leaves the row as it was", async () => {
+    // Whatever is on: the play keeps its place, and the queue its own.
+    const row = async () => JSON.parse(await evaluate("JSON.stringify(['[data-volume]', '[data-action=playPause]', '[data-player-tab=queue]'].map((at) => { const r = document.querySelector(at)?.getBoundingClientRect(); return r ? Math.round(r.left) : null; }))")) as (number | null)[];
+    await ctlOk("window", "--size", "600x600");
+    const fake = (...volume: string[]) => ctlOk("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000", ...volume);
+    await fake("--volume", "30");
+    expect(await until(async () => (await row())[0] !== null)).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+    const [, play, queue] = await row();
+    await ctlOk("volume", "80");
+    expect(await until(async () => (await evaluate("document.querySelector('[data-volume]')?.dataset.volume ?? ''")) === "80")).toBe(true);
+    await fake();
+    expect(await until(async () => (await row())[0] === null)).toBe(true);
+    expect(await row()).toEqual([null, play, queue]);
+    expect((await ctl("volume", "10")).code).not.toBe(0);
+  }, TEST_LIMIT);
+
   test("the search over the idle screen takes the idle text's place", async () => {
     await ctlOk("fake", "--clear");
     expect(await surfaceIs("idle")).toBe(true);

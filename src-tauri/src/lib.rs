@@ -23,7 +23,7 @@ mod control;
 
 use app_state::{start_ticker, AppContext};
 use attached::{strip_enter, strip_home, strip_leave};
-use media_commands::{artwork_data_url, control_media, retry_lyrics};
+use media_commands::{artwork_data_url, control_media, retry_lyrics, set_volume};
 use bridge::invite::{extension_offer, open_extension_page};
 use opening::{first_state, window_ready};
 use player::commands::{hide_main, music_open, player_add, player_autoplay, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
@@ -60,6 +60,7 @@ pub fn run() {
         first_state,
         window_ready,
         control_media,
+        set_volume,
         retry_lyrics,
         artwork_data_url,
         get_settings,

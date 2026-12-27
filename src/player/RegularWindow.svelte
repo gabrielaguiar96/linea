@@ -24,6 +24,7 @@
     panels,
     width,
     idle,
+    queueOnTop,
     searches,
     forms,
     onHome,
@@ -43,6 +44,8 @@
     /** The bar's width: the window's. */
     width: number;
     idle: boolean;
+    /** The bar has the ≡ (`PlayerChrome`): the surface has no transport of its own for it to be by. */
+    queueOnTop: boolean;
     /** The bar has the 🔍 (`PlayerChrome`). */
     searches: boolean;
     /** The window's forms and the choice between the cover and the clip (App's). */
@@ -78,7 +81,7 @@
 {/if}
 <!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
 <div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
-  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} {account} />
+  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} queue={queueOnTop} {account} />
 </div>
 
 {#snippet body()}

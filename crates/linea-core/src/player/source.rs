@@ -26,6 +26,9 @@ const STALL_GAP_MS: u64 = 100;
 /// loses at most this much of where the video was. Pausing, leaving, hiding and quitting save at once.
 pub const PLAYING_SAVE_MS: u64 = 10_000;
 
+/// A new volume is saved at once, but not again this soon.
+const VOLUME_SAVE_MS: u64 = 1_000;
+
 /// With fewer automatic songs than this waiting, similar ones are asked for.
 pub const RADIO_LOW: usize = 5;
 /// At most this many songs of a radio go in the queue.
@@ -140,6 +143,10 @@ struct Inner {
     alone: HashSet<String>,
     /// The lines of a song heard in both of its recordings ([`YouTubePlayer::heard`]).
     heard: Option<HeardLines>,
+    /// How loud it plays, 0 (mute) to 100. The queue keeps the last one that was heard ([`Queue::volume`]).
+    volume: u8,
+    /// That 0 was asked for here ([`Wants::muted`]).
+    muted: bool,
 }
 
 /// What a step decided at `now`: the commands in order, then the save.
@@ -161,6 +168,18 @@ impl Inner {
 
     fn current_id(&self) -> Option<String> {
         self.queue.current.and_then(|index| self.queue.items.get(index)).map(|item| item.video_id.clone())
+    }
+
+    /// It plays this loud from now on.
+    fn turn_up_to(&mut self, percent: u8, fx: &mut Effects) {
+        self.volume = percent.min(100);
+        if self.volume > 0 && self.volume != self.queue.volume {
+            self.queue.volume = self.volume;
+            // A drag is dozens of these: what is not written now is with the next save, and quitting writes them all.
+            if fx.now >= self.saved_at_ms + VOLUME_SAVE_MS {
+                self.save(fx);
+            }
+        }
     }
 
     fn save(&mut self, fx: &mut Effects) {
@@ -285,6 +304,11 @@ impl Inner {
                 } else {
                     self.wait_to_play(); // back to playing after leaving the mode, or after the engine failed
                 }
+            }
+            PlayerCommand::Volume { percent } => {
+                self.turn_up_to(percent, fx);
+                self.muted = percent == 0;
+                fx.commands.push(command);
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
                 if !matches!(command, PlayerCommand::Seek { .. }) {
@@ -653,6 +677,8 @@ impl YouTubePlayer {
     /// A player over the saved `queue`, closed: nothing plays until the mode opens.
     pub fn new(queue: Queue, sink: CommandSink, persist: QueueSink) -> Self {
         let inner = Inner {
+            volume: queue.volume,
+            muted: false,
             queue,
             last: None,
             clip: None,
@@ -1236,7 +1262,7 @@ impl YouTubePlayer {
     }
 
     pub fn wants(&self) -> Wants {
-        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders, moved_on: inner.moved_on })
+        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders, moved_on: inner.moved_on, volume: Some(inner.volume), muted: inner.muted })
     }
 
     /// The engine itself failed, by no fault of the song: the queue stops where it is with `Failed { reason }`, and
@@ -1274,6 +1300,14 @@ impl YouTubePlayer {
                 return;
             }
             inner.wait_to_play();
+        });
+    }
+
+    /// The engine plays this loud, and nobody in Linea asked for it: somebody changed it there.
+    pub fn sounds_at(&self, percent: u8) {
+        self.step(|inner, fx| {
+            inner.turn_up_to(percent, fx);
+            inner.muted &= percent == 0;
         });
     }
 
@@ -1386,6 +1420,15 @@ impl NowPlayingSource for YouTubePlayer {
                 ..item.track()
             })
         })
+    }
+
+    fn volume(&self) -> Option<u8> {
+        self.step(|inner, _| Some(inner.volume))
+    }
+
+    fn set_volume(&self, percent: u8) -> bool {
+        self.step(|inner, fx| inner.send(PlayerCommand::Volume { percent: percent.min(100) }, fx));
+        true
     }
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
