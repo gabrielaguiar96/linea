@@ -4,13 +4,14 @@
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
-  import { type AccountButton, appItems, type AppMenu } from "./home";
+  import { type AccountButton, type AppItem, appItems, type AppMenu } from "./home";
 
   /** The account at Home, last in the window's bar: "…" for who is signed in, and in it the way out; a person for who is not, and the way in. On a desktop with no tray it is Linea's menu too: "…" whoever is in, with the items of the tray's that are nowhere else. A press anywhere else, or Esc, closes it. */
   let { account, given, onOpen, onSignIn, onSignOut }: AccountButton = $props();
 
   let open = $state(untrack(() => given !== undefined));
   let app = $state<AppMenu | null>(untrack(() => given?.menu ?? null));
+  const items = $derived(app && appItems(app));
   let root: HTMLElement;
   let menu = $state<HTMLElement>();
   $effect(() => {
@@ -55,6 +56,12 @@
   onkeydown={onKey}
 />
 
+{#snippet row({ item, text, on }: AppItem)}
+  <button type="button" role={on === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={on} data-menu-item={item} onclick={() => void press(item)}>
+    {t(text)}{#if on}<StrokeIcon name="check" size={14} />{/if}
+  </button>
+{/snippet}
+
 <div
   class="account"
   class:unsaid={account === null && app === null}
@@ -73,18 +80,18 @@
   </button>
   {#if open}
     <div class="menu" role="menu" bind:this={menu}>
+      {#if items}
+        {#each items.settings as item (item.item)}{@render row(item)}{/each}
+        <hr />
+      {/if}
       {#if account === "in"}
         <button type="button" role="menuitem" data-action="signOut" onclick={() => ((open = false), onSignOut())}>{t("signOut")}</button>
       {:else}
         <button type="button" role="menuitem" data-action="signIn" aria-disabled={account !== "out"} onclick={() => account === "out" && ((open = false), onSignIn())}>{t("signInTitle")}</button>
       {/if}
-      {#if app}
+      {#if items}
         <hr />
-        {#each appItems(app) as { item, text, on } (item)}
-          <button type="button" role={on === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={on} data-menu-item={item} onclick={() => void press(item)}>
-            {t(text)}{#if on}<StrokeIcon name="check" size={14} />{/if}
-          </button>
-        {/each}
+        {#each items.app as item (item.item)}{@render row(item)}{/each}
       {/if}
     </div>
   {/if}

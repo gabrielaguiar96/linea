@@ -68,8 +68,8 @@ is in the "…" menu of Linea's Home.
 
 ## Uninstall
 
-**First, sign out:** if you signed in to YouTube Music, open Linea's Home and choose "Sign out of YouTube Music" in the menu at
-the top right. That takes the session off your computer. Then quit Linea and remove it:
+**First, sign out:** if you signed in to YouTube Music, open Linea's Home and choose "Disconnect from YouTube Music" in the
+menu at the top right. That takes the session off your computer. Then quit Linea and remove it:
 
 | System | Remove the app | Then delete what it leaves |
 |---|---|---|
@@ -94,9 +94,9 @@ speech model, about 500 MB, once. The lyrics stay on screen meanwhile, with the 
 
 Linea has no telemetry, no analytics and no server of its own. It does not use the microphone or record your computer's sound.
 
-**On your computer:** the speech recognition, the timing and the romanization. Lyrics, covers and the words heard in each
-song are kept in a local cache, and so are your queue, Home's last shelves and, if you sign in, YouTube Music's session. The
-audio downloaded to time a song is deleted once it is decoded. A short log of errors, half a megabyte at most, stays on your
+**On your computer:** the speech recognition, the timing and the pronunciation under the lyrics. Lyrics, covers and the
+words heard in each song are kept in a local cache, and so are your queue, Home's last shelves and, if you sign in, YouTube
+Music's session. The audio downloaded to time a song is deleted once it is decoded. A short log of errors, half a megabyte at most, stays on your
 computer too, and is sent nowhere: it has no song, lyrics, account, web address or name of yours. "Open the error log folder",
 in the tray, shows it.
 

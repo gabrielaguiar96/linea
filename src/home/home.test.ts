@@ -14,9 +14,10 @@ test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
 });
 
 test("with_no_tray_the_menu_has_what_only_the_tray_had", () => {
-  const items = (menu: Parameters<typeof appItems>[0]) => appItems(menu).map(({ item, on }) => [item, on]);
-  expect(items({ romanize: true, checkUpdates: false })).toEqual([["romanize", true], ["check-updates", false], ["logs", undefined], ["quit", undefined]]);
-  expect(items({ romanize: false, checkUpdates: null }).map(([item]) => item)).toEqual(["romanize", "logs", "quit"]); // a build that looks for no version
+  const { settings, app } = appItems({ romanize: true, checkUpdates: false });
+  expect(settings.map(({ item, on }) => [item, on])).toEqual([["romanize", true], ["check-updates", false]]);
+  expect(app.map(({ item, on }) => [item, on])).toEqual([["logs", undefined], ["quit", undefined]]);
+  expect(appItems({ romanize: false, checkUpdates: null }).settings.map(({ item }) => item)).toEqual(["romanize"]); // a build that looks for no version
 });
 
 describe("the grid of the window", () => {

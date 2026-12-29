@@ -107,13 +107,13 @@ export interface AccountButton {
 
 /** Rust `AppMenu` (`window.rs`): what only the tray has, on a desktop that shows none. `null`: the tray has it. */
 export type AppMenu = { romanize: boolean; checkUpdates: boolean | null };
-/** Its items, by the names Rust's `press` knows. `on`: a switch, and whether it is on. */
-export const appItems = ({ romanize, checkUpdates }: AppMenu): { item: "romanize" | "check-updates" | "logs" | "quit"; text: StringKey; on?: boolean }[] => [
-  { item: "romanize", text: "romanization", on: romanize },
-  ...(checkUpdates === null ? [] : [{ item: "check-updates", text: "checkUpdates", on: checkUpdates } as const]),
-  { item: "logs", text: "openLogs" },
-  { item: "quit", text: "quit" },
-];
+/** An item of it, by the name Rust's `press` knows. `on`: a switch, and whether it is on. */
+export type AppItem = { item: "romanize" | "check-updates" | "logs" | "quit"; text: StringKey; on?: boolean };
+/** Its items, in the tray's order: the settings over the account's own, and the app itself under it. */
+export const appItems = ({ romanize, checkUpdates }: AppMenu): { settings: AppItem[]; app: AppItem[] } => ({
+  settings: [{ item: "romanize", text: "romanization", on: romanize }, ...(checkUpdates === null ? [] : [{ item: "check-updates", text: "checkUpdates", on: checkUpdates } as const])],
+  app: [{ item: "logs", text: "openLogs" }, { item: "quit", text: "quit" }],
+});
 
 /** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
 export type SignIn = "closed" | "opening" | "open" | "failed";
