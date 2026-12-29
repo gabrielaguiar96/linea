@@ -96,6 +96,28 @@ pub(crate) mod tests {
         assert_eq!(names(path.parent().unwrap()), ["a.bin"]);
     }
 
+    /// A program that has the file open and lets nobody replace it, as an antivirus, a backup or an editor may on Windows:
+    /// the new one comes once it is let go of, and until then the old one is whole.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_holds_for_a_moment_is_replaced_all_the_same() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARED_TO_READ_AND_WRITE: u32 = 3; // and not to delete, which is what a new file in its place asks for
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        write_whole(&path, b"old").unwrap();
+        let held = File::options().read(true).share_mode(SHARED_TO_READ_AND_WRITE).open(&path).unwrap();
+        std::thread::scope(|threads| {
+            threads.spawn(move || {
+                std::thread::sleep(Duration::from_millis(40));
+                assert_eq!(io::read_to_string(held).unwrap(), "old");
+            });
+            write_whole(&path, b"new").unwrap();
+        });
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(names(dir.path()), ["settings.json"]);
+    }
+
     /// Two apps open at once (the packaged one and a build beside it) share the config dir: the last one to write wins,
     /// and what is there is always whole.
     #[test]
