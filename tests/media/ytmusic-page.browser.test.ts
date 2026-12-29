@@ -114,7 +114,16 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
     expect(await browser.evaluate<string[]>(DRAWN)).toEqual(["html5-video-container", "video"]);
   });
 
-  // The page asks for them when its mark comes into sight (`IntersectionObserver`), under the video as well.
+  // Unseen, the real page does not build their cards (docs/spikes/ytmusic/results.md).
+  test("the_pages_own_screens_have_no_place_and_the_player_has_wherever_it_is", async () => {
+    const places = `["ytmusic-browse-response", "ytmusic-carousel-shelf-renderer", "nav", "#movie_player"].map((of) => document.querySelector(of).getClientRects().length)`;
+    expect(await browser.evaluate(places)).toEqual([0, 0, 1, 1]);
+    await browser.evaluate(`(window.wasIn = document.querySelector("ytmusic-player").parentElement, document.querySelector("ytmusic-browse-response").append(document.querySelector("ytmusic-player")))`);
+    expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
+    await browser.evaluate(`window.wasIn.append(document.querySelector("ytmusic-player"))`);
+    expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
+  });
+
   test("the_homes_next_shelves_come_to_the_last_with_the_song_going_on", async () => {
     const answerOf = async (n: number) => {
       for (let waited = 0; waited < 10_000; waited += 100) {

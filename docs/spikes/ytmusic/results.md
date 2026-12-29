@@ -193,7 +193,7 @@ O Linea lê as respostas do `fetch` da própria página e a leva aos lugares com
 |---|---|---|
 | Início, ao abrir | nada a pedir | embutido na página, não no `fetch`: ler `data` das prateleiras (`ytmusic-carousel-shelf-renderer`) |
 | Início, de novo | `browseEndpoint: FEmusic_home` | `browse`: prateleiras e `nextContinuationData` |
-| Mais do Início | rolar `yt-next-continuation` até aparecer | `browse`: 3 prateleiras por vez, com `nextContinuationData` de novo |
+| Mais do Início | `networkManager.fetch("/browse?ctoken=…&continuation=…&type=next", {})`: em 0,4 a 0,6 s, sem rolar a página (medido sem conta) | `browse`: 3 prateleiras por vez, com `nextContinuationData` de novo |
 | Álbum | `browseEndpoint: MPREb_…` | `browse`: 11 faixas em `musicResponsiveListItemRenderer`, com id, título e duração |
 | Playlist | `browseEndpoint: VL…` | `browse`: 90 faixas, iguais às do álbum, e `nextContinuationData` |
 | Mix | `watchPlaylistEndpoint: RDAMVM…` | `next`: 50 faixas em `playlistPanelVideoRenderer` e `nextRadioContinuationData`. **A página já começa a primeira música.** |
@@ -201,6 +201,23 @@ O Linea lê as respostas do `fetch` da própria página e a leva aos lugares com
 
 Um mix não abre como lista: `browse` de `VLRDAMVM…` volta vazio. No Início da conta visto antes não havia
 cartão de mix puro (22 álbuns, 7 playlists, 4 vídeos, 20 músicas).
+
+## O que a página gasta sem ninguém ver
+
+No Linux (WebKitGTK 2.52.6, sem aceleração), num app com conta, a página ocupou um núcleo inteiro por 15 s ao abrir, e
+a primeira música, pedida nesse meio-tempo, levou 9,5 s. Metade das amostras (437 de 786) era o WebKit refazendo o estilo
+de tudo a cada peça montada: o custo cresce com o tamanho do documento. Na página real, sem conta:
+
+| | Telas da página invisíveis (`visibility`) | Sem lugar (`display: none`) |
+|---|---|---|
+| Elementos com o Início inteiro | 9.158 | 2.162 |
+| Travas de 200 ms ou mais depois de aberta, até o fim do Início | 4, a maior de 1,6 s | nenhuma |
+| Elementos com um mix aberto por cima | 12.713 | 5.269 a 5.557 |
+| Trava no fim de uma música, com a fila da página cheia | 0,65 s | 0,27 s |
+
+Uma rodada de cada, com o computador ocupado por outros trabalhos. Tirar o `:has(.linea-player)` do estilo do Linea não
+mudou nada. Esvaziar a fila da página (`CLEAR` na `store` dela) para a música que toca, e trocar a classe das prateleiras
+quebra a página: nenhum dos dois serve.
 
 ## Repetir
 

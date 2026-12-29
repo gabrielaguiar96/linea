@@ -232,9 +232,13 @@ sign();
 // The top layer (`popover`): there `fixed` is the window's, whatever an ancestor's transform. Only one that is not drawn
 // takes the player with it, and the page does that to a clip in its own mode for songs (`playback-mode="ATV_PREFERRED"`,
 // `#song-video`), which stays as its queue left it: Linea's loads do not change it. So none of them may, by any name.
+const SCREENS = "ytmusic-browse-response, ytmusic-search-page, ytmusic-nav-bar, ytmusic-player-bar, tp-yt-app-drawer, #mini-guide, #side-panel";
 const CSS = `
   html.linea-video, html.linea-video body { background: transparent !important; overflow: hidden !important; }
   html.linea-video body * { visibility: hidden !important; }
+  /* The page's own screens are not even laid out: unseen, it does not build their cards, thousands of elements that each
+     change of its goes through (measured: 9,158 with a whole Home, 2,162 so). The queue's is beside the player, in its page. */
+  html.linea-video :is(${SCREENS}):not(:has(.linea-player)) { display: none !important; }
   html.linea-video :has(.linea-player) { display: block !important; content-visibility: visible !important; }
   html.linea-video .linea-player { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; border: 0 !important; padding: 0 !important; background: transparent !important; }
   html.linea-video.linea-round .linea-player { clip-path: inset(0 round var(--linea-radius)) !important; }
@@ -413,7 +417,7 @@ const listed = (body) => (body && body.contents ? kept(body.contents) : null);
 /**
  * The Home the page has, as it came: `parts` of `{ signedIn, answer }`, each in the shape of the first. `given`: how many
  * of them Linea has. `next`: what the page asks for the next one with, `null` after the last; it stays in the page.
- * The page asks for the next part by itself too, whenever its mark comes into sight: each is kept until Linea asks for it.
+ * The page may ask for the next part by itself too: each is kept until Linea asks for it.
  * `order`: which request it is the answer to, 0 for the one the page came with.
  */
 let home = null;
@@ -422,7 +426,6 @@ let drawnAt = null;
 let homeAskedAt = Date.now();
 const HOME = "FEmusic_home";
 const MARK = "ytmusic-browse-response yt-next-continuation";
-const DOWN_MS = 60;
 const homePart = (sections, account) => ({ signedIn: account, answer: kept({ singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { sectionListRenderer: { contents: sections } } } }] } }) });
 const nextOf = (list) => list.continuations?.[0]?.nextContinuationData?.continuation ?? null;
 /** The one the page came with, from the data its list of sections was given; none while it has none. Its mark is drawn
@@ -450,12 +453,13 @@ const takeHome = (one) => {
 const takeMore = (one) => {
   if (!home || home.given === 0) return settle(one, null); // not of the Home that Linea has
   if (home.given < home.parts.length || home.next === null) return give(one, home.given);
-  // The page asks when its mark comes into sight: away from it first, so that coming back is a change.
-  const mark = document.querySelector(MARK);
-  if (one.down || mark?.data?.continuation !== home.next) return; // none now, or another Home's
-  one.down = true;
-  window.scrollTo(0, 0);
-  setTimeout(() => mark.scrollIntoView({ block: "center" }), DOWN_MS);
+  if (one.asked) return;
+  one.asked = true;
+  // As the page asks when its mark comes into sight, which it never does here (`SCREENS`). `listenTo` hears the answer.
+  const network = document.querySelector("ytmusic-app")?.networkManager;
+  if (!network) return settle(one, null);
+  const token = encodeURIComponent(home.next);
+  Promise.resolve(network.fetch(`/browse?ctoken=${token}&continuation=${token}&type=next`, {})).catch(() => {});
 };
 
 // What the page is answered. Whose an answer is, it says itself (measured: a list's, its id; the Home's, its own), and the
