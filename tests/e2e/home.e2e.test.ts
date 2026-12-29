@@ -955,7 +955,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await ctlOk("click", "[data-action=signInCancel]");
       await closes();
     }
-    expect(log()).toContain("ytmusic-consent");
+    expect(log()).toContain("YouTube asks for the person's consent first");
   }, 120_000);
 
   test("a_song_chosen_brings_the_question_and_closed_the_song_says_how_to_come_back_to_it", async () => {
@@ -964,6 +964,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await chooses();
     await questionOpens();
     expect([await heldBy(), await surface() === "home"]).toEqual(["ytmusic-consent", false]);
+    expect(log()).toContain('reason="ytmusic-consent"');
     shoot("sheet-consent-song");
     await ctlOk("click", "[data-action=signInCancel]");
     await closes();
