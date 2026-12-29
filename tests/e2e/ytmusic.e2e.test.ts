@@ -78,7 +78,7 @@ const playerIs = (status: string, videoId?: string) =>
   });
 
 /** Where Linea's screen keeps the video, and what shows there. */
-const PLACE = `JSON.stringify((() => { const e = document.querySelector('[data-yt-place]'); if (!e) return null; const r = e.getBoundingClientRect(); return { box: { x: r.x, y: r.y, width: r.width, height: r.height }, cover: !!e.querySelector('img'), text: e.innerText.trim().replace(/\\s+/g, " ") }; })())`;
+const PLACE = `JSON.stringify((() => { const e = document.querySelector('[data-yt-place]'); if (!e) return null; const r = e.getBoundingClientRect(); return { box: { x: r.x, y: r.y, width: r.width, height: r.height }, cover: !!e.querySelector('img') && !('filled' in e.dataset), text: e.innerText.trim().replace(/\\s+/g, " ") }; })())`;
 const place = async () => JSON.parse((await evaluate(PLACE)) || "null") as { box: Box; cover: boolean; text: string } | null;
 const near = (a: Box, b: Box) => (["x", "y", "width", "height"] as const).every((key) => Math.abs(a[key] - b[key]) <= 1);
 const inPlace = async () => {

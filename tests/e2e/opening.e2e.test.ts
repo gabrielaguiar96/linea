@@ -279,7 +279,7 @@ describe.skipIf(!chosen)("the opening", () => {
     // What is in no other Home plays as ever; and by the house, the new one.
     expect((await app.ctl("click", "[data-home] [aria-label*='Kept, two']")).code).toBe(0);
     expect(await until(async () => ((await app.ctl("state")).output as { nowPlaying: { videoId?: string } | null } | null)?.nowPlaying?.videoId === "lineasyncfx")).toBe(true);
-    expect(await until(async () => (await surface(app)) === "column")).toBe(true);
+    expect(await until(async () => (await surface(app)) === "clipColumn")).toBe(true); // it is a clip
     expect((await app.ctl("click", "[data-action=home]")).code).toBe(0);
     expect(await until(async () => (await surface(app)) === "home" && (await titlesOf(app))[0] === "Vídeos em alta")).toBe(true);
     expect(await titlesOf(app)).not.toContain("Kept");
