@@ -30,10 +30,10 @@ const WIDE_700 = { sheet: "lote3-outras-telas", x: 372, y: 507, width: 347, heig
 const IDLE = { sheet: "lote3-outras-telas", x: 8, y: 860, width: 304, height: 285 } as const;
 const ATTACHED = { none: "a faixa sobre o vídeo do navegador não está nas folhas" } as const;
 const HOME = { none: "o Início está no protótipo clicável, não nas folhas" } as const;
+const RATING = { none: "gostei e não gostei estão no desenho aprovado em 2026-12-29, não nas folhas" } as const;
 const ONBOARDING = { none: "a primeira abertura está no protótipo animado, não nas folhas" } as const;
 const NO_LYRICS = { sheet: "lote3-outras-telas", x: 372, y: 860, width: 304, height: 463 } as const;
 const VOLUME = { none: "o volume está no desenho aprovado em 2026-12-27 (abre no lugar), não nas folhas" } as const;
-const RATING = { none: "gostei e não gostei estão no desenho aprovado em 2026-12-29, não nas folhas" } as const;
 /** The state line of its own and the 528 px window: lote 1's. */
 const NO_LYRICS_LINE = { sheet: "lote1", x: 295, y: 1213, width: 272, height: 449 } as const;
 const YT_BESIDE = { sheet: "lote3-youtube", x: 8, y: 58, width: 710, height: 355 } as const;

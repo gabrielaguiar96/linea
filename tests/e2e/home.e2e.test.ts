@@ -16,7 +16,7 @@ import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
-type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; rating?: string; status: { status: string } } | null };
+type State = { positionMs: number | null; volume: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; rating?: string; rates?: boolean; leavingTo?: number; status: { status: string } } | null };
 const state = async () => (await ctlOk("state")) as State;
 const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
 const surface = () => evaluate("document.getElementById('linea').dataset.surface");
@@ -716,6 +716,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
 
   test.if(shares)("the_accounts_rating_is_of_the_recording_that_plays_and_a_press_changes_it", async () => {
     ytmusic.ratings.set("lineasong01", "LIKE");
+    await ctlOk("player", "autoplay", "off");
     await chooses("lineasong01", "Linea song one");
     console.log(`MEASURE the rating of a song ${await until("liked before", async () => (await rating()) === "liked")} ms after it plays`);
     await chooses("lineasong02", "Linea song two");
@@ -726,7 +727,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       expect(await rate("lineasong02", button)).toMatchObject({ code: 0, output: { rating: says } });
       expect([await rating(), ytmusic.ratings.get("lineasong02")]).toEqual([says, kept]);
     }
-    // Disliked, it plays on: to go to the next song is another order.
+    // Disliked with nothing after it, it plays on.
     await Bun.sleep(1_000);
     expect((await state()).nowPlaying?.videoId).toBe("lineasong02");
     expect(ytmusic.sounds()).toHaveLength(sounds);
@@ -739,6 +740,145 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await invokes("player_recording", '{ view: "music" }');
     await plays("lineasong02");
     await until("the song's", async () => (await rating()) === "disliked");
+  }, 120_000);
+
+  /** The page's own volume, whatever Linea says it is. */
+  const pageVolume = async () => ((await ctlOk("player", "page", "(() => { const p = document.querySelector('#movie_player'); return p.isMuted() ? 0 : p.getVolume(); })()")) as { value: number }).value;
+  const kept = () => (JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR!, "queue.json"), "utf8")) as { volume: number }).volume;
+  const detail = () => evaluate("document.getElementById('linea').innerText");
+  const hands = async () => JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-rate]')].map((b) => [b.dataset.rate, b.getAttribute('aria-pressed') === 'true', b.disabled]))")) as unknown[];
+  const press = (button: "like" | "dislike") => ctlOk("click", `[data-rate=${button}]`);
+  /** `lineasong02` heard at 40 in one column, rated by nobody, with `lineasong01` after it and nothing else. */
+  const heardAt40 = async () => {
+    ytmusic.ratings.clear();
+    await ctlOk("player", "clear");
+    await ctlOk("volume", "40");
+    await chooses("lineasong02", "Linea song two");
+    await ctlOk("player", "add", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
+    await until("heard at 40, with no rating", async () => (await rating()) === "none" && (await pageVolume()) === 40);
+    await until("the two hands", async () => (await hands()).length === 2);
+  };
+  /** It goes on for good, as loud as it was. */
+  const stays = async (how: string) => {
+    await until(`as loud as before, ${how}`, async () => (await pageVolume()) === 40, 2_000);
+    expect([how, (await state()).player!.leavingTo]).toEqual([how, undefined]);
+    await Bun.sleep(3_000);
+    expect([how, (await state()).nowPlaying?.videoId, (await state()).volume, await pageVolume()]).toEqual([how, "lineasong02", 40, 40]);
+    expect(await detail()).not.toContain("Linea song one");
+  };
+
+  test.if(shares)("a_song_disliked_fades_out_says_what_comes_and_gives_its_place", async () => {
+    await heardAt40();
+    expect(await hands()).toEqual([["like", false, false], ["dislike", false, false]]);
+    await press("dislike");
+    const from = Date.now();
+    const heard: number[] = [];
+    let said = false;
+    let last = await state();
+    for (; Date.now() - from < 10_000 && last.nowPlaying?.videoId === "lineasong02"; last = await state()) {
+      const volume = await pageVolume();
+      if (last.player!.leavingTo === undefined) continue;
+      heard.push(volume);
+      expect([last.volume, kept(), last.player!.rating]).toEqual([40, 40, "disliked"]);
+      said ||= (await detail()).includes("Linea song one");
+    }
+    const ms = Date.now() - from;
+    console.log(`MEASURE a song disliked gave its place in ${ms} ms, heard at ${heard.join(" ")}`);
+    expect(last.nowPlaying?.videoId).toBe("lineasong01");
+    expect(ms).toBeGreaterThanOrEqual(1_900);
+    expect(ms).toBeLessThan(5_000);
+    expect([said, Math.min(...heard) < 30, Math.min(...heard) > 0]).toEqual([true, true, true]);
+    await plays("lineasong01");
+    await until("the next one, in full", async () => (await pageVolume()) === 40, 2_000);
+    await until("rated by nobody", async () => Bun.deepEquals(await hands(), [["like", false, false], ["dislike", false, false]]));
+    expect([(await state()).volume, kept(), ytmusic.ratings.get("lineasong02")]).toEqual([40, 40, "DISLIKE"]);
+  }, 120_000);
+
+  test.if(shares)("a_song_on_its_way_out_stays_when_the_person_takes_it_back_likes_it_or_youtube_refuses", async () => {
+    await heardAt40();
+    for (const [how, button, says] of [["disliked again", "dislike", "none"], ["liked", "like", "liked"]] as const) {
+      await press("dislike");
+      await until("fading", async () => (await pageVolume()) < 40, 1_500);
+      await press(button);
+      expect([how, await rating()]).toEqual([how, says]);
+      await stays(how);
+      await ctlOk("action", "seek", "1000"); // it is 20 s long
+    }
+    Object.assign(ytmusic.options, { rateMs: 800, rateRefused: true });
+    try {
+      await press("dislike");
+      await until("shown at once", async () => (await rating()) === "disliked", 700);
+      await until("taken back", async () => (await rating()) === "liked", 5_000);
+      await stays("refused");
+    } finally {
+      Object.assign(ytmusic.options, { rateMs: 0, rateRefused: false });
+    }
+  }, 120_000);
+
+  test.if(shares)("a_paused_song_disliked_gives_its_place_to_one_that_waits_and_a_volume_changed_meanwhile_is_the_persons", async () => {
+    await heardAt40();
+    await ctlOk("action", "pause");
+    await until("paused", async () => (await state()).player?.status.status === "paused");
+    const sounds = ytmusic.sounds().length;
+    await press("dislike");
+    await until("the next one", async () => (await state()).nowPlaying?.videoId === "lineasong01");
+    await until("waiting", async () => (await state()).player?.status.status === "paused");
+    await Bun.sleep(1_000);
+    expect([ytmusic.sounds().length, await pageVolume(), (await state()).volume, kept()]).toEqual([sounds, 40, 40, 40]);
+
+    await heardAt40();
+    await press("dislike");
+    await until("fading", async () => (await pageVolume()) < 40, 1_500);
+    await ctlOk("volume", "70");
+    await plays("lineasong01");
+    await until("at the person's", async () => (await pageVolume()) === 70, 2_000);
+    expect((await state()).volume).toBe(70);
+    await until("kept", async () => kept() === 70);
+  }, 120_000);
+
+  test.if(shares)("the_two_hands_are_in_every_form_wait_under_an_ad_and_are_of_lineas_songs_alone", async () => {
+    await heardAt40();
+    /** Where the last one's ink ends, from the end of the progress (the tall forms) or before the speaker (the bar). */
+    const at = async () =>
+      JSON.parse(
+        await evaluate(`(() => {
+          const box = (one) => document.querySelector(one).getBoundingClientRect();
+          const [hand, track, speaker, title] = [box('[data-rate=dislike] g'), box('.progress__track'), box('[data-volume] svg'), box('[data-rate=like] g')];
+          return JSON.stringify({ fromTrack: Math.round(track.right - hand.right), before: hand.right < speaker.left && title.left > 0 });
+        })()`),
+      ) as { fromTrack: number; before: boolean };
+    for (const [button, form] of [["oneColumn", "column"], ["twoColumns", "wide"]] as const) {
+      await ctlOk("click", `[data-action=${button}]`);
+      await until(form, async () => (await surface()) === form && Math.abs((await at()).fromTrack) <= 2);
+    }
+    await ctlOk("click", "[data-action=dock]");
+    await until("the bar", async () => (await surface()) === "bar" && (await hands()).length === 2 && (await at()).before);
+    // Pressed there too: the bar says where it goes, and a second press keeps the song.
+    await press("dislike");
+    await until("said in the bar", async () => (await detail()).includes("Linea song one"), 1_500);
+    await press("dislike");
+    await stays("in the bar");
+    await ctlOk("click", "[data-action=expand]");
+    await until("a tall form", async () => (await surface()) !== "bar");
+    // An ad: they stay, and wait.
+    await ctlOk("player", "choose", "--id", "lineaadbef1", "--title", "Linea ad before", "--channel", "Linea E2E", "--duration", "20000");
+    await until("an ad", async () => (await state()).player?.ad === true);
+    await until("locked", async () => Bun.deepEquals(await hands(), [["like", false, true], ["dislike", false, true]]), 3_000);
+    await press("dislike");
+    expect([await rating(), (await state()).player!.leavingTo]).not.toContain("disliked");
+    await until("the song", async () => (await state()).player?.ad === false);
+    await until("free", async () => Bun.deepEquals(await hands(), [["like", false, false], ["dislike", false, false]]));
+    // Another player's song has none.
+    await ctlOk("player", "leave");
+    await ctlOk("fake", "--title", "Linea player one", "--artist", "Linea E2E", "--duration", "20000", "--position", "1000");
+    try {
+      await until("another player's", async () => (await state()).nowPlaying?.title === "Linea player one" && (await surface()) !== "home");
+      expect(await hands()).toEqual([]);
+    } finally {
+      await ctlOk("fake", "--clear");
+    }
+    await ctlOk("player", "autoplay", "on");
+    await chooses("lineasong01", "Linea song one");
   }, 120_000);
 
   test.if(shares)("a_change_that_fails_is_taken_back_and_one_under_way_stays_with_its_song", async () => {
@@ -787,7 +927,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const sounds = ytmusic.sounds().length;
     await ctlOk("action", "play");
     await until("it plays again", async () => ytmusic.sounds().length > sounds);
-    expect(await rating()).toBeUndefined();
+    expect([await rating(), (await state()).player!.rates, await hands()]).toEqual([undefined, false, []]);
     expect(await rate((await state()).nowPlaying!.videoId!, "like")).toEqual({ code: 1, output: { error: "unknown" } });
     // Shelves are asked for near the end, and with no account.
     await evaluate("(() => { const home = document.querySelector('[data-home]'); home?.scrollTo(0, home.scrollHeight); return ''; })()");
