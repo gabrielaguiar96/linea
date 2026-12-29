@@ -1331,6 +1331,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await showTheClip();
     /** Whole in the window, and drawn where the screen keeps it. */
     const there = async (width: number, height: number, top: number) => {
+      // Laid out for that size: until then it is the one before's, which may hold too.
+      if ((await evaluate("document.querySelector('[data-player-size]')?.dataset.playerSize ?? ''")) !== `${width}x${height}`) return false;
       const [{ at }, kept] = [await page("1"), await place()];
       return kept !== null && near(at, kept.box) && at.width >= 100 && at.x >= 0 && at.y >= top && at.x + at.width <= width + 1 && at.y + at.height <= height + 1;
     };
