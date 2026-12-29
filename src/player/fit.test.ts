@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { fitColumnClip } from "./columnClip";
 import { type Size, fitPlayer as fitOn } from "./fit";
 import { BELOW_PANEL_MIN, belowMinHeight, besideHeight, isBeside, playerLayout } from "./layout";
 
@@ -38,21 +39,37 @@ describe("the fitted size", () => {
   test("below_the_height_never_leaves_bands_beside_the_video", () => {
     expect(fitPlayer(size(960, 480), size(960, 800))).toEqual(size(960, 800));
     expect(fitPlayer(size(960, 480), size(960, 745))).toEqual(size(960, belowMinHeight(960)));
-    expect(fitPlayer(size(520, 700), size(520, 560))).toEqual(size(520, 560));
-    expect(fitPlayer(size(520, 700), size(520, 540))).toEqual(size(520, 549));
+    expect(fitPlayer(size(700, 700), size(700, 680))).toEqual(size(700, 680));
+    expect(fitPlayer(size(700, 700), size(700, 560))).toEqual(size(700, belowMinHeight(700)));
     // From below to beside by the height alone: the width leads, the window does not jump wider.
     expect(fitPlayer(size(800, 700), size(800, 600))).toEqual(size(800, 473));
   });
 
   test("the_result_is_a_fixed_point", () => {
-    const froms = [size(960, 480), size(520, 700), size(1440, 900), size(760, 423)];
+    const froms = [size(960, 480), size(700, 700), size(1440, 900), size(760, 423)];
     for (const from of froms) {
-      for (let width = 480; width <= 1920; width += 40) {
+      for (let width = 640; width <= 1920; width += 40) {
         for (let height = 423; height <= 1200; height += 37) {
           const once = fitPlayer(from, size(width, height));
           expect(fitPlayer(once, once)).toEqual(once);
           expect(fitPlayer(from, once).height, `${JSON.stringify(from)} ${width}x${height}`).toBe(once.height);
           expect(isBeside(once.width, once.height) ? once.height === besideHeight(once.width) : once.height >= belowMinHeight(once.width)).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe("one column", () => {
+  test("let_go_of_under_640_wide_it_is_fitted_as_one_column_and_from_there_as_two", () => {
+    for (const from of [size(960, 530), size(600, 741)]) {
+      for (const room of [size(Infinity, Infinity), size(1280, 672), size(700, 600)]) {
+        for (let width = 330; width <= 700; width += 1) {
+          for (const height of [423, 600, 741, 900]) {
+            const fitted = fitPlayer(from, size(width, height), room);
+            expect({ width, two: fitted.width >= 640 }).toEqual({ width, two: width >= 640 });
+            if (width < 640) expect(fitted).toEqual(fitColumnClip(size(width, height), room));
+          }
         }
       }
     }
@@ -70,21 +87,23 @@ describe("on a small screen", () => {
     // Already 760 or wider, almost square: beside at its own width.
     expect(fitPlayer(size(960, 480), size(820, 660), size(1280, 672))).toEqual(size(820, besideHeight(820)));
     // Where it fits, below as ever.
-    expect(fitPlayer(size(960, 480), size(520, 450), size(1280, 672))).toEqual(size(520, belowMinHeight(520)));
+    expect(fitPlayer(size(960, 480), size(700, 450), size(1280, 672))).toEqual(size(700, belowMinHeight(700)));
   });
 
   test("a_screen_under_760_wide_gets_the_widest_window_below_that_fits", () => {
-    const fitted = fitPlayer(size(500, 560), size(690, 450), size(700, 600));
+    const fitted = fitPlayer(size(500, 560), size(690, 450), size(700, 630));
     expect(fitted.height).toBe(belowMinHeight(fitted.width));
-    expect(fitted.height).toBeLessThanOrEqual(600);
-    expect(belowMinHeight(fitted.width + 1)).toBeGreaterThan(600);
+    expect(fitted.height).toBeLessThanOrEqual(630);
+    expect(belowMinHeight(fitted.width + 1)).toBeGreaterThan(630);
+    // Lower still, it is as tall as the screen, and never one column.
+    expect(fitPlayer(size(500, 560), size(690, 450), size(700, 600))).toEqual(size(640, 600));
     // Wider than the screen and too short for its panel: no wider than the screen.
     expect(fitPlayer(size(500, 560), size(740, 450), size(700, 900))).toEqual(size(700, belowMinHeight(700)));
   });
 
   test("no_fitted_window_has_a_panel_too_short_to_use", () => {
     for (const room of rooms) {
-      for (let width = 480; width <= room.width + 200; width += 7) {
+      for (let width = 640; width <= room.width + 200; width += 7) {
         for (let height = 423; height <= room.height + 200; height += 11) {
           const fitted = fitPlayer(size(960, 480), size(width, height), room);
           const layout = playerLayout(fitted.width, fitted.height);
@@ -106,7 +125,7 @@ describe("on a small screen", () => {
     expect(ultrawide.height).toBeWithin(997, 1001);
     expect(besideHeight(ultrawide.width)).toBe(ultrawide.height);
     // Below, taller than the screen: as tall as it.
-    expect(fitPlayer(size(520, 700), size(520, 900), size(1280, 672))).toEqual(size(520, 672));
+    expect(fitPlayer(size(700, 700), size(700, 900), size(1280, 672))).toEqual(size(700, 672));
     // Remembered from a taller screen: it opens whole on this one.
     expect(fitPlayer(size(759, 683), size(759, 683), size(1280, 672))).toEqual(size(760, 473));
   });

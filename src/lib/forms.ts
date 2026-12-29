@@ -1,7 +1,8 @@
 // The window's forms, for any player: one column, two columns and the bar. The window's size is the form (and the
-// bar's lock): the buttons only size the window, and dragging the border past 640 px changes it by itself. What two
-// columns show, for Linea's player, is the recording that plays: the song's cover or the clip. A form plays, pauses and
+// bar's lock): the buttons only size the window, and dragging the border past 640 px changes it by itself. What the two
+// tall forms show, for Linea's player, is the recording that plays: the song's cover or the clip. A form plays, pauses and
 // loads nothing: the music does not know which one it is in.
+import { fitColumnClip } from "../player/columnClip";
 import { type Size, fitPlayer } from "../player/fit";
 import { pictureKind } from "../player/thumb";
 import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
@@ -14,8 +15,8 @@ export type Form = "one" | "two" | "bar";
 export type TallForm = Exclude<Form, "bar">;
 /** A recording of a song in Linea's player: the song itself, with its cover, or its clip. */
 export type PlayerView = "music" | "video";
-/** What two columns are: the cover beside the lyrics, or the clip (the `youtube` surface). */
-export type TwoColumns = "cover" | "clip";
+/** The picture in a tall form: the song's cover, or its clip (the `clipColumn` and `youtube` surfaces). */
+export type Picture = "cover" | "clip";
 
 /** What the window keeps across launches (Rust `Settings`). */
 export interface WindowSettings {
@@ -28,6 +29,8 @@ export interface WindowSettings {
   lastColumnSize: [number, number] | null;
   lastWideSize: [number, number] | null;
   lastPlayerSize: [number, number] | null;
+  /** One column with the clip; until it has one, it comes from `lastColumnSize`. */
+  lastColumnClipSize: [number, number] | null;
   /** The first opening was seen (`onboarding/`): Linea opens on its own screens from then on. */
   onboarded: boolean;
 }
@@ -39,6 +42,7 @@ export const FIRST_SETTINGS: WindowSettings = {
   lastColumnSize: null,
   lastWideSize: null,
   lastPlayerSize: null,
+  lastColumnClipSize: null,
   onboarded: false,
 };
 
@@ -88,15 +92,16 @@ export function stillTurning(turning: Turning, now: { item: QueueItem | null; cu
 
 export type FormButton = "one" | "two" | "bar" | "expand" | "music" | "video";
 
-/** Where a button takes the window. The clip is asked for to be seen; the song plays in the form there is. */
+/** Where a button takes the window. The clip is asked for to be seen: a bar, which has no room for it, opens. */
 export function press(button: FormButton, at: { form: Form; twoColumns: boolean }): Form {
   switch (button) {
+    case "video":
+      if (at.form !== "bar") return at.form;
+    // falls through
     case "expand":
       return at.twoColumns ? "two" : "one";
     case "music":
       return at.form;
-    case "video":
-      return "two";
     default:
       return button;
   }
@@ -116,23 +121,23 @@ export interface FormButtons {
 const whole = (size: Size): [number, number] => [Math.round(size.width), Math.round(size.height)];
 
 /** The settings with the tall window's `size` remembered as its form's; the bar has none to keep. */
-export function kept(settings: WindowSettings, size: Size, two: TwoColumns): WindowSettings {
+export function kept(settings: WindowSettings, size: Size, picture: Picture): WindowSettings {
   switch (formOf(size, settings.dockLocked)) {
     case "bar":
       return settings;
     case "one":
-      return { ...settings, twoColumns: false, lastColumnSize: whole(size) };
+      return { ...settings, twoColumns: false, [picture === "clip" ? "lastColumnClipSize" : "lastColumnSize"]: whole(size) };
     case "two":
-      return { ...settings, twoColumns: true, [two === "clip" ? "lastPlayerSize" : "lastWideSize"]: whole(size) };
+      return { ...settings, twoColumns: true, [picture === "clip" ? "lastPlayerSize" : "lastWideSize"]: whole(size) };
   }
 }
 
 /** The size the window takes in a form: the person's last one there, no bigger than the screen it is on. The clip's hugs its content. */
-export function sizeOf(form: TallForm, two: TwoColumns, settings: WindowSettings, room: Size): Size {
+export function sizeOf(form: TallForm, picture: Picture, settings: WindowSettings, room: Size): Size {
   const saved = (size: [number, number] | null, first: Size) => (size === null ? { ...first } : { width: size[0], height: size[1] });
   const inside = ({ width, height }: Size) => ({ width: Math.min(width, Math.floor(room.width)), height: Math.min(height, Math.floor(room.height)) });
-  if (form === "one") return inside(saved(settings.lastColumnSize, COLUMN_SIZE));
-  if (two === "cover") return inside(saved(settings.lastWideSize, WIDE_SIZE));
+  if (form === "one") return picture === "cover" ? inside(saved(settings.lastColumnSize, COLUMN_SIZE)) : fitColumnClip(saved(settings.lastColumnClipSize ?? settings.lastColumnSize, COLUMN_SIZE), room);
+  if (picture === "cover") return inside(saved(settings.lastWideSize, WIDE_SIZE));
   const { width, height } = saved(settings.lastPlayerSize, PLAYER_DEFAULT_SIZE);
   const size = { width: Math.max(WIDTH_TWO_COLUMN_MIN, width), height: Math.max(PLAYER_MIN_SIZE.height, height) };
   return fitPlayer(size, size, room);

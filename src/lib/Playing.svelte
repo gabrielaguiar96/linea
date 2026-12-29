@@ -22,7 +22,7 @@
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
-  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
+  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PROGRESS, SEARCH, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
@@ -41,14 +41,14 @@
   import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
 
   /**
-   * The window while something plays, in all its forms: one column, two columns with the cover (Music) or the clip
-   * (Video), and the bar. One tree: the cover, the title, the artist, the progress, the transport and the lyrics are
+   * The window while something plays, in all its forms: one column and two, with the cover (Music) or the clip (Video),
+   * and the bar. One tree: the cover, the title, the artist, the progress, the transport and the lyrics are
    * the same elements in every form, each where the table says (`places.ts`), and between two forms they go from one
    * place to the other on one spring (`morph.ts`), with the window. Nothing leaves and comes back.
    *
    * - The cover is the column's whole background, nearly sharp (`SHARP_BACKDROP`); on the way to two columns it draws in
-   *   to a square, and the blur and the veil go. Under it is the blurred backdrop the other forms wear. The clip opens the
-   *   square to 16:9 and the picture becomes the video's; the page that plays comes over it only once it stays (`still`).
+   *   to a square, and to the clip's place over the lyrics in the same column, and the blur and the veil go. Under it is the
+   *   blurred backdrop the other forms wear. The clip opens the square to 16:9 and the picture becomes the video's; the page that plays comes over it only once it stays (`still`).
    * - The lyrics are laid out at once as the form they go to draws them, and drawn, by a transform, where they were: what
    *   goes from one place to the other is the current line. Every form's text is as wide in em (`LYRICS.em`), so no line
    *   wraps again. In the bar the list hands its current line to the bar's own, at the same place and size. A line longer
@@ -181,7 +181,9 @@
   const queue = $derived(player?.queue ?? []);
   const current = $derived(player?.current ?? null);
   const item = $derived(current === null ? null : (queue[current] ?? null));
-  const clip = $derived(surface === "youtube");
+  const clip = $derived(surface === "youtube" || surface === "clipColumn");
+  /** One column, whose title, progress and transport are the same ones with the clip and with the cover. */
+  const column = $derived(shown === "column" || surface === "clipColumn");
 
   /** What the player says in the artist's place, beside the clip: loading (quietly), failed, or why the item cannot
    *  play (both an alert). The page's own failures are said in the video's place, which is empty then. */
@@ -454,7 +456,7 @@
   /** The top bar's buttons, which the bar has none of: on the way there, the ones it had. */
   let lastForms: FormButtons | null = null;
   const chromeForms = $derived(surface === "bar" ? untrack(() => lastForms) : (lastForms = forms));
-  const canSeekLine = $derived(onSeek !== undefined && durationMs > 0 && (shown === "column" || shown === "wide"));
+  const canSeekLine = $derived(onSeek !== undefined && durationMs > 0 && (column || shown === "wide"));
   function seekLine(line: LyricLine): void {
     if (line.timestampMs === null || line.timestampMs === undefined) return;
     onSeek?.(lyricSeekFraction(line.timestampMs, durationMs, offsetMs));
@@ -494,7 +496,9 @@
   const expandLabel = $derived(expandTo === "twoColumn" ? t("expandWide") : t("expandColumn"));
   /** The lyrics leave for what the first opening has in their place. */
   const TOUR_FADE_MS = 350;
-  const progressLook = $derived(shown === "column" ? COLUMN_BLOCK.progress : PROGRESS);
+  /** Under a clip in from the window's sides, the search's field has its edges, and the rows are 4 px out, as ever. */
+  const listInset = $derived(clip && column && placed.at.coverX > 0 ? BOTTOM_BLOCK.marginX - SEARCH.fieldInsetX : 0);
+  const progressLook = $derived(column ? COLUMN_BLOCK.progress : PROGRESS);
 </script>
 
 <!-- `data-player-size` is the size the layout was computed from: the e2e reads a layout once it says the size the
@@ -574,18 +578,18 @@
       style:mask-image={melted}
       style:-webkit-mask-image={melted}
       role={clip ? "tabpanel" : undefined}
-      data-tauri-drag-region={clip || panelOpen ? undefined : ""}
+      data-tauri-drag-region={(clip && !column) || panelOpen ? undefined : ""}
     >
       {#if tour?.instead}
         {@render tour.instead()}
       {:else if panelOpen}
-        <div class="lyrics__panel ptc__panel">
+        <div class="lyrics__panel ptc__panel" style:padding-inline="{listInset}px">
           {#if panels.panel === "queue"}
             <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
               <QueuePanel {queue} {current} kept={panels} radio={player} {onAutoplay} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
             </div>
           {:else}
-            <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={placed.player?.mode === "below" ? "strip" : "bar"} />
+            <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={clip && placed.player?.mode !== "beside" ? "strip" : "bar"} />
           {/if}
         </div>
       {:else if lines.length > 0}
@@ -615,11 +619,13 @@
             {aux}
             {stage}
             onSeekLine={canSeekLine ? seekLine : undefined}
-            drag={!clip}
+            drag={!clip || column}
           />
         </div>
       {:else if clip}
-        <PlayerLyrics {phase} {cause} {retrying} {queue} {current} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} {onQueue} {onRetry} />
+        <div class="lyrics__panel" style:padding-inline="{listInset}px">
+          <PlayerLyrics {phase} {cause} {retrying} {queue} {current} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} {onQueue} {onRetry} />
+        </div>
       {:else}
         <LyricsStates {phase} {hasTrack} />
       {/if}
@@ -631,7 +637,7 @@
     {/if}
   {/if}
 
-  {#if shown === "column"}
+  {#if column}
     <div class="block" style="left:{BOTTOM_BLOCK.marginX}px;right:{BOTTOM_BLOCK.marginX}px;bottom:{BOTTOM_BLOCK.marginBottom}px;height:{bottomBlockHeight()}px" data-optic="bottom-block" data-tauri-drag-region></div>
   {/if}
   {#if shown === "wide"}
@@ -666,7 +672,7 @@
 
   {#if at.progress > 0.001}
     <div class="progress-place" class:is-bar={shown === "bar"} style="left:{at.progressX}px;top:{at.progressY}px;width:{Math.max(0, at.progressW)}px" style:opacity={at.progress < 1 ? at.progress : undefined} data-tauri-drag-region>
-      <ProgressBar song={stage.track} {positionMs} {durationMs} onSeek={shown === "column" || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={at.timesPx / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
+      <ProgressBar song={stage.track} {positionMs} {durationMs} onSeek={column || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={at.timesPx / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
     </div>
   {/if}
 

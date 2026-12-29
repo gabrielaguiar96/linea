@@ -42,7 +42,7 @@ export type PlayerLayout = {
  * `area` minus the video and the strip under it, top, bottom, left and right, only the non-empty ones: the
  * top and bottom bands span the area, the side ones the video's and the strip's height.
  */
-function bandsOf(area: Rect, video: Rect, strip: Rect): Rect[] {
+export function bandsOf(area: Rect, video: Rect, strip: Rect): Rect[] {
   const areaBottom = area.y + area.height;
   const areaRight = area.x + area.width;
   const stripBottom = strip.y + strip.height;
@@ -119,7 +119,7 @@ const PANEL_FLOOR = 248;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /** The largest 16:9 box that fits `width × height`, as whole pixels. */
-function fit16x9(width: number, height: number): { width: number; height: number } {
+export function fit16x9(width: number, height: number): { width: number; height: number } {
   const w = Math.max(0, Math.floor(width));
   const h = Math.max(0, Math.floor(height));
   const heightAtFullWidth = Math.round((w * 9) / 16);

@@ -6,7 +6,7 @@ import { isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
 
-export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "youtube" | "attached";
+export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "clipColumn" | "youtube" | "attached";
 
 export interface SurfaceInput {
   width: number;
@@ -14,8 +14,10 @@ export interface SurfaceInput {
   hasTrack: boolean;
   phase: LyricsPhase;
   dockLocked: boolean;
-  /** Two columns show the clip of Linea's player (`recordingOf`). */
+  /** The tall forms show the clip of Linea's player (`recordingOf`). */
   clip: boolean;
+  /** The window has the mini-player's fixed size, or has not left it yet: no form of its own, and no room for a clip. */
+  mini: boolean;
   /** The person is at Linea's Home. */
   home: boolean;
 }
@@ -25,7 +27,8 @@ export interface SurfaceInput {
  * - at Linea's Home: `home`, whatever plays;
  * - nothing playing: the locked bar stays a bar, otherwise `idle`;
  * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
- * - two columns, from 640 px (`WIDTH_TWO_COLUMN_MIN`), with the clip: `youtube`, with or without lyrics;
+ * - with the clip, with or without lyrics: `youtube` in two columns, from 640 px (`WIDTH_TWO_COLUMN_MIN`), `clipColumn`
+ *   before;
  * - no lyrics: `nolyrics`, the fixed mini-player;
  * - otherwise by the width: `wide` in two columns, `column` before.
  */
@@ -34,7 +37,7 @@ export function surfaceFor(input: SurfaceInput): Surface {
   if (!input.hasTrack) return input.dockLocked ? "bar" : "idle";
   if (isDockSurface(input.height, input.dockLocked)) return "bar";
   const two = input.width >= WIDTH_TWO_COLUMN_MIN;
-  if (two && input.clip) return "youtube";
+  if (input.clip && !input.mini) return two ? "youtube" : "clipColumn";
   if (input.phase === "none") return "nolyrics";
   return two ? "wide" : "column";
 }
@@ -64,7 +67,7 @@ export const WINDOW_MIN_SIZE: Size = { width: 320, height: 54 };
  *  and drawn as a size it made the window a bar for a moment when it came back. A pixel less is rounding, in a scaled one. */
 export const isWindowSize = (size: Size) => size.width >= WINDOW_MIN_SIZE.width - 1 && size.height >= WINDOW_MIN_SIZE.height - 1;
 
-/** The YouTube mode's size to remember: whole pixels, never below the mode's minimum (`playerMinSize`), the height as it is. */
+/** The size of two columns with the clip to remember: whole pixels, never below the mode's minimum (`playerMinSize`), the height as it is. */
 export function playerSizeToKeep(size: Size, min: Size): [number, number] {
   return [Math.max(min.width, Math.round(size.width)), Math.max(min.height, Math.round(size.height))];
 }
@@ -72,7 +75,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
 /**
  * Whether the window should be the fixed mini-player; `null` when the rule decides nothing and the
  * window keeps the size it has:
- * - with the clip in two columns, which has a screen without lyrics too;
+ * - with the clip, which has a screen without lyrics too;
  * - on the browser's video;
  * - at Home it never is;
  * - before the saved settings arrive (`settingsLoaded`): until then a locked bar reads as unlocked, and
@@ -83,7 +86,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
  * locked bar with nothing playing is the `bar` surface, which stays a bar.
  */
 export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded: boolean): boolean | null {
-  if (surface === "youtube" || surface === "attached" || !settingsLoaded) return null;
+  if (surface === "youtube" || surface === "clipColumn" || surface === "attached" || !settingsLoaded) return null;
   if (surface === "home") return false;
   if (surface === "idle") return true;
   if (lyricsPhase === "resolving") return null;

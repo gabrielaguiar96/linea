@@ -17,7 +17,7 @@ const SHOTS = process.env.LINEA_FORMS_SHOTS;
 const FRAME_MS = 1000 / 60;
 setDefaultTimeout(120_000);
 
-const FORMS = { column: [600, 600], wide: [960, 600], youtube: [960, 530], bar: [600, 80] } as const;
+const FORMS = { column: [600, 600], wide: [960, 600], clipColumn: [600, 741], youtube: [960, 530], bar: [600, 80] } as const;
 type Form = keyof typeof FORMS;
 
 /** The page's clock is the test's: `__step(ms)` is one frame, for the code's frames and for the CSS's transitions. */
@@ -149,6 +149,14 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
     ["column", "bar", { after: 12, then: "wide" }],
     ["wide", "column", { after: 12, then: "wide" }],
     ["wide", "column"],
+    // The clip in one column: from its cover and back, from two columns and back, and from the bar.
+    ["column", "clipColumn"],
+    ["clipColumn", "youtube"],
+    ["youtube", "clipColumn"],
+    ["clipColumn", "bar"],
+    ["bar", "clipColumn"],
+    ["clipColumn", "column", { after: 12, then: "clipColumn" }],
+    ["clipColumn", "column"],
   ];
 
   test.concurrent.each(["playing-words", "playing-instrumental", "playing-aux"])("%s", async (fixture) => {

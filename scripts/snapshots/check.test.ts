@@ -622,6 +622,23 @@ describe("nenhuma faixa vazia grande", () => {
     expect(emptyBandFailures({ ...whole, panel: { ...whole.panel, height: 100 } }, 15)).toEqual(["empty band: the panel ends at 651 (want the window's foot, 697)"]);
   });
 
+  test("in_one_column_nothing_is_empty_between_the_video_the_lyrics_and_the_title", () => {
+    const column = {
+      ...hugging,
+      layout: "column" as const,
+      width: 600,
+      height: 741,
+      top: { x: 20, y: 48, width: 560, height: 315 },
+      foot: { x: 0, y: 606, width: 600, height: 135 },
+      panel: { x: 0, y: 363, width: 600, height: 243 },
+      scroller: null,
+      pill: null,
+    };
+    expect(emptyBandFailures(column, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, height: 800 }, 15)).toEqual(["empty band: 59 px between the block and the window's foot (want 0)"]);
+    expect(emptyBandFailures({ ...column, top: { x: 60, y: 48, width: 480, height: 270 } }, 15)).toEqual(["empty band: 60 px at the video's left (at most 20)", "empty band: 60 px at the video's right (at most 20)", "empty band: 45 px between the video and the lyrics (want 0)"]);
+  });
+
   test("beside_the_video_its_sides_are_the_drawn_margin_too", () => {
     expect(emptyBandFailures({ ...hugging, top: { ...hugging.top, x: 40, width: 558 } }, 15)).toEqual(["empty band: 40 px at the video's left (at most 16)"]);
     expect(emptyBandFailures({ ...hugging, top: { ...hugging.top, width: 540 } }, 15)).toEqual(["empty band: 58 px between the video and the panel (at most 16)"]);
