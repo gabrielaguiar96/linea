@@ -182,8 +182,6 @@
   const current = $derived(player?.current ?? null);
   const item = $derived(current === null ? null : (queue[current] ?? null));
   const clip = $derived(surface === "youtube" || surface === "clipColumn");
-  /** One column, whose title, progress and transport are the same ones with the clip and with the cover. */
-  const column = $derived(shown === "column" || surface === "clipColumn");
 
   /** What the player says in the artist's place, beside the clip: loading (quietly), failed, or why the item cannot
    *  play (both an alert). The page's own failures are said in the video's place, which is empty then. */
@@ -260,6 +258,8 @@
     }),
   );
   const shown = $derived(placed.shown);
+  /** One column, whose title, progress and transport are the same ones with the clip and with the cover. */
+  const column = $derived(shown === "column" || surface === "clipColumn");
   /** The bar's second row is there: as it was in the bar, on the way to another form, which has no such row. */
   let barHadNext = false;
   const barHasNext = $derived(surface === "bar" ? (barHadNext = placed.next) : barHadNext);
