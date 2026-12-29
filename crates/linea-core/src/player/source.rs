@@ -38,6 +38,10 @@ pub const RADIO_RETRY_MS: u64 = 30_000;
 /// The most songs of one [`PairsRequest`]: a radio and most lists whole. The page was answered 200 at once (measured).
 pub const PAIRS_BATCH: usize = 100;
 
+/// The other recording of this many songs after the one that plays is searched for, once YouTube Music said they have none:
+/// each search is two calls.
+pub const PAIR_SEARCH_AHEAD: usize = 3;
+
 /// This many songs marked unplayable with none playing in between stop the queue: it is not the songs,
 /// and with autoplay the queue would go on through marked songs for ever.
 pub const MARKS_IN_A_ROW: usize = 5;
@@ -1059,6 +1063,12 @@ impl YouTubePlayer {
             }
         });
     }
+
+    pub fn take_pair_search(&self) -> Option<super::PairSearch> {
+        None
+    }
+
+    pub fn pair_found(&self, _id: u64, _answer: Result<Option<Pair>, ()>) {}
 
     /// One report of the engine. Ignored unless the engine is ready and it is of the current item's last `Load`,
     /// and so is an end the queue has already gone by; an ad does not take the queue off its end; while failed,

@@ -10,6 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use super::recording::other_of;
 use super::{language_and_region, largest, length_ms, network, text_of, within, Pair, ResultKind, SearchError, SearchResult, Searcher, Segment, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const YOUTUBE_MUSIC_BASE_URL: &str = "https://music.youtube.com";
@@ -83,6 +84,22 @@ impl YouTubeMusic {
         let details = details_in(&self.call("music/get_queue", json!({"videoIds": ids})).await?)?;
         Ok(found.into_iter().filter_map(|(id, kind)| details.get(&id).map(|d| d.result(id, kind))).collect())
     }
+
+    /// The other recording of `video_id`, a song or an official video YouTube Music said it has none of: the search for its
+    /// artist and title finds it, and [`other_of`] says whether it is the same recording. `None`: none is for sure. The two
+    /// are described in one call, so that both have their names in the same words.
+    pub async fn other_recording(&self, video_id: &str, title: &str, artist: &str) -> Result<Option<Pair>, SearchError> {
+        within(self.deadline, async {
+            let found = found_in(&self.call("search", json!({"query": format!("{artist} {title}").trim()})).await?)?;
+            let mut ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).filter(|id| *id != video_id).collect();
+            if ids.is_empty() {
+                return Ok(None);
+            }
+            ids.push(video_id);
+            Ok(other_of(video_id, &details_in(&self.call("music/get_queue", json!({"videoIds": ids})).await?)?))
+        })
+        .await
+    }
 }
 
 /// What a YouTube Music video type is, by an explicit list: the art track (`ATV`) is a song; the
@@ -93,6 +110,15 @@ pub(crate) fn kind_of(video_type: &str) -> Option<ResultKind> {
     match video_type {
         "MUSIC_VIDEO_TYPE_ATV" => Some(ResultKind::Song),
         "MUSIC_VIDEO_TYPE_OMV" | "MUSIC_VIDEO_TYPE_UGC" | "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC" => Some(ResultKind::Video),
+        _ => None,
+    }
+}
+
+/// What a video type is when it is the artist's own recording: the art track or the official video, and no upload else.
+fn official_kind(video_type: &str) -> Option<ResultKind> {
+    match video_type {
+        "MUSIC_VIDEO_TYPE_ATV" => Some(ResultKind::Song),
+        "MUSIC_VIDEO_TYPE_OMV" => Some(ResultKind::Video),
         _ => None,
     }
 }
@@ -155,10 +181,12 @@ pub(crate) fn found_in(answer: &Value) -> Result<Vec<(String, ResultKind)>, Sear
 /// One video as `music/get_queue` describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Details {
-    title: String,
-    channel: String,
-    duration_ms: u64,
-    thumbnail_url: Option<String>,
+    pub(super) title: String,
+    pub(super) channel: String,
+    pub(super) duration_ms: u64,
+    pub(super) thumbnail_url: Option<String>,
+    /// What it is, of the artist's own recordings ([`official_kind`]).
+    pub(super) official: Option<ResultKind>,
     pair: Option<Pair>,
 }
 
@@ -218,6 +246,7 @@ fn panel(renderer: &Value) -> Option<(String, Details)> {
         channel: text_of(&renderer["shortBylineText"]).unwrap_or_default(),
         duration_ms,
         thumbnail_url: renderer["thumbnail"]["thumbnails"].as_array().and_then(largest),
+        official: video_type(&renderer["navigationEndpoint"]["watchEndpoint"]).and_then(official_kind),
         pair: None,
     };
     Some((id, details))

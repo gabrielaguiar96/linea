@@ -11,6 +11,7 @@
 pub mod home;
 mod music;
 pub mod radio;
+mod recording;
 mod videos;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,12 @@ pub fn is_video_id(id: &str) -> bool {
 const SEARCH_DEADLINE: Duration = Duration::from_secs(10);
 /// A search returns at most this many results.
 const MAX_RESULTS: usize = 20;
+
+/// Two recordings of a song whose lengths differ by this much at most are taken to start together, with no map of the two:
+/// the player goes from one to the other at the same time, and the lyrics keep theirs. Measured on 2026-12-29 by the sound of
+/// songs and their official videos, in the whole seconds YouTube Music gives: up to 1 s apart, both start within 0.3 s of each
+/// other; at 2 s there is already another performance under the very same name, and at 3 s a clip that opens 2.7 s earlier.
+pub(crate) const SAME_LENGTH_MS: u64 = 1_000;
 
 /// What a result is, as YouTube Music labels it: a song (the art track, album art for a picture)
 /// or a video.

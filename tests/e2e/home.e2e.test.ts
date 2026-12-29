@@ -676,6 +676,32 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
   }, 120_000);
 
+  // The page gives the account this song with no other recording, as the real one does with some whose clip its own search finds.
+  test.if(shares)("a_song_with_no_clip_from_the_account_has_the_official_one_its_search_finds", async () => {
+    await ctlOk("player", "clear");
+    const heard = ytmusic.sounds().length;
+    await ctlOk("player", "choose", "--id", "lineaduet01", "--title", "Linea duet", "--channel", "Linea E2E", "--duration", "20000", "--song");
+    await plays("lineaduet01");
+    const ms = await until("its clip", async () => (await state()).player!.queue[0]?.pair !== undefined);
+    console.log(`MEASURE the clip the search found known ${ms} ms after the song played`);
+    expect((await state()).player!.queue[0]).toMatchObject({ videoId: "lineaduet01", pair: { videoId: "lineaduetcl", kind: "video" } });
+    if ((await surface()) === "home") await ctlOk("click", "[data-action=backToSong]");
+    const lit = () => evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? 'none'");
+    await until("the choice, with the song lit", async () => (await lit()) === "music");
+    // The song played before it was known, and plays on.
+    await Bun.sleep(1_000);
+    expect(ytmusic.sounds().slice(heard).map((sound) => sound.videoId)).toEqual(["lineaduet01"]);
+    await ctlOk("click", "[data-view=video]");
+    await plays("lineaduetcl");
+    await until("the clip", async () => (await surface()) === "youtube" && (await lit()) === "video");
+    await ctlOk("click", "[data-view=music]");
+    await plays("lineaduet01");
+    await until("the cover again", async () => (await surface()) === "wide" && (await lit()) === "music");
+    expect(youtube.searched().filter((query) => query === "Linea E2E Linea duet")).toHaveLength(1);
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+  }, 120_000);
+
   test.if(shares)("signed_out_the_music_stops_and_the_home_is_nobodys", async () => {
     const kept = () => readFileSync(join(process.env.LINEA_CACHE_DIR!, "home.json"), "utf8");
     await until("the person's Home on the disk", async () => kept().includes("Ouça de novo"));
