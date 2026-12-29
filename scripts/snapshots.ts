@@ -121,7 +121,7 @@ async function evaluate<T>(send: Send, expression: string): Promise<T> {
   return answer.result?.value as T;
 }
 
-type MarkedBox = Box & { inTopBar: boolean; overBar: boolean; inList: boolean; clips: Clip[]; rows: { x: number; y: number; width: number; height: number }[] };
+type MarkedBox = Box & { stained: boolean; inTopBar: boolean; overBar: boolean; inList: boolean; clips: Clip[]; rows: { x: number; y: number; width: number; height: number }[] };
 type Extremes = { light: { r: number; g: number; b: number }; dark: { r: number; g: number; b: number } } | null;
 type Group = { name: string; x: number; y: number; width: number; height: number };
 
@@ -180,7 +180,7 @@ for (const shot of shots) {
     await Bun.sleep(300);
     const bare = (await page.send("Page.captureScreenshot", { format: "png" })) as { data: string };
     await evaluate(page.send, SHOW_MARKED);
-    const pixels = await evaluate<Extremes[]>(decoder.send, WORST_PIXELS(bare.data, marked, DPR));
+    const pixels = await evaluate<Extremes[]>(decoder.send, WORST_PIXELS(bare.data, shotPng.data, marked, DPR));
 
     const boxes = marked.map((box, i) => ({
       ...boxVerdict(box, pixels[i]),

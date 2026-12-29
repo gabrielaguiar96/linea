@@ -108,7 +108,7 @@ describe("pillFace", () => {
   const none = (cause: "stalled" | "not-found", retrying = false) => ({ phase: "none", cause, retrying }) as NonNullable<PillInput["onClip"]>;
 
   test("over a list it is the sync's pill, and says nothing of lyrics that are not there: the list's screen does", () => {
-    expect(face({ sync: { status: "preparing", percent: 40 } })).toEqual({ text: "Sincronizando", kind: "working", label: "Sincronizando pelo áudio · preparando 40%", percent: 40, cue: false, retry: null });
+    expect(face({ sync: { status: "preparing", percent: 40 } })).toEqual({ text: "Sincronizando", kind: "working", label: "Sincronizando pelo áudio · preparando 40%", percent: 40, cue: false, retry: false });
     expect(face({ sync: { status: "corrected" } })).toMatchObject({ text: "Sincronizada", kind: "done", cue: true });
     expect(face({ synced: false, sync: { status: "unavailable", reason: "no-equivalent" } })).toMatchObject({ text: "Esta letra não tem tempo", cue: false });
     expect(face({ lines: [] })).toBeNull();
@@ -116,12 +116,12 @@ describe("pillFace", () => {
 
   test("on the clip it says what the list's screen would", () => {
     const resolving = { phase: "resolving", cause: null, retrying: false } as unknown as NonNullable<PillInput["onClip"]>;
-    expect(face({ lines: [], onClip: resolving })).toMatchObject({ kind: "working", cue: false, retry: null });
+    expect(face({ lines: [], onClip: resolving })).toMatchObject({ kind: "working", cue: false, retry: false });
     // Told once: the clip is then left alone.
-    expect(face({ lines: [], onClip: none("not-found") })).toMatchObject({ kind: "plain", cue: true, retry: null });
+    expect(face({ lines: [], onClip: none("not-found") })).toMatchObject({ kind: "plain", cue: true, retry: false });
     expect(face({ synced: false, sync: { status: "unavailable", reason: "no-equivalent" }, onClip: resolving })).toMatchObject({ text: "Esta letra não tem tempo", cue: true });
-    // It stays, with its button; pressed, the button waits.
-    expect(face({ lines: [], onClip: none("stalled") })).toMatchObject({ kind: "plain", cue: false, retry: "ready" });
-    expect(face({ lines: [], onClip: none("stalled", true) })).toMatchObject({ kind: "working", cue: false, retry: "busy" });
+    // It stays, with its button; pressed, it only says that it tries.
+    expect(face({ lines: [], onClip: none("stalled") })).toMatchObject({ kind: "plain", cue: false, retry: true });
+    expect(face({ lines: [], onClip: none("stalled", true) })).toMatchObject({ kind: "working", cue: false, retry: false });
   });
 });

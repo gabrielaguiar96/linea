@@ -277,7 +277,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   ),
   "clip-column-search": SEARCH,
   ...Object.fromEntries(
-    ["lyrics", "lyrics-640", "lyrics-1280", "4x3", "9x16", "ad", "ad-queue", "min-tall", "beside-deep", "lyrics-syncing", "loading", "failed", "blocked", "lyrics-resolving", "nolyrics", "lyrics-unsynced", "lyrics-stalled", "lyrics-retrying", "long", "queue"].map((state) => [`immersive-${state}`, IMMERSIVE]),
+    ["lyrics", "lyrics-640", "lyrics-1280", "4x3", "9x16", "ad", "ad-queue", "min-tall", "words", "instrumental", "beside-deep", "beside-deep-pill", "lyrics-syncing", "loading", "failed", "blocked", "lyrics-resolving", "nolyrics", "lyrics-unsynced", "lyrics-stalled", "lyrics-retrying", "long", "queue"].map((state) => [`immersive-${state}`, IMMERSIVE]),
   ),
   "immersive-search": SEARCH,
   "youtube-min": YT_BELOW,

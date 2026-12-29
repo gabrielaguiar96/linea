@@ -126,8 +126,8 @@
         {:else}
           {@const words = ink ? (line.words ?? []) : []}
           <!-- One line, with no space of its own at its ends: the text is measured. -->
-          <p dir="auto" use:fits={{ tells: ink, room }} style:line-height={CAPTION.line} style:font-weight={CAPTION.weight} data-caption={ink ? "current" : undefined} data-content={ink ? "" : undefined} data-contrast={ink && words.length === 0 ? "current" : undefined}
-            >{#if words.length > 0}{#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style:color={piece.tone === "upcoming" ? `rgba(255,255,255,${CAPTION.upcoming})` : WORD_TONE_COLORS.active} data-contrast={wordMark("current", piece.tone)}>{piece.text}</span>{/each}{:else}{line.text}{/if}</p
+          <p dir="auto" use:fits={{ tells: ink, room }} style:line-height={CAPTION.line} style:font-weight={CAPTION.weight} data-caption={ink ? "current" : undefined} data-content={ink ? "" : undefined} data-contrast={ink && words.length === 0 ? "current" : undefined} data-stained
+            >{#if words.length > 0}{#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style:color={piece.tone === "upcoming" ? `rgba(255,255,255,${CAPTION.upcoming})` : WORD_TONE_COLORS.active} data-contrast={wordMark("current", piece.tone)} data-stained>{piece.text}</span>{/each}{:else}{line.text}{/if}</p
           >
         {/if}
       </div>
@@ -148,6 +148,7 @@
         style:opacity={nextAlpha < 1 ? nextAlpha : undefined}
         data-caption={ink ? "next" : undefined}
         data-contrast={ink ? "inactive" : undefined}
+        data-stained
         data-content={ink ? "" : undefined}
       ></p>
     {/key}

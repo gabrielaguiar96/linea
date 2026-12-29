@@ -26,7 +26,7 @@
     measure = 0,
     sync = false,
     dark = false,
-    retry = null,
+    retry = false,
     onRetry = undefined,
   }: {
     text: string;
@@ -48,7 +48,7 @@
     sync?: boolean;
     /** Over a clip, whose picture may be as light as the pill. */
     dark?: boolean;
-    retry?: "ready" | "busy" | null;
+    retry?: boolean;
     onRetry?: () => void;
   } = $props();
 
@@ -83,7 +83,7 @@
     <Icon name="check" size={12} />
   {/if}
   <span class="pill__text" data-contrast="meta">{text}</span>
-  {#if retry !== null}<button class="pill__retry" type="button" disabled={retry === "busy"} onclick={onRetry} data-action="retryLyrics">{t("retry")}</button>{/if}
+  {#if retry}<button class="pill__retry" type="button" onclick={onRetry} data-action="retryLyrics">{t("retry")}</button>{/if}
 </span>
 
 <style>
@@ -116,10 +116,6 @@
     text-decoration: underline;
     text-underline-offset: 2px;
     cursor: pointer;
-  }
-  .pill__retry:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
   .pill__retry:focus-visible {
     outline: 2px solid #fff;

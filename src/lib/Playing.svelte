@@ -569,10 +569,10 @@
     onSeek?.(lyricSeekFraction(line.timestampMs, durationMs, offsetMs));
   }
 
-  /** The lines on the clip, as drawn: of the size the way gives them, coming as the list's own goes. */
+  /** The lines on the clip, as drawn: none where the page says that it failed, with its "Try again"; of the size the way gives them, coming as the list's own goes. */
   const captionScale = $derived(at.textPx / CAPTION.sizes[0]);
   const captionAlpha = $derived(Math.min(1, Math.max(0, 2 * at.caption)));
-  const captionShown = $derived(at.caption > 0.001 && !page.ad && !panelOpen && lines.length > 0 && synced);
+  const captionShown = $derived(at.caption > 0.001 && !page.ad && !panelOpen && pageFailure === null && lines.length > 0 && synced);
 
   /** Where the bar's line is: on the way, over the current one, and it starts where that one's first row does, in the middle
    *  in one column. */

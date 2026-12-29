@@ -15,7 +15,8 @@ const ROOT = join(import.meta.dir, "../..");
 /** Pictures of every flight, for a person to look at. */
 const SHOTS = process.env.LINEA_FORMS_SHOTS;
 const FRAME_MS = 1000 / 60;
-setDefaultTimeout(120_000);
+// Every frame of some twenty ways, with the lines' blur drawn by the processor.
+setDefaultTimeout(400_000);
 
 const FORMS = { column: [600, 600], wide: [960, 600], clipColumn: [600, 716], immersive: [800, 450], youtube: [960, 530], bar: [600, 80] } as const;
 type Form = keyof typeof FORMS;
@@ -179,7 +180,9 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
     const wrong: string[] = [];
     try {
       for (const [from, to, turn] of WAYS) {
+        const began = Date.now();
         const frames = await fly(from, to, turn);
+        console.log(`MEASURE ${fixture} ${from} to ${to}${turn ? `, then ${turn.then}` : ""}: ${frames.length} frames in ${Date.now() - began} ms`);
         wrong.push(...faults(frames, turn !== undefined).map((fault) => `${from} ${to}${turn ? ` ${turn.then}` : ""}: ${fault}`));
       }
     } finally {
