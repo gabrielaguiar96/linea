@@ -1,6 +1,7 @@
 //! The bridge's server: two routes, each of them for the extension alone (`security`).
 use std::io::Read;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use linea_core::browser::{validate, BridgeStatus, BrowserCell, BrowserReport};
 use serde::{Deserialize, Serialize};
@@ -55,20 +56,36 @@ impl Served {
     }
 }
 
-/// Listens on `127.0.0.1:port`. `None`: something else has the port, the cell says so, and the app goes on without the
-/// extension.
-pub fn start(port: u16, served: Arc<Served>) -> Option<Serving> {
-    let server = match Server::http(("127.0.0.1", port)) {
-        Ok(server) => server,
+/// How often a port that another program has is asked for again.
+pub const AGAIN: Duration = Duration::from_secs(3);
+
+/// Listens on `127.0.0.1:port`, the only one the extension knows, and `opened` keeps it. While something else has it the
+/// cell says so, the app goes on without the extension, and that same port is asked for every `again` until it is free.
+pub fn start(port: u16, again: Duration, served: Arc<Served>, opened: impl FnOnce(Serving) + Send + 'static) {
+    match listen(port, &served) {
+        Ok(serving) => opened(serving),
         Err(error) => {
             tracing::warn!(%error, port, "the browser's extension has no way in: the port is taken");
             served.cell.set_bridge(BridgeStatus::PortBusy);
-            return None;
+            std::thread::spawn(move || {
+                let serving = loop {
+                    std::thread::sleep(again);
+                    if let Ok(serving) = listen(port, &served) {
+                        break serving;
+                    }
+                };
+                tracing::info!(port, "the port is free: the browser's extension has its way in");
+                opened(serving);
+            });
         }
-    };
+    }
+}
+
+fn listen(port: u16, served: &Arc<Served>) -> Result<Serving, Box<dyn std::error::Error + Send + Sync>> {
+    let server = Server::http(("127.0.0.1", port))?;
     served.cell.set_bridge(BridgeStatus::On);
-    let host = server.server_addr().to_string();
-    Some(Serving::new(server, move |request| answer(request, &host, &served)))
+    let (host, served) = (server.server_addr().to_string(), served.clone());
+    Ok(Serving::new(server, move |request| answer(request, &host, &served)))
 }
 
 struct Answer {

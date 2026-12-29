@@ -4,9 +4,8 @@ use linea_core::playback::now_ms;
 use linea_core::player::{PlayerState, QueueOp};
 use linea_core::youtube::home::HomeItem;
 use linea_core::youtube::{SearchResult, Searcher};
-use tauri::{AppHandle, State};
+use tauri::State;
 
-use super::window;
 use crate::app_state::AppContext;
 use crate::settings::PlayerView;
 use crate::ytmusic::home::songs_of;
@@ -24,12 +23,6 @@ pub fn set_mode(context: &AppContext, open: bool) {
     } else {
         context.player.leave();
     }
-}
-
-/// The UI's close button: the same path as the tray's hide.
-#[tauri::command]
-pub fn hide_main(app: AppHandle) {
-    window::hide_main(&app);
 }
 
 /// The search opened: the song it is about to be asked for finds the page there.

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TOP_BAR } from "../lib/look";
-import { accountOf, adBox, arrowTo, begins, fieldAt, footOf, gridOf, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, rowsOver, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
+import { accountOf, adBox, appItems, arrowTo, begins, fieldAt, footOf, gridOf, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, rowsOver, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
@@ -11,6 +11,12 @@ test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   expect(begins(true, tab)).toBe(true); // paused after it played
   expect(begins(true, { ...tab, title: null, clock: null })).toBe(false); // and gone: the next one begins anew
   expect(begins(false, { ...tab, videoId: "lineaplay01" })).toBe(true); // Linea's own, loading or paused
+});
+
+test("with_no_tray_the_menu_has_what_only_the_tray_had", () => {
+  const items = (menu: Parameters<typeof appItems>[0]) => appItems(menu).map(({ item, on }) => [item, on]);
+  expect(items({ romanize: true, checkUpdates: false })).toEqual([["romanize", true], ["check-updates", false], ["logs", undefined], ["quit", undefined]]);
+  expect(items({ romanize: false, checkUpdates: null }).map(([item]) => item)).toEqual(["romanize", "logs", "quit"]); // a build that looks for no version
 });
 
 describe("the grid of the window", () => {

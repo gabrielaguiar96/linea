@@ -97,8 +97,8 @@ pub enum ExitReason {
 pub enum ExitAction {
     Install,
     InstallAndRestart,
-    /// The package goes, and the next start asks again.
-    Discard,
+    /// Nothing is installed now. The package stays on the disk: the next run takes it from there, checked again.
+    Keep,
     Nothing,
 }
 
@@ -111,8 +111,14 @@ pub fn exit_action(os: Os, reason: ExitReason, has_pending: bool) -> ExitAction 
         // The swap of an `.app` is one rename: killed in the middle, the old one is whole.
         (ExitReason::SystemExit, Os::Mac) => ExitAction::Install,
         // Writing an AppImage is no single step, and the Windows installer dies with the session.
-        (ExitReason::SystemExit, Os::Linux | Os::Windows) => ExitAction::Discard,
+        (ExitReason::SystemExit, Os::Linux | Os::Windows) => ExitAction::Keep,
     }
+}
+
+/// Whether a session may end, each time, with the version still waiting: who only closes the window and turns the computer
+/// off would never have it. The window then says it is there (`super::notice`).
+pub fn may_wait_forever(os: Os) -> bool {
+    exit_action(os, ExitReason::SystemExit, true) == ExitAction::Keep
 }
 
 #[cfg(test)]
@@ -185,7 +191,7 @@ mod tests {
 
     #[test]
     fn exit_action_follows_the_table() {
-        use ExitAction::{Discard, Install, InstallAndRestart};
+        use ExitAction::{Install, InstallAndRestart, Keep};
         use ExitReason::{Quit, RestartNow, SystemExit};
         for (os, reason, action) in [
             (Os::Mac, Quit, Install),
@@ -193,10 +199,10 @@ mod tests {
             (Os::Mac, SystemExit, Install),
             (Os::Linux, Quit, Install),
             (Os::Linux, RestartNow, InstallAndRestart),
-            (Os::Linux, SystemExit, Discard),
+            (Os::Linux, SystemExit, Keep),
             (Os::Windows, Quit, Install),
             (Os::Windows, RestartNow, InstallAndRestart),
-            (Os::Windows, SystemExit, Discard),
+            (Os::Windows, SystemExit, Keep),
         ] {
             assert_eq!(exit_action(os, reason, true), action, "{os:?} {reason:?}");
             assert_eq!(exit_action(os, reason, false), ExitAction::Nothing, "{os:?} {reason:?}, nothing waits");

@@ -1,12 +1,13 @@
 //! When a new version is looked for, what is done with one, and what waits for the app to end. Where versions come from is
 //! a [`Source`]: the updater plugin's (`super::plugin`), or a test's.
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use tempfile::{NamedTempFile, TempPath};
 
 use super::rules::{exit_action, ExitAction, ExitReason, Os, UpdatePolicy};
 
@@ -62,15 +63,18 @@ pub trait Offer: Send + Sync {
     fn notes(&self) -> Option<String>;
     /// Its package, with the signature checked.
     async fn download(&self, percent: &(dyn Fn(u8) + Send + Sync)) -> Result<Vec<u8>, Failure>;
+    /// Whether `package`, which another run left, is this version's, by its signature.
+    fn is_its_own(&self, package: &[u8]) -> bool;
     /// Puts `package` in the place of the app that runs, its signature checked again. On Windows it does not return: the
     /// installer needs the app gone, and opens it again if `restart`.
     fn install(&self, package: &[u8], restart: bool) -> Result<(), String>;
 }
 
-/// A checked package. It waits in a file, not in memory: an app of the tray stays open for days. The file goes with it.
+/// A checked package. It waits in a file, not in memory: an app of the tray stays open for days. The file goes with it, but
+/// at the end of a session that installs nothing: the next run finds it there ([`left_by_another`]).
 struct Pending {
     offer: Arc<dyn Offer>,
-    package: tempfile::NamedTempFile,
+    package: TempPath,
 }
 
 struct Now {
@@ -105,9 +109,8 @@ impl Updates {
         told: impl Fn(&UpdateState) + Send + Sync + 'static,
     ) -> Self {
         let policy = if source.is_some() { policy } else { UpdatePolicy::Off };
-        if policy == UpdatePolicy::SelfUpdate {
-            // Of a session that died: what it checked is gone with it.
-            let _ = std::fs::remove_dir_all(&dir);
+        if policy == UpdatePolicy::SelfUpdate && !wanted() {
+            sweep(&dir);
         }
         let now = Now { status: Status::Idle, pending: None, ended: false };
         Self { current, policy, dir, source, wanted: Box::new(wanted), told: Box::new(told), now: Mutex::new(now), looking: tokio::sync::Mutex::new(()) }
@@ -173,7 +176,10 @@ impl Updates {
         say(Status::Checking);
         let offer = match source.check().await {
             Ok(Some(offer)) => offer,
-            Ok(None) => return self.drop_for(if (self.wanted)() { Status::UpToDate } else { Status::Idle }),
+            Ok(None) => {
+                self.drop_for(if (self.wanted)() { Status::UpToDate } else { Status::Idle });
+                return sweep(&self.dir);
+            }
             Err(reason) => return say(Status::Failed { reason }),
         };
         let version = offer.version();
@@ -182,6 +188,12 @@ impl Updates {
         }
         if self.lock().pending.as_ref().is_some_and(|pending| pending.offer.version() == version) {
             return;
+        }
+        if self.lock().pending.is_none() {
+            let (dir, its) = (self.dir.clone(), offer.clone());
+            if let Ok(Some(package)) = tokio::task::spawn_blocking(move || left_by_another(&dir, its.as_ref())).await {
+                return self.wait(Pending { offer, package });
+            }
         }
         say(Status::Downloading { version: version.clone(), percent: None });
         let last = Mutex::new(None);
@@ -200,13 +212,13 @@ impl Updates {
         }
     }
 
-    async fn keep(&self, package: Vec<u8>) -> Result<tempfile::NamedTempFile, Failure> {
+    async fn keep(&self, package: Vec<u8>) -> Result<TempPath, Failure> {
         let dir = self.dir.clone();
         let kept = tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&dir)?;
-            let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+            let mut file = NamedTempFile::new_in(&dir)?;
             file.write_all(&package)?;
-            std::io::Result::Ok(file)
+            std::io::Result::Ok(file.into_temp_path())
         });
         kept.await.map_err(std::io::Error::other).flatten().map_err(|error| {
             tracing::warn!(%error, "the new version was not kept");
@@ -243,6 +255,7 @@ impl Updates {
     pub fn turned_off(&self) {
         if self.policy != UpdatePolicy::Off {
             self.drop_for(Status::Idle);
+            sweep(&self.dir);
         }
     }
 
@@ -266,10 +279,16 @@ impl Updates {
         let restart = match exit_action(os, reason, pending.is_some()) {
             ExitAction::Install => false,
             ExitAction::InstallAndRestart => true,
-            ExitAction::Discard | ExitAction::Nothing => return,
+            ExitAction::Keep => {
+                if let Some(Err(error)) = pending.map(|pending| pending.package.keep()) {
+                    tracing::warn!(error = %error.error, "the new version is downloaded again the next time");
+                }
+                return;
+            }
+            ExitAction::Nothing => return,
         };
         let Some(Pending { offer, package }) = pending.filter(|_| replaceable()) else { return };
-        let read = std::fs::read(package.path());
+        let read = std::fs::read(&package);
         // Before the install: on Windows nothing after it runs.
         drop(package);
         match read.map_err(|error| error.to_string()).and_then(|package| offer.install(&package, restart)) {
@@ -277,6 +296,25 @@ impl Updates {
             Err(error) => tracing::error!(%error, "Linea {} was not installed", offer.version()),
         }
     }
+}
+
+/// The package of `offer` that another run left in `dir`: the session ended with it waiting, or the app died. Whatever else
+/// is there goes, a package cut in the middle too.
+fn left_by_another(dir: &Path, offer: &dyn Offer) -> Option<TempPath> {
+    let mut found = None;
+    for file in std::fs::read_dir(dir).ok()?.flatten() {
+        // Gone as it is let go of, unless it is the one.
+        let Ok(path) = TempPath::try_from_path(file.path()) else { continue };
+        if found.is_none() && std::fs::read(&path).is_ok_and(|package| offer.is_its_own(&package)) {
+            found = Some(path);
+        }
+    }
+    found
+}
+
+/// No version waits: whatever another run left goes.
+fn sweep(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn release_page(version: &str) -> String {
@@ -314,6 +352,10 @@ mod tests {
             self.package.map(<[u8]>::to_vec)
         }
 
+        fn is_its_own(&self, package: &[u8]) -> bool {
+            self.package.is_ok_and(|own| own == package)
+        }
+
         fn install(&self, package: &[u8], restart: bool) -> Result<(), String> {
             self.installed.lock().unwrap().push((self.version.into(), package.to_vec(), restart));
             Ok(())
@@ -346,8 +388,6 @@ mod tests {
         let finds = finds.iter().map(|find| find.map(|found| found.map(|(version, package)| Fake { version, package, installed: installed.clone() })));
         let source = Box::new(Script(Mutex::new(finds.collect())));
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("updates")).unwrap();
-        std::fs::write(dir.path().join("updates/left"), "of another session").unwrap();
         let wanted = Arc::new(AtomicBool::new(true));
         let told = Arc::new(Mutex::new(Vec::new()));
         let (wants, tells) = (wanted.clone(), told.clone());
@@ -365,6 +405,12 @@ mod tests {
         fn status(&self) -> Status {
             self.updates.state().status
         }
+
+        /// A file of another run's.
+        fn leave(&self, name: &str, package: &[u8]) {
+            std::fs::create_dir_all(self.dir.path().join("updates")).unwrap();
+            std::fs::write(self.dir.path().join("updates").join(name), package).unwrap();
+        }
     }
 
     const NEW: Found = Ok(Some(("0.0.2", Ok(b"two"))));
@@ -376,11 +422,11 @@ mod tests {
     #[tokio::test]
     async fn a_new_version_downloads_without_asking() {
         let bench = bench(UpdatePolicy::SelfUpdate, &[NEW]);
-        assert_eq!(bench.packages(), Vec::<Vec<u8>>::new(), "what another session left is gone");
+        bench.leave("left", b"half of tw");
         bench.updates.look().await;
         let downloading = |percent| Status::Downloading { version: "0.0.2".into(), percent };
         assert_eq!(*bench.told.lock().unwrap(), [Status::Checking, downloading(None), downloading(Some(50)), downloading(Some(100)), ready("0.0.2")]);
-        assert_eq!(bench.packages(), [b"two"]);
+        assert_eq!(bench.packages(), [b"two"], "what another run left of something else is gone");
         assert!(bench.installed.lock().unwrap().is_empty(), "nothing is installed while the app runs");
     }
 
@@ -453,6 +499,9 @@ mod tests {
                 self.0.store(false, Ordering::SeqCst);
                 percent(100);
                 Err(Failure::Network)
+            }
+            fn is_its_own(&self, _: &[u8]) -> bool {
+                false
             }
             fn install(&self, _: &[u8], _: bool) -> Result<(), String> {
                 unreachable!()
@@ -553,13 +602,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_exit_discards_what_it_may_not_install() {
-        for (os, reason, replaceable) in [(Os::Mac, ExitReason::Quit, false), (Os::Linux, ExitReason::SystemExit, true), (Os::Windows, ExitReason::SystemExit, true)] {
+    async fn what_cannot_be_replaced_is_not_installed() {
+        let bench = bench(UpdatePolicy::SelfUpdate, &[NEW]);
+        bench.updates.look().await;
+        bench.updates.end(Os::Mac, ExitReason::Quit, || false);
+        assert_eq!((bench.installed.lock().unwrap().len(), bench.packages()), (0, vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_ends_leaves_the_package_to_the_next_run() {
+        for os in [Os::Linux, Os::Windows] {
             let bench = bench(UpdatePolicy::SelfUpdate, &[NEW]);
             bench.updates.look().await;
-            bench.updates.end(os, reason, || replaceable);
-            assert_eq!((bench.installed.lock().unwrap().len(), bench.packages()), (0, vec![]), "{os:?} {reason:?}");
+            bench.updates.end(os, ExitReason::SystemExit, || true);
+            assert_eq!((bench.installed.lock().unwrap().len(), bench.packages()), (0, vec![b"two".to_vec()]), "{os:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn what_another_run_left_is_not_downloaded_again() {
+        let bench = bench(UpdatePolicy::SelfUpdate, &[NEW]);
+        bench.leave("half", b"tw");
+        bench.leave("whole", b"two");
+        bench.updates.look().await;
+        assert_eq!(*bench.told.lock().unwrap(), [Status::Checking, ready("0.0.2")]);
+        assert_eq!(bench.packages(), [b"two"], "the rest is gone");
+        bench.updates.end(Os::Linux, ExitReason::Quit, || true);
+        assert_eq!(*bench.installed.lock().unwrap(), [("0.0.2".to_string(), b"two".to_vec(), false)]);
+    }
+
+    #[tokio::test]
+    async fn with_no_version_to_put_in_nothing_is_left() {
+        let bench = bench(UpdatePolicy::SelfUpdate, &[Ok(None)]);
+        bench.leave("old", b"one");
+        bench.updates.look().await;
+        assert_eq!((bench.status(), bench.packages()), (Status::UpToDate, vec![]));
+        bench.leave("old", b"one");
+        bench.updates.turned_off();
+        assert_eq!(bench.packages(), Vec::<Vec<u8>>::new());
     }
 
     #[tokio::test]

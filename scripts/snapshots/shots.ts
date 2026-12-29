@@ -338,6 +338,9 @@ export const SHOTS: Shot[] = [
   { fixture: "home-short", width: 440, height: 1100, group: "home", tones: ["dark"], check: true, name: "home-short-440", optics: BAR },
   { fixture: "home-short-list-failed", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-still-in", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  // A desktop with no tray: Linea's own items under the account's, whole in the narrowest window too.
+  { fixture: "home-menu", width: 712, height: 470, group: "home", tones: BOTH, check: false, optics: BAR, dom: [{ selector: "[data-menu-item]", count: 4 }, { selector: "[role=menuitemcheckbox][aria-checked=true]", count: 2 }] },
+  { fixture: "home-menu-out", width: 360, height: 420, group: "home", tones: ["dark"], check: false, name: "home-menu-out-360", optics: BAR, dom: [{ selector: "[data-menu-item]", count: 4 }] },
   { fixture: "home-update", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-update", width: 360, height: 420, group: "home", tones: ["dark"], check: true, name: "home-update-360", optics: BAR },
   { fixture: "home-update-ready", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },

@@ -711,7 +711,7 @@
   /** The gallery's buttons: drawn, nothing resizes. */
   const noop = () => {};
   const hideWindow = () => {
-    if (!fixture) void invoke("hide_main");
+    if (!fixture) void invoke("close_window");
   };
   /** The music goes on minimized (only closing stops it). */
   const minimizeWindow = () => {
@@ -914,6 +914,8 @@
     void told.then(() => invoke<HomeState>("music_home", { opens: false })).then((home) => (account = accountOf(home)), () => {});
     return () => void told.then((unlisten) => unlisten());
   });
+  /** The account's menu is open: an ad would be over it. */
+  let menuOpen = $state(false);
   const onSignIn = () => void (fixture || invoke("music_sign_in"));
   const signOut = () => void (fixture || invoke("music_sign_out"));
   const sheetShown = $derived(signIn !== "closed" && (surface === "home" || (placesShown && surface !== "bar")));
@@ -1288,7 +1290,7 @@
         radio={queued}
         onQueue={queueOp}
         onAutoplay={setAutoplay}
-        account={surface === "home" ? { account, onSignIn, onSignOut: signOut } : undefined}
+        account={surface === "home" ? { account, given: fixture?.menu ? { menu: fixture.menu } : undefined, onOpen: (open) => (menuOpen = open), onSignIn, onSignOut: signOut } : undefined}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
@@ -1298,7 +1300,7 @@
               width={size.width}
               height={size.height}
               ad={player?.shown === true && player.ad}
-              covered={sheetShown}
+              covered={sheetShown || menuOpen}
               given={fixture?.home ?? null}
               {panel}
               {volume}

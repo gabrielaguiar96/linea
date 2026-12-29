@@ -92,7 +92,7 @@
 >
   <div class="bar__inner" style:margin="0 {TOP_BAR.padX}px" data-optic="top-bar" data-tauri-drag-region>
     <div class="group">
-      <button class="btn" type="button" onclick={onHide} aria-label={t("hideWindow")} title={t("hideWindow")} data-action="hideWindow">
+      <button class="btn" type="button" onclick={onHide} aria-label={t("close")} title={t("close")} data-action="hideWindow">
         <StrokeIcon name="close" contrast="control" />
       </button>
       <button class="btn" type="button" onclick={onMinimize} aria-label={t("minimize")} title={t("minimize")} data-action="minimize">

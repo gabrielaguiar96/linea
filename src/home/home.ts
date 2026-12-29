@@ -1,5 +1,6 @@
 // The Home's rules: what Rust sends (`ytmusic/home.rs`), how many shelves and covers fit, and where the arrows go.
 import { TOP_BAR } from "../lib/look";
+import type { StringKey } from "../lib/i18n";
 import type { SearchView } from "../player/search";
 import { type ResultKind, transportPlaying, type ViewState } from "../lib/state";
 
@@ -96,9 +97,23 @@ export const accountOf = (home: HomeState): Account => (home.signedIn ? "in" : h
 /** That button: nothing in its place until the Home says whose it is. */
 export interface AccountButton {
   account: Account | null;
+  /** The gallery's, which asks the app for nothing, with the menu open. */
+  given?: { menu: AppMenu | null };
+  /** The menu is open, or no longer. */
+  onOpen?: (open: boolean) => void;
   onSignIn: () => void;
   onSignOut: () => void;
 }
+
+/** Rust `AppMenu` (`window.rs`): what only the tray has, on a desktop that shows none. `null`: the tray has it. */
+export type AppMenu = { romanize: boolean; checkUpdates: boolean | null };
+/** Its items, by the names Rust's `press` knows. `on`: a switch, and whether it is on. */
+export const appItems = ({ romanize, checkUpdates }: AppMenu): { item: "romanize" | "check-updates" | "logs" | "quit"; text: StringKey; on?: boolean }[] => [
+  { item: "romanize", text: "romanization", on: romanize },
+  ...(checkUpdates === null ? [] : [{ item: "check-updates", text: "checkUpdates", on: checkUpdates } as const]),
+  { item: "logs", text: "openLogs" },
+  { item: "quit", text: "quit" },
+];
 
 /** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
 export type SignIn = "closed" | "opening" | "open" | "failed";

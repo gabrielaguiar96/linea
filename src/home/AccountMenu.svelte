@@ -1,18 +1,48 @@
 <script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import { onMount, untrack } from "svelte";
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
-  import type { AccountButton } from "./home";
+  import { type AccountButton, appItems, type AppMenu } from "./home";
 
-  /** The account at Home, last in the window's bar: "…" for who is signed in, and in it the way out; a person for who is not, and the way in. A press anywhere else, or Esc, closes it. */
-  let { account, onSignIn, onSignOut }: AccountButton = $props();
+  /** The account at Home, last in the window's bar: "…" for who is signed in, and in it the way out; a person for who is not, and the way in. On a desktop with no tray it is Linea's menu too: "…" whoever is in, with the items of the tray's that are nowhere else. A press anywhere else, or Esc, closes it. */
+  let { account, given, onOpen, onSignIn, onSignOut }: AccountButton = $props();
 
-  let open = $state(false);
+  let open = $state(untrack(() => given !== undefined));
+  let app = $state<AppMenu | null>(untrack(() => given?.menu ?? null));
   let root: HTMLElement;
-  let item = $state<HTMLButtonElement>();
-  $effect(() => item?.focus());
+  let menu = $state<HTMLElement>();
+  $effect(() => {
+    if (!given) menu?.querySelector("button")?.focus();
+  });
+  $effect(() => {
+    onOpen?.(open);
+    return () => onOpen?.(false);
+  });
+  const ask = async () => {
+    if (!given) app = await invoke<AppMenu | null>("app_menu").catch(() => null);
+  };
+  onMount(ask);
+  function toggle() {
+    open = !open;
+    if (open) void ask();
+  }
+  async function press(item: string) {
+    open = false;
+    if (given) return;
+    await invoke("app_menu_press", { item });
+    await ask();
+  }
   function onKey(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !open) return;
+    if (!open) return;
+    if (menu && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const items = [...menu.querySelectorAll("button")];
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      return items.at((at + (event.key === "ArrowDown" ? 1 : -1)) % items.length)?.focus();
+    }
+    if (event.key !== "Escape") return;
     open = false;
     root.querySelector("button")?.focus();
   }
@@ -27,7 +57,7 @@
 
 <div
   class="account"
-  class:unsaid={account === null}
+  class:unsaid={account === null && app === null}
   data-account={account}
   style:--btn="{TOP_BAR.button}px"
   style:--btn-color={TOP_BAR.color}
@@ -36,17 +66,25 @@
   style:--btn-radius="{TOP_BAR.activeRadius}px"
   bind:this={root}
 >
-  <button class="more" class:open type="button" aria-label={t("account")} title={t("account")} aria-haspopup="menu" aria-expanded={open} data-action="account" onclick={() => (open = !open)}>
-    {#if account === "in"}
+  <button class="more" class:open type="button" aria-label={t(app ? "menu" : "account")} title={t(app ? "menu" : "account")} aria-haspopup="menu" aria-expanded={open} data-action="account" onclick={toggle}>
+    {#if account === "in" || app}
       <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-contrast="control"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
     {:else}<StrokeIcon name="person" contrast="control" />{/if}
   </button>
   {#if open}
-    <div class="menu" role="menu">
+    <div class="menu" role="menu" bind:this={menu}>
       {#if account === "in"}
-        <button bind:this={item} type="button" role="menuitem" data-action="signOut" onclick={() => ((open = false), onSignOut())}>{t("signOut")}</button>
+        <button type="button" role="menuitem" data-action="signOut" onclick={() => ((open = false), onSignOut())}>{t("signOut")}</button>
       {:else}
-        <button bind:this={item} type="button" role="menuitem" data-action="signIn" aria-disabled={account !== "out"} onclick={() => account === "out" && ((open = false), onSignIn())}>{t("signInTitle")}</button>
+        <button type="button" role="menuitem" data-action="signIn" aria-disabled={account !== "out"} onclick={() => account === "out" && ((open = false), onSignIn())}>{t("signInTitle")}</button>
+      {/if}
+      {#if app}
+        <hr />
+        {#each appItems(app) as { item, text, on } (item)}
+          <button type="button" role={on === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={on} data-menu-item={item} onclick={() => void press(item)}>
+            {t(text)}{#if on}<StrokeIcon name="check" size={14} />{/if}
+          </button>
+        {/each}
       {/if}
     </div>
   {/if}
@@ -100,6 +138,11 @@
       inset 0 0 0 0.5px rgba(255, 255, 255, 0.2);
   }
   .menu button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    width: 100%;
     height: 32px;
     padding: 0 14px;
     border-radius: 8px;
@@ -107,6 +150,12 @@
     font-size: 13.5px;
     font-weight: 550;
     white-space: nowrap;
+  }
+  hr {
+    height: 0.5px;
+    margin: 5px 14px;
+    border: 0;
+    background: rgba(255, 255, 255, 0.2);
   }
   .menu button[aria-disabled="true"] {
     opacity: 0.5;
