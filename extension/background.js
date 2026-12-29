@@ -7,23 +7,33 @@ const FETCH_TIMEOUT_MS = 1_200;
 /** `BROWSER_FRESH_MS` in the app. */
 const APP_GOES_BY_IT_MS = 1_500;
 
+const reach = (route, body) =>
+  fetch(APP + route, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+
 /** The app's answer; `null` when it is closed, or refuses. */
 async function post(route, body) {
   try {
-    const answer = await fetch(APP + route, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+    const answer = await reach(route, body);
     return answer.ok ? await answer.json() : null;
   } catch {
     return null;
   }
 }
 
-/** With no consent the app is not asked. */
-const ask = async (route, body) => ((await consent.given()) ? post(route, body) : null);
+/** What the app keeps, for the extension's page. `{ taken: true }`: something answers there, and it is not Linea. `null`: nobody
+ *  answers, or there is no consent, and then the app is not asked. */
+async function preferences(body) {
+  if (!(await consent.given())) return null;
+  const answer = await reach("preferences", body).catch(() => null);
+  if (!answer) return null;
+  const kept = answer.ok ? await answer.json().catch(() => null) : null;
+  return typeof kept?.attachToVideo === "boolean" ? kept : { taken: true };
+}
 
 /** Of each tab, what the app was told last, and its answer. */
 const told = new Map();
@@ -64,7 +74,7 @@ function asked(message, sender) {
   const own = sender.url?.startsWith(chrome.runtime.getURL("")) === true;
   if (message?.type === "LINEA_REPORT" && !own && sender.tab) return report(message.report, sender.tab.id);
   // The person's choice is the extension's own page to change, never a site's.
-  if (message?.type === "LINEA_PREFERENCES" && own) return ask("preferences", message.preferences);
+  if (message?.type === "LINEA_PREFERENCES" && own) return preferences(message.preferences);
   return null;
 }
 

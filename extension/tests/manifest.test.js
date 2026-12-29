@@ -49,7 +49,7 @@ test("both_locales_have_every_message", () => {
   const [en, pt] = ["en", "pt_BR"].map((locale) => JSON.parse(read(`_locales/${locale}/messages.json`)));
   expect(Object.keys(pt)).toEqual(Object.keys(en));
   const used = [...`${JSON.stringify(manifest)}${read("options.html")}`.matchAll(/__MSG_(\w+)__|data-message="(\w+)"/g)].map((match) => match[1] ?? match[2]);
-  for (const name of [...used, "connected", "notFound"]) expect(Object.keys(en)).toContain(name);
+  for (const name of [...used, "connected", "notFound", "portTaken"]) expect(Object.keys(en)).toContain(name);
   // The stores' own limits.
   for (const { name, description } of [en, pt]) expect([name.message.length <= 75, description.message.length <= 132]).toEqual([true, true]);
 });
