@@ -432,6 +432,8 @@ export interface YtmusicFake {
   sounds: () => Sound[];
   /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
   calls: () => { endpoint: string; id: string; signedIn: boolean }[];
+  /** How many calls of the page that is there were left with no answer (`silentMs`): each keeps a connection. */
+  unanswered: () => number;
   /** What the account thinks of each video, as YouTube Music has it. */
   ratings: Ratings;
   /** The account's session ends: the next page to open is signed out. */
@@ -456,6 +458,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
   };
   const calls: ReturnType<YtmusicFake["calls"]> = [];
   let openedAt = 0;
+  let unanswered = 0;
   let homeMs: number[] = []; // of the page open now
   let expired = false;
   let down = false;
@@ -504,6 +507,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
           await Bun.sleep(options.documentMs);
           if (options.needsConsent && !cookies.includes(COOKIES.consent)) return Response.redirect(`${google}/consent`, 303);
           openedAt = Date.now();
+          unanswered = 0;
           said.push({ now: null, atMs: openedAt, nth: Infinity }); // the page before this one is gone, and said no goodbye
           homeMs = [...options.homeMs];
           const data = inScript(pageData({ ...options, signedIn }, pictures ?? url.origin, true));
@@ -530,7 +534,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       if (!answer) return new Response("not found", { status: 404 });
       const endpoint = url.pathname.split("/").at(-1)!;
       calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId ?? body.videoIds ?? body.videoId ?? body.target?.videoId), signedIn });
-      if (isSilentAtFirst(url.pathname, body) && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
+      if (isSilentAtFirst(url.pathname, body) && signedIn && Date.now() - openedAt < options.silentMs) return (unanswered += 1), new Promise<Response>(() => {});
       if (endpoint === "browse" && options.noMore && url.searchParams.has("continuation")) return new Promise<Response>(() => {});
       if (endpoint === "browse" && !url.searchParams.has("continuation")) await Bun.sleep(homeMs.shift() ?? 0);
       if (url.pathname.startsWith("/youtubei/v1/like/")) await Bun.sleep(options.rateMs);
@@ -538,5 +542,5 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       return Response.json(answer);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], ratings, expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, stop: () => (server.stop(true), between.stop(true)) };
+  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], unanswered: () => unanswered, ratings, expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, stop: () => (server.stop(true), between.stop(true)) };
 }

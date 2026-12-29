@@ -49,6 +49,7 @@ pub fn search(app: &AppHandle) {
 
 async fn songs(engine: &Engine, video_ids: &[String]) -> Result<Vec<QueueItem>, ()> {
     let call = format!("pairs({})", Value::from(video_ids));
+    let _turn = engine.describes.lock().await;
     for _ in 0..ASKS {
         let Some(one) = engine.answered(&call, ONE_ANSWER).await else { continue };
         // The session is over: an answer to nobody has no pair, and says nothing of whether there is one.

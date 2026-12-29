@@ -79,6 +79,9 @@ pub struct Engine {
     video_seen: Arc<AtomicBool>,
     /// The document that is there gave its Home: another ask for it is for a newer one, and what comes after it can be asked for.
     gave_home: Arc<AtomicBool>,
+    /// Held while the page asks what a song is to the account, its other recording or its rating: one ask at a time. The first
+    /// ones of a page may never be answered, and each of those keeps a connection, of the six WebView2 has for a site.
+    describes: Arc<tokio::sync::Mutex<()>>,
     /// Held while the page makes a change of a rating: one at a time, in the order they were asked for (`rating::change`).
     rates: Arc<tokio::sync::Mutex<()>>,
 }
@@ -105,7 +108,7 @@ impl Engine {
     /// Nothing opens yet: the page comes when the player waits for it (`Wants::awaits`).
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
-        let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default(), rates: Arc::default() };
+        let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default(), describes: Arc::default(), rates: Arc::default() };
         let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine

@@ -29,6 +29,7 @@ pub fn keep(app: &AppHandle, engine: &Engine) {
 
 async fn read(engine: &Engine, player: &YouTubePlayer, request: &RatingRequest) -> Result<Option<Rating>, ()> {
     let call = format!("rating({})", Value::from(request.video_id.as_str()));
+    let _turn = engine.describes.lock().await;
     for _ in 0..ASKS {
         if !player.waits_for_rating(request.id) {
             return Err(());

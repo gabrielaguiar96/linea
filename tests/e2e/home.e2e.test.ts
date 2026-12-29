@@ -531,7 +531,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // The page leaves its first asks with no answer: the clips of the queue's songs are asked for again soon.
     const clips = await until("the queue's clips", async () => log().includes("the songs' other recordings came"), 20_000);
     expect(ytmusic.calls().filter((call) => call.endpoint === "get_queue").length).toBeGreaterThan(1);
-    console.log(`MEASURE the queue's clips ${clips} ms later`);
+    console.log(`MEASURE the queue's clips ${clips} ms later, with ${ytmusic.unanswered()} asks left with no answer`);
+    // Each keeps one of the six connections WebView2 has for a site: with all of them kept nothing of the page's comes.
+    expect(ytmusic.unanswered()).toBeLessThan(6);
     await plays(before.nowPlaying!.videoId!);
     await until("from there on", async () => ((await state()).positionMs ?? 0) > (before.positionMs ?? 0));
     expect(await surface()).toBe("home");
