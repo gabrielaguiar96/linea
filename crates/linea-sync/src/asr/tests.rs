@@ -113,9 +113,9 @@ fn the_machine_changes_with_its_card_its_drivers_and_the_engine() {
         assert!(!seen.contains(&now), "{what}: {now:?}");
         seen.push(now);
     };
-    device("0000:0a:00.0", "0x030000\n", "0x73df\n");
+    device("0a.00.0", "0x030000\n", "0x73df\n");
     changed("a card");
-    device("0000:0b:00.0", "0x038000\n", "0x1638\n");
+    device("0b.00.0", "0x038000\n", "0x1638\n");
     changed("another, with no screen of its own");
     put("proc/sys/kernel/osrelease", "7.0.1\n");
     changed("the kernel");
@@ -127,7 +127,7 @@ fn the_machine_changes_with_its_card_its_drivers_and_the_engine() {
     changed("another version of it");
     let before = system::graphics_under(root.path());
     assert!(before.contains(&"card 0x1002 0x73df 0xc1".to_string()), "{before:?}");
-    device("0000:0c:00.0", "0x020000\n", "0x1234\n");
+    device("0c.00.0", "0x020000\n", "0x1234\n");
     assert_eq!(system::graphics_under(root.path()).len(), before.len(), "a network card is none");
     // This machine, whatever it has: told twice the same, and a loader that comes changes it.
     assert_eq!(machine(true), machine(true));
