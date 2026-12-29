@@ -154,6 +154,8 @@ describe.skipIf(!HAS_CHROME)("the window, in a real browser", () => {
   for (const [fixture, width, height, bottom] of [["playing-arabic", 380, 600, 440], ["dock-arabic", 460, 70, 70]] as const) {
     test(`${fixture}: no join is brighter than the line it is of`, async () => {
       await open(fixture, width, height);
+      // What comes in fading is read once it is there: the picture is taken a moment after the opacities are.
+      await browser.evaluate("Promise.all(document.getAnimations().filter((one) => one.effect.getComputedTiming().endTime !== Infinity).map((one) => one.finished.catch(() => {}))).then(() => true)");
       const lines = await browser.evaluate<{ x: number; y: number; width: number; height: number; white: number }[]>(`(() => {
         document.head.insertAdjacentHTML("beforeend", "<style>* { text-shadow: none !important; background: none !important; mask-image: none !important; -webkit-mask-image: none !important } img, canvas, svg, .veil { visibility: hidden !important } html { background: #000 !important }</style>");
         return [...document.querySelectorAll("[data-line], .bar-line")].map((line) => {
