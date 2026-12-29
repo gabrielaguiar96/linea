@@ -1,5 +1,6 @@
 // Records only the probe's own window (macOS), at one pixel a point, from its top left corner: rec <pid> <file.raw> <seconds>.
-// Each frame is its time in ms (8 bytes) and its pixels (BGRA, premultiplied: nothing there is 0); <file.raw>.json has the size.
+// Each frame is its time in ms (8 bytes), a length (8 bytes) and that much of deflate: its pixels (BGRA, premultiplied: nothing
+// there is 0). Raw, seven seconds were 1.3 GB of the person's disk. <file.raw>.json has the size.
 // `rec check` only says whether this terminal may record the screen.
 import CoreMedia
 import Foundation
@@ -16,9 +17,11 @@ final class Frames: NSObject, SCStreamOutput {
     defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
     guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
     let row = CVPixelBufferGetBytesPerRow(buffer)
-    var data = Data(bytes: &ms, count: 8)
-    for y in 0..<height { data.append(Data(bytes: base + y * row, count: width * 4)) }
-    file.write(data)
+    var pixels = Data(capacity: width * height * 4)
+    for y in 0..<height { pixels.append(Data(bytes: base + y * row, count: width * 4)) }
+    guard let small = try? (pixels as NSData).compressed(using: .zlib) else { return }
+    var length = Int64(small.length)
+    file.write(Data(bytes: &ms, count: 8) + Data(bytes: &length, count: 8) + (small as Data))
   }
 }
 let arguments = CommandLine.arguments

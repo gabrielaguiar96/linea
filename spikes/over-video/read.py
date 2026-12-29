@@ -3,7 +3,7 @@
 
 A frame of the clip says its number (make-clip.sh). What is not the window is magenta (Linux, Windows: the desktop's
 colour) or nothing at all (macOS)."""
-import json, subprocess, sys
+import json, subprocess, sys, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -15,7 +15,8 @@ def frames(path):
         size = json.loads(Path(f"{path}.json").read_text())
         w, h = size["width"], size["height"]
         with open(path, "rb") as file:
-            while len(head := file.read(8)) == 8 and len(data := file.read(w * h * 4)) == w * h * 4:
+            while len(head := file.read(8)) == 8:
+                data = zlib.decompress(file.read(int.from_bytes(file.read(8), "little")), -15)
                 pixels = np.frombuffer(data, np.uint8).reshape(h, w, 4)
                 yield int.from_bytes(head, "little"), pixels[..., 2::-1], pixels[..., 3] < 128
         return

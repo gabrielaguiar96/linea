@@ -257,7 +257,9 @@ pub fn processor(_window: &Window, _linea: &Webview, _page: &Webview) -> Value {
 
 // ---------------------------------------------------------------- Linux
 
-/// `webview` goes over all the others: its GDK window, by which GTK sorts what a container draws, and gives the pointer.
+/// `webview` goes over all the others: its GDK window, by which the pointer goes. What is drawn over what is another matter:
+/// GTK draws a container's children in the order they were put there, whatever their windows' (seen: the pointer was Linea's
+/// and the video hid its controls). [`draws_in_order`] makes it one order.
 #[cfg(target_os = "linux")]
 pub fn raise(_window: &Window, webview: &Webview) {
     use gtk::prelude::WidgetExt;
@@ -272,6 +274,25 @@ pub fn raise(_window: &Window, webview: &Webview) {
         let _ = tx.send(());
     });
     let _ = rx.recv_timeout(WAIT);
+}
+
+/// The container of the webviews draws them in their windows' own order, from the lowest up. Once, at the start.
+#[cfg(target_os = "linux")]
+pub fn draws_in_order(webview: &Webview) {
+    use gtk::prelude::*;
+    let _ = webview.with_webview(|webview| {
+        let Some(container) = webview.inner().parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()) else { return eprintln!("no container") };
+        container.connect_draw(|container, context| {
+            let children = container.children();
+            let Some(first) = children.first().and_then(|child| child.window()).and_then(|own| own.parent()) else { return gtk::glib::Propagation::Proceed };
+            for own in first.children().iter().rev() {
+                if let Some(child) = children.iter().find(|child| child.window().as_ref() == Some(own)) {
+                    container.propagate_draw(child, context);
+                }
+            }
+            gtk::glib::Propagation::Stop
+        });
+    });
 }
 
 /// The GDK window that holds the point, from the one on top down: the order X11 gives the pointer by.

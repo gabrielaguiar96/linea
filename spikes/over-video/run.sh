@@ -33,6 +33,6 @@ for round in $(seq "${OV_ROUNDS:-2}"); do
     parts="${OV_PARTS:-points,fps,cost,resize,form,ad,busy}"
     [ "$round" = 1 ] || parts=cost
     OV_MODE="$mode" OV_PARTS="$parts" OV_OUT="$to" timeout 170 ${RUN[@]+"${RUN[@]}"} "$BIN" > "$OUT/$mode-$round.log" 2>&1 || echo "$mode-$round: exit $?"
-    grep -hE '"what":"(plays|cost|points.*|skip button|keyboard|page busy.*|to the ad|after resize)"' "$to/probe.jsonl"
+    grep -hE '"what":"(THE CLIP.*|plays|cost|points.*|skip button|keyboard|page busy.*|to the ad|after resize)"' "$to/probe.jsonl"
   done
 done

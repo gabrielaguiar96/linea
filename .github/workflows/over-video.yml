@@ -36,6 +36,8 @@ jobs:
       matrix:
         include:
           - { name: soft-1x, draw: soft, scale: 1, size: 600x741, screen: 1100x800 }
+          - { name: soft-2x, draw: soft, scale: 2, size: 600x741, screen: 2100x1560 }
+          - { name: soft-4k, draw: soft, scale: 2, size: 1900x1060, screen: 3840x2160 }
           - { name: accel-1x, draw: accel, scale: 1, size: 600x741, screen: 1100x800 }
           - { name: accel-2x, draw: accel, scale: 2, size: 600x741, screen: 2100x1560 }
           - { name: accel-4k, draw: accel, scale: 2, size: 1900x1060, screen: 3840x2160 }

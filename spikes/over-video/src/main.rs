@@ -176,6 +176,9 @@ impl Probe {
         }
         let gone = |name: &str| (after[name].as_f64().unwrap_or(0.0) - before[name].as_f64().unwrap_or(0.0)) / wall;
         let n = (frames_after.0 - frames.0) as f64;
+        if gone("t") < 0.9 {
+            self.say("THE CLIP STOOD STILL", json!([before, after]));
+        }
         self.say("cost", json!({
             "wallS": wall, "cpuPercent": sum.round(), "each": percent,
             "clipS": gone("t") * wall, "decodedFps": gone("total"), "droppedFps": gone("dropped"), "presentedFps": gone("presented"),
@@ -289,15 +292,15 @@ fn gtk_frames() -> (u64, u64) {
 fn serve(clip: PathBuf) -> u16 {
     let server = tiny_http::Server::http("127.0.0.1:0").expect("a port");
     let port = server.server_addr().to_ip().expect("an address").port();
-    let server = std::sync::Arc::new(server);
-    for _ in 0..4 {
-        let (server, clip) = (server.clone(), clip.clone());
-        std::thread::spawn(move || {
-            for request in server.incoming_requests() {
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            // A thread each: a player that has enough for now leaves its request where it is.
+            let clip = clip.clone();
+            std::thread::spawn(move || {
                 let header = |name: &str, value: &str| tiny_http::Header::from_bytes(name, value).expect("a header");
                 if request.url() != "/clip.mp4" {
                     let _ = request.respond(tiny_http::Response::from_string(include_str!("../page/index.html")).with_header(header("Content-Type", "text/html; charset=utf-8")));
-                    continue;
+                    return;
                 }
                 let mut file = std::fs::File::open(&clip).expect("OV_CLIP");
                 let all = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -309,10 +312,10 @@ fn serve(clip: PathBuf) -> u16 {
                 let _ = file.seek(SeekFrom::Start(from));
                 let length = to + 1 - from;
                 let headers = vec![header("Content-Type", "video/mp4"), header("Accept-Ranges", "bytes"), header("Content-Range", &format!("bytes {from}-{to}/{all}"))];
-                let _ = request.respond(tiny_http::Response::new(if range.is_some() { 206.into() } else { 200.into() }, headers, file.take(length), Some(length as usize), None));
-            }
-        });
-    }
+                let _ = request.respond(tiny_http::Response::new(if range.is_some() { 206.into() } else { 200.into() }, headers, file.take(length), Some(length as usize), None).with_chunked_threshold(usize::MAX));
+            });
+        }
+    });
     port
 }
 
@@ -354,6 +357,7 @@ fn main() {
             {
                 native::draw_apart(&linea, 0.0)?;
                 native::draw_apart(&page, RADIUS)?;
+                os::draws_in_order(&linea);
             }
             // As the app does for its border (`pointer.rs`).
             #[cfg(windows)]
@@ -368,8 +372,6 @@ fn main() {
             }
             #[cfg(not(target_os = "macos"))]
             window.show()?;
-            #[cfg(target_os = "linux")]
-            os::frames::watch(&window);
             let probe = Probe { out: out.clone(), mode: mode.clone(), window, linea, page, size };
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -380,6 +382,11 @@ fn main() {
                     let window = probe.window.clone();
                     os::on_main(&probe.window, move || os::stage::show(&window).is_ok());
                     sleep(500);
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let window = probe.window.clone();
+                    os::on_main(&probe.window, move || os::frames::watch(&window));
                 }
                 let top = match probe.mode.as_str() {
                     "a" => &probe.linea,
