@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CLIP_COLUMN, columnClip, fitColumnClip } from "./columnClip";
+import { LYRICS } from "../lib/look";
+import { SYNC_PILL_BAND } from "../lib/syncPill";
 import type { Size } from "./fit";
 import { VIDEO_MIN } from "./layout";
 
@@ -14,7 +16,15 @@ describe("the clip in one column", () => {
     const { video, lyrics } = columnClip(600, 741);
     expect(video).toEqual({ x: 20, y: 48, width: 560, height: 315 });
     // The one decision of where the lyrics are: in the window's whole width, right under the video, to the title's block.
-    expect(lyrics).toMatchObject({ room: { x: 0, y: 363, width: 600, height: 243 }, fontPx: 32, anchor: 0.42, end: 14 });
+    expect(lyrics).toMatchObject({ room: { x: 0, y: 363, width: 600, height: 243 }, fontPx: 32, anchor: 0.4155, end: 12 });
+  });
+
+  test("a_long_line_on_five_rows_is_whole_under_the_pill", () => {
+    for (const width of [480, 600, 639]) {
+      const fitted = fitColumnClip(size(width, 1), ANY);
+      const { lyrics } = columnClip(fitted.width, fitted.height);
+      expect(lyrics.room.height - SYNC_PILL_BAND - lyrics.end).toBeGreaterThanOrEqual(5 * LYRICS.lineHeight * lyrics.fontPx);
+    }
   });
 
   test("the_video_is_never_under_480_by_270_in_a_size_the_app_gives_and_reaches_the_sides_where_there_is_no_room", () => {

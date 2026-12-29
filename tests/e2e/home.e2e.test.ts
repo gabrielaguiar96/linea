@@ -85,10 +85,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // The first song, with no clip shown yet: loaded with the page as big as the window a clip is first seen in.
     expect(((await ctlOk("player", "page", "window.ytmusicFake.calls.find((call) => call.videoId === 'lineaplay01').size")) as { value: unknown }).value).toEqual([960, 530]);
     // In the form the window had, which for the first time is one column.
-    await until("the song's screen", async () => (await surface()) === "column");
+    await until("the clip's screen", async () => (await surface()) === "clipColumn");
     // The window comes to its size a little after the screen is there (`straight`, App.svelte).
     const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
-    await until("one column's own size", async () => (await sized()) === "600x600", 10_000);
+    const { width, height } = await clipColumnSize(evaluate);
+    await until("one column's own size with a clip", async () => (await sized()) === `${width}x${height}`, 10_000);
   }, 120_000);
 
   test("the_house_leads_back_with_the_music_going_on", async () => {
@@ -102,7 +103,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("click", "[data-home-song] [data-action=playPause]");
     await until("paused", async () => (await state()).player?.status.status === "paused");
     await ctlOk("click", "[data-action=backToSong]");
-    await until("the song's screen", async () => (await surface()) === "column");
+    await until("the clip's screen", async () => (await surface()) === "clipColumn");
   }, 120_000);
 
   test("an_ad_is_seen_over_the_shelves_and_goes_when_the_song_starts", async () => {
@@ -305,7 +306,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     };
     // The song as a song, with its cover: one column with the clip has a size of its own (`columnClip.ts`).
     await ctlOk("player", "clear");
-    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000", "--song");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000", "--song", "--thumbnail", `${process.env.LINEA_INNERTUBE_URL}/yt3/lineasong01=w544-h544-l90-rj`);
     await ctlOk("player", "play", "0");
     await plays("lineaplay01");
     await until("the cover", async () => (await surface()) === "wide");

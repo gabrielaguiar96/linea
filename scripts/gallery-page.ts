@@ -270,7 +270,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-failed-960x600": YT_FIXED,
   "youtube-blocked": YT_BLOCKED,
   ...Object.fromEntries(
-    ["lyrics", "lyrics-480", "lyrics-639", "lyrics-900", "lyrics-672", "four-rows", "lyrics-syncing", "loading", "failed", "blocked", "lyrics-resolving", "nolyrics", "nolyrics-alone", "lyrics-stalled", "long", "queue"].map((state) => [`clip-column-${state}`, CLIP_COLUMN]),
+    ["lyrics", "lyrics-480", "lyrics-639", "lyrics-900", "lyrics-672", "five-rows", "lyrics-syncing", "loading", "failed", "blocked", "lyrics-resolving", "nolyrics", "nolyrics-alone", "lyrics-stalled", "long", "queue"].map((state) => [`clip-column-${state}`, CLIP_COLUMN]),
   ),
   "clip-column-search": SEARCH,
   "youtube-min": YT_BELOW,

@@ -404,7 +404,7 @@ function columnClipPlaces(asked: Asked): Placed {
     },
     lyrics,
     ad: video,
-    room: under.room,
+    room: { ...under.room, height: under.room.height - under.end },
     player: { mode: "column", video, strip: block, stripShape: "stack", bands },
   };
 }

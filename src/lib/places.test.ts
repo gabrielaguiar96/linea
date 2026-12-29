@@ -97,7 +97,7 @@ describe("where the pieces are", () => {
     expect([clip.at.coverX, clip.at.coverY, clip.at.coverW, clip.at.coverH]).toEqual([20, 48, 560, 315]);
     expect([clip.at.lyricsX, clip.at.lyricsY, clip.at.lyricsW, clip.at.lyricsH, clip.at.textPx, clip.at.centre]).toEqual([0, 363, 600, 243, 32, 1]);
     expect(clip.ad).toEqual({ x: 20, y: 48, width: 560, height: 315 });
-    expect(clip.room).toEqual({ x: 0, y: 363, width: 600, height: 243 });
+    expect(clip.room).toEqual({ x: 0, y: 363, width: 600, height: 231 });
     // What drags the window around the video is all there is but it.
     expect(clip.player).toMatchObject({ mode: "column", strip: { x: 0, y: 606, width: 600, height: 135 }, bands: [{ x: 0, y: 48, width: 20, height: 315 }, { x: 580, y: 48, width: 20, height: 315 }] });
   });

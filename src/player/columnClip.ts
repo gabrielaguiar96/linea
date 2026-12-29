@@ -8,10 +8,11 @@ import { WIDTH_TWO_COLUMN_MIN } from "../lib/design";
 import type { Size } from "./fit";
 import { type Rect, VIDEO_MIN, bandsOf, fit16x9 } from "./layout";
 
-/** The line before the current one, that one on two rows and the next, with the gaps between them. */
-const ROWS_EM = 4 * LYRICS.lineHeight + 2 * LYRICS.gapEm;
-/** The lyrics under the video: their type, how far over the title they end, and where the current line's middle rests. */
-export const CLIP_COLUMN = { fontPx: 32, end: 14, anchor: 0.42 } as const;
+/** The line before the current one, that one on two rows and the next, with the gaps between them; or a long one alone, on five. */
+const ROWS_EM = Math.max(4 * LYRICS.lineHeight + 2 * LYRICS.gapEm, 5 * LYRICS.lineHeight);
+/** The lyrics under the video: their type, how far over the title they and the lists end, and where the current line's middle
+ *  rests. */
+export const CLIP_COLUMN = { fontPx: 32, end: 12, anchor: 0.4155 } as const;
 
 /** The title's block, with its margin. */
 const BLOCK = BOTTOM_BLOCK.marginBottom + bottomBlockHeight();
