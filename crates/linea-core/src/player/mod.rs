@@ -3,6 +3,7 @@
 
 mod intent;
 mod queue;
+mod rating;
 mod same_line;
 mod source;
 #[cfg(test)]
@@ -14,6 +15,7 @@ use crate::playback::NowPlaying;
 use crate::youtube::{Pair, ResultKind};
 
 pub use queue::{Queue, HISTORY_MAX};
+pub use rating::{Rating, RatingButton, RatingChange, RatingRequest};
 pub(crate) use same_line::HeardLines;
 pub(crate) use source::SOURCE;
 pub use source::{YouTubePlayer, END_ROOM_MS, MARKS_IN_A_ROW, PAIRS_BATCH, PAIR_SEARCH_AHEAD, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS};
@@ -278,6 +280,10 @@ pub struct PlayerState {
     /// The page says whether the current item has a clip, or is a song with only its art; `None` until it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
+    /// What the account thinks of the recording that plays; `None` with no account, until it is known, and where YouTube
+    /// Music takes no rating.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<Rating>,
 }
 
 /// The player's state a report carries.

@@ -16,7 +16,8 @@
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
 //   radio(id) open(id) pairs(ids)    a song's radio; the songs of an album, playlist or mix; songs with their clips
-//   answers(n)                       what came of one of these five, by the number it returned: `{ state: "waiting" |
+//   rating(id) rate(id, rating)      what the account thinks of a song, "none", "liked" or "disliked"; and the change of it
+//   answers(n)                       what came of one of these seven, by the number it returned: `{ state: "waiting" |
 //                                    "failed" }`, or `{ state: "done", signedIn, answer }`, once; failed after 10 s with
 //                                    none, as of a list that YouTube Music does not have. Of `home` and `more` also
 //                                    `more`: whether there are shelves still to ask for
@@ -289,7 +290,7 @@ if (root()) dress(), root().classList.add("linea-video");
 
 /** The last ask of each kind: `{ n, kind, id, askedAt, state, take, signedIn, answer, more }`. `take(one)` settles it, if
  *  it can, from what the page already has. */
-const asks = { home: null, more: null, radio: null, open: null, pairs: null };
+const asks = { home: null, more: null, radio: null, open: null, pairs: null, rating: null, rate: null };
 let numbers = 0;
 const begin = (kind, rest) => (asks[kind] = { n: ++numbers, kind, askedAt: Date.now(), state: "waiting", ...rest });
 const isWaiting = (one) => Boolean(one && one.state === "waiting");
@@ -513,6 +514,27 @@ window.fetch = function (...args) {
   return answer;
 };
 
+/** `one` is asked of YouTube Music through the page's own client, which has its session: with no account nothing is. `take`
+ *  makes the answer that leaves the page of the one that came; `null`: it is not what it should be. */
+const askSigned = (one, path, body, take) => {
+  const network = document.querySelector("ytmusic-app")?.networkManager;
+  if (!signedIn() || !network) return settle(one, null), one.n;
+  Promise.resolve(network.fetch(path, body))
+    .then((answer) => settle(one, take(answer), loggedIn(answer)))
+    .catch(() => settle(one, null));
+  return one.n;
+};
+const RATINGS = { INDIFFERENT: "none", LIKE: "liked", DISLIKE: "disliked" };
+const RATES = { none: "/like/removelike", liked: "/like/like", disliked: "/like/dislike" };
+/** What `next` says of the video it was asked of, in the button of the page's own player. (A queue's rows, `get_queue`'s too,
+ *  do not tell a song disliked from one with no rating.) `null` in it: this one takes no rating. */
+const ratingIn = (id, body) => {
+  const button = listOf(body?.playerOverlays?.playerOverlayRenderer?.actions).find((action) => action?.likeButtonRenderer?.target?.videoId === id)?.likeButtonRenderer;
+  if (button?.likesAllowed === false) return { videoId: id, rating: null };
+  const rating = RATINGS[button?.likeStatus];
+  return rating ? { videoId: id, rating } : null;
+};
+
 /** The page goes somewhere by its own navigation, as a click on one of its links does: it asks with its session. */
 const visit = (endpoint) => {
   const app = document.querySelector("ytmusic-app");
@@ -611,15 +633,12 @@ window.__linea = {
   },
   // Only the page's own requests have its session, and this one only describes the videos: nothing plays, and the page's
   // queue stays as it is.
-  pairs(ids) {
-    const one = begin("pairs");
-    const network = document.querySelector("ytmusic-app")?.networkManager;
-    if (!signedIn() || !network) return settle(one, null), one.n;
-    Promise.resolve(network.fetch("/music/get_queue", { videoIds: ids }))
-      .then((answer) => settle(one, Array.isArray(answer?.queueDatas) ? { queueDatas: keep(answer.queueDatas, "queueDatas") } : null, loggedIn(answer)))
-      .catch(() => settle(one, null));
-    return one.n;
-  },
+  pairs: (ids) => askSigned(begin("pairs"), "/music/get_queue", { videoIds: ids }, (answer) => (Array.isArray(answer?.queueDatas) ? { queueDatas: keep(answer.queueDatas, "queueDatas") } : null)),
+  // Linea's loads go straight to the player, and the page's own button stays with its queue: so it is asked of each song.
+  // It too only describes the video.
+  rating: (id) => askSigned(begin("rating"), "/next", { videoId: id }, (answer) => ratingIn(id, answer)),
+  // The page's client may give a refusal as any other answer: what says it is one is its `error`.
+  rate: (id, rating) => askSigned(begin("rate"), RATES[rating], { target: { videoId: id } }, (answer) => (answer?.responseContext && !answer.error ? { videoId: id, rating } : null)),
   open(id) {
     const one = begin("open", { id });
     if (!visit({ watchPlaylistEndpoint: { playlistId: id } })) settle(one, null);

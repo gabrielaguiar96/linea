@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::intent::{Intent, Wait};
+use super::rating::{Rating, RatingButton, RatingChange, RatingRequest, Ratings};
 use super::same_line::{same_line, HeardLines, InBoth};
 use super::{error_rule, ErrorRule, PairSearch, PairsRequest, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, NextUp, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
 use crate::playback::{advanced_ms, now_ms, Bell, Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
@@ -166,6 +167,7 @@ struct Inner {
     search: Option<SearchAsk>,
     /// The `id` of the last [`PairSearch`] (0 before any).
     searches: u64,
+    ratings: Ratings,
     /// The lines of a song heard in both of its recordings ([`YouTubePlayer::heard`]).
     heard: Option<HeardLines>,
     /// How loud it plays, 0 (mute) to 100. The queue keeps the last one that was heard ([`Queue::volume`]).
@@ -184,9 +186,14 @@ impl Inner {
         self.shown && self.window_visible
     }
 
-    /// Changes with the song it is on, and with whether it is on any.
-    fn on(&self) -> (u64, bool) {
-        (self.orders, self.last.is_some())
+    /// Changes with the song it is on, with whether it is on any, and with what the account thinks of it.
+    fn on(&self) -> (u64, bool, Option<Rating>) {
+        (self.orders, self.last.is_some(), self.rating())
+    }
+
+    fn rating(&self) -> Option<Rating> {
+        let item = self.queue.items.get(self.queue.current?)?;
+        self.ratings.of(&item.video_id).filter(|_| self.shown && self.frame_ready)
     }
 
     fn current_id(&self) -> Option<String> {
@@ -654,6 +661,7 @@ impl Inner {
             },
             ad: self.ad,
             clip: self.clip.as_ref().filter(|(id, _)| self.current_id().as_ref() == Some(id)).map(|&(_, clip)| clip),
+            rating: self.rating(),
         }
     }
 }
@@ -776,6 +784,7 @@ impl YouTubePlayer {
             alone: HashMap::new(),
             search: None,
             searches: 0,
+            ratings: Ratings::default(),
             heard: None,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), bell: OnceLock::new(), clock: Arc::new(now_ms) }
@@ -788,7 +797,8 @@ impl YouTubePlayer {
         self
     }
 
-    /// `bell` is rung from now on whenever a song is asked for, or the mode opens or closes: what plays is another.
+    /// `bell` is rung from now on whenever a song is asked for, or the mode opens or closes: what plays is another. And when
+    /// the rating shown changes.
     pub(crate) fn rings(&self, bell: Bell) {
         let _ = self.bell.set(bell);
     }
@@ -1158,6 +1168,54 @@ impl YouTubePlayer {
         });
     }
 
+    /// The rating of the song that plays, asked for once each time one comes to play, when the engine has it. The app asks
+    /// this at every tick it has an account in, and answers with [`rating`](Self::rating) and the request's `id`, an `Err`
+    /// included. After no answer it is asked for again, [`RADIO_RETRY_MS`] later.
+    pub fn take_rating_request(&self) -> Option<RatingRequest> {
+        self.step(|inner, fx| {
+            if !inner.shown || !inner.frame_ready || inner.status == PlayerStatus::Loading {
+                return None;
+            }
+            let playing = inner.current_id()?;
+            inner.ratings.asks(&playing, fx.now)
+        })
+    }
+
+    /// Whether the answer to the request `id` of [`take_rating_request`](Self::take_rating_request) is still wanted: not once
+    /// another song plays.
+    pub fn waits_for_rating(&self, id: u64) -> bool {
+        self.step(|inner, _| inner.ratings.waits_for(id))
+    }
+
+    /// The answer to that request: `Ok(None)` when YouTube Music takes no rating of the song.
+    pub fn rating(&self, id: u64, answer: Result<Option<Rating>, ()>) {
+        self.step(|inner, fx| inner.ratings.answered(id, answer, fx.now));
+    }
+
+    /// The page is gone, or its session is over: no song has a rating.
+    pub fn forget_ratings(&self) {
+        self.step(|inner, _| inner.ratings.forget());
+    }
+
+    /// The person pressed `button` with `video_id` in front of them, which may not be what plays by now: its rating is shown
+    /// changed at once, and the app has YouTube Music make the change and says what came of it
+    /// ([`rating_changed`](Self::rating_changed)). `None`: its rating is not known, and nothing changes. What plays goes on: to
+    /// go to the next song is another order.
+    pub fn press_rating(&self, video_id: &str, button: RatingButton) -> Option<RatingChange> {
+        self.step(|inner, _| inner.ratings.press(video_id, button))
+    }
+
+    /// Whether `change` is still what the person wants: a later press on the same song takes its place.
+    pub fn wants_rating(&self, change: &RatingChange) -> bool {
+        self.step(|inner, _| inner.ratings.wants(change))
+    }
+
+    /// Whether YouTube Music `made` the `change`. `true`: it did not, the rating is again the one there was, and the person is
+    /// to know.
+    pub fn rating_changed(&self, change: &RatingChange, made: bool) -> bool {
+        self.step(|inner, _| inner.ratings.changed(change, made))
+    }
+
     /// One report of the engine. Ignored unless the engine is ready and it is of the current item's last `Load`,
     /// and so is an end the queue has already gone by; an ad does not take the queue off its end; while failed,
     /// or at the end of the queue with a last song that cannot play, only another error or a PLAYING counts: the song plays, so the
@@ -1425,11 +1483,12 @@ impl YouTubePlayer {
     }
 
     /// Another page is there to answer: what the one before took with it, or failed as it went, is asked for again at once,
-    /// not [`RADIO_RETRY_MS`] later, and its late answers are dropped.
+    /// not [`RADIO_RETRY_MS`] later, and its late answers are dropped. The ratings were of its account.
     pub fn asks_anew(&self) {
         self.step(|inner, _| {
             inner.radio.take_if(|radio| !matches!(radio.outcome, RadioOutcome::Empty));
             inner.pairs = None;
+            inner.ratings.asks_anew();
         });
     }
 

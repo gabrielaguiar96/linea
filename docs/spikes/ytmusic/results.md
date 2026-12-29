@@ -202,6 +202,21 @@ O Linea lê as respostas do `fetch` da própria página e a leva aos lugares com
 Um mix não abre como lista: `browse` de `VLRDAMVM…` volta vazio. No Início da conta visto antes não havia
 cartão de mix puro (22 álbuns, 7 playlists, 4 vídeos, 20 músicas).
 
+## Gostei e não gostei
+
+Visto em respostas públicas e em código público, **sem conta** (2026-12-29); com conta ainda falta provar.
+
+| Pedido | Como | O que vem |
+|---|---|---|
+| Ler | `networkManager.fetch("/next", { videoId })` | `playerOverlays.playerOverlayRenderer.actions[].likeButtonRenderer`: `target.videoId`, `likeStatus` (`INDIFFERENT`, `LIKE`, `DISLIKE`) e `likesAllowed` |
+| Mudar | `/like/like`, `/like/dislike`, `/like/removelike`, com `{ target: { videoId } }` | `responseContext`; recusado, um corpo com `error` |
+
+- As três respostas públicas de `next` achadas eram sem conta: todas `INDIFFERENT`, com o `target.videoId` do vídeo pedido.
+- A fila (`next` de uma lista e `get_queue`) não serve: nela `INDIFFERENT` pode ser "não gostei" (documentação do ytmusicapi).
+- A música e o clipe têm cada um o seu: no exemplo dessa documentação a música está `INDIFFERENT` e o clipe dela, `LIKE`.
+- **Falta provar com conta:** a mesma forma na resposta de `next`; o que `removelike` responde; a leitura logo depois da
+  mudança; como o `networkManager` entrega um erro; e o efeito nas recomendações.
+
 ## O que a página gasta sem ninguém ver
 
 No Linux (WebKitGTK 2.52.6, sem aceleração), num app com conta, a página ocupou um núcleo inteiro por 15 s ao abrir, e

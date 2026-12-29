@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use linea_core::browser::BrowserReport;
 use linea_core::playback::{FakeVolume, NowPlaying, NowPlayingSource, PlaybackAction};
-use linea_core::player::QueueOp;
+use linea_core::player::{QueueOp, RatingButton};
 use linea_core::youtube::SearchResult;
 use tauri::{AppHandle, Manager};
 
@@ -106,6 +106,8 @@ pub enum ControlRequest {
     PlayerCrash,
     /// Whether the queue goes on with similar songs.
     PlayerAutoplay(bool),
+    /// Like or dislike is pressed for this video (`player_rate`).
+    PlayerRate { video_id: String, button: RatingButton },
     /// The sync's audio for the player's video `video_id` (with `LINEA_SYNC_OFFLINE=1`).
     PlayerAudio { video_id: String, file: PathBuf },
     /// The captions of the video `video_id` in `lang`, a file in YouTube's `json3` (with `LINEA_SYNC_OFFLINE=1`).
@@ -196,6 +198,13 @@ struct AutoplayBody {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct RateBody {
+    video_id: String,
+    button: RatingButton,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct AudioBody {
     video_id: String,
     file: PathBuf,
@@ -271,6 +280,9 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("GET", Some("home")) => Ok(ControlRequest::Home),
         ("POST", Some("player/crash")) => Ok(ControlRequest::PlayerCrash),
         ("POST", Some("player/autoplay")) => serde_json::from_str::<AutoplayBody>(body).map(|b| ControlRequest::PlayerAutoplay(b.on)).map_err(bad),
+        ("POST", Some("player/rate")) => {
+            serde_json::from_str::<RateBody>(body).map(|b| ControlRequest::PlayerRate { video_id: b.video_id, button: b.button }).map_err(bad)
+        }
         ("POST", Some("player/audio")) => {
             serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
         }
@@ -310,17 +322,32 @@ pub fn start(app: AppHandle, server: tiny_http::Server) {
         let _ = request.as_reader().read_to_string(&mut body);
         let asked = route(request.method().as_str(), request.url(), &body);
         let leaving = leaves(&asked);
-        let (status, payload) = handle(&app, asked);
-        let mut response = tiny_http::Response::from_string(payload).with_status_code(status);
-        if let Ok(header) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
-            response.add_header(header);
+        // YouTube Music may take seconds to answer, and the next requests see what the app does meanwhile.
+        if let Ok(ControlRequest::PlayerRate { video_id, button }) = asked {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let answer = match crate::ytmusic::rating::change(&app.state::<AppContext>(), &video_id, button).await {
+                    Ok(state) => (200, serde_json::to_string(&state).unwrap_or_default()),
+                    Err(code) => (502, serde_json::json!({ "error": code }).to_string()),
+                };
+                respond(request, answer);
+            });
+            return;
         }
-        let _ = request.respond(response);
+        respond(request, handle(&app, asked));
         if let Some(leaving) = leaving {
             leave(&app, leaving);
         }
     });
     of.state::<port::Open>().keep(serving);
+}
+
+fn respond(request: tiny_http::Request, (status, payload): (u16, String)) {
+    let mut response = tiny_http::Response::from_string(payload).with_status_code(status);
+    if let Ok(header) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
+        response.add_header(header);
+    }
+    let _ = request.respond(response);
 }
 
 /// What is done only after the answer went: the process that would send it is ending.
@@ -439,7 +466,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             update::update_open_release(app.clone());
             (202, String::new())
         }
-        Ok(ControlRequest::Leave(_)) => (202, String::new()),
+        Ok(ControlRequest::Leave(_) | ControlRequest::PlayerRate { .. }) => (202, String::new()), // done in `start`
         Ok(ControlRequest::Home) => (200, app.state::<AppContext>().home.made_of().to_string()),
         Ok(ControlRequest::Aux(change)) => {
             set_aux(app, change);
