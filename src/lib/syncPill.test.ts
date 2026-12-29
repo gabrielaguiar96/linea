@@ -59,6 +59,16 @@ describe("syncPill", () => {
     expect(syncPill(true, true, { status: "unavailable", reason: "no-equivalent" }, "pt-BR")).toBe("Letra sem ajuste de tempo");
   });
 
+  test("a disk with no room is said, over any lyrics, with what to do about it", () => {
+    const sync = { status: "unavailable", reason: "no-space" } as const;
+    for (const synced of [false, true]) {
+      expect(syncPill(true, synced, sync, "pt-BR")).toBe("Falta espaço no computador");
+      expect(syncPill(true, synced, sync, "en")).toBe("Your computer is out of space");
+      expect(syncPillLabel(synced, sync, "pt-BR")).toBe("Libere 1,5 GB para sincronizar a letra");
+      expect(syncPillLabel(synced, sync, "en")).toBe("Free up 1.5 GB to sync the lyrics");
+    }
+  });
+
   test("no lines, no pill", () => {
     expect(syncPill(false, false, { status: "transcribing" }, "en")).toBeNull();
   });

@@ -7,12 +7,18 @@
 //! programs Linea runs (CrispASR, yt-dlp) spend far longer than that in their own startup.
 use std::ffi::{c_void, OsString};
 use std::io;
-use std::os::windows::ffi::OsStringExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_Get_DevNode_PropertyW, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Locate_DevNodeW, CM_GETIDLIST_FILTER_CLASS,
+    CM_GETIDLIST_FILTER_PRESENT, CM_LOCATE_DEVNODE_NORMAL, CR_SUCCESS,
+};
+use windows_sys::Win32::Devices::Properties::DEVPKEY_Device_DriverVersion;
+use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::Diagnostics::Debug::{
     GetErrorMode, SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
 };
@@ -87,4 +93,54 @@ pub(crate) fn system_dir() -> Option<PathBuf> {
     // SAFETY: the buffer and its length match; the call writes at most that many units.
     let len = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
     (len > 0 && len < buffer.len()).then(|| PathBuf::from(OsString::from_wide(&buffer[..len])))
+}
+
+/// What the disk has left for this person (their quota counts).
+pub(crate) fn free_space(dir: &Path) -> io::Result<u64> {
+    let dir: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    // SAFETY: `dir` ends in NUL and lives across the call, which writes to `free` alone: the other two may be null.
+    let read = unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    if read == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(free)
+}
+
+/// The class of the graphics cards (`GUID_DEVCLASS_DISPLAY`).
+const DISPLAY_CLASS: &str = "{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+/// The devices of [`DISPLAY_CLASS`] that are there now (not one that was taken out), each with its driver's version.
+pub(crate) fn display_adapters() -> Vec<String> {
+    const FILTER: u32 = CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT;
+    let class: Vec<u16> = DISPLAY_CLASS.encode_utf16().chain([0]).collect();
+    let mut len = 0;
+    // SAFETY: `class` ends in NUL and lives across the call, which writes to `len` alone.
+    if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, class.as_ptr(), FILTER) } != CR_SUCCESS {
+        return Vec::new();
+    }
+    let mut ids = vec![0u16; len as usize];
+    // SAFETY: as above, and the call writes at most the `len` units `ids` has.
+    if unsafe { CM_Get_Device_ID_ListW(class.as_ptr(), ids.as_mut_ptr(), len, FILTER) } != CR_SUCCESS {
+        return Vec::new();
+    }
+    // One after the other, each ended by a NUL.
+    ids.split(|unit| *unit == 0).filter(|id| !id.is_empty()).map(|id| format!("{} {}", String::from_utf16_lossy(id), driver_version(id))).collect()
+}
+
+/// The version of the driver of the device `id`; empty for one with none.
+fn driver_version(id: &[u16]) -> String {
+    let id: Vec<u16> = id.iter().copied().chain([0]).collect();
+    let (mut device, mut kind) = (0, 0);
+    let mut text = [0u16; 128];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: `id` ends in NUL; every pointer is to a local that lives across the calls, and `bytes` is the size of `text`.
+    let read = unsafe {
+        CM_Locate_DevNodeW(&mut device, id.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS
+            && CM_Get_DevNode_PropertyW(device, &DEVPKEY_Device_DriverVersion, &mut kind, text.as_mut_ptr().cast(), &mut bytes, 0) == CR_SUCCESS
+    };
+    if !read {
+        return String::new();
+    }
+    String::from_utf16_lossy(&text).trim_end_matches('\0').to_string()
 }

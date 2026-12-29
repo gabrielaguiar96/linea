@@ -28,6 +28,7 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
  *   found lyrics get a sync (`start_pending_sync`, once the duration is known; without one for
  *   `DURATION_WAIT_MS`, the hub says `unavailable("no-duration")`) and "no timing" would flash
  *   before "Syncing";
+ * - a sync that ended for lack of room on the disk: that, whatever the lyrics, since only the person can mend it;
  * - lyrics without timing whose sync ended and left them so (`unavailable`, or a `corrected` whose
  *   times could not be applied): they have no timing, said plainly. Only an ended sync says it;
  * - timed lyrics whose sync ended: "Synced", or where their timing came from; a cue (`syncPillIsCue`).
@@ -36,6 +37,7 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
 export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
   if (!hasLines || sync === null) return null;
   if (syncStep(sync, loc) !== null) return t("syncing", loc);
+  if (lacksSpace(sync)) return t("syncNoSpace", loc);
   if (!synced) return t("unsynced", loc);
   return t(sync.status === "corrected" ? "syncCorrected" : "syncUnavailable", loc);
 }
@@ -43,12 +45,18 @@ export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | 
 /**
  * The whole sentence the pill's short text stands for, as its `aria-label` and `title`, or `null` where
  * the text already says it all: a running sync's step ("Syncing to the audio · getting ready 42%"),
- * and what a done sync did ("Synced to the audio"). Read with the same inputs as `syncPill`'s text.
+ * what a done sync did ("Synced to the audio"), and what to do about a full disk. Read with the same inputs as `syncPill`'s text.
  */
 export function syncPillLabel(synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
   const step = syncStep(sync, loc);
   if (step !== null) return `${t("syncingFull", loc)} · ${step}`;
+  if (lacksSpace(sync)) return t("syncNoSpaceFull", loc);
   return synced && sync?.status === "corrected" ? t("syncCorrectedFull", loc) : null;
+}
+
+/** The one reason a person is told (`linea_sync::session::SyncStatus`). */
+function lacksSpace(sync: SyncStatus | null): boolean {
+  return sync?.status === "unavailable" && sync.reason === "no-space";
 }
 
 /**
