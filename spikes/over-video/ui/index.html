@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Linea</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }</style>
+<div id="host"></div>
+<script src="controls.js"></script>
+<script>
+  const mode = window.__MODE;
+  window.controls = lineaControls(document.getElementById("host"), mode === "a" ? "over" : "around");
+  // As `pagePlace.svelte.ts` does today: the page says where the video goes, at every size it has.
+  if (mode === "hoje") new ResizeObserver(() => window.__TAURI_INTERNALS__.invoke("place", { width: innerWidth, height: innerHeight })).observe(document.documentElement);
+</script>

@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8"><title>video</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #player { position: fixed; inset: 0; clip-path: inset(0 round var(--radius, 18px)); }
+  .soft #player { clip-path: none; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .ad video { object-fit: contain; background: #000; filter: grayscale(1); }
+  #skip { display: none; position: absolute; right: 16px; bottom: 16px; padding: 10px 16px; font: 600 14px system-ui; background: rgba(0,0,0,.8); color: #fff; border: 0; }
+  .ad #skip { display: block; }
+</style>
+<div id="player"><video src="/clip.mp4" muted loop autoplay playsinline></video><button id="skip">Pular anúncio</button></div>
+<script>
+  const video = document.querySelector("video");
+  if (window.__SOFT) document.documentElement.classList.add("soft");
+  video.play().catch(() => {});
+  let shown = null;
+  if (video.requestVideoFrameCallback) {
+    const each = (_, { presentedFrames }) => ((shown = presentedFrames), video.requestVideoFrameCallback(each));
+    video.requestVideoFrameCallback(each);
+  }
+  window.page = {
+    now: () => ({ t: video.currentTime, paused: video.paused, size: [innerWidth, innerHeight], dpr: devicePixelRatio, presented: shown, ...(({ totalVideoFrames, droppedVideoFrames }) => ({ total: totalVideoFrames, dropped: droppedVideoFrames }))(video.getVideoPlaybackQuality()) }),
+    ad: (yes) => document.documentElement.classList.toggle("ad", yes),
+    at: (x, y) => document.elementFromPoint(x, y)?.id || document.elementFromPoint(x, y)?.tagName,
+    // The page busy with itself, as YouTube Music's is as it builds its screens (0.27 to 1.6 s, docs/spikes/ytmusic).
+    busy: (ms) => { const until = performance.now() + ms; while (performance.now() < until); },
+  };
+  if (window.lineaControls) {
+    const host = document.createElement("div");
+    host.style.zIndex = 2147483647;
+    document.body.append(host);
+    window.controls = lineaControls(host, "over");
+  }
+</script>
