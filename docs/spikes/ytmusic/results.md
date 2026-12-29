@@ -211,7 +211,7 @@ de tudo a cada peça montada: o custo cresce com o tamanho do documento. Na pág
 | | Telas da página invisíveis (`visibility`) | Sem lugar (`display: none`) |
 |---|---|---|
 | Elementos com o Início inteiro | 9.158 | 2.162 |
-| Travas de 200 ms ou mais depois de aberta, até o fim do Início | 5, a maior de 1,6 s | nenhuma |
+| Travas de 200 ms ou mais depois de aberta, até o fim do Início | 4, a maior de 1,6 s | nenhuma |
 | Elementos com um mix aberto por cima | 12.713 | 5.269 a 5.557 |
 | Trava no fim de uma música, com a fila da página cheia | 0,65 s | 0,27 s |
 
