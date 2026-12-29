@@ -908,6 +908,8 @@
   .bar-line,
   .bar-measure {
     letter-spacing: -0.01em;
+    /* As the lyrics' (`LyricLines`). */
+    text-rendering: geometricPrecision;
   }
   .bar-measure {
     position: absolute;

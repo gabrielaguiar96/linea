@@ -688,6 +688,32 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("fake", "--clear");
   }, TEST_LIMIT);
 
+  test("the_current_line_is_one_on_the_way_to_the_bar_and_back", async () => {
+    await reset();
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await screenIs("wide", 820, 560)).toBe(true);
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true]'))")) === "true")).toBe(true);
+    // The list's line and the bar's, one over the other: where the ink of each is at every frame both are seen.
+    for (const [click, to] of [["dock", "bar"], ["expand", "wide"]] as const) {
+      await evaluate(`(() => { const both = window.__both = []; window.__recording = true;
+        const at = (el) => { const range = document.createRange(); range.selectNodeContents(el); const { left, right, top } = range.getBoundingClientRect(); return [left, right, top]; };
+        const step = () => { if (!window.__recording) return;
+          const [list, bar] = [document.querySelector("[data-line][data-active=true] > .row"), document.querySelector(".bar-line")];
+          if (document.querySelector("[data-form-moving]") && list && bar && Number(getComputedStyle(bar).opacity) > 0.05 && Number(getComputedStyle(document.querySelector(".lyrics")).opacity) > 0.05 && list.textContent.trim() === bar.textContent.trim()) both.push([...at(list), ...at(bar)]);
+          requestAnimationFrame(step); };
+        requestAnimationFrame(step); return "on"; })()`);
+      await ctlOk("click", `[data-action=${click}]`);
+      expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
+      const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as number[][];
+      const apart = both.map(([left, right, top, barLeft, barRight, barTop]) => Math.max(Math.abs(left - barLeft), Math.abs(right - barRight), Math.abs(top - barTop)));
+      console.log(`MEASURE the line and the bar's ${process.platform} to ${to}: at most ${Math.max(...apart).toFixed(1)} px apart in ${both.length} frames`);
+      expect(both.length).toBeGreaterThan(3);
+      expect(Math.max(...apart)).toBeLessThan(1.5);
+    }
+  }, TEST_LIMIT);
+
   test("the_bar_left_with_nothing_playing_says_so_and_opens_again", async () => {
     await reset();
     await play("lineaplay01");
@@ -1047,6 +1073,28 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await ctlOk("hold")).toMatchObject({ refuses: false });
     await ctlOk("window", "--size", "900x600");
     expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]').dataset.playerSize")) === "900x600")).toBe(true);
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_size_given_as_the_forms_way_ends_is_the_one_drawn", async () => {
+    await reset();
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    const drawn = () => evaluate("JSON.stringify([document.querySelector('[data-player-size]').dataset.playerSize, innerWidth, innerHeight])");
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
+    // The window has the form's own size, and the page is not told yet: then it is given another.
+    await ctlOk("hold", "--after");
+    expect(await until(async () => ((await ctl("hold")).output as { resizeHeld: boolean }).resizeHeld)).toBe(true);
+    await ctlOk("window", "--size", "760x423");
+    expect(await windowIs(760, 423)).toBe(true);
+    await ctlOk("hold", "--end");
+    expect(await until(settled)).toBe(true);
+    await Bun.sleep(300);
+    expect(await drawn()).toBe(JSON.stringify(["760x423", 760, 423]));
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 600, 600)).toBe(true);
   }, TEST_LIMIT);

@@ -352,18 +352,23 @@
     if (theirs && framed) await invoke("outline_window", { content: null }).catch(() => {});
     const has = theirs ? now.size : await resize(to, straight ? null : stretched).catch(() => to);
     await pageIs(has);
-    // Or as it landed, which nothing else says: until here the window's sizes are not heard (`onResize`).
+    // As it landed, whoever gave it that size: until here the window's sizes are not heard (`onResize`).
     const landed = await windowNow().catch(() => null);
     if (mine !== turn) return;
-    const dragged = landed !== null && landed.drag !== null;
-    size = dragged ? landed.size : has;
+    size = landed?.size ?? has;
+    hear();
+  }
+
+  /** The window's sizes are heard from here on (`onResize`), and it is asked for the one it has: one that came before told
+   *  nobody, nor did a border dragged by then. */
+  function hear() {
     still = true;
-    // Asked again with the window heard: a border dragged between that answer and here told nobody.
+    const mine = turn;
     inWindow(async () => {
       const now = await windowNow().catch(() => null);
-      if (!still || mine !== turn || (now !== null && now.drag === null)) return;
-      if (now !== null) size = now.size;
-      await look();
+      if (!still || mine !== turn) return;
+      if (now !== null && !near(size, now.size, 1)) size = now.size;
+      if (now === null || now.drag !== null) await look();
     });
   }
 
@@ -678,7 +683,7 @@
   function stop() {
     turn++;
     screen?.rest();
-    still = true;
+    hear();
   }
 
   /** The mini-player's fixed size let go of, or Home's least: under it no smaller form has its size. */
@@ -872,6 +877,7 @@
       }
       attached = false;
       lent = false;
+      hear();
       await veil(false);
     }
   }

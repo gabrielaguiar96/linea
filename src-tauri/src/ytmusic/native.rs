@@ -75,7 +75,7 @@ unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, 
 ///
 /// The surface is the processor's: an accelerated webview brings its whole picture back from the graphics card for it, at
 /// every frame. Linea's own page is that one, and it is only drawn so while another webview is over it ([`is_under`]), and
-/// while its size changes ([`Settled`]).
+/// while a picture of it may be cut ([`Settled`]): not as the window grows for a change of form, whose every frame it was.
 pub fn draw_apart(webview: &Webview, radius: f64) -> tauri::Result<()> {
     webview.with_webview(move |webview| {
         let settled = Rc::new(Cell::new(None));
@@ -87,11 +87,11 @@ pub fn draw_apart(webview: &Webview, radius: f64) -> tauri::Result<()> {
         webview.inner().connect_draw(move |view, context| {
             let now = Settled::next(settled.get(), (view.allocated_width(), view.allocated_height()), Instant::now());
             settled.set(Some(now));
-            let changes = now.changes(Instant::now());
-            if is_bottom(view) && !changes && !is_under(view) {
+            let cut = now.cut(Instant::now());
+            if is_bottom(view) && cut.is_none() && !is_under(view) {
                 return Propagation::Proceed;
             }
-            let height = if changes { now.tallest } else { view.allocated_height() };
+            let height = cut.unwrap_or(view.allocated_height());
             if draw(view, context, radius, height).is_ok() { Propagation::Stop } else { Propagation::Proceed }
         });
         webview.inner().queue_draw();
@@ -125,6 +125,11 @@ impl Settled {
 
     fn changes(&self, now: Instant) -> bool {
         self.changed.is_some_and(|changed| now.duration_since(changed) < Self::WITHIN)
+    }
+
+    /// The height of the surface that cuts nothing, while there may be a picture taller than the view.
+    fn cut(&self, now: Instant) -> Option<i32> {
+        (self.changes(now) && self.tallest > self.size.1).then_some(self.tallest)
     }
 }
 
@@ -192,6 +197,17 @@ mod tests {
         assert!(wide.changes(at(5_000)) && wide.changes(at(5_999)) && !wide.changes(at(6_000)));
         assert_eq!(Settled::next(Some(wide), (960, 530), at(5_500)), wide, "drawn again at one size, it settles all the same");
         assert!(Settled::next(Some(wide), (960, 531), at(5_900)).changes(at(6_500)), "a drag starts it over");
+    }
+
+    #[test]
+    fn a_page_that_grows_is_drawn_as_at_rest() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let column = Settled::next(None, (600, 600), start);
+        let both = Settled::next(Some(column), (960, 600), at(5_000));
+        assert_eq!(both.cut(at(5_010)), None, "no picture is taller than the window that holds two forms");
+        let two = Settled::next(Some(both), (960, 530), at(5_900));
+        assert_eq!((two.cut(at(5_910)), two.cut(at(6_900))), (Some(600), None));
     }
 
     #[test]

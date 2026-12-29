@@ -807,6 +807,9 @@
     scrollbar-width: none;
     color: #fff;
     text-align: start;
+    /* As wide at any size, in proportion: WebKitGTK rounds each letter's width to a whole pixel, and the bar's line, laid out
+       at another size, was another line beside this one as they turn into each other (`Playing`). */
+    text-rendering: geometricPrecision;
   }
   .ll__scroller::-webkit-scrollbar {
     display: none;
