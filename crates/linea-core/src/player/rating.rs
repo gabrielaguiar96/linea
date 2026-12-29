@@ -152,7 +152,11 @@ impl Ratings {
     /// What came of `change`. `true`: it failed, and the person is to know, since nothing they asked for later took its
     /// place. The rating is again the one there was, and is asked for anew: a change that got no answer may have been made.
     pub(super) fn changed(&mut self, change: &RatingChange, made: bool) -> bool {
-        let Some(rated) = self.of.get_mut(&change.video_id) else { return !made }; // of a page that is gone
+        let Some(rated) = self.of.get_mut(&change.video_id) else {
+            // The page was opened anew to make it, and what it was asked meanwhile may be of before the change.
+            self.read.take_if(|read| read.video_id == change.video_id && matches!(read.state, ReadState::Asked));
+            return !made;
+        };
         let last = rated.change.is_some_and(|(id, _)| id == change.id);
         if last {
             rated.change = None;

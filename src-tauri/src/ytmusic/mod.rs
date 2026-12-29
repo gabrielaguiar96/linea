@@ -80,7 +80,8 @@ pub struct Engine {
     /// The document that is there gave its Home: another ask for it is for a newer one, and what comes after it can be asked for.
     gave_home: Arc<AtomicBool>,
     /// Held while the page asks what a song is to the account, its other recording or its rating: one ask at a time. The first
-    /// ones of a page may never be answered, and each of those keeps a connection, of the six WebView2 has for a site.
+    /// ones of a page may never be answered, and nothing calls them off. (Over HTTP/1.1, as the fake page is, each keeps one of
+    /// the six connections WebView2 has for a site.)
     describes: Arc<tokio::sync::Mutex<()>>,
     /// Held while the page makes a change of a rating: one at a time, in the order they were asked for (`rating::change`).
     rates: Arc<tokio::sync::Mutex<()>>,

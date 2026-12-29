@@ -4069,6 +4069,21 @@ fn a_song_and_its_clip_have_each_their_own_rating() {
     assert_eq!(shown(&rig), Some(Rating::Liked));
 }
 
+/// Paused, the page may sleep and not wake up: another one makes the change, and is asked for the rating as it comes.
+#[test]
+fn a_change_made_by_a_page_opened_for_it_is_read_again_and_not_from_before_it() {
+    let rig = playing(&["a"], 0);
+    rated(&rig, Rating::None);
+    let change = rig.player.press_rating("a", RatingButton::Like).unwrap();
+    rig.player.asks_anew();
+    let before = rig.player.take_rating_request().unwrap();
+    assert!(!rig.player.rating_changed(&change, true));
+    rig.player.rating(before.id, Ok(Some(Rating::None)));
+    assert_eq!(shown(&rig), None, "an answer from before the change");
+    rated(&rig, Rating::Liked);
+    assert_eq!(shown(&rig), Some(Rating::Liked));
+}
+
 #[test]
 fn with_the_session_over_no_song_has_a_rating_and_it_is_asked_for_no_sooner_than_after_any_failure() {
     let rig = playing(&["a", "b"], 0);
