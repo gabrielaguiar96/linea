@@ -571,7 +571,12 @@
     return answer.json();
   };
   /** The page's own client of the network, with its session. */
-  app.networkManager = { fetch: (path, body) => post(path.slice(1), body) };
+  app.networkManager = {
+    fetch: (path, body) => {
+      const [endpoint, query] = path.slice(1).split("?");
+      return post(endpoint, body, query && `${query}&`);
+    },
+  };
   let visit = null; // the last place asked for, until it comes
   /** The page goes to a place: twice to the same one in a moment is one request (measured), unless `rushes`, when each
    *  new one calls off the one before (`"abort"`) or goes along with it (`"both"`). */

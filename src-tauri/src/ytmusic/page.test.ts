@@ -1433,12 +1433,7 @@ describe("what the page gives", () => {
     await page.run(1_000);
     expect(await asked(page, (l) => l.more())).toEqual({ state: "failed" });
     await asked(page, (l) => l.home(false));
-    // The page has another Home by now: what follows is of that one.
-    page.window.document.querySelector("yt-next-continuation").data = { continuation: "of-another-home" };
-    const calls = page.requests.length;
-    expect(await asked(page, (l) => l.more())).toEqual({ state: "failed" });
-    expect(page.requests).toHaveLength(calls);
-    expect((await asked(page, (l) => l.home(true))).state).toBe("done");
+    expect((await asked(page, (l) => l.home(true))).state).toBe("done"); // another one: what follows is of it
     expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
   });
 
@@ -1453,45 +1448,45 @@ describe("what the page gives", () => {
     expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
   });
 
-  test("hidden_the_page_plays_on_and_its_home_does_not_go_on", async () => {
+  test("hidden_the_page_plays_on_and_its_home_goes_on_too", async () => {
     const page = await openPage();
     await asked(page, (l) => l.home(false));
     page.dom.hidden = true;
     page.eval((l) => l.load(ONE, true, 0, 1));
-    expect(await asked(page, (l) => l.more())).toEqual({ state: "failed" });
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
+    await page.until("playing", playing);
     expect(page.last().song).toMatchObject({ state: PLAYING, frame: false });
     expect(loads(page)).toHaveLength(1);
     page.dom.hidden = false;
     await page.run(1_000);
     expect(page.last().song!.frame).toBe(true);
-    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
   });
 
-  test("the_page_is_scrolled_once_for_each_more", async () => {
+  test("more_is_asked_of_youtube_music_once_and_with_no_mark_in_sight", async () => {
     const page = await openPage();
     await asked(page, (l) => l.home(false));
-    page.window.ytmusicFakeAnswer = new Promise(() => {});
+    const mark = page.window.document.querySelector("yt-next-continuation");
     let scrolls = 0;
-    page.window.document.querySelector("yt-next-continuation").addEventListener("fake-in-sight", () => (scrolls += 1));
+    mark.addEventListener("fake-in-sight", () => (scrolls += 1));
+    page.window.ytmusicFakeAnswer = new Promise(() => {});
+    const calls = page.requests.length;
     const n = page.eval((l) => l.more());
     for (let reads = 0; reads < 8; reads += 1) {
       expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
       await page.run(POLL_MS);
     }
-    expect(scrolls).toBe(1);
+    expect([scrolls, ...page.requests.slice(calls).map((r) => r.token)]).toEqual([0, "token-of-part-2"]);
+    page.window.ytmusicFakeAnswer = undefined;
+    mark.remove();
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
   });
 
-  test("more_with_its_mark_out_of_the_page_waits_for_it", async () => {
+  test("more_fails_at_once_in_a_page_with_no_client_of_the_network", async () => {
     const page = await openPage();
     await asked(page, (l) => l.home(false));
-    const mark = page.window.document.querySelector("yt-next-continuation");
-    const { parent } = mark;
-    mark.remove();
+    page.window.document.querySelector("ytmusic-app").networkManager = undefined;
     const n = page.eval((l) => l.more());
-    await page.run(1_000);
-    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
-    parent.append(mark);
-    expect(titles(await answer(page, n))).toEqual(MORE[0]);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
   });
 
   test("each_part_is_the_one_after_the_last_and_comes_once", async () => {
@@ -1732,8 +1727,10 @@ describe("what the page gives", () => {
     const page = await openPage();
     await asked(page, (l) => l.home(false));
     const { fetch } = page.window;
-    page.window.document.querySelector("yt-next-continuation").scrollIntoView = () => {}; // only the requests below
+    page.window.ytmusicFakeAnswer = new Promise(() => {}); // only the requests below are answered
     const n = page.eval((l) => l.more());
+    await page.run(POLL_MS);
+    page.window.ytmusicFakeAnswer = undefined;
     const off = new AbortController();
     const url = "/youtubei/v1/browse?continuation=token-of-part-2";
     for (const [input, init] of [[url, { method: "POST", body: "{}", signal: off.signal }], [new page.window.Request(url, { method: "POST", body: "{}", signal: off.signal })]] as const) {
