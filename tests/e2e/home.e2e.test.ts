@@ -984,12 +984,18 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   }, 120_000);
 
   test.if(shares)("from_the_bar_the_window_makes_room_for_the_question_and_is_the_bar_again", async () => {
-    // Its size to go back to.
+    /** The window's size once the bar is at rest in it: on the way there the window is bigger than what it shows. */
+    const bar = async (what: string) => {
+      const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
+      let now = "";
+      await until(what, async () => (await surface()) === "bar" && (await evaluate("String(document.querySelector('[data-form-moving]') === null)")) === "true" && (now = await sized()).endsWith("x70"), 10_000).catch(async (error) => {
+        throw new Error(`${error.message}; the window has ${await sized()}`);
+      });
+      return now;
+    };
     await plays("lineasong01");
     await ctlOk("click", "[data-action=dock]");
-    await until("the bar", async () => (await surface()) === "bar");
-    await Bun.sleep(700);
-    const bar = (await ctlOk("window")) as { width: number; height: number };
+    const before = await bar("the bar");
     // The page goes with what was answered, and the song is asked for again there.
     const left = said("signed out of YouTube Music");
     await invokes("music_sign_out");
@@ -1000,11 +1006,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await answers("yes");
     await closes();
     await plays("lineasong01");
-    await until("the bar again", async () => (await surface()) === "bar");
-    await until("its size", async () => {
-      const now = (await ctlOk("window")) as typeof bar;
-      return Math.abs(now.width - bar.width) <= 1 && Math.abs(now.height - bar.height) <= 1;
-    }, 10_000);
+    expect(await bar("the bar again")).toBe(before);
     await ctlOk("click", "[data-action=expand]");
     await until("a tall form", async () => (await surface()) !== "bar");
   }, 120_000);
