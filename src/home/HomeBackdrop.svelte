@@ -41,6 +41,9 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
+    /* On the way here the shelves are drawn smaller, and this fills the window all the same (`App.svelte`). */
+    transform: var(--home-fill, none);
+    transform-origin: 0 0;
   }
   .waits {
     opacity: 0;

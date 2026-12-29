@@ -11,18 +11,17 @@
   /** The bar's own spacer (`PlayerChrome`): its buttons come and go with the song. */
   let room = $state<{ left: number; right: number } | null>(null);
   onMount(() => {
-    const spacer = document.querySelector("[data-optic=top-bar] > .spacer");
+    // This window's: on the way here the song's screen has its own bar, over this one, which is drawn smaller.
+    const spacer = form.closest(".window-shape")?.querySelector<HTMLElement>("[data-optic=top-bar] > .spacer");
     if (!spacer) return;
-    const read = () => {
-      const { left, right } = spacer.getBoundingClientRect();
-      room = { left, right };
-    };
+    const read = () => (room = { left: spacer.offsetLeft, right: spacer.offsetLeft + spacer.offsetWidth });
     read();
     const watch = new ResizeObserver(read);
     watch.observe(spacer);
     return () => watch.disconnect();
   });
   const at = $derived(room && fieldAt(width, room));
+  let form: HTMLFormElement;
   let input: HTMLInputElement;
   function clear() {
     onClear();
@@ -31,6 +30,7 @@
 </script>
 
 <form
+  bind:this={form}
   style:top="{(TOP_BAR.height - FIELD.height) / 2}px"
   style:left="{at?.left ?? 0}px"
   style:width="{at?.width ?? 0}px"

@@ -21,7 +21,7 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { type Account, accountOf, adBox, arrowTo, footOf, type Grid, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, rowsOver, SHELF, spanOf, type UpdateNotice } from "./home";
+  import { type Account, accountOf, adBox, arrowTo, footOf, type Grid, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, rowsOver, SHELF, SONG, songBar, spanOf, type UpdateNotice } from "./home";
   import { measureIn } from "./measure.svelte";
   import { firstFor, rests } from "./rest";
   import SongWords from "./SongWords.svelte";
@@ -42,6 +42,7 @@
     height,
     ad = false,
     covered = false,
+    passing = false,
     given = null,
     panel = undefined,
     song,
@@ -61,6 +62,8 @@
     ad?: boolean;
     /** Google's sheet is over it: the page would be over that. */
     covered?: boolean;
+    /** The window is on its way here, or back to the song's screen: the song's bar is drawn by what goes there (`Playing`). */
+    passing?: boolean;
     /** The gallery's, which asks for nothing. */
     given?: (HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice }) | null;
     /** The window's open panel, drawn in the shelves' place. */
@@ -83,12 +86,9 @@
   } = $props();
 
   const offline = untrack(() => given !== null);
-  /** In a window narrower than this the song's bar keeps its room for the words. */
-  const NARROW = 440;
-  /** The song's bar, across, with what is `between` the transport's buttons. */
-  const bar = $derived(width < NARROW ? { left: 10, gap: 8, between: 18, right: 10 } : { left: 12, gap: 16, between: TRANSPORT.compact.gap, right: 20 });
-  /** The volume opens over the title, never over the cover, of 44 px and 11 from it. */
-  const pill = $derived(pillOver(width - bar.right - transportWidth(TRANSPORT.compact.play, TRANSPORT.compact.skip, bar.between) - bar.gap, bar.left + 44 + 11));
+  const bar = $derived(songBar(width));
+  /** The volume opens over the title, never over the cover. */
+  const pill = $derived(pillOver(width - bar.right - transportWidth(TRANSPORT.compact.play, TRANSPORT.compact.skip, bar.between) - bar.gap, bar.left + SONG.cover + SONG.apart));
   let volumeOpen = $state(false);
   const textLeaves = $derived(pill.text && volume !== null && (volumeOpen || (volume.held ?? false)));
   let home = $state<HomeState | null>(untrack(() => given));
@@ -113,7 +113,7 @@
   const said = $derived(panel === undefined && (failed !== null || home?.stillIn === true || invites !== null));
   const saidAt = $derived(footOf(song !== null, false) + 16);
   const adAt = $derived(adBox({ width, height }, footOf(true, said)));
-  $effect(() => page.keep(covered ? null : adAt, false));
+  $effect(() => page.keep(covered || passing ? null : adAt, false));
   /** A list, the search's or the queue, ends above the ad: its rows have buttons as far as the edge. */
   const listBottom = $derived(footOf(song !== null, said) + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
   const step = $derived(grid.side + grid.gap);
@@ -386,12 +386,12 @@
   </div>
 {/if}
 
-{#if page.ad && song && !covered}
+{#if page.ad && song && !covered && !passing}
   <div class="ad" style="left:{adAt.x}px;top:{adAt.y}px;width:{adAt.width}px;height:{adAt.height}px;border-radius:{VIDEO_RADIUS}px" data-ad-place></div>
 {/if}
 
 {#if song}
-  <div class="song" style:height="{HOME.bar}px" style:--gap="{bar.gap}px" style:--left="{bar.left}px" style:--right="{bar.right}px" data-home-song>
+  <div class="song" style:visibility={passing ? "hidden" : undefined} style:background={SONG.fill} style:height="{HOME.bar}px" style:padding-top="{SONG.inset}px" style:--gap="{bar.gap}px" style:--left="{bar.left}px" style:--right="{bar.right}px" data-home-song>
     <div class="song__progress"><ProgressBar song={`${song.title}\n${song.artist}`} positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
     <button class="song__back" type="button" aria-label="{t('backToSong')}: {song.title}" title={[song.title, song.artist].filter(Boolean).join(" · ")} data-action="backToSong" onclick={onSong}>
       <span class="song__cover">{#if song.cover}<img src={song.cover} alt="" />{:else}<StrokeIcon name="note" size={20} />{/if}</span>
@@ -614,9 +614,8 @@
     align-items: center;
     gap: var(--gap);
     box-sizing: border-box;
-    padding: 4px var(--right) 0 var(--left);
+    padding: 0 var(--right) 0 var(--left);
     color: #fff;
-    background: rgba(0, 0, 0, 0.28);
   }
   .song__progress {
     position: absolute;

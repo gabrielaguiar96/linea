@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { HOME } from "../home/home";
 import { DOCK_DEFAULT_HEIGHT } from "./dock";
 import { LYRICS, VOLUME_PILL } from "./look";
-import { type Asked, type PlayingSurface, barLineAlpha, barTextWidth, listAlpha, pillOver, placesOf } from "./places";
+import { type Asked, type PlayingSurface, barLineAlpha, barTextWidth, chromeAlpha, homeAlpha, listAlpha, lyricsBesideHome, pillOver, placesOf } from "./places";
 
 const asked = (surface: PlayingSurface, width: number, height: number, more: Partial<Asked> = {}): Asked => ({
   surface,
@@ -25,6 +26,7 @@ const FORMS = {
   wide: asked("wide", 820, 560),
   youtube: asked("youtube", 960, 530),
   bar: asked("bar", 600, DOCK_DEFAULT_HEIGHT),
+  home: asked("home", 712, 470),
 };
 
 describe("where the pieces are", () => {
@@ -35,6 +37,37 @@ describe("where the pieces are", () => {
       expect(Object.keys(at).sort()).toEqual(names);
       expect(Object.values(at).every(Number.isFinite)).toBe(true);
     }
+  });
+
+  test("at Home the song is the bar at its foot, and with none there the pieces go", () => {
+    for (const width of [360, 712, 1280]) {
+      const { at, lyrics, ad } = placesOf(asked("home", width, 470));
+      expect([lyrics, ad]).toEqual([null, null]);
+      const top = 470 - HOME.bar;
+      expect([at.progressX, at.progressY, at.progressW]).toEqual([0, top, width]);
+      for (const [y, h] of [["coverY", "coverH"], ["titleY", "titlePx"], ["artistY", "artistPx"]]) {
+        expect(at[y]).toBeGreaterThan(top);
+        expect(at[y] + at[h]).toBeLessThan(470);
+      }
+      expect(at.coverX + at.coverW).toBeLessThan(at.titleX);
+      expect(at.titleX + at.titleW).toBeLessThan(at.speakerX);
+      expect(at.titleW).toBeGreaterThan(60);
+    }
+    const none = placesOf(asked("home", 712, 470, { homeSong: false })).at;
+    for (const piece of ["coverA", "title", "artist", "progress", "transport", "speaker", "queue"]) expect(none[piece]).toBe(0);
+  });
+
+  test("neither the lyrics nor the bar's line are seen with Home's shelves", () => {
+    for (let home = 0; home <= 1; home += 0.05) {
+      for (const [lyrics, line] of [
+        [lyricsBesideHome(0, home), 0],
+        [lyricsBesideHome(1 - home, home) * listAlpha(1 - home), barLineAlpha(1 - home) * chromeAlpha(home)],
+      ]) {
+        expect(Math.min(lyrics + line, homeAlpha(home))).toBe(0);
+      }
+    }
+    // And the bar's line is whole as it lands there.
+    expect(barLineAlpha(0.99) * chromeAlpha(0.01)).toBeGreaterThan(0.95);
   });
 
   test("the lyrics are as wide in em in every form at its own size: no line wraps again on the way", () => {
@@ -98,6 +131,7 @@ describe("where the pieces are", () => {
     for (const panel of [false, true]) {
       for (const [name, form] of Object.entries(FORMS)) {
         const { ad, at, room } = placesOf({ ...form, ad: true, panel });
+        if (name === "home") continue; // Home has its own (`adBox`)
         if (name === "bar") {
           expect([ad, at.h]).toEqual([null, DOCK_DEFAULT_HEIGHT]);
           continue;
