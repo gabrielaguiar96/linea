@@ -87,7 +87,7 @@ impl SettingsStore {
         self.file.keep(now.clone());
     }
 
-    fn from_page(&self, settings: Settings) {
+    fn said_by_the_page(&self, settings: Settings) {
         self.change(|now| *now = Settings { check_updates: now.check_updates, ..settings });
     }
 }
@@ -127,7 +127,7 @@ pub fn told_to_player(player: &YouTubePlayer) {
 #[tauri::command]
 pub fn set_settings(app: tauri::State<'_, AppContext>, settings: Settings) {
     app.player.set_recording(settings.player_view.recording());
-    store().from_page(settings);
+    store().said_by_the_page(settings);
 }
 
 #[cfg(test)]
@@ -161,7 +161,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         let store = SettingsStore::open(path.clone());
-        store.from_page(Settings { onboarded: true, last_column_size: Some([420, 600]), ..Settings::default() });
+        store.said_by_the_page(Settings { onboarded: true, last_column_size: Some([420, 600]), ..Settings::default() });
         store.file.settle();
         std::fs::write(&path, "").unwrap();
         store.change(|now| now.check_updates = false);
@@ -183,7 +183,7 @@ mod tests {
         store.change(|now| now.check_updates = false);
         // The page says nothing of it, or what it read as it opened.
         for said in [r#"{"dockLocked":true}"#, r#"{"dockLocked":true,"checkUpdates":true}"#] {
-            store.from_page(serde_json::from_str(said).unwrap());
+            store.said_by_the_page(serde_json::from_str(said).unwrap());
             store.file.settle();
             assert_eq!(next(&path), Settings { dock_locked: true, check_updates: false, ..Settings::default() });
         }
