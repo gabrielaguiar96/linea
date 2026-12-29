@@ -137,13 +137,18 @@ mod tests {
     }
 
     /// A disk that says no until it is told otherwise, and what it was given each time.
-    fn refusing(again: &'static [Duration]) -> (KeptFile<u32>, Arc<Mutex<(bool, Vec<u32>)>>) {
-        let disk = Arc::new(Mutex::new((true, Vec::new())));
+    struct Disk {
+        refuses: bool,
+        given: Vec<u32>,
+    }
+
+    fn refusing(again: &'static [Duration]) -> (KeptFile<u32>, Arc<Mutex<Disk>>) {
+        let disk = Arc::new(Mutex::new(Disk { refuses: true, given: Vec::new() }));
         let given = disk.clone();
         let file = KeptFile::over("a test", again, move |value| {
             let mut disk = given.lock().unwrap();
-            disk.1.push(*value);
-            if disk.0 { Err(io::Error::other("held")) } else { Ok(()) }
+            disk.given.push(*value);
+            if disk.refuses { Err(io::Error::other("held")) } else { Ok(()) }
         });
         (file, disk)
     }
@@ -154,20 +159,20 @@ mod tests {
         let (file, disk) = refusing(NEVER_BY_ITSELF);
         file.keep(1);
         file.settle();
-        let refused = disk.lock().unwrap().1.len();
+        let refused = disk.lock().unwrap().given.len();
         assert!((1..=2).contains(&refused), "{refused}");
-        disk.lock().unwrap().0 = false;
+        disk.lock().unwrap().refuses = false;
         file.settle();
         file.settle();
-        assert_eq!(disk.lock().unwrap().1.len(), refused + 1, "written once, and no more");
+        assert_eq!(disk.lock().unwrap().given.len(), refused + 1, "written once, and no more");
         // One that was refused gives way to a newer one.
-        disk.lock().unwrap().0 = true;
+        disk.lock().unwrap().refuses = true;
         file.keep(2);
         file.settle();
-        disk.lock().unwrap().0 = false;
+        disk.lock().unwrap().refuses = false;
         file.keep(3);
         file.settle();
-        assert_eq!(disk.lock().unwrap().1.last(), Some(&3));
+        assert_eq!(disk.lock().unwrap().given.last(), Some(&3));
     }
 
     #[test]
@@ -176,11 +181,11 @@ mod tests {
         let (file, disk) = refusing(SOON);
         file.keep(1);
         std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(disk.lock().unwrap().1, [1; 4], "once, and three times more");
+        assert_eq!(disk.lock().unwrap().given, [1; 4], "once, and three times more");
         // A newer one has its own.
         file.keep(2);
         std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(disk.lock().unwrap().1[4..], [2; 4]);
+        assert_eq!(disk.lock().unwrap().given[4..], [2; 4]);
     }
 
     #[test]
