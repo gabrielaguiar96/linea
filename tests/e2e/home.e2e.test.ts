@@ -751,13 +751,19 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   const press = (button: "like" | "dislike") => ctlOk("click", `[data-rate=${button}]`);
   /** `lineasong02` heard at 40 in one column, rated by nobody, with `lineasong01` after it and nothing else. */
   const heardAt40 = async () => {
-    ytmusic.ratings.clear();
     await ctlOk("player", "clear");
     await chooses("lineasong02", "Linea song two");
+    if ((await surface()) === "home") await ctlOk("click", "[data-action=backToSong]");
     await ctlOk("volume", "40");
+    // What the test before it left is taken back, before there is a song to go to.
+    await until("its rating", async () => (await rating()) !== undefined, 15_000);
+    const was = await rating();
+    if (was !== "none") expect((await rate("lineasong02", was === "liked" ? "like" : "dislike")).code).toBe(0);
     await ctlOk("player", "add", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
     await until("heard at 40, with no rating", async () => (await rating()) === "none" && (await pageVolume()) === 40);
     await until("the two hands", async () => (await hands()).length === 2);
+    await ctlOk("action", "seek", "1000"); // it is 20 s long
+    expect((await state()).nowPlaying?.videoId).toBe("lineasong02");
   };
   /** It goes on for good, as loud as it was. */
   const stays = async (how: string) => {
