@@ -266,6 +266,14 @@ person wrote for the video, only correct their timing.
     alone. The player says which songs lack theirs (`take_pairs_request`) and the page asks with its session
     (`ytmusic/pairs.rs`); with no account nothing is asked. A clip that comes late never changes what plays: only the press
     of Music | Video does (`player_recording`).
+  - What YouTube Music says of the two stands. Only of a song it **said** it has none of does its public search decide
+    (`take_pair_search`, `YouTubeMusic::other_recording`, no account, never through the page), by one rule
+    (`crates/linea-core/src/youtube/recording.rs`): the song's only official video (`OMV`, no upload else), whichever of the
+    two asks, with the same artists, the same name with no other word on the recording ("(Live)", "(lyrics)") and a length
+    within 1 s (`SAME_LENGTH_MS`, which has the measurement: with no map the two are taken to start together). With none, or
+    two, the song stays alone; a clip finds its song by the same
+    rule. It is asked for the current song and the 3 after it, one at a time, once each, never while a song is on its way; no
+    answer is not "there is none", and is asked again later.
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **The volume is of whoever plays, by one fixed table** (`NowPlayingSource::volume`): Linea's own player on the three systems, and
@@ -292,7 +300,8 @@ person wrote for the video, only correct their timing.
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
     Music's order, and leaves out artists, albums, playlists and episodes; the lengths come from its
-    `music/get_queue`. `scripts/fixtures/capture-youtube-music.sh` captures its test answers.
+    `music/get_queue`. `scripts/fixtures/capture-youtube-music.sh` captures its test answers. The clip of a song that YouTube
+    Music gives with none is looked for there too (above, "A song and its clip").
   - **the audio sync's search is YouTube's own video search** (`crates/linea-core/src/youtube/videos.rs`,
     the WEB client, "Type: Video", one call): the exact upload that is playing, the same length and
     intro, which YouTube Music leaves out of its answers (`crates/linea-sync/src/fetch/searched.rs` has the

@@ -356,6 +356,11 @@ pub(crate) fn unquoted(title: &str) -> Option<&str> {
 }
 
 pub(crate) fn remove_video_noise_segments(title: &str, opener: char, closer: char) -> String {
+    remove_segments(title, opener, closer, is_video_noise_label)
+}
+
+/// A title without the parts between `opener` and `closer` that are `noise`.
+pub(crate) fn remove_segments(title: &str, opener: char, closer: char, noise: fn(&str) -> bool) -> String {
     let mut output = String::new();
     let mut rest = title;
 
@@ -367,7 +372,7 @@ pub(crate) fn remove_video_noise_segments(title: &str, opener: char, closer: cha
         let close_index = content_start + close_relative;
         let label = &rest[content_start..close_index];
 
-        if is_video_noise_label(label) {
+        if noise(label) {
             output.push_str(&rest[..open_index]);
             rest = &rest[close_index + closer.len_utf8()..];
         } else {
@@ -403,6 +408,18 @@ pub(crate) fn normalize_noise_label(label: &str) -> String {
 pub(crate) fn is_upload_label(label: &str) -> bool {
     let words = crate::text::words(label);
     words.iter().any(|word| ENOUGH.contains(&word.as_str())) && words.iter().all(|word| is_upload_word(word))
+}
+
+/// Whether a title's part in brackets says only that it is the song's official clip ("Official Music Video", "Clipe Oficial",
+/// "Official M/V"): not that it is a lyric video, a visualizer, live, nor anything else of the recording.
+pub(crate) fn is_clip_label(label: &str) -> bool {
+    const CLIP: [&str; 19] = [
+        "official", "oficial", "music", "musical", "video", "videoclip", "videoclipe", "clip", "clipe", "mv", "m", "v", "hd", "hq", "4k", "uhd", "官方", "뮤직비디오", "клип",
+    ];
+    const ENOUGH: [&str; 11] = ["official", "oficial", "video", "videoclip", "videoclipe", "clip", "clipe", "mv", "官方", "뮤직비디오", "клип"];
+    let words = crate::text::words(label);
+    let says = words.iter().any(|word| ENOUGH.contains(&word.as_str())) || words == ["m", "v"];
+    says && words.iter().all(|word| CLIP.contains(&word.as_str()))
 }
 
 const ENOUGH: [&str; 20] = [

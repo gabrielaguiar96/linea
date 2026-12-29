@@ -3495,6 +3495,129 @@ fn a_clips_pair_is_its_song() {
     assert_eq!(rig.take(), []);
 }
 
+// The search for the other recording of a song YouTube Music said it has none of.
+
+/// `ids` play, the first one at 10 s, and YouTube Music gave none of them another recording.
+fn playing_lone(ids: &[&str]) -> Rig {
+    let rig = playing(ids, 0);
+    let request = rig.player.take_pairs_request().unwrap();
+    rig.player.pairs(request.id, Ok(ids.iter().map(|id| item(id)).collect()));
+    rig
+}
+
+fn searched(rig: &Rig) -> Option<String> {
+    rig.player.take_pair_search().map(|search| search.video_id)
+}
+
+#[test]
+fn a_song_is_searched_for_only_once_youtube_music_said_it_has_no_other_recording() {
+    let rig = playing(&["a", "b", "c"], 0);
+    assert_eq!(rig.player.take_pair_search(), None, "not asked yet");
+    let request = rig.player.take_pairs_request().unwrap();
+    assert_eq!(rig.player.take_pair_search(), None, "on its way");
+    // `a` has one, `b` is described with none, and nothing is said of `c`.
+    let named = QueueItem { title: Some("Its name".into()), channel: Some("Its artist".into()), ..item("b") };
+    rig.player.pairs(request.id, Ok(vec![with_clip("a"), named]));
+    let search = rig.player.take_pair_search().unwrap();
+    assert_eq!((search.video_id.as_str(), search.title.as_str(), search.artist.as_str()), ("b", "Its name", "Its artist"), "by the names YouTube Music gave");
+    assert_eq!(rig.player.take_pair_search(), None, "one at a time");
+    rig.player.pair_found(search.id, Ok(with_clip("b").pair));
+    let state = rig.player.state();
+    assert_eq!([0, 1, 2].map(|at| state.queue[at].pair.clone()), [with_clip("a").pair, with_clip("b").pair, None]);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().items, state.queue);
+    assert_eq!(rig.player.take_pair_search(), None);
+    // Pairs that did not come say nothing of any.
+    let rig = playing(&["a"], 0);
+    let request = rig.player.take_pairs_request().unwrap();
+    rig.player.pairs(request.id, Err(()));
+    assert_eq!(rig.player.take_pair_search(), None);
+}
+
+#[test]
+fn only_the_song_that_plays_and_the_next_ones_are_searched_for_and_each_once() {
+    let ids: Vec<String> = (0..PAIR_SEARCH_AHEAD + 4).map(|n| format!("s{n}")).collect();
+    let rig = playing_lone(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+    let all = |rig: &Rig| {
+        std::iter::from_fn(|| {
+            let search = rig.player.take_pair_search()?;
+            rig.player.pair_found(search.id, Ok(None));
+            Some(search.video_id)
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(all(&rig), ids[..=PAIR_SEARCH_AHEAD]);
+    rig.player.act(PlaybackAction::Next, T);
+    assert_eq!(rig.player.take_pair_search(), None, "not while the song is on its way");
+    rig.player.report(report("s1", ReportedState::Playing, 250, T + 250));
+    assert_eq!(all(&rig), ids[PAIR_SEARCH_AHEAD + 1..PAIR_SEARCH_AHEAD + 2]);
+    assert_eq!(pairs_asked(&rig), None, "nor is YouTube Music asked again");
+}
+
+#[test]
+fn a_search_that_failed_is_made_again_later_and_a_late_answer_is_dropped() {
+    let rig = playing_lone(&["a"]);
+    let first = rig.player.take_pair_search().unwrap();
+    rig.player.pair_found(first.id, Err(()));
+    rig.at(T + RADIO_RETRY_MS - 1);
+    assert_eq!(searched(&rig), None);
+    rig.at(T + RADIO_RETRY_MS);
+    let second = rig.player.take_pair_search().unwrap();
+    assert_eq!(second.video_id, "a", "no answer is not that there is none");
+    rig.player.pair_found(first.id, Ok(with_clip("a").pair));
+    assert_eq!(rig.player.state().queue[0].pair, None);
+    rig.player.pair_found(second.id, Ok(with_clip("a").pair));
+    assert_eq!(rig.player.state().queue[0], with_clip("a"));
+}
+
+#[test]
+fn a_song_whose_search_never_answers_does_not_hold_the_others() {
+    let rig = playing_lone(&["a", "b"]);
+    let mut asked = Vec::new();
+    for tries in 1..=4 {
+        let search = rig.player.take_pair_search().unwrap();
+        rig.player.pair_found(search.id, if search.video_id == "a" { Err(()) } else { Ok(None) });
+        asked.push(search.video_id);
+        rig.at(T + tries * RADIO_RETRY_MS);
+    }
+    assert_eq!(asked, ["a", "b", "a", "a"]);
+}
+
+#[test]
+fn a_clip_the_search_found_never_changes_what_plays_and_a_press_does() {
+    let rig = playing_lone(&["a", "b"]);
+    rig.player.set_recording(ResultKind::Video);
+    for _ in 0..2 {
+        let search = rig.player.take_pair_search().unwrap();
+        rig.player.pair_found(search.id, Ok(with_clip(&search.video_id).pair));
+    }
+    rig.player.report(report("a", ReportedState::Playing, 10_250, T + 250));
+    rig.player.set_recording(ResultKind::Video);
+    rig.player.reload(rig.last_id());
+    assert!(matches!(&rig.take()[..], [PlayerCommand::Load { video_id, .. }] if video_id == "a"), "loaded again, as it was");
+    rig.player.press_recording(ResultKind::Video);
+    assert!(matches!(&rig.take()[..], [PlayerCommand::Load { video_id, .. }] if video_id == "a-clip"));
+    rig.player.act(PlaybackAction::Next, T);
+    assert_eq!(rig.take(), [load("b-clip", true, 0)]);
+}
+
+/// The song comes back to the queue, or its clip came with the radio.
+#[test]
+fn a_clip_the_search_found_is_known_from_then_on() {
+    let mut queue = queue_of(&["a", "a-clip", "b"]);
+    queue.automatic = 2;
+    let rig = playing_queue(queue, 0);
+    let request = rig.player.take_pairs_request().unwrap();
+    rig.player.pairs(request.id, Ok(["a", "a-clip", "b"].map(item).to_vec()));
+    let search = rig.player.take_pair_search().unwrap();
+    rig.player.pair_found(search.id, Ok(with_clip("a").pair));
+    assert_eq!(drawn(&rig.player.state()), "[a] | b", "it plays once");
+    let search = rig.player.take_pair_search().unwrap();
+    rig.player.pair_found(search.id, Ok(None));
+    rig.player.add(vec![item("a")], true, false);
+    assert_eq!(rig.player.take_pair_search(), None);
+    assert_eq!(rig.player.state().queue.iter().filter(|item| item.pair == with_clip("a").pair).count(), 2);
+}
+
 /// The choice is of the songs to come: what plays goes on, until its button is pressed.
 #[test]
 fn a_pair_that_comes_late_never_changes_what_plays_and_a_press_does() {

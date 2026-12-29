@@ -9,11 +9,13 @@
 #                                  (its length is not a duration)
 #   ytm-search-rebecca.json        "Rebecca Black Exhibitionism": a video card first
 #   ytm-queue-rebecca.json         `music/get_queue` for its songs and videos
+#   ytm-search-corsetry.json       "Rebecca Black Corsetry": the clip of a song YouTube Music gives an account with none
+#   ytm-queue-corsetry.json        `music/get_queue` for its songs and videos, with the type of each
 #   ytm-home-signed-out.json       `browse` of the Home nobody is signed in to: at most 6 cards per shelf
 #   ytm-next-radio.json            `next` for the radio of the song "exhibitionism" finds: its first 8 songs
 #   ytm-next-album.json            `next` for the album card "exhibitionism" finds, by its playlist id
 # The Home of an account is never captured: `ytm-home-account.json` is written by hand.
-# Names given as arguments (exhibitionism, rebecca, home, radio, album) capture only those; none, all of them.
+# Names given as arguments (exhibitionism, rebecca, corsetry, home, radio, album) capture only those; none, all of them.
 # The client version is the one the code sends (YOUTUBE_MUSIC_CLIENT_VERSION in music.rs).
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -53,7 +55,9 @@ ids='[.. | .watchEndpoint? | select(. != null and .watchEndpointMusicSupportedCo
 trim_queue='
 def panel: {videoId, title: {runs: [.title.runs[]? | {text}]}, shortBylineText: {runs: [.shortBylineText.runs[]? | {text}]},
   thumbnail: {thumbnails: [.thumbnail.thumbnails[]? | {url, width, height}]}}
-  + (if .lengthText then {lengthText: {runs: [.lengthText.runs[]? | {text}]}} else {} end);
+  + (if .lengthText then {lengthText: {runs: [.lengthText.runs[]? | {text}]}} else {} end)
+  + {navigationEndpoint: {watchEndpoint: {watchEndpointMusicSupportedConfigs: {watchEndpointMusicConfig:
+    {musicVideoType: .navigationEndpoint.watchEndpoint.watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType}}}}};
 {queueDatas: [.queueDatas[] | {content: (.content |
   if .playlistPanelVideoRenderer then {playlistPanelVideoRenderer: (.playlistPanelVideoRenderer | panel)}
   else {playlistPanelVideoWrapperRenderer: {primaryRenderer: {playlistPanelVideoRenderer: (.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer | panel)}}} end)}]}'
@@ -126,11 +130,12 @@ album() { # the album card of the search "exhibitionism", by the playlist its pl
   [ -n "$id" ] || fail "the search \"exhibitionism\" has no album card"
   next album "$(jq -n --arg id "$id" '{playlistId: $id}')" 100
 }
-names="${*:-exhibitionism rebecca home radio album}"
+names="${*:-exhibitionism rebecca corsetry home radio album}"
 for name in $names; do
   case "$name" in
     exhibitionism) capture exhibitionism "exhibitionism" "$live" ;;
     rebecca) capture rebecca "Rebecca Black Exhibitionism" ;;
+    corsetry) capture corsetry "Rebecca Black Corsetry" ;;
     home | radio | album) "$name" ;;
     *) fail "unknown capture $name" ;;
   esac

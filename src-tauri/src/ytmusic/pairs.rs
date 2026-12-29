@@ -1,6 +1,8 @@
 //! The other recording of the queue's songs that came with none: a radio is asked for with no account, and so is the search,
 //! and YouTube Music gives a song with its clip to accounts alone. The player says which it lacks
 //! (`YouTubePlayer::take_pairs_request`), and the page asks for them with its session: they are described, never played.
+//! What YouTube Music says of a song with its other recording stands. Only of one it said it has none of does the player
+//! ask for a search (`YouTubePlayer::take_pair_search`), which goes with no account and never through the page.
 use std::time::Duration;
 
 use linea_core::player::QueueItem;
@@ -27,6 +29,21 @@ pub fn keep(app: &AppHandle, engine: &Engine) {
             Err(()) => tracing::warn!(asked, "the songs' other recordings did not come"),
         }
         app.state::<AppContext>().player.pairs(request.id, songs);
+    });
+}
+
+/// At every tick [`keep`] is called at.
+pub fn search(app: &AppHandle) {
+    let context = app.state::<AppContext>();
+    let Some(search) = context.player.take_pair_search() else { return };
+    let (app, music) = (app.clone(), context.youtube_music.clone());
+    tauri::async_runtime::spawn(async move {
+        let found = music.other_recording(&search.video_id, &search.title, &search.artist).await;
+        match &found {
+            Ok(pair) => tracing::info!(video_id = %search.video_id, pair = ?pair.as_ref().map(|pair| &pair.video_id), "a song with no other recording was searched for"),
+            Err(error) => tracing::warn!(video_id = %search.video_id, code = error.code(), "the search for a song's other recording did not answer"),
+        }
+        app.state::<AppContext>().player.pair_found(search.id, found.map_err(|_| ()));
     });
 }
 

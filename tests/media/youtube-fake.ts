@@ -1,10 +1,10 @@
 // A local YouTube Music over the e2e catalog (fixtures/youtube-catalog.json), in its real wire format
 // (WEB_REMIX's, the one crates/linea-core/src/youtube/music.rs parses): a control build started with
 // LINEA_INNERTUBE_URL pointing here searches nowhere else.
-// - `search` finds the catalog videos whose title contains the query, ignoring case, as songs (an
-//   art track, `ATV`) or videos (`OMV`) by the catalog's `kind`; `music/get_queue` describes the ids
-//   it is given (title, channel, length), as YouTube Music does.
-// - Every search request is counted, so a test can tell the app asked.
+// - `search` finds the catalog videos whose title, or channel and title, contains the query, ignoring case, as songs
+//   (an art track, `ATV`) or videos (`OMV`) by the catalog's `kind`; `music/get_queue` describes the ids
+//   it is given (title, channel, length, type), as YouTube Music does.
+// - Every search request is kept, so a test can tell what the app asked.
 // - Thumbnails come in YouTube Music's shapes, served from this fake itself (a control build lets the
 //   pictures on LINEA_INNERTUBE_URL's origin through its host check, as thumbnails): a song's square
 //   art as `yt3.googleusercontent.com` gives it (`/yt3/<id>=w544-h544-l90-rj`, 60 to 544 px square),
@@ -25,21 +25,20 @@ export interface CatalogVideo {
 
 export const CATALOG: CatalogVideo[] = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/youtube-catalog.json"), "utf8"));
 
-const matching = (query: string) => CATALOG.filter((video) => video.title.toLowerCase().includes(query.trim().toLowerCase()));
+const matching = (query: string) => CATALOG.filter((video) => `${video.channel} ${video.title}`.toLowerCase().includes(query.trim().toLowerCase()));
 
 /** `"0:20"`, as YouTube Music's `lengthText`. */
 const lengthText = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
-/** A title run that links to the video, with its music video type. */
-const watchRun = (video: CatalogVideo) => ({
-  text: video.title,
-  navigationEndpoint: {
-    watchEndpoint: {
-      videoId: video.videoId,
-      watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: video.kind === "song" ? "MUSIC_VIDEO_TYPE_ATV" : "MUSIC_VIDEO_TYPE_OMV" } },
-    },
+/** What plays the video, with its music video type. */
+const watchOf = (video: CatalogVideo) => ({
+  watchEndpoint: {
+    videoId: video.videoId,
+    watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: video.kind === "song" ? "MUSIC_VIDEO_TYPE_ATV" : "MUSIC_VIDEO_TYPE_OMV" } },
   },
 });
+/** A title run that links to the video. */
+const watchRun = (video: CatalogVideo) => ({ text: video.title, navigationEndpoint: watchOf(video) });
 
 function searchAnswer(query: string): unknown {
   const videos = matching(query);
@@ -101,6 +100,7 @@ function queueAnswer(ids: string[], origin: string): unknown {
                 shortBylineText: { runs: [{ text: video.channel }] },
                 lengthText: { runs: [{ text: lengthText(video.durationS) }] },
                 thumbnail: { thumbnails: thumbnailsOf(video, origin) },
+                navigationEndpoint: watchOf(video),
               },
             },
           },
@@ -114,6 +114,8 @@ export interface YouTubeFake {
   url: string;
   /** The `search` requests so far (each search also asks `music/get_queue` when it finds something). */
   searchHits: () => number;
+  /** What was searched for so far, in order. */
+  searched: () => string[];
   /** The paths of the pictures asked for so far. */
   pictureHits: () => string[];
   stop: () => void;
@@ -129,7 +131,7 @@ function tabsOf(videoId: string, lyrics: boolean): unknown {
 
 /** `lyrics`: YouTube Music's own, by the video's id; a video that is not there has none. */
 export function startYouTubeFake(port: number, lyrics: Record<string, string> = {}): YouTubeFake {
-  let searches = 0;
+  const searches: string[] = [];
   const pictures: string[] = [];
   const made = new Map<string, Uint8Array<ArrayBuffer>>();
   const server = Bun.serve({
@@ -151,8 +153,9 @@ export function startYouTubeFake(port: number, lyrics: Record<string, string> = 
       if (req.method !== "POST") return new Response("not found", { status: 404 });
       const body = (await req.json().catch(() => null)) as { query?: unknown; videoIds?: unknown; videoId?: unknown; browseId?: unknown } | null;
       if (url.pathname === "/youtubei/v1/search") {
-        searches += 1;
-        return Response.json(searchAnswer(typeof body?.query === "string" ? body.query : ""));
+        const query = typeof body?.query === "string" ? body.query : "";
+        searches.push(query);
+        return Response.json(searchAnswer(query));
       }
       if (url.pathname === "/youtubei/v1/music/get_queue") {
         const ids = Array.isArray(body?.videoIds) ? body.videoIds.filter((id): id is string => typeof id === "string") : [];
@@ -167,5 +170,5 @@ export function startYouTubeFake(port: number, lyrics: Record<string, string> = 
       return new Response("not found", { status: 404 });
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, searchHits: () => searches, pictureHits: () => [...pictures], stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, searchHits: () => searches.length, searched: () => [...searches], pictureHits: () => [...pictures], stop: () => server.stop(true) };
 }

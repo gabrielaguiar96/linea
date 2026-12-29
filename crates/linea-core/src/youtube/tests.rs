@@ -1,6 +1,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+
 use super::home::{sections, shelves, HomeItem, HomeShelf, Opens, Section};
 use super::music::*;
 use super::radio::{described_songs, songs};
@@ -18,6 +20,10 @@ const QUEUE_EXHIBITIONISM: &str = include_str!("fixtures/ytm-queue-exhibitionism
 /// `OFFICIAL_SOURCE_MUSIC` video, and the song.
 const SEARCH_REBECCA: &str = include_str!("fixtures/ytm-search-rebecca.json");
 const QUEUE_REBECCA: &str = include_str!("fixtures/ytm-queue-rebecca.json");
+/// "Rebecca Black Corsetry": the official video as the top result's card, and the song, which YouTube Music gives an account
+/// with no other recording.
+const SEARCH_CORSETRY: &str = include_str!("fixtures/ytm-search-corsetry.json");
+const QUEUE_CORSETRY: &str = include_str!("fixtures/ytm-queue-corsetry.json");
 
 /// One request as the fake server saw it: the request line and the whole body.
 #[derive(Debug, Clone)]
@@ -122,6 +128,16 @@ fn rebecca(path: &str) -> (u16, &'static str) {
         (200, SEARCH_REBECCA)
     } else if path.starts_with("/youtubei/v1/music/get_queue?") {
         (200, QUEUE_REBECCA)
+    } else {
+        (404, "{}")
+    }
+}
+
+fn corsetry(path: &str) -> (u16, &'static str) {
+    if path.starts_with("/youtubei/v1/search?") {
+        (200, SEARCH_CORSETRY)
+    } else if path.starts_with("/youtubei/v1/music/get_queue?") {
+        (200, QUEUE_CORSETRY)
     } else {
         (404, "{}")
     }
@@ -934,4 +950,146 @@ fn only_eleven_id_characters_are_a_video_id() {
     for not in ["", "abc", "OA2YUsJyQI", "OA2YUsJyQI0x", "../xxxxxxxx", "OA2YUsJyQ 0", "OA2YUsJyQé"] {
         assert!(!is_video_id(not), "{not}");
     }
+}
+
+// The other recording of a song YouTube Music said it has none of.
+
+#[tokio::test]
+async fn a_song_given_with_no_clip_has_its_official_video_by_the_search() {
+    let fake = fake(corsetry).await;
+    let clip = music(&fake.url).other_recording("6VQxCgQU8Do", "Corsetry", "Rebecca Black").await.unwrap().expect("its official video");
+    assert_eq!((clip.video_id.as_str(), clip.kind, clip.duration_ms), ("vJcFbedIJkk", ResultKind::Video, Some(215_000)));
+    assert!(clip.thumbnail_url.is_some_and(|url| url.contains("vJcFbedIJkk")));
+    assert_eq!(clip.segments, [], "nobody said how the two go together");
+    let seen = fake.seen();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(serde_json::from_str::<Value>(&seen[0].body).unwrap()["query"], "Rebecca Black Corsetry");
+    let described = serde_json::from_str::<Value>(&seen[1].body).unwrap()["videoIds"].clone();
+    assert_eq!(described.as_array().unwrap().iter().filter(|id| *id == "6VQxCgQU8Do").count(), 1, "the song too, once");
+    // And the clip has its song, by the same rule.
+    let song = music(&fake.url).other_recording("vJcFbedIJkk", "Corsetry", "Rebecca Black").await.unwrap().expect("its song");
+    assert_eq!((song.video_id.as_str(), song.kind), ("6VQxCgQU8Do", ResultKind::Song));
+    // Another song of hers in the same answers has none.
+    assert_eq!(music(&fake.url).other_recording("ipLo9enSiB4", "Speakerphone", "Rebecca Black").await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_search_that_failed_does_not_say_there_is_no_other_recording() {
+    let gone = refused();
+    assert!(matches!(music(&gone.url).other_recording("6VQxCgQU8Do", "Corsetry", "Rebecca Black").await, Err(SearchError::Network(_))));
+    let changed = fake(|_| (200, "{}")).await;
+    assert_eq!(music(&changed.url).other_recording("6VQxCgQU8Do", "Corsetry", "Rebecca Black").await, Err(SearchError::Changed));
+    let no_queue = fake(|path| if path.contains("/search?") { (200, SEARCH_CORSETRY) } else { (503, "{}") }).await;
+    assert!(matches!(music(&no_queue.url).other_recording("6VQxCgQU8Do", "Corsetry", "Rebecca Black").await, Err(SearchError::Network(_))));
+}
+
+/// A video as `music/get_queue` describes it.
+fn described_as(id: &str, video_type: &str, title: &str, artist: &str, length: &str) -> Value {
+    json!({"content": {"playlistPanelVideoRenderer": {
+        "videoId": id, "title": {"runs": [{"text": title}]}, "shortBylineText": {"runs": [{"text": artist}]}, "lengthText": {"runs": [{"text": length}]},
+        "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": format!("MUSIC_VIDEO_TYPE_{video_type}")}}}},
+    }}})
+}
+
+/// The other recording of the first of some videos, each its type, title, artist and length.
+fn other_of_the_first(videos: &[(&str, &str, &str, &str)]) -> Option<usize> {
+    let queue: Vec<Value> = videos.iter().enumerate().map(|(at, (video_type, title, artist, length))| described_as(&at.to_string(), video_type, title, artist, length)).collect();
+    super::recording::other_of("0", &details_in(&json!({"queueDatas": queue})).unwrap()).map(|pair| pair.video_id.parse().unwrap())
+}
+
+/// Songs and videos as YouTube Music gave them on 2026-12-29, but for the last ones.
+#[test]
+fn the_official_video_of_the_same_recording_is_its_clip() {
+    for (song, video) in [
+        (("Flowers", "Miley Cyrus", "3:21"), ("Flowers", "Miley Cyrus", "3:22")),
+        (("Envolver", "Anitta", "3:14"), ("Envolver", "Anitta", "3:15")),
+        (("Midnight Sky", "Miley Cyrus", "3:44"), ("Midnight Sky", "Miley Cyrus", "3:44")),
+        // What says only that it is the clip, and whose; a guest, in the title of one and beside the artist of the other.
+        (("Song", "Mara Vale", "3:00"), ("Mara Vale - Song (Official Music Video)", "Mara Vale", "3:01")),
+        (("Song", "Mara Vale", "3:00"), ("Song [Official 4K Video]", "Mara Vale", "2:59")),
+        (("노래", "마라", "3:00"), ("노래 (Official M/V)", "마라", "3:00")),
+        (("Song (part. Ana Lima)", "Mara Vale", "3:00"), ("Song (Clipe Oficial)", "Mara Vale e Ana Lima", "3:00")),
+        (("Song (part. Ana Lima)", "Mara Vale", "3:00"), ("Song (Official Video) (part. Ana Lima)", "Mara Vale", "3:00")),
+    ] {
+        let (song, video) = (("ATV", song.0, song.1, song.2), ("OMV", video.0, video.1, video.2));
+        assert_eq!(other_of_the_first(&[song, video]), Some(1), "{song:?} / {video:?}");
+        assert_eq!(other_of_the_first(&[video, song]), Some(1), "{video:?} / {song:?}");
+    }
+}
+
+#[test]
+fn a_video_that_may_be_another_recording_is_no_clip() {
+    for (song, video) in [
+        // Another performance under the very same name; a clip that opens before the song; and longer ones.
+        (("Grenade", "Bruno Mars", "3:43"), ("OMV", "Grenade", "Bruno Mars", "3:45")),
+        (("Houdini", "Dua Lipa", "3:06"), ("OMV", "Houdini", "Dua Lipa", "3:09")),
+        (("M.I.A", "KATSEYE", "2:10"), ("OMV", "M.I.A", "KATSEYE", "2:22")),
+        (("101", "Kim Petras", "3:15"), ("OMV", "Kim Petras - 101 (Visualizer)", "Kim Petras", "3:25")),
+        // Whatever its length, one that says it is something else.
+        (("Grenade", "Bruno Mars", "3:43"), ("OMV", "Bruno Mars - Grenade (lyrics)", "Bruno Mars", "3:43")),
+        (("Breakin' Dishes", "Rihanna", "3:29"), ("OMV", "Breakin' Dishes (Control Room)", "Rihanna", "3:29")),
+        (("Hips Don't Lie (part. Wyclef Jean)", "Shakira", "3:41"), ("OMV", "Hips Don't Lie (GRAMMYs on CBS)", "Shakira", "3:40")),
+        (("アイドル", "YOASOBI", "3:34"), ("OMV", "アイドル (Live)", "YOASOBI", "3:34")),
+        (("As It Was", "Harry Styles", "2:48"), ("OMV", "harry styles - as it was // slowed + reverb", "Harry Styles", "2:48")),
+        (("vampire", "Olivia Rodrigo", "3:40"), ("OMV", "vampire in the Live Lounge", "Olivia Rodrigo", "3:40")),
+        (("Song", "Mara Vale", "3:00"), ("OMV", "Mara Vale 'Song' Dance Practice", "Mara Vale", "3:00")),
+        (("Song", "Mara Vale", "3:00"), ("OMV", "Song - Live at the Hall", "Mara Vale", "3:00")),
+        (("Song", "Mara Vale", "3:00"), ("OMV", "Song (Official Live Video)", "Mara Vale", "3:00")),
+        (("Song", "Mara Vale", "3:00"), ("OMV", "Song (Skrillex Remix)", "Mara Vale", "3:00")),
+        (("Song", "Mara Vale", "3:00"), ("OMV", "Song (Sped Up)", "Mara Vale", "3:00")),
+        // Nobody's official video.
+        (("New Jeans", "NewJeans", "2:04"), ("OFFICIAL_SOURCE_MUSIC", "New Jeans", "NewJeans", "2:04")),
+        (("Breakin' Dishes", "Rihanna", "3:21"), ("UGC", "Rihanna - Breakin' Dishes", "Babysnoop", "3:21")),
+        (("Karma Police", "Radiohead", "4:25"), ("UGC", "Karma Police", "Radiohead", "4:25")),
+        // Another artist's, or one with a guest the song has not.
+        (("Good Luck, Babe!", "Chappell Roan", "3:48"), ("OMV", "Good Luck, Babe!", "Sabrina Carpenter", "3:48")),
+        (("Anti-Hero", "Taylor Swift", "3:52"), ("OMV", "Anti-Hero (part. Bleachers)", "Taylor Swift", "3:52")),
+        (("Song", "Mara Vale", "3:00"), ("OMV", "Song", "Mara Vale e Ana Lima", "3:00")),
+        // The same song again is no other recording.
+        (("Song", "Mara Vale", "3:00"), ("ATV", "Song", "Mara Vale", "3:00")),
+    ] {
+        let song = ("ATV", song.0, song.1, song.2);
+        assert_eq!(other_of_the_first(&[song, video]), None, "{song:?} / {video:?}");
+        if video.0 != "ATV" {
+            assert_eq!(other_of_the_first(&[video, song]), None, "{video:?} / {song:?}");
+        }
+    }
+}
+
+/// The rule over all that the search found for 25 songs. No clip of another recording is taken. Two clips are missed that do
+/// start with the song, 2 s shorter than it (As It Was, H5v3kku4y6Q, and Grenade, SR6iYWJxHqs): so long apart, others do not.
+#[test]
+fn of_25_songs_only_the_ones_whose_clip_is_for_sure_have_it() {
+    let mut pairs = Vec::new();
+    let songs: Vec<&str> = include_str!("fixtures/ytm-other-recordings.tsv").split("\n= ").skip(1).collect();
+    assert_eq!(songs.len(), 25);
+    for answer in songs {
+        let (song, videos) = answer.split_once('\n').unwrap();
+        let videos: Vec<[&str; 5]> = videos.lines().map(|line| line.split('\t').collect::<Vec<_>>().try_into().unwrap()).collect();
+        let entry = |[id, video_type, title, artist, length]: &[&str; 5]| described_as(id, video_type, title, artist, length);
+        let described = details_in(&json!({"queueDatas": videos.iter().map(entry).collect::<Vec<_>>()})).unwrap();
+        assert!(described.contains_key(song), "{song}");
+        pairs.extend(super::recording::other_of(song, &described).map(|clip| (song, clip.video_id)));
+    }
+    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(song, clip)| (*song, clip.as_str())).collect();
+    // Corsetry, Envolver, Flowers, Midnight Sky.
+    assert_eq!(pairs, [("6VQxCgQU8Do", "vJcFbedIJkk"), ("qu1_lRJ-hPA", "hFCjGiawJi4"), ("BkSSOGNeWTM", "G7KNmW9a75Y"), ("ytiqx4Qrias", "CI75k86plrc")]);
+}
+
+/// Two clips that could both be it: nobody says which, and they may not start together ("greedy", 1.4 s apart).
+#[test]
+fn with_two_that_could_be_it_there_is_none() {
+    let (song, one, other) = (("ATV", "greedy", "Tate McRae", "2:12"), ("OMV", "greedy", "Tate McRae", "2:12"), ("OMV", "greedy", "Tate McRae", "2:13"));
+    assert_eq!(other_of_the_first(&[song, one]), Some(1));
+    assert_eq!(other_of_the_first(&[song, one, other]), None);
+    assert_eq!([other_of_the_first(&[one, song, other]), other_of_the_first(&[other, song, one])], [None; 2], "whichever asks");
+    assert_eq!(other_of_the_first(&[song, one, ("OMV", "greedy", "Tate McRae", "2:27")]), Some(1), "that one could not");
+}
+
+/// The one that asks is itself of a type that says nothing, or nobody describes it.
+#[test]
+fn an_upload_has_no_other_recording() {
+    let video = ("OMV", "Song", "Mara Vale", "3:00");
+    assert_eq!(other_of_the_first(&[("UGC", "Song", "Mara Vale", "3:00"), video]), None);
+    assert_eq!(super::recording::other_of("gone", &details_in(&serde_json::from_str(QUEUE_CORSETRY).unwrap()).unwrap()), None);
 }
