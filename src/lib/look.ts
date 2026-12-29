@@ -140,6 +140,11 @@ export const TRANSPORT = {
  * `queueInk` how far in the queue's is from each side.
  */
 export const ENDS = { tall: 24, row: 22, bar: 20, ink: 20.6 / 24, body: 2.5 / 24, queueInk: 2 / 24 } as const;
+/** Like and dislike: each icon's box (a share of the row's queue and speaker's), the gap between the two, the icon's ink inside
+ *  its box, and the least gap to the text on their left. */
+export const RATE = { share: 22 / 24, bar: 20, apart: 14, ink: 3 / 24, text: 16 } as const;
+/** How wide the ink of the two is. */
+export const rateInk = (size: number, apart: number) => 2 * size + apart - 2 * RATE.ink * size;
 /** The volume's pill: from the speaker to the left, `past` its ink on the right, as wide as its row leaves it, `apart`
  *  from the pause and `most` wide; under a cover that leaves it less than `least`, over the pause too.
  *  A text it leaves less than `tells` of, at its start, goes whole meanwhile. */

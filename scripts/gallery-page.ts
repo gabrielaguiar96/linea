@@ -33,6 +33,7 @@ const HOME = { none: "o Início está no protótipo clicável, não nas folhas" 
 const ONBOARDING = { none: "a primeira abertura está no protótipo animado, não nas folhas" } as const;
 const NO_LYRICS = { sheet: "lote3-outras-telas", x: 372, y: 860, width: 304, height: 463 } as const;
 const VOLUME = { none: "o volume está no desenho aprovado em 2026-12-27 (abre no lugar), não nas folhas" } as const;
+const RATING = { none: "gostei e não gostei estão no desenho aprovado em 2026-12-29, não nas folhas" } as const;
 /** The state line of its own and the 528 px window: lote 1's. */
 const NO_LYRICS_LINE = { sheet: "lote1", x: 295, y: 1213, width: 272, height: 449 } as const;
 const YT_BESIDE = { sheet: "lote3-youtube", x: 8, y: 58, width: 710, height: 355 } as const;
@@ -212,6 +213,33 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-volume-unasked": VOLUME,
   "playing-volume-unasked-open": VOLUME,
   "playing-no-volume": VOLUME,
+  "rate-column-none": RATING,
+  "rate-column-liked": RATING,
+  "rate-column-leaving": RATING,
+  "rate-column-ad": RATING,
+  "rate-wide-none": RATING,
+  "rate-wide-liked": RATING,
+  "rate-wide-leaving": RATING,
+  "rate-wide-ad": RATING,
+  "rate-clip-none": RATING,
+  "rate-clip-liked": RATING,
+  "rate-clip-leaving": RATING,
+  "rate-clip-ad": RATING,
+  "rate-clip-row-none": RATING,
+  "rate-clip-row-liked": RATING,
+  "rate-clip-row-leaving": RATING,
+  "rate-clip-row-ad": RATING,
+  "rate-bar-none": RATING,
+  "rate-bar-liked": RATING,
+  "rate-bar-leaving": RATING,
+  "rate-bar-ad": RATING,
+  "rate-column-320": RATING,
+  "rate-wide-small": RATING,
+  "rate-nolyrics": RATING,
+  "rate-bar-430": RATING,
+  "rate-bar-429": RATING,
+  "rate-bar-volume": RATING,
+  "rate-column-volume": RATING,
   "onboarding-mark": ONBOARDING,
   "onboarding-line": ONBOARDING,
   "onboarding-opens": ONBOARDING,

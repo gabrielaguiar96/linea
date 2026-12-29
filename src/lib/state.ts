@@ -102,6 +102,8 @@ export type RadioStatus = "idle" | "loading" | "empty" | "failed";
 
 /** Rust `Rating`. */
 export type Rating = "none" | "liked" | "disliked";
+/** Rust `RatingButton`: the same one again takes it back. */
+export type RatingButton = "like" | "dislike";
 
 /** Rust `PlayerState`: Linea's YouTube player. */
 export interface WirePlayer {
@@ -127,6 +129,10 @@ export interface WirePlayer {
   clip?: boolean;
   /** What the account thinks of the recording that plays, changed by `player_rate`; absent with no account, or not known yet. */
   rating?: Rating;
+  /** It can be liked and disliked, from before `rating` is known (absent: an app from before there was any). */
+  rates?: boolean;
+  /** It was just disliked, and in a moment this item of `queue` takes its place, unless the person takes that back. */
+  leavingTo?: number;
 }
 
 /** 0 (mute) to 100, or "unasked": it can be changed, and the system tells it once the person, using it, lets it. */
