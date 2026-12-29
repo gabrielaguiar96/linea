@@ -24,7 +24,7 @@ export interface HomeState {
   signedIn: boolean;
   fresh: boolean;
   more: boolean;
-  error: "network" | "changed" | null;
+  error: "network" | "changed" | "consent" | null;
   /** The person signed out, and the account did not go. */
   stillIn: boolean;
   /** What shows is half a day old, and there is a newer one, which takes its place now if nobody did anything to it. */
@@ -100,8 +100,10 @@ export interface AccountButton {
   onSignOut: () => void;
 }
 
-/** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
-export type SignIn = "closed" | "opening" | "open" | "failed";
+/** Rust `SIGN_IN_EVENT`: where the sheet of Google's pages is, `company` when the account signs in on a site of its own, and
+ *  what it is for: signing in, or YouTube's question of consent. */
+export type SignIn = "closed" | "opening" | "open" | "failed" | "company";
+export type SheetOf = "account" | "consent";
 
 /** The sheet: Google's page has at least 420 px of height, for its button to be there without scrolling, and ends before the
  *  sheet does, whose corners are round. `window`: the least the window may be while the sheet is there. */

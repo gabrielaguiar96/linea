@@ -297,7 +297,9 @@ describe("its server", () => {
   test("consent_and_sign_in_are_on_another_origin_and_come_back_with_a_cookie", async () => {
     fake.options.needsConsent = true;
     const asked = await fetch(fake.url, { redirect: "manual" });
+    const inside = await fetch(fake.url, { redirect: "manual", headers: { cookie } });
     fake.options.needsConsent = false;
+    expect(inside.status).toBe(200); // who has an account is not asked
     expect(asked.headers.get("location")).toBe(`${fake.url.replace("127.0.0.1", "localhost")}/consent`);
     for (const [path, name] of [["consent", "fake-consent=1"], ["signin", "fake-account=1"]]) {
       expect(await (await fetch(`${fake.url}/${path}`)).text()).toContain("<form");
@@ -305,8 +307,10 @@ describe("its server", () => {
       const back = await fetch(done.headers.get("location")!, { redirect: "manual" });
       expect(back.headers.get("set-cookie")).toStartWith(name);
       expect(new URL(back.headers.get("location")!, fake.url).href).toBe(`${fake.url}/`);
-      expect(new URL(back.url).origin === fake.url).toBe(path === "consent"); // the account's cookie comes from a site of its own
+      expect(new URL(back.url).origin).not.toBe(fake.url); // the cookie comes from a site of its own
     }
+    for (const answer of ["yes", "no"]) await fetch(`${fake.url}/consent`, { method: "POST", body: new URLSearchParams({ answer }), redirect: "manual" });
+    expect(fake.answered()).toEqual(["nothing", "yes", "no"]);
     fake.expire();
     expect(await open({ cookie })).toContain('"signedIn":false');
     await fetch(`${fake.url}/signin`, { method: "POST" });

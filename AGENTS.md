@@ -257,7 +257,12 @@ person wrote for the video, only correct their timing.
     Linea never reads a field, a cookie or a page of it, only where it goes: once Google sends it on to YouTube Music the
     sheet closes and the page opens anew, and the page says whether there is an account. Signing out (Home's menu, the
     tray) stops the music and takes what Google's and YouTube's sites left in that store (`ytmusic/forget.rs`), and the kept
-    Home with it. The log never has the account, a title of Home or an address with its query.
+    Home with it. The log never has the account, a title of Home or an address with its query. An account that signs in on its
+    company's own site (Okta, Azure) is refused there, and the sheet says so.
+  - YouTube's question of consent (the European Union, with no account) is put to the person in that same sheet, never answered
+    for them. It opens by itself only for who asked for what YouTube Music alone gives (`Effect::Consent`: a song wanted playing, a
+    list, Home's button). Elsewhere the screen says there is a question, with "Answer". Answered, yes or no, the page opens anew
+    and the song that waited plays.
   - A song and its clip are one item of the queue (`QueueItem::pair`), and YouTube Music gives them together to accounts
     alone. The player says which songs lack theirs (`take_pairs_request`) and the page asks with its session
     (`ytmusic/pairs.rs`); with no account nothing is asked. A clip that comes late never changes what plays: only the press

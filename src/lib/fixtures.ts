@@ -6,7 +6,7 @@
  * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
 
-import type { Account, HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
+import type { Account, HomeItem, HomeState, SheetOf, SignIn, UpdateNotice } from "../home/home";
 import { demoView, type Offer, songFrom, songLines } from "../onboarding/onboarding";
 import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
@@ -240,6 +240,8 @@ export type PfbFixture = {
   onboarding?: { ink?: number; places?: boolean; offer?: Offer; account?: Account };
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
+  /** Para que ela é: entrar (o padrão), ou a pergunta de consentimento do YouTube. */
+  sheetOf?: SheetOf;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
   /** A sincronia pelo áudio em curso (o selo "Sincronizando", com o passo no rótulo); sem ela, nenhuma. */
@@ -770,6 +772,10 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
   "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },
+  "home-sheet-company": { ...HOME_BASE, name: "home-sheet-company", signIn: "company" },
+  /** A pergunta de consentimento do YouTube: o Início que espera por ela, a folha, e a música que ela segura. */
+  "home-consent": { ...HOME_BASE, name: "home-consent", home: { ...HOME_SHELVES, shelves: [], error: "consent" } },
+  "home-consent-sheet": { ...HOME_BASE, name: "home-consent-sheet", signIn: "opening", sheetOf: "consent", home: { ...HOME_SHELVES, shelves: [], error: "consent" } },
   "home-loading": { ...HOME_BASE, name: "home-loading", home: { ...HOME_SHELVES, shelves: [] } },
   /** A primeira abertura: a marca, a linha que ela vira e se abre, a música do Linea em cada forma e "Seus players". */
   "onboarding-mark": { ...DEMO_BASE, name: "onboarding-mark", surface: "twoColumn", onboarding: { ink: 2_000 } },
@@ -896,6 +902,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** Os estados do player (tela 11), na linha de informação sob o vídeo, com o retângulo do vídeo intacto. */
   /** Carregando porque se pediu para tocar: o transporte mostra a intenção (⏸), como no desenho e no YouTube. */
   "youtube-loading": { ...BASE, name: "youtube-loading", cover: COVERS.dark, surface: "youtube", isPlaying: true, youtube: YT_LOADING },
+  "youtube-consent": { ...BASE, name: "youtube-consent", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: { ...YT_PLAYING, status: { status: "failed", reason: "ytmusic-consent" } } },
   "youtube-failed": { ...BASE, name: "youtube-failed", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_FAILED },
   "youtube-blocked": { ...BASE, name: "youtube-blocked", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_BLOCKED },
   /** Os estados vazios do painel da letra ao lado do vídeo: buscando, sem letra, não carregou e tentando de novo. */

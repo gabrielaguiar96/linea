@@ -11,7 +11,7 @@
   import QueuePanel from "../player/QueuePanel.svelte";
   import SearchPanel from "../player/SearchPanel.svelte";
   import { PagePlace } from "../player/pagePlace.svelte";
-  import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead, shownText } from "../player/queue";
+  import { PAGE_FAILURES, UNPLAYABLE_REASONS, againKey, queueLead, shownText } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
   import { artworkFor } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
@@ -552,7 +552,7 @@
       <div class="yt__strip" style={boxOf(placed.player.strip.x, placed.player.strip.y, placed.player.strip.width, placed.player.strip.height)} data-strip-shape={placed.player.stripShape} data-tauri-drag-region></div>
     {/if}
     <div class="clip" style:opacity={flight === null ? undefined : Math.min(1, Math.max(0, at.clip))}>
-      <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} still={still && flight === null} placeholder={fixture} {thumbnail} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
+      <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} still={still && flight === null} placeholder={fixture} {thumbnail} failure={pageFailure && { text: t(pageFailure), retry: t(againKey(status)), onRetry: onPlay }} />
     </div>
   {/if}
 
@@ -660,7 +660,7 @@
     >
       <!-- Decorative: the text beside it says the player is loading. -->
       {#if note?.spinner}<span class="text__spinner" aria-hidden="true"></span>{/if}<span class="text__in" dir="auto" data-tauri-drag-region>{shownDetail}</span>
-      {#if retries}<button class="text__retry" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t("retry")}</span></button>{/if}
+      {#if retries}<button class="text__retry" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t(againKey(status))}</span></button>{/if}
     </span>
   {/if}
 

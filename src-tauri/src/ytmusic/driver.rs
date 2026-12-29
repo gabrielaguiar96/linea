@@ -104,6 +104,8 @@ pub struct Now {
     /// Somebody waits for the page itself, whatever the player wants: the Home, a list, the account (`Engine::up`). They are
     /// told by [`Effect::Up`], or by the page closed: it did not come up.
     pub waited: bool,
+    /// One of them waits by what the person pressed, and not by a screen that only opened (`Engine::up`).
+    pub pressed: bool,
     /// The scale of the window's monitor.
     pub scale: f64,
 }
@@ -131,6 +133,9 @@ pub enum Effect {
     Reload(u64),
     /// What the player was told had failed is over (`YouTubePlayer::go_on`).
     GoOn,
+    /// YouTube asks for the person's consent first, on this page, and the one there was is closed. `opens`: they asked for
+    /// what only it can give, so the question is put to them now (`Worker::consent`).
+    Consent { page: Url, opens: bool },
     /// The page plays this loud, and nobody in Linea asked for it (`YouTubePlayer::sounds_at`).
     SoundsAt(u8),
     Fail(Option<u64>, &'static str),
@@ -143,7 +148,7 @@ enum Page {
     None,
     /// Asked for, with no document of its own yet.
     Opening,
-    /// On a page of Google's, which asks for consent or for the account, and goes back by itself.
+    /// On a page of Google's about the account, which goes back by itself.
     Away,
     /// It has a document of YouTube Music, with no player in it yet.
     Rising,
@@ -164,7 +169,8 @@ enum Happens {
     Told,
     /// Something else needs it: somebody waits for it, or its song is about to be looked at.
     Needed,
-    /// Another document in its window: of YouTube Music, of Google's own on the way there, or of anybody.
+    /// Another document in its window: of YouTube Music, of Google's own on the way there, the question of consent, which
+    /// waits for the person, or of anybody.
     Document(Of),
     /// Its process ended.
     Ended,
@@ -182,6 +188,7 @@ enum Happens {
 enum Of {
     Page,
     Google,
+    Consent,
     Others,
 }
 
@@ -200,6 +207,8 @@ enum Do {
     Comes(Page),
     /// The same, if somebody wants it ([`Driver::wanted`]); if not, it goes.
     OpenIfWanted,
+    /// It is no use until the person answers: the question is told of ([`Effect::Consent`]), and the page is lost.
+    Asks,
     /// It followed a link out: that is the browser's, and the page opens anew. With nobody there, it only goes.
     Leaves,
     /// It is gone, or as good as gone ([`Driver::lost`]).
@@ -225,6 +234,8 @@ fn what(page: Page, happens: Happens) -> Do {
 
         (Document(Of::Page), _) => Do::Comes(Rising),
         (Document(Of::Google), _) => Do::Comes(Away),
+        // Nobody would see it where the page is, and it goes nowhere by itself.
+        (Document(Of::Consent), _) => Do::Asks,
         // On its way in it may pass by anything.
         (Document(Of::Others), Opening | Away | Rising) => Do::Comes(Opening),
         (Document(Of::Others), Ready | Asleep | Called) => Do::Leaves,
@@ -266,9 +277,22 @@ fn silence(page: Page) -> Option<u32> {
     }
 }
 
-/// Google's own pages that YouTube Music passes by, for consent and for the account, and that go back to it by
-/// themselves: nobody followed a link to them. The ones it was seen to use, and no others.
-const GOOGLES: [&str; 2] = ["https://consent.youtube.com", "https://accounts.google.com"];
+/// Google's own page that YouTube Music passes by, for the account, and that goes back to it by itself: nobody followed a
+/// link to it. The one it was seen to use, and no other.
+const GOOGLES: &str = "https://accounts.google.com";
+/// Where YouTube asks for consent, of who has no account in the European Union, before it gives any page.
+const CONSENT: &str = "https://consent.youtube.com";
+
+/// Whether this is the question of consent, for the page of `origin`: the fake's is on another host, as YouTube's is.
+fn is_consent(url: &Url, origin: &str) -> bool {
+    let of = url.origin().ascii_serialization();
+    #[cfg(feature = "control")]
+    if origin.starts_with("http:") {
+        return of == origin.replace("127.0.0.1", "localhost") && url.path() == "/consent";
+    }
+    let _ = origin;
+    of == CONSENT
+}
 
 pub struct Driver {
     origin: String,
@@ -467,7 +491,9 @@ impl Driver {
             Event::Document(url) => {
                 let of = if url.origin().ascii_serialization() == self.origin {
                     Of::Page
-                } else if GOOGLES.contains(&url.origin().ascii_serialization().as_str()) {
+                } else if is_consent(&url, &self.origin) {
+                    Of::Consent
+                } else if url.origin().ascii_serialization() == GOOGLES {
                     Of::Google
                 } else {
                     Of::Others
@@ -607,6 +633,10 @@ impl Driver {
                 }
                 self.goes(now, fx);
                 self.restart(page);
+            }
+            Do::Asks => {
+                fx.extend(url.cloned().map(|page| Effect::Consent { page, opens: now.wants.plays || now.pressed }));
+                self.lost("ytmusic-consent", now, fx);
             }
             Do::Lose(reason) => self.lost(reason, now, fx),
             Do::Replace(reason) if self.retried || !awaited(now) => self.lost(reason, now, fx),
@@ -846,7 +876,7 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            let mut rig = Rig { driver: Driver::new(ORIGIN, 10, RECT), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, scale: 1.0 } };
+            let mut rig = Rig { driver: Driver::new(ORIGIN, 10, RECT), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, pressed: false, scale: 1.0 } };
             assert_eq!(rig.on(Event::Rescaled), [Effect::Stays(PhysicalSize::new(480, 270))]);
             rig
         }
@@ -1431,7 +1461,7 @@ mod tests {
 
     #[test]
     fn a_page_that_never_opens_fails_and_says_why() {
-        for (document, reason) in [(None, "ytmusic-offline"), (Some("https://music.youtube.com/"), "ytmusic-changed"), (Some("https://consent.youtube.com/m"), "ytmusic-changed")] {
+        for (document, reason) in [(None, "ytmusic-offline"), (Some("https://music.youtube.com/"), "ytmusic-changed"), (Some("https://accounts.google.com/ServiceLogin"), "ytmusic-changed")] {
             let mut rig = Rig::new();
             rig.awaited(1);
             if let Some(document) = document {
@@ -1782,7 +1812,7 @@ mod tests {
         // On its way in, a page of Google's is no link of the person's: no browser opens, again and again.
         let mut rig = Rig::new();
         rig.awaited(1);
-        assert_eq!(rig.document("https://consent.youtube.com/m"), []);
+        assert_eq!(rig.document("https://accounts.google.com/ServiceLogin"), []);
         assert_eq!(rig.document("https://music.youtube.com/"), []);
         assert_eq!(rig.reads(Some(idle())), [Effect::Ready(1)]);
         // Nor is it one with the page already there: it is waited for, and one that does not come back fails.
@@ -1792,10 +1822,68 @@ mod tests {
         assert_eq!(after, [Effect::Close, Effect::Fail(Some(7), "ytmusic-changed")]);
     }
 
+    const QUESTION: &str = "https://consent.youtube.com/m?continue=x";
+    fn asks(opens: bool) -> Effect {
+        Effect::Consent { page: QUESTION.parse().unwrap(), opens }
+    }
+
+    #[test]
+    fn a_song_that_finds_the_question_of_consent_puts_it_to_the_person_at_once() {
+        // Chosen with no page there: the player waits for it.
+        let mut rig = Rig::new();
+        rig.now.wants.plays = true;
+        assert_eq!(rig.awaited(1), [Effect::Open]);
+        assert_eq!(rig.document(QUESTION), [asks(true), Effect::Close, Effect::Fail(None, "ytmusic-consent")]);
+        // Nothing opens again by itself while they read it.
+        rig.now.wants = Wants { shown: true, plays: false, ..Wants::default() };
+        assert_eq!([rig.on(Event::Seen), rig.on(Event::Place(Some(CLIP))), rig.tick()].concat(), []);
+        // Answered, the song is waited for anew (`YouTubePlayer::go_on`).
+        rig.now.wants.plays = true;
+        assert_eq!(rig.awaited(1), [Effect::Open]);
+        rig.document("https://music.youtube.com/");
+        assert_eq!(rig.reads(Some(idle())), [Effect::Ready(1)]);
+        // A page that had its song, and was opened again.
+        let mut rig = Rig::playing();
+        assert_eq!(rig.document(QUESTION), [Effect::Move(None), asks(true), Effect::Close, Effect::Fail(Some(7), "ytmusic-consent")]);
+    }
+
+    #[test]
+    fn the_question_waits_where_nobody_asked_for_anything() {
+        // The search opened: it gets the page ready, and that is all.
+        let mut rig = Rig::new();
+        rig.on(Event::Prepare);
+        assert_eq!(rig.document(QUESTION), [asks(false), Effect::Close]);
+        // Home as Linea opens, and what the person presses there.
+        for pressed in [false, true] {
+            let mut rig = Rig::new();
+            (rig.now.waited, rig.now.pressed) = (true, pressed);
+            assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
+            assert_eq!(rig.document(QUESTION), [asks(pressed), Effect::Close]);
+        }
+        // The song of the last time, there to wait: it says why it cannot play.
+        let mut rig = Rig::new();
+        rig.awaited(1);
+        assert_eq!(rig.document(QUESTION), [asks(false), Effect::Close, Effect::Fail(None, "ytmusic-consent")]);
+        // Paused, nothing is said, and it comes back with its song.
+        let mut rig = Rig::playing();
+        rig.now.wants.plays = false;
+        assert_eq!(rig.document(QUESTION), [Effect::Move(None), asks(false), Effect::Close]);
+        assert_eq!(rig.on(Event::Seen), [Effect::Open]);
+    }
+
+    #[test]
+    fn the_fakes_question_is_one_only_where_the_page_is_the_fakes() {
+        let is = |url: &str, origin: &str| is_consent(&url.parse().unwrap(), origin);
+        assert!(is(QUESTION, ORIGIN) && !is("https://consent.youtube.com.evil.net/m", ORIGIN) && !is("http://consent.youtube.com/m", ORIGIN));
+        assert!(!is("http://localhost:17915/consent", ORIGIN));
+        assert_eq!(is("http://localhost:17915/consent", "http://127.0.0.1:17915"), cfg!(feature = "control"));
+        assert!(!is("http://localhost:17915/signin", "http://127.0.0.1:17915"));
+    }
+
     #[test]
     fn only_the_pages_youtube_music_passes_by_are_googles() {
         for (url, googles) in [
-            ("https://consent.youtube.com/m?continue=x", true),
+            (QUESTION, true),
             ("https://accounts.google.com/v3/signin/identifier", true),
             ("https://accounts.google.bad.com/", false),
             ("https://consent.google.x.io/", false),
@@ -1814,7 +1902,7 @@ mod tests {
     fn doors_that_lead_to_one_another_are_no_way_in() {
         let mut rig = Rig::new();
         rig.awaited(1);
-        let doors = ["https://consent.youtube.com/m", "https://portal.example/", "https://accounts.google.com/ServiceLogin"];
+        let doors = ["https://portal.example/", "https://accounts.google.com/ServiceLogin"];
         let failed = (0..2 * NOT_OPEN as usize).find_map(|n| {
             let mut fx = rig.tick();
             fx.extend(rig.document(doors[n % doors.len()]));
@@ -2002,6 +2090,7 @@ mod tests {
             (Happens::Needed, [Do::Open, NO, NO, NO, NO, Do::Now(Called), NO]),
             (Happens::Document(Of::Page), [NO, comes(Rising), comes(Rising), comes(Rising), comes(Rising), comes(Rising), comes(Rising)]),
             (Happens::Document(Of::Google), [NO, comes(Away), comes(Away), comes(Away), comes(Away), comes(Away), comes(Away)]),
+            (Happens::Document(Of::Consent), [NO, Do::Asks, Do::Asks, Do::Asks, Do::Asks, Do::Asks, Do::Asks]),
             (Happens::Document(Of::Others), [NO, comes(Opening), comes(Opening), comes(Opening), Do::Leaves, Do::Leaves, Do::Leaves]),
             (Happens::Ended, [NO, DEAD, DEAD, DEAD, DEAD, DEAD, DEAD]),
             (Happens::Spoke, [NO, Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready)]),
@@ -2035,6 +2124,7 @@ mod tests {
             Event::Place(None),
             Event::Rescaled,
             Event::Document(url("https://music.youtube.com/")),
+            Event::Document(url("https://accounts.google.com/ServiceLogin")),
             Event::Document(url("https://consent.youtube.com/m")),
             Event::NothingComes,
             Event::Document(url("https://ads.example/offer")),
