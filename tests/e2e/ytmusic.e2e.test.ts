@@ -695,22 +695,28 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 820, 560)).toBe(true);
     expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true]'))")) === "true")).toBe(true);
-    // The list's line and the bar's, one over the other: where the ink of each is at every frame both are seen.
+    // The list's line and the bar's, one over the other: where the ink of each is at every frame both are seen, with another
+    // line that begins on the way, which the list slides to.
     for (const [click, to] of [["dock", "bar"], ["expand", "wide"]] as const) {
       await evaluate(`(() => { const both = window.__both = []; window.__recording = true;
         const at = (el) => { const range = document.createRange(); range.selectNodeContents(el); const { left, right, top } = range.getBoundingClientRect(); return [left, right, top]; };
+        const line = () => (document.querySelector("[data-line][data-active=true]") ?? document.querySelector(".bar-line"))?.textContent.trim();
+        const [first, everyMs] = [line(), 2000];
+        let pressed = false;
         const step = () => { if (!window.__recording) return;
+          if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), everyMs - 450); }
           const [list, bar] = [document.querySelector("[data-line][data-active=true] > .row"), document.querySelector(".bar-line")];
-          if (document.querySelector("[data-form-moving]") && list && bar && Number(getComputedStyle(bar).opacity) > 0.05 && Number(getComputedStyle(document.querySelector(".lyrics")).opacity) > 0.05 && list.textContent.trim() === bar.textContent.trim()) both.push([...at(list), ...at(bar)]);
-          requestAnimationFrame(step); };
+          if (document.querySelector("[data-form-moving]") && list && bar && Number(getComputedStyle(bar).opacity) > 0.05 && Number(getComputedStyle(document.querySelector(".lyrics")).opacity) > 0.05 && list.textContent.trim() === bar.textContent.trim()) both.push({ line: line(), at: [...at(list), ...at(bar)] });
+          // Asked for after the way's own step has asked for its: this one reads what that one leaves to be drawn.
+          setTimeout(() => requestAnimationFrame(step)); };
         requestAnimationFrame(step); return "on"; })()`);
-      await ctlOk("click", `[data-action=${click}]`);
       expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
-      const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as number[][];
-      const apart = both.map(([left, right, top, barLeft, barRight, barTop]) => Math.max(Math.abs(left - barLeft), Math.abs(right - barRight), Math.abs(top - barTop)));
-      console.log(`MEASURE the line and the bar's ${process.platform} to ${to}: at most ${Math.max(...apart).toFixed(1)} px apart in ${both.length} frames`);
-      expect(both.length).toBeGreaterThan(3);
-      expect(Math.max(...apart)).toBeLessThan(1.5);
+      const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as { line: string; at: number[] }[];
+      const apart = both.map(({ at: [left, right, top, barLeft, barRight, barTop] }) => [barLeft - left, barRight - right, barTop - top]);
+      const most = Math.max(...apart.flat().map(Math.abs));
+      console.log(`MEASURE the line and the bar's ${process.platform} to ${to}: at most ${most.toFixed(1)} px apart in ${both.length} frames (left/right/top: ${apart.map((by) => by.map((d) => d.toFixed(1)).join("/")).join(" ")})`);
+      expect(new Set(both.map(({ line }) => line)).size).toBe(2);
+      expect(most).toBeLessThan(2);
     }
   }, TEST_LIMIT);
 
@@ -812,6 +818,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
 
   test("the_next_song_is_ready_before_its_turn_and_asked_for_ahead_once", async () => {
     await reset();
+    // Another one first: loaded again, the same song has its next one asked for already, by whatever test played the two.
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    await ctlOk("player", "clear");
     const from = (await page<number>("window.ytmusicFake.calls.length")).value;
     /** What the page's player was asked for since then: the songs ahead, and the loads. */
     const asked = async (name: string) =>

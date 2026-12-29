@@ -290,8 +290,7 @@
   let clock = $state(0);
   /** Where the current line's top rests in the lyrics as laid out: what is kept in its place on the way. */
   let lineIn = $state(0);
-  /** How far under its place the list still is on the way, as it slides to a new line: the bar's line goes with it for as
-   *  long as the list is seen, and both end in one place. */
+  /** How far under its place the list still is on the way, as it slides to a new line (`slides`). */
   let slide = $state(0);
   /** What the form left shows of the lyrics above and below what the next one does (`LyricLines`' `above`, `below`). */
   let beyond = $state.raw({ above: 0, below: 0 });
@@ -474,9 +473,13 @@
     onSeek?.(lyricSeekFraction(line.timestampMs, durationMs, offsetMs));
   }
 
+  /** How far from its place the current line is drawn on the way: as far as the list slides, and the less of the list there is
+   *  the less, since the bar's line rests in its place. The list and the bar's line both go by it: each by its own, a line
+   *  that began on the way to the bar was seen twice, up to 50 px apart. */
+  const slides = $derived(flight === null ? 0 : slide * drawn.scale * listAlpha(at.bar));
   /** Where the bar's line is: on the way, over the current one, and it starts where that one's first row does, in the middle
    *  in one column. */
-  const barLineY = $derived(at.lineY + (flight === null ? 0 : slide * drawn.scale * listAlpha(at.bar)));
+  const barLineY = $derived(at.lineY + slides);
   /** The instrumental's dots on the way, as drawn; and in what is drawn `scale` times as big. */
   const dots = $derived(dotsBetween(at.bar ?? 0, DOCK.linePx * BAR_LINE.line));
   const dotsIn = (scale: number) => ({ size: dots.size / scale, gap: dots.gap / scale, down: dots.down / scale });
@@ -608,7 +611,7 @@
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
+        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y + slides - slide * drawn.scale}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
@@ -933,8 +936,6 @@
   .bar-line,
   .bar-measure {
     letter-spacing: -0.01em;
-    /* As the lyrics' (`LyricLines`). */
-    text-rendering: geometricPrecision;
   }
   .bar-measure {
     position: absolute;

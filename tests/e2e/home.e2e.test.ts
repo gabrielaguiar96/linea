@@ -22,6 +22,8 @@ const evaluate = async (expression: string) => ((await ctlOk("eval", expression)
 const surface = () => evaluate("document.getElementById('linea').dataset.surface");
 /** At Home, and no longer on the way there: the song's screen, whose pieces go there, is gone. */
 const atHome = async () => (await surface()) === "home" && (await evaluate("String(document.querySelector('.playing') === null)")) === "true";
+/** Home is gone, and not on its way: asked for again before that, it would be the same one, scrolled as it was. */
+const leftHome = async () => (await surface()) !== "home" && (await evaluate("String(document.querySelector('[data-home]') === null)")) === "true";
 const titles = async () => JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-home] h2')].map((h) => h.textContent))")) as string[];
 async function until(what: string, condition: () => Promise<boolean>, limitMs = 40_000): Promise<number> {
   const from = Date.now();
@@ -86,7 +88,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // The first song, with no clip shown yet: loaded with the page as big as the window a clip is first seen in.
     expect(((await ctlOk("player", "page", "window.ytmusicFake.calls.find((call) => call.videoId === 'lineaplay01').size")) as { value: unknown }).value).toEqual([960, 530]);
     // In the form the window had, which for the first time is one column.
-    await until("the song's screen", async () => (await surface()) === "column");
+    await until("the song's screen", async () => (await leftHome()) && (await surface()) === "column");
     // The window comes to its size a little after the screen is there (`straight`, App.svelte).
     const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
     await until("one column's own size", async () => (await sized()) === "600x600", 10_000);
@@ -103,7 +105,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("click", "[data-home-song] [data-action=playPause]");
     await until("paused", async () => (await state()).player?.status.status === "paused");
     await ctlOk("click", "[data-action=backToSong]");
-    await until("the song's screen", async () => (await surface()) === "column");
+    await until("the song's screen", async () => (await leftHome()) && (await surface()) === "column");
   }, 120_000);
 
   test("home_and_back_is_one_way_with_nothing_cut_and_no_form_lit", async () => {
@@ -140,7 +142,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // What went there is where Home has it.
     const cover = JSON.parse(await evaluate("(() => { const r = document.querySelector('[data-home-song] .song__cover').getBoundingClientRect(); return JSON.stringify([r.left, r.top, r.right, r.bottom]); })()")) as number[];
     expect(near(there.at(-1)!.cover, cover)).toBe(true);
-    const back = await way("[data-action=backToSong]", async () => (await surface()) === "column" && (await evaluate("String(document.querySelector('[data-home]') === null)")) === "true");
+    const back = await way("[data-action=backToSong]", leftHome);
     oneWay("the way back", back);
     expect(near(back[0].cover, cover)).toBe(true);
     expect(await lit()).toBe("oneColumn");
@@ -166,7 +168,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the song, with nothing over the shelves", async () => (await page()).x < -1000 && (await kept()).ad === null && ((await state()).positionMs ?? 0) > 500);
     expect(await surface()).toBe("home");
     await ctlOk("click", "[data-action=backToSong]");
-    await until("the song's screen", async () => (await surface()) === "column");
+    await until("the song's screen", async () => (await leftHome()) && (await surface()) === "column");
   }, 120_000);
 
   /** The background's covers, the last on top, and the one at `of`: the size each came at, and its colours at the top and at the foot, which tell one cover from another. */
@@ -229,7 +231,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await play("lineaplay01", "Linea player one");
     await until("the song's screen", async () => {
       await evaluate("(document.querySelector('[data-action=backToSong]')?.click(), '')");
-      return (await surface()) !== "home";
+      return leftHome();
     });
   }, 120_000);
 
@@ -267,7 +269,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // By itself when a state found the player closed in between, 4 a second; by its button otherwise.
     await until("the song's screen", async () => {
       await evaluate("(document.querySelector('[data-action=backToSong]')?.click(), '')");
-      return (await surface()) !== "home";
+      return leftHome();
     });
   }, 120_000);
 
@@ -280,7 +282,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("click", `[data-home] [aria-label*="Linea album"]`);
     await plays("lineasong01");
     expect((await state()).player!.queue.map((item) => item.videoId).join()).toContain("lineasong01,lineasong02,lineaplay01");
-    await until("the song's screen", async () => (await surface()) === "column");
+    await until("the song's screen", async () => (await leftHome()) && (await surface()) === "column");
     // A song's cover is its album's, as YouTube Music gives it, at the size of the screen.
     expect((await state()).artwork.url).toEndWith("/yt3/lineasong01=w1200-h1200-l90-rj");
     await until("its cover", async () => (await evaluate("String([...document.images].some((img) => img.complete && img.naturalWidth === 1200))")) === "true");
@@ -314,7 +316,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await Bun.sleep(400);
       expect(await evaluate(`document.querySelector(${JSON.stringify(card)}).getAttribute('aria-busy')`)).toBe("true");
       await plays("lineasong01");
-      await until("the song's screen", async () => (await surface()) !== "home", 5_000);
+      await until("the song's screen", leftHome, 5_000);
     } finally {
       ytmusic.options.listMs = 0;
     }
