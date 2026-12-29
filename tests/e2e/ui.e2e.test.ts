@@ -738,7 +738,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(hardCuts(after!.lines)).toEqual([]);
   }, TEST_LIMIT);
 
-  test("plain lyrics whose sync found no audio say plainly they have no timing", async () => {
+  test("plain lyrics whose sync found no audio say plainly they are not synced", async () => {
     // LINEA_SYNC_OFFLINE=1 and no audio given: the sync ends `unavailable`, deterministically.
     await play("plain song", 15_000);
     expect(await windowAt({ width: 380, height: 600 })).toBe(true);
@@ -766,7 +766,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     }
   }, TEST_LIMIT);
 
-  test("plain lyrics of a player that never reports a duration say they have no timing", async () => {
+  test("plain lyrics of a player that never reports a duration say they are not synced", async () => {
     // A duration of 0 is a player that has not read it: no sync session can start (no upload is
     // the equivalent without one), and after the hub's wait (`DURATION_WAIT_MS`, 5 s) the sync is
     // unavailable, so the grey lines say why.
@@ -789,46 +789,17 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     })).toBe(true);
   }, TEST_LIMIT);
 
-  test("timed lyrics whose sync ended show its word as a cue, then the lyrics alone", async () => {
-    // The same rule as the YouTube mode (`syncPill`, App's `cuedSyncPill`): with no audio
-    // (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`, and the pill says the
-    // timing was not adjusted for 4 s, as the old "approximate timing" pill did; then it goes,
-    // the lines are drawn over its band, and none moves when the pill comes or goes: the clock is stopped here.
-    // Asked before the track too, so the cue is laid out at this size from its first frame when the
-    // window is free; after it, for a run alone, which opens on the fixed mini-player of nothing playing.
-    await ctl("window", "--size", "820x560");
-    const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
-    // How long the cue is there, as the page has it: asked from outside, it would be how soon a busy machine asks. By its
-    // words: the last track's own pill is still there as this begins.
-    await evaluate(`(() => { const cue = (window.__cue = {}); new MutationObserver(() => { const on = ${JSON.stringify(source)}.includes(document.querySelector("[data-sync-status]")?.textContent.trim()); if (on) cue.from ??= performance.now(); else if (cue.from !== undefined) cue.to ??= performance.now(); }).observe(document.body, { subtree: true, childList: true }); return "on"; })()`);
+  test("timed lyrics whose sync could not time them say nothing of it", async () => {
+    // With no audio (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`: the person can do nothing about it.
     await ctlOk("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused");
     await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
     expect(await windowAt({ width: 820, height: 560 })).toBe(true);
-    // Its own word: the sync that runs until then says "Syncing", for as long as it takes to end.
-    let seen: Pill | null = null;
-    expect(await until(async () => {
-      const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
-      if (now !== null && now.text !== null && source.includes(now.text)) seen = now;
-      return seen !== null;
-    }, 15_000)).toBe(true);
-    console.log(`MEASURE cue ${process.platform}: ${JSON.stringify(seen)}`);
-    expect(clear(seen!)).toBe(true);
-    let gone: Pill | null = null;
-    expect(await until(async () => {
-      const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
-      if (now.text === null) gone = now;
-      else seen = now;
-      return gone !== null;
-    }, 15_000)).toBe(true);
-    const shownMs = Number(await evaluate("String(window.__cue.to - window.__cue.from)"));
-    // A move of the lines would have ended by now.
+    expect(await until(async () => (await state()).lyrics.sync?.status === "unavailable")).toBe(true);
+    const read = async () => JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
+    expect(await until(async () => ((now) => now !== null && now.text === null && now.scrollerTop === 0)(await read()))).toBe(true);
+    // Nor later: what comes with a cue (4 s) would be there by now.
     await Bun.sleep(1_000);
-    const after = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
-    console.log(`MEASURE cue ${process.platform}: gone after ${shownMs} ms, ${JSON.stringify([seen, gone, after])}`);
-    expect(shownMs).toBeGreaterThanOrEqual(2_500);
-    expect([seen!.scrollerTop, gone!.scrollerTop, after.scrollerTop]).toEqual([SYNC_PILL_BAND, 0, 0]);
-    expect(seen!.linesTop).toBeLessThan(0);
-    expect([gone!.linesTop, after.linesTop]).toEqual([seen!.linesTop, seen!.linesTop]);
+    expect((await read())!.text).toBeNull();
   }, TEST_LIMIT);
 
   test("lyrics_with_no_timing_stay_where_they_are_read_until_another_song", async () => {

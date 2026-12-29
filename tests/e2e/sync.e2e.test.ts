@@ -20,7 +20,7 @@ import { run } from "../../tools/linea-ctl";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { PAGE_CATALOG, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
-import { PILL_READ, PILL_TEXT, type PillRead } from "./pill-probe";
+import { type Pill, PILL_PROBE, PILL_READ, PILL_TEXT, type PillRead, clear } from "./pill-probe";
 import { okWith } from "./ctl-ok";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
@@ -325,6 +325,22 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
         after = await pill();
       }
       expect(corrected).toContain(after ?? "");
+      // It is a cue of 4 s: no line is under it, and as it goes the lyrics are drawn over its band and none moves (the song is
+      // paused, and the line it is at has been reached by now).
+      const probe = async () => JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+      await Bun.sleep(1_500);
+      const cue = await probe();
+      expect(corrected).toContain(cue.text ?? "");
+      expect(clear(cue)).toBe(true);
+      let gone = cue;
+      for (let i = 0; i < 150 && gone.text !== null; i += 1) {
+        await Bun.sleep(100);
+        gone = await probe();
+      }
+      await Bun.sleep(1_000);
+      gone = await probe();
+      console.log(`MEASURE cue: ${JSON.stringify([cue, gone])}`);
+      expect([gone.text, gone.scrollerTop, gone.linesTop]).toEqual([null, 0, cue.linesTop]);
     } finally {
       lrclib.stop();
       await ctl("player", "clear");
