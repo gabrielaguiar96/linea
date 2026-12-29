@@ -17,7 +17,7 @@
   import Backdrop from "./Backdrop.svelte";
   import { HEIGHT_DOCK } from "./design";
   import { DOCK, DOCK_RESIZE_EDGE, dockCenter } from "./dock";
-  import type { FormButtons } from "./forms";
+  import { type FormButtons, clipPicture } from "./forms";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
@@ -63,6 +63,7 @@
     surface,
     size,
     still,
+    leaving = false,
     title,
     detail,
     hasTrack,
@@ -113,6 +114,8 @@
     size: { width: number; height: number };
     /** The window has its own size: not on its way between two forms. */
     still: boolean;
+    /** The clip gives its place to the cover in a moment: the page goes before its song does, and the clip's still stays. */
+    leaving?: boolean;
     title: string;
     /** The artist, or what Linea's player has to say in its place. */
     detail: string;
@@ -189,7 +192,7 @@
   const pageFailure = $derived(status.status === "failed" ? (PAGE_FAILURES[status.reason] ?? null) : null);
   const note = $derived.by((): { text: string; spinner: boolean; alert: boolean } | null => {
     if (!clip) return null;
-    if (status.status === "loading") return { text: t("playerLoading"), spinner: true, alert: false };
+    if (status.status === "loading") return leaving ? null : { text: t("playerLoading"), spinner: true, alert: false };
     if (pageFailure) return null;
     if (status.status === "failed") return { text: t("playerFailed"), spinner: false, alert: true };
     if (item?.unplayable) return { text: t(UNPLAYABLE_REASONS[item.unplayable]), spinner: false, alert: true };
@@ -350,6 +353,11 @@
   }
   /** The content's own size now, which is not the window's on the way. */
   export const content = () => ({ width: at.w, height: at.h });
+  /** Once the page is where the screen's last change put it. */
+  export function placedPage(): Promise<unknown> {
+    flushSync();
+    return page.sent;
+  }
 
   let frame = 0;
   const LATE_FRAME_MS = 50;
@@ -429,7 +437,7 @@
 
   // --- The clip, and the ad wherever it goes ---
   $effect(() => {
-    const rect = still && flight === null ? placed.ad : null;
+    const rect = still && flight === null && !(clip && leaving) ? placed.ad : null;
     page.keep(rect, clip);
   });
   onDestroy(() => page.destroy());
@@ -447,6 +455,18 @@
     const url = thumbnailUrl;
     if (url === null) return;
     return artworkFor(url, (dataUrl) => dataUrl !== null && (thumbnailLoad = { key: url, value: dataUrl }), true);
+  });
+  // The still of the song's clip, for the video's place: there before the song turns to its clip, and until its place is
+  // gone when the song turns back or the next one has none.
+  const clipUrl = $derived(item === null ? null : pictureAt(clipPicture(item)));
+  let lastClipUrl: string | null = null;
+  const stillUrl = $derived(clipUrl !== null ? (lastClipUrl = clipUrl) : leaving || !clip ? lastClipUrl : null);
+  let stillLoad = $state<Stamp<string>>(null);
+  const clipStill = $derived(stamped(stillLoad, stillUrl));
+  $effect(() => {
+    const url = stillUrl;
+    if (url === null) return;
+    return artworkFor(url, (dataUrl) => dataUrl !== null && (stillLoad = { key: url, value: dataUrl }), true);
   });
   /** One picture behind everything in every form, so it never changes with the form: the song's cover, or the video's. */
   const behind = $derived(cover ?? thumbnail);
@@ -556,7 +576,7 @@
       <div class="yt__strip" style={boxOf(placed.player.strip.x, placed.player.strip.y, placed.player.strip.width, placed.player.strip.height)} data-strip-shape={placed.player.stripShape} data-tauri-drag-region></div>
     {/if}
     <div class="clip" style:opacity={flight === null ? undefined : Math.min(1, Math.max(0, at.clip))}>
-      <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} still={still && flight === null} placeholder={fixture} {thumbnail} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
+      <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} still={still && flight === null} placeholder={fixture} thumbnail={clipStill ?? thumbnail} fills={clipStill !== null} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
     </div>
   {/if}
 

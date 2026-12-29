@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FIRST_SETTINGS, type Form, type FormButton, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./forms";
+import { FIRST_SETTINGS, type Form, type FormButton, type WindowSettings, clipPicture, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./forms";
 import type { QueueItem } from "./state";
 
 const ROOM = { width: Infinity, height: Infinity };
@@ -18,6 +18,15 @@ describe("the window's forms", () => {
     ] as const) {
       expect(formOf({ width, height }, locked), `${width}x${height}, locked ${locked}`).toBe(form);
     }
+  });
+
+  test("the_clips_still_is_the_songs_whichever_recording_plays", () => {
+    const [art, still] = [song.thumbnailUrl!, clipItem.thumbnailUrl!];
+    expect(clipPicture({ ...song, pair: { videoId: "b", kind: "video", thumbnailUrl: still } })).toBe(still);
+    expect(clipPicture({ ...clipItem, pair: { videoId: "b", kind: "song", thumbnailUrl: art } })).toBe(still);
+    expect(clipPicture(clipItem)).toBe(still);
+    expect(clipPicture(song)).toBeNull();
+    expect(clipPicture({ ...song, pair: { videoId: "b", kind: "video" } })).toBeNull();
   });
 
   test("every_button_in_every_form", () => {

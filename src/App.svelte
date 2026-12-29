@@ -441,6 +441,8 @@
   /** The form of the window at `size`: the one the person had, under a mini-player or Home. */
   const formAt = (size: Size): Form => homeFrom?.form ?? compactForm ?? formOf(size, settings.dockLocked);
 
+  /** The recordings asked for, in the order they were pressed. */
+  let recorded: Promise<unknown> = Promise.resolve();
   /** A form's button, which never touches the player, or the other recording of the song (`press`'s table): that one plays
    *  from the same point, now and first in the next songs. */
   function pressed(button: FormButton) {
@@ -450,9 +452,12 @@
     if (button === "music" || button === "video") {
       const asked = playerItem && (turning = turnTo(playerItem, button, turning));
       if (settings.playerView !== button) saveSettings({ ...settings, playerView: button });
-      void invoke("player_recording", { view: button }).catch(() => {
-        if (turning === asked) turning = null; // and not what was pressed after it
-      });
+      // The page leaves the clip's place first: as it turns to the song it is black.
+      recorded = Promise.all([recorded, button === "music" ? screen?.placedPage() : null])
+        .then(() => invoke("player_recording", { view: button }))
+        .catch(() => {
+          if (turning === asked) turning = null; // and not what was pressed after it
+        });
       if (button === "music") return; // the window stays in its form (`settlePicture`)
     }
     inWindow(async () => {
@@ -1227,6 +1232,7 @@
       {surface}
       {size}
       {still}
+      leaving={hasTrack && pictureShown === "clip" && picture === "cover"}
       title={shown.title}
       detail={playerNote ?? shown.artist}
       {hasTrack}

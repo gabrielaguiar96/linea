@@ -95,7 +95,7 @@ async function add(id: string, clip?: string) {
   };
   const video = inCatalog(id);
   const picture = video.kind === "song" ? ["--song", "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`] : [];
-  const pair = clip ? ["--pair", clip, "--pair-duration", String(inCatalog(clip).durationS * 1000)] : [];
+  const pair = clip ? ["--pair", clip, "--pair-duration", String(inCatalog(clip).durationS * 1000), "--pair-thumbnail", `${innertubeUrl}/vi/lineaplay01/hq720.jpg`] : [];
   await ctlOk("player", "add", "--id", id, "--title", video.title, "--channel", video.channel, "--duration", String(video.durationS * 1000), ...picture, ...pair);
 }
 async function play(...ids: string[]) {
@@ -448,10 +448,24 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await lit()).toBe("video");
     await ctlOk("click", "[data-action=oneColumn]");
     await clipColumnIs();
+    expect(await until(inPlace)).toBe(true);
     expect(await lit()).toBe("video");
+    // The page turns black as it loads the song: it has left by then, and the clip's still is in its place until the cover
+    // takes it (never the song's square, nor nothing).
+    await page("(() => { const { calls } = window.ytmusicFake; calls.push = (call) => Array.prototype.push.call(calls, { ...call, atMs: Date.now() }); return 1; })()");
+    await evaluate(`(() => { const t = window.__TAURI_INTERNALS__; window.__left = 0; void t.invoke("plugin:event|listen", { event: "linea://video-seen", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => { if (!payload && !window.__left) window.__left = Date.now(); }) });
+      const seen = window.__stills = []; window.__recording = true; const step = () => { if (!window.__recording) return; const place = document.querySelector('[data-yt-place]'); if (window.__left && place) { const img = place.querySelector('img'); seen.push(img ? img.naturalWidth / img.naturalHeight : 0); } requestAnimationFrame(step); }; requestAnimationFrame(step); return 'on'; })()`);
+    await Bun.sleep(300);
     await ctlOk("click", "[data-view=music]");
     expect(await playerIs("playing", "lineasonglg")).toBe(true);
     expect(await screenIs("column", 600, 600)).toBe(true);
+    const [left, stills] = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify([window.__left, window.__stills]))")) as [number, number[]];
+    const loadedAt = (await page<number>(`window.ytmusicFake.calls.findLast((call) => call.videoId === "lineasonglg" && call.name === "loadVideoById").atMs`)).value;
+    console.log(`MEASURE clip to music ${process.platform}: the page left ${loadedAt - left} ms before the song's load, ${stills.length} frames with the still`);
+    expect(left).toBeGreaterThan(0);
+    expect(loadedAt).toBeGreaterThanOrEqual(left);
+    expect(stills.length).toBeGreaterThan(0);
+    expect(stills.filter((ratio) => Math.abs(ratio - 16 / 9) > 0.02)).toEqual([]);
     expect(await until(outOfSight)).toBe(true);
     expect(await lit()).toBe("music");
     await ctlOk("click", "[data-action=twoColumns]");

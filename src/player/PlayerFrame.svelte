@@ -21,12 +21,15 @@
     rect,
     placeholder = false,
     thumbnail = null,
+    fills = false,
     failure = null,
     still = true,
   }: {
     rect: Rect;
     placeholder?: boolean;
     thumbnail?: string | null;
+    /** It is the video's own still, which is the place's whole picture also on the way there; a cover is whole in it. */
+    fills?: boolean;
     failure?: { text: string; retry: string; onRetry: () => void } | null;
     /** The video's place is where it stays; on its way between two forms the picture is there, and no page over it. */
     still?: boolean;
@@ -75,7 +78,7 @@
       {#if failure}
         <StateMessage title={failure.text} action={{ label: failure.retry, onClick: failure.onRetry, name: "retryPlayer" }} size="panel" />
       {:else if thumbnail && (placeholder || !filled)}
-        <img class="frame__thumbnail" src={thumbnail} alt="" data-tauri-drag-region />
+        <img class="frame__thumbnail" class:is-whole={!fills && !filled} src={thumbnail} alt="" data-tauri-drag-region />
       {/if}
     </div>
   </div>
@@ -108,13 +111,13 @@
   .frame__cover {
     background: rgba(0, 0, 0, 0.22);
   }
-  .frame__cover .frame__thumbnail {
-    object-fit: contain;
-  }
   .frame__thumbnail {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  .frame__thumbnail.is-whole {
+    object-fit: contain;
   }
 </style>

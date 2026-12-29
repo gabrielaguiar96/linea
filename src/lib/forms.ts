@@ -63,6 +63,12 @@ export function recordingOf(item: QueueItem, clip: boolean | undefined): PlayerV
   return (clip ?? pictureKind(item.thumbnailUrl) === "video") ? "video" : "music";
 }
 
+/** The still of the song's clip, whichever of its recordings plays; `null`, it has none. */
+export function clipPicture(item: QueueItem): string | null {
+  const clip = recordingOf(item, undefined) === "video" ? item : item.pair;
+  return clip?.thumbnailUrl ?? null;
+}
+
 /** The other recording, asked for: the player turns to it in a moment, or once its ad is over. */
 export interface Turning {
   /** The song asked it of, by the ids of its two recordings: the item has the one that plays. */
