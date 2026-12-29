@@ -31,8 +31,12 @@ pub struct Settings {
     pub last_wide_size: Option<[u32; 2]>,
     /// Two columns with the clip.
     pub last_player_size: Option<[u32; 2]>,
-    /// One column with it.
+    /// One column with it, the lyrics under it.
     pub last_column_clip_size: Option<[u32; 2]>,
+    /// And with the lyrics on it.
+    pub last_immersive_size: Option<[u32; 2]>,
+    /// In one column the lyrics are on the clip, and not under it.
+    pub lyrics_on_video: bool,
     /// The first opening was seen (`src/onboarding/`).
     pub onboarded: bool,
     /// New versions are looked for. The tray's, never the page's ([`set_settings`]).
@@ -41,7 +45,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { dock_locked: false, two_columns: false, player_view: PlayerView::default(), last_column_size: None, last_wide_size: None, last_player_size: None, last_column_clip_size: None, onboarded: false, check_updates: true }
+        Self { dock_locked: false, two_columns: false, player_view: PlayerView::default(), last_column_size: None, last_wide_size: None, last_player_size: None, last_column_clip_size: None, last_immersive_size: None, lyrics_on_video: true, onboarded: false, check_updates: true }
     }
 }
 
@@ -119,15 +123,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("settings.json");
         assert_eq!(load(&path), Settings::default(), "no file yet: defaults");
-        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]), last_column_clip_size: Some([600, 741]), onboarded: true, check_updates: false };
+        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]), last_column_clip_size: Some([600, 716]), last_immersive_size: Some([960, 540]), lyrics_on_video: false, onboarded: true, check_updates: false };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path), settings);
     }
 
     #[test]
-    fn check_updates_defaults_to_on() {
-        assert!(Settings::default().check_updates);
-        assert!(serde_json::from_str::<Settings>(r#"{"dockLocked":true}"#).unwrap().check_updates, "a file of before it");
+    fn check_updates_and_the_lyrics_on_the_clip_default_to_on() {
+        assert!(Settings::default().check_updates && Settings::default().lyrics_on_video);
+        let before = serde_json::from_str::<Settings>(r#"{"dockLocked":true}"#).unwrap();
+        assert!(before.check_updates && before.lyrics_on_video, "a file of before them");
     }
 
     #[test]
@@ -155,6 +160,6 @@ mod tests {
         let parsed: Settings = serde_json::from_str(r#"{"dockLocked":true,"lastTallSize":[820,560]}"#).unwrap();
         assert_eq!(parsed, Settings { dock_locked: true, ..Settings::default() }, "a file of before the forms");
         let wire = serde_json::to_string(&parsed).unwrap();
-        assert!(wire.contains("lastColumnSize") && wire.contains("lastColumnClipSize") && wire.contains(r#""playerView":"music""#), "{wire}");
+        assert!(wire.contains("lastColumnSize") && wire.contains("lastColumnClipSize") && wire.contains("lastImmersiveSize") && wire.contains(r#""lyricsOnVideo":true"#) && wire.contains(r#""playerView":"music""#), "{wire}");
     }
 }

@@ -136,10 +136,10 @@ export const TRANSPORT = {
 
 /**
  * The queue and the speaker, at the two ends of the transport's row (direction A, 2026-12-27): white strokes in a 24 px
- * box, their ink on the ends of the progress. `ink` and `body` are where the speaker's ends and starts in its box, and
+ * box, their ink on the ends of the progress; `apart`, from the queue to the button beside it. `ink` and `body` are where the speaker's ends and starts in its box, and
  * `queueInk` how far in the queue's is from each side.
  */
-export const ENDS = { tall: 24, row: 22, bar: 20, ink: 20.6 / 24, body: 2.5 / 24, queueInk: 2 / 24 } as const;
+export const ENDS = { tall: 24, row: 22, bar: 20, apart: 16, ink: 20.6 / 24, body: 2.5 / 24, queueInk: 2 / 24 } as const;
 /** The volume's pill: from the speaker to the left, `past` its ink on the right, as wide as its row leaves it, `apart`
  *  from the pause and `most` wide; under a cover that leaves it less than `least`, over the pause too.
  *  A text it leaves less than `tells` of, at its start, goes whole meanwhile. */

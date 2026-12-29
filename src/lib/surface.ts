@@ -1,21 +1,24 @@
-// Which surface the window shows, from its size and the lyrics: one rule, in one place (the old UI
+// Which surface the window shows, from its form (`formOf`) and the lyrics: one rule, in one place (the old UI
 // spread it over three files, and that is what made it "totally different").
 import { wantsCompact } from "./autoCompact";
-import { WIDTH_TWO_COLUMN_MIN } from "./design";
-import { isDockSurface } from "./dock";
+import type { Form } from "./forms";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
 
-export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "clipColumn" | "youtube" | "attached";
+export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "immersive" | "clipColumn" | "youtube" | "attached";
+
+/** The surfaces that show the clip: one column with the lyrics on it, with them under it, and two columns. */
+export const isClip = (surface: Surface): surface is "immersive" | "clipColumn" | "youtube" => surface === "immersive" || surface === "clipColumn" || surface === "youtube";
 
 export interface SurfaceInput {
-  width: number;
-  height: number;
+  form: Form;
   hasTrack: boolean;
   phase: LyricsPhase;
   dockLocked: boolean;
   /** The tall forms show the clip of Linea's player (`recordingOf`). */
   clip: boolean;
+  /** In one column the lyrics are on it (`WindowSettings`). */
+  lyricsOnVideo: boolean;
   /** The window has the mini-player's fixed size, or has not left it yet: no form of its own, and no room for a clip. */
   mini: boolean;
   /** The person is at Linea's Home. */
@@ -26,18 +29,18 @@ export interface SurfaceInput {
  * Never `attached`: the strip on the browser's video is no size of the window (`App.svelte`, `strip`).
  * - at Linea's Home: `home`, whatever plays;
  * - nothing playing: the locked bar stays a bar, otherwise `idle`;
- * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
- * - with the clip, with or without lyrics: `youtube` in two columns, from 640 px (`WIDTH_TWO_COLUMN_MIN`), `clipColumn`
- *   before;
+ * - a bar: `bar` (with or without lyrics);
+ * - with the clip, with or without lyrics: `youtube` in two columns; in one, `immersive` with the lyrics on it and
+ *   `clipColumn` with them under it;
  * - no lyrics: `nolyrics`, the fixed mini-player;
- * - otherwise by the width: `wide` in two columns, `column` before.
+ * - otherwise `wide` in two columns, `column` in one.
  */
 export function surfaceFor(input: SurfaceInput): Surface {
   if (input.home) return "home";
   if (!input.hasTrack) return input.dockLocked ? "bar" : "idle";
-  if (isDockSurface(input.height, input.dockLocked)) return "bar";
-  const two = input.width >= WIDTH_TWO_COLUMN_MIN;
-  if (input.clip && !input.mini) return two ? "youtube" : "clipColumn";
+  if (input.form === "bar") return "bar";
+  const two = input.form === "two";
+  if (input.clip && !input.mini) return two ? "youtube" : input.lyricsOnVideo ? "immersive" : "clipColumn";
   if (input.phase === "none") return "nolyrics";
   return two ? "wide" : "column";
 }
@@ -86,7 +89,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
  * locked bar with nothing playing is the `bar` surface, which stays a bar.
  */
 export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded: boolean): boolean | null {
-  if (surface === "youtube" || surface === "clipColumn" || surface === "attached" || !settingsLoaded) return null;
+  if (isClip(surface) || surface === "attached" || !settingsLoaded) return null;
   if (surface === "home") return false;
   if (surface === "idle") return true;
   if (lyricsPhase === "resolving") return null;
