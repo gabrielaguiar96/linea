@@ -2,6 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Rect } from "./layout";
 
+/** The place a screen keeps for the page (Rust `place.rs`, `Kept`). */
+export interface Kept {
+  rect: Rect;
+  /** The song's clip goes there; `false`, only an ad does. */
+  clip: boolean;
+  /** Its corners' radii, from the top left one and clockwise. */
+  corners: [number, number, number, number];
+}
+
 /**
  * Where a screen keeps the YouTube Music page (`player_place`): the song's clip, or only an ad, which nothing of Linea
  * hides. An ad begins and ends here with the page itself: the state tells of it up to a tick later, and the lyrics would
@@ -12,7 +21,7 @@ export class PagePlace {
   #ended = $state(false);
   /** An ad was on as the screen itself put the page away, before the state told of it: it is on until the state tells more. */
   #held = $state(false);
-  #kept: { rect: Rect; clip: boolean } | null = null;
+  #kept: Kept | null = null;
   #stops: Promise<() => void>[] = [];
   /** Once the page is where it was last told to be. */
   sent: Promise<unknown> = Promise.resolve();
@@ -42,17 +51,16 @@ export class PagePlace {
     return this.#over || this.#held || (this.told() && !this.#ended);
   }
 
-  keep(rect: Rect | null, clip: boolean): void {
-    const kept = rect && { rect: { ...rect }, clip };
+  keep(kept: Kept | null): void {
     if (JSON.stringify(kept) === JSON.stringify(this.#kept)) return;
     this.#kept = kept;
-    this.#held = this.#over && rect === null;
-    if (rect === null || clip) this.#over = false;
+    this.#held = this.#over && kept === null;
+    if (kept === null || kept.clip) this.#over = false;
     if (!this.offline) this.sent = invoke("player_place", { kept: this.#kept }).catch(() => {});
   }
 
   destroy(): void {
-    this.keep(null, false);
+    this.keep(null);
     for (const stop of this.#stops) void stop.then((stops) => stops());
   }
 }

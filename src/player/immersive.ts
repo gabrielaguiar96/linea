@@ -89,7 +89,7 @@ export function immersiveClip(width: number, height: number, ad: AdRoom | null, 
   const under = Math.max(0, height - TOP_BAR.height - BLOCK);
   const free = ad === null ? height : under - Math.min(IMMERSIVE.adGap, Math.max(0, under - 40));
   const box = ad?.panel ? { x: adPanel.x, y: up, width: Math.min(adPanel.width, Math.max(0, width - 2 * adPanel.x)), height: Math.min(adPanel.height, free) } : { x: 0, y: up, width, height: free };
-  const shape = ad === null ? ratio : 16 / 9;
+  const shape = ad === null ? shapeOf(ratio) : 16 / 9;
   const wide = Math.min(box.width, box.height * shape);
   const high = Math.min(box.height, box.width / shape);
   // A panel's ad stays at its left: what is beside it starts where it ends.
@@ -97,6 +97,10 @@ export function immersiveClip(width: number, height: number, ad: AdRoom | null, 
   const x = box.x + box.width + adPanel.gap;
   return { clip, up, beside: ad?.panel ? { x, y: up, width: Math.max(0, width - x - adPanel.gap), height: Math.max(0, height - BLOCK - up) } : null };
 }
+
+/** Encoders round a 16:9 picture's sides to whole blocks (1920 × 1088): this near it is one, and has no edges to show. */
+const NEAR = 0.01;
+const shapeOf = (ratio: number) => (Math.abs(ratio / (16 / 9) - 1) < NEAR ? 16 / 9 : ratio);
 
 /** From `black` to nothing on a cosine, so that neither end is a line. */
 const falls = (black: number, start: number, end: number) =>

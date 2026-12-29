@@ -46,6 +46,7 @@ fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> Playe
         author: None,
         ad: false,
         clip: None,
+        picture: None,
     }
 }
 
@@ -1975,6 +1976,21 @@ fn the_state_says_whether_the_current_song_has_a_clip() {
     rig.player.queue(QueueOp::Play { index: 1 });
     assert_eq!(clip(), None);
     assert!(!serde_json::to_string(&rig.player.state()).unwrap().contains("clip"));
+}
+
+/// And the shape of its picture, by the same rule.
+#[test]
+fn the_state_has_the_size_of_the_current_clips_picture() {
+    let rig = playing(&["a", "b"], 0);
+    let picture = || rig.player.state().picture;
+    let clip = |picture: Option<[u32; 2]>, at_ms: u64| PlayerReport { picture, ..report("a", ReportedState::Playing, 10_000, at_ms) };
+    assert_eq!(picture(), None);
+    rig.player.report(clip(Some([640, 480]), T + 250));
+    rig.player.report(clip(None, T + 500));
+    rig.player.report(ad(ReportedState::Playing, 0, T + 750));
+    assert_eq!(picture(), Some([640, 480]));
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(picture(), None, "another song's");
 }
 
 #[test]

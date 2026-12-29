@@ -1,6 +1,7 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (o selo `.ptc__approx` de "tempo aproximado", saído para um componente: o mesmo selo, no mesmo lugar, para a janela comum e o modo YouTube) -->
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { t } from "./i18n";
   import { PILL } from "./look";
 
   /**
@@ -11,7 +12,7 @@
    * before the text while a sync works: filled to the percent where the sync knows one (`percent`), spinning
    * otherwise; a check once it is done. Its short text stands for a whole sentence (`label`, the step of a
    * running sync), which it keeps as its `aria-label` and `title`: the pill takes the pointer only for that
-   * title, and a click on it does nothing. The parent is the lyrics' rectangle and is positioned.
+   * title, and a click on it does nothing but on its "Try again" (`retry`), which only the lyrics that did not load have. The parent is the lyrics' rectangle and is positioned.
    */
   let {
     text,
@@ -24,6 +25,9 @@
     centre = 0,
     measure = 0,
     sync = false,
+    dark = false,
+    retry = null,
+    onRetry = undefined,
   }: {
     text: string;
     /** The whole sentence the text stands for (`syncPillLabel`), or `null` where the text says it all. */
@@ -42,6 +46,10 @@
     measure?: number;
     /** A sync status (the e2e reads it by `data-sync-status`). */
     sync?: boolean;
+    /** Over a clip, whose picture may be as light as the pill. */
+    dark?: boolean;
+    retry?: "ready" | "busy" | null;
+    onRetry?: () => void;
   } = $props();
 
   /** The ring's radius in its 12 px box: the middle of its 1.5 px stroke. */
@@ -58,7 +66,7 @@
   style:max-width="calc(100% - {left + right}px)"
   style:transform={centre === 0 ? undefined : `translateX(calc(${centre} * (${measure / 2}px - 50%)))`}
   style:height="{PILL.height}px"
-  style:background={PILL.fill}
+  style:background={dark ? PILL.dark : PILL.fill}
   style:color={PILL.text}
   style:font-size="{PILL.textPx}px"
   style:font-weight={PILL.weight}
@@ -75,6 +83,7 @@
     <Icon name="check" size={12} />
   {/if}
   <span class="pill__text" data-contrast="meta">{text}</span>
+  {#if retry !== null}<button class="pill__retry" type="button" disabled={retry === "busy"} onclick={onRetry} data-action="retryLyrics">{t("retry")}</button>{/if}
 </span>
 
 <style>
@@ -96,6 +105,26 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .pill__retry {
+    flex: none;
+    padding: 0;
+    border: 0;
+    color: #fff;
+    background: none;
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .pill__retry:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .pill__retry:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+    border-radius: 3px;
   }
   .pill__ring {
     flex: none;

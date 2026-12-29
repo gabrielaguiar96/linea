@@ -19,6 +19,9 @@ pub struct Kept {
     pub rect: Rect,
     /// The song's clip goes there. `false`: only an ad does, where the screen has the cover or the lyrics.
     pub clip: bool,
+    /// Its corners' radii, from the top left one and clockwise: the window's own where the place reaches them
+    /// (`src/player/layers.ts`).
+    pub corners: [u32; 4],
 }
 
 /// The same in the monitor's pixels, from the window's top left corner.
@@ -33,7 +36,7 @@ pub struct Bounds {
 /// Where the page goes now; `None` is out of the window, where it plays on: moved, never hidden, or it would not bring
 /// the Home's next shelves (`more()`). `load_id` is the last `load` sent.
 pub fn place(kept: Option<Kept>, scale: f64, load_id: u64, page: &Snapshot) -> Option<Bounds> {
-    let Kept { rect, clip } = kept?;
+    let Kept { rect, clip, .. } = kept?;
     if seen(clip, load_id, page) {
         bounds(rect, scale)
     } else {
@@ -67,8 +70,8 @@ mod tests {
     use super::*;
 
     const RECT: Rect = Rect { x: 20.0, y: 50.0, width: 432.0, height: 243.0 };
-    const CLIP: Kept = Kept { rect: RECT, clip: true };
-    const COVER: Kept = Kept { rect: RECT, clip: false };
+    const CLIP: Kept = Kept { rect: RECT, clip: true, corners: [10; 4] };
+    const COVER: Kept = Kept { rect: RECT, clip: false, corners: [10; 4] };
 
     /// The page with load 7 drawn, its video isolated, and `change` made to it.
     fn page(change: impl FnOnce(&mut Snapshot, &mut Song)) -> Snapshot {

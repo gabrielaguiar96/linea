@@ -34,6 +34,10 @@ const answer = async (page: Page, n: number, limitMs = 5_000) => {
   return { state: "waiting" as const };
 };
 
+/** The video's four corners. */
+const ROUND: [number, number, number, number] = [10, 10, 10, 10];
+const SQUARE: [number, number, number, number] = [0, 0, 0, 0];
+
 describe("what the system shows as playing", () => {
   const MARK = "\u2063\u2064\u2063";
   test("it_is_marked_as_the_pages_in_an_ad_too_and_before_the_system_hears_of_it", async () => {
@@ -65,7 +69,7 @@ describe("the picture", () => {
   const kept = (store: FakeStorage) => JSON.parse(JSON.parse(store.getItem(KEY)!).data).quality;
   const small = async (options = {}, browser = {}) => {
     const page = await openPage(options, true, ORIGIN, false, { innerWidth: 240, innerHeight: 135, devicePixelRatio: 2, ...browser });
-    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.only(true, ROUND, true));
     page.eval((l) => l.load("lineaplong1", true, 0, 1));
     await page.until("its first frame", (s) => s.song?.frame === true);
     return page;
@@ -98,11 +102,11 @@ describe("the picture", () => {
 
   test("with_linea_showing_the_cover_none_is_asked_for", async () => {
     const page = await small();
-    page.eval((l) => l.only(true, 10, false));
+    page.eval((l) => l.only(true, ROUND, false));
     Object.assign(page.window, { innerWidth: 1228, innerHeight: 691 });
     await page.run(10_000);
     expect(ranges(page)).toEqual([]);
-    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.only(true, ROUND, true));
     await page.run(5_000);
     expect(ranges(page)).toHaveLength(2);
   });
@@ -1030,7 +1034,7 @@ describe("ads", () => {
 
   test("the_pages_own_skip_button_works", async () => {
     const page = await openPage();
-    page.eval((l) => (l.only(true, 10, true), l.load("lineaadbef1", true, 0, 1)));
+    page.eval((l) => (l.only(true, ROUND, true), l.load("lineaadbef1", true, 0, 1)));
     await page.until("the ad", (s) => s.song?.ad === true);
     page.player.querySelector(".ytp-ad-skip-button")!.click();
     await page.run(500);
@@ -1145,13 +1149,13 @@ describe("only the video", () => {
   test("the_player_is_in_the_top_layer_and_the_rest_is_hidden", async () => {
     const page = await openPage();
     expect(page.eval((l) => l.snapshot()).only).toBe(false);
-    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.only(true, ROUND, true));
     expect(page.eval((l) => l.snapshot()).only).toBe(true);
     expect(isOnly(page)).toBe(true);
     expect(page.dom.root.classList.contains("linea-round")).toBe(true);
-    page.eval((l) => l.only(true, 0, true)); // Linux: the corners are the widget's own
+    page.eval((l) => l.only(true, SQUARE, true)); // Linux: the corners are the widget's own
     expect(page.dom.root.classList.contains("linea-round")).toBe(false);
-    page.eval((l) => l.only(false, 0, true));
+    page.eval((l) => l.only(false, SQUARE, true));
     expect(isOnly(page)).toBe(false);
     expect(page.eval((l) => l.snapshot()).only).toBe(false);
     // As it was: a closed popover is not drawn.
@@ -1161,11 +1165,11 @@ describe("only the video", () => {
   test("where_the_clip_does_not_go_only_an_ad_is_drawn", async () => {
     const page = await openPage();
     const covered = () => page.dom.root.classList.contains("linea-cover");
-    page.eval((l) => l.only(true, 10, false));
+    page.eval((l) => l.only(true, ROUND, false));
     expect([isOnly(page), covered()]).toEqual([true, true]);
-    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.only(true, ROUND, true));
     expect([isOnly(page), covered()]).toEqual([true, false]);
-    page.eval((l) => (l.only(true, 10, false), l.only(false, 0, false)));
+    page.eval((l) => (l.only(true, ROUND, false), l.only(false, SQUARE, false)));
     expect(covered()).toBe(false);
   });
 
@@ -1173,13 +1177,13 @@ describe("only the video", () => {
     for (const soft of [true, false]) {
       const page = await openPage({}, true, ORIGIN, false, { __LINEA_SOFT: soft });
       const rests = () => page.dom.root.classList.contains("linea-rest");
-      page.eval((l) => (l.only(true, 10, false), l.load(ONE, true, 0, 1)));
+      page.eval((l) => (l.only(true, ROUND, false), l.load(ONE, true, 0, 1)));
       expect(rests()).toBe(false); // its frames are still what says that it is there
       await page.until("its first frame", (s) => s.song?.frame === true);
       expect(rests()).toBe(soft);
-      page.eval((l) => l.only(true, 10, true));
+      page.eval((l) => l.only(true, ROUND, true));
       expect(rests()).toBe(false);
-      page.eval((l) => l.only(true, 10, false));
+      page.eval((l) => l.only(true, ROUND, false));
       expect(rests()).toBe(soft);
       page.eval((l) => l.load(SONG, true, 0, 2));
       expect(rests()).toBe(false); // the next one's
@@ -1190,7 +1194,7 @@ describe("only the video", () => {
     const page = await openPage();
     const { parent } = page.player;
     page.player.remove();
-    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.only(true, ROUND, true));
     expect(page.eval((l) => l.snapshot())).toMatchObject({ only: false, ready: false });
     parent!.append(page.player);
     await page.dom.advance(0);
@@ -1199,7 +1203,7 @@ describe("only the video", () => {
 
   test("what_the_page_undoes_is_done_again_at_the_next_reading", async () => {
     const page = await openPage();
-    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.only(true, ROUND, true));
     page.player.hidePopover();
     page.player.className = "html5-video-player";
     expect(page.eval((l) => l.snapshot()).only).toBe(true);
@@ -1208,7 +1212,7 @@ describe("only the video", () => {
 
   test("it_holds_when_the_page_moves_its_player", async () => {
     const page = await openPage();
-    page.eval((l) => (l.only(true, 10, true), l.load(ONE, true, 0, 1)));
+    page.eval((l) => (l.only(true, ROUND, true), l.load(ONE, true, 0, 1)));
     await page.until("playing", playing);
     const host = page.dom.root.querySelector("ytmusic-player")!;
     const { parent } = host;
@@ -1221,7 +1225,7 @@ describe("only the video", () => {
   test("nothing_shows_until_the_first_new_frame", async () => {
     const page = await openPage();
     const waits = () => page.dom.root.classList.contains("linea-wait");
-    page.eval((l) => (l.only(true, 10, true), l.load(ONE, true, 0, 1)));
+    page.eval((l) => (l.only(true, ROUND, true), l.load(ONE, true, 0, 1)));
     expect(waits()).toBe(true);
     const first = await page.until("a frame", (s) => s.song!.frame);
     expect(playing(first)).toBe(true);
@@ -1317,7 +1321,7 @@ describe("only the video", () => {
 
   test("a_song_with_no_clip_has_no_frame", async () => {
     const page = await openPage();
-    page.eval((l) => (l.only(true, 10, true), l.load(SONG, true, 0, 1)));
+    page.eval((l) => (l.only(true, ROUND, true), l.load(SONG, true, 0, 1)));
     await page.run(5_000);
     expect(page.last()).toMatchObject({ only: true, song: { state: PLAYING, clip: false, frame: false } });
   });
@@ -1395,7 +1399,7 @@ describe("what the page gives", () => {
 
   test.each([false, true])("the_home_goes_on_to_its_end_and_so_does_the_music (a new one: %p)", async (again) => {
     const page = await settled({ silentMs: 0 });
-    page.eval((l) => (l.only(true, 10, true), l.load(ONE, true, 0, 1)));
+    page.eval((l) => (l.only(true, ROUND, true), l.load(ONE, true, 0, 1)));
     await page.until("playing", playing);
     expect(await asked(page, (l) => l.home(again))).toMatchObject({ state: "done", more: true });
     const second = await asked(page, (l) => l.more());
@@ -2116,7 +2120,7 @@ describe("what leaves the page", () => {
 
   test("of_the_account_only_whether_there_is_one", async () => {
     const page = await openPage({ signedIn: true, restorePlays: true, silentMs: 0 });
-    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.only(true, ROUND, true));
     await page.run(3_000);
     page.eval((l) => l.load(ONE, true, 14_000, 1));
     await page.run(12_000);

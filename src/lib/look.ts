@@ -196,6 +196,8 @@ export const PILL = {
   height: 26,
   top: 8,
   fill: "rgba(255,255,255,0.14)",
+  /** Over a clip. */
+  dark: "rgba(20,18,24,0.74)",
   text: "rgba(255,255,255,0.9)",
   textPx: 12,
   weight: 550,

@@ -336,7 +336,7 @@ impl Worker {
             let webview = into.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SHEET_AWAY)?;
             #[cfg(target_os = "linux")]
             {
-                super::native::draw_apart(&webview, 0.0)?;
+                super::native::draw_apart(&webview, super::native::Corners::default())?;
                 linux::watch_loads(&webview, hears)?;
             }
             #[cfg(windows)]

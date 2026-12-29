@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PILL } from "./look";
-import { SYNC_CUE_MS, SYNC_PILL_BAND, shownSyncPill, syncPill, syncPillIsCue, syncPillKind, syncPillLabel, syncPillPercent } from "./syncPill";
+import { type PillInput, pillFace, SYNC_CUE_MS, SYNC_PILL_BAND, shownSyncPill, syncPill, syncPillIsCue, syncPillKind, syncPillLabel, syncPillPercent } from "./syncPill";
 
 describe("syncPill", () => {
   const RUNNING = [{ status: "finding-audio" }, { status: "downloading-audio" }, { status: "preparing", percent: 41.6 }, { status: "transcribing" }] as const;
@@ -100,5 +100,28 @@ describe("the pill's cue", () => {
   test("the_reserved_band_holds_the_pill", () => {
     expect(SYNC_PILL_BAND).toBe(42);
     expect(SYNC_PILL_BAND).toBeGreaterThanOrEqual(PILL.top + PILL.height + 8);
+  });
+});
+
+describe("pillFace", () => {
+  const face = (input: Partial<PillInput>) => pillFace({ lines: ["a line"], synced: true, sync: null, onClip: null, ...input }, "pt-BR");
+  const none = (cause: "stalled" | "not-found", retrying = false) => ({ phase: "none", cause, retrying }) as NonNullable<PillInput["onClip"]>;
+
+  test("over a list it is the sync's pill, and says nothing of lyrics that are not there: the list's screen does", () => {
+    expect(face({ sync: { status: "preparing", percent: 40 } })).toEqual({ text: "Sincronizando", kind: "working", label: "Sincronizando pelo áudio · preparando 40%", percent: 40, cue: false, retry: null });
+    expect(face({ sync: { status: "corrected" } })).toMatchObject({ text: "Sincronizada", kind: "done", cue: true });
+    expect(face({ synced: false, sync: { status: "unavailable", reason: "no-equivalent" } })).toMatchObject({ text: "Esta letra não tem tempo", cue: false });
+    expect(face({ lines: [] })).toBeNull();
+  });
+
+  test("on the clip it says what the list's screen would", () => {
+    const resolving = { phase: "resolving", cause: null, retrying: false } as unknown as NonNullable<PillInput["onClip"]>;
+    expect(face({ lines: [], onClip: resolving })).toMatchObject({ kind: "working", cue: false, retry: null });
+    // Told once: the clip is then left alone.
+    expect(face({ lines: [], onClip: none("not-found") })).toMatchObject({ kind: "plain", cue: true, retry: null });
+    expect(face({ synced: false, sync: { status: "unavailable", reason: "no-equivalent" }, onClip: resolving })).toMatchObject({ text: "Esta letra não tem tempo", cue: true });
+    // It stays, with its button; pressed, the button waits.
+    expect(face({ lines: [], onClip: none("stalled") })).toMatchObject({ kind: "plain", cue: false, retry: "ready" });
+    expect(face({ lines: [], onClip: none("stalled", true) })).toMatchObject({ kind: "working", cue: false, retry: "busy" });
   });
 });

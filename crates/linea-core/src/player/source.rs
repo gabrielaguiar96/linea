@@ -98,6 +98,8 @@ struct Inner {
     last: Option<PlayerReport>,
     /// The last video the page said it of, and whether it has a clip: a new load of the same one starts with it.
     clip: Option<(String, bool)>,
+    /// And its picture's size, as kept.
+    picture: Option<(String, [u32; 2])>,
     /// The last two PLAYING reports read the same position (`STALL_GAP_MS` apart): the content is not
     /// moving, so the clock holds at it instead of running ahead and snapping back at every report. Nor is
     /// it moving while an ad plays over it (`PlayerReport::ad`).
@@ -264,6 +266,7 @@ impl Inner {
             author: None,
             ad: false,
             clip: None,
+            picture: None,
         });
     }
 
@@ -654,6 +657,7 @@ impl Inner {
             },
             ad: self.ad,
             clip: self.clip.as_ref().filter(|(id, _)| self.current_id().as_ref() == Some(id)).map(|&(_, clip)| clip),
+            picture: self.picture.as_ref().filter(|(id, _)| self.current_id().as_ref() == Some(id)).map(|&(_, picture)| picture),
         }
     }
 }
@@ -746,6 +750,7 @@ impl YouTubePlayer {
             queue,
             last: None,
             clip: None,
+            picture: None,
             stalled: false,
             status: PlayerStatus::Idle,
             ad: false,
@@ -1182,6 +1187,9 @@ impl YouTubePlayer {
             inner.ad = report.ad;
             if let Some(clip) = report.clip {
                 inner.clip = Some((report.video_id.clone(), clip));
+            }
+            if let Some(picture) = report.picture {
+                inner.picture = Some((report.video_id.clone(), picture));
             }
             if report.ad {
                 // The rest may be the ad's: the song is where it got to by now, and keeps what is known of it.

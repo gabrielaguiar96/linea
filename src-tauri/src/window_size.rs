@@ -82,6 +82,27 @@ fn kept_in(window: &Window) -> tauri::Result<Option<Frame>> {
     Ok(if places() { window.current_monitor()?.as_ref().and_then(work_area) } else { None })
 }
 
+/// What of the window keeps its place on the desktop as it takes another size, besides its top left corner: its right end
+/// (`right`), or what is `down` px under its top, as the window that gives back the room of an ad ([`ad_room`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Stays {
+    right: bool,
+    down: f64,
+}
+
+impl Stays {
+    /// Where the window that went from `before` to `after` goes for that, before any screen's edge is minded.
+    fn moved(self, before: Frame, after: Frame, unit: f64) -> Frame {
+        Frame { x: after.x + if self.right { before.width - after.width } else { 0.0 }, y: after.y + self.down * unit, ..after }
+    }
+}
+
+/// The page's pixels in the desktop's space.
+fn page_unit(window: &Window) -> tauri::Result<f64> {
+    if cfg!(windows) { window.scale_factor() } else { Ok(1.0) }
+}
+
 /// Every screen there is, each with its scale.
 pub fn screens(window: &Window) -> Vec<Screen> {
     let screen = |monitor: &Monitor| {
@@ -169,7 +190,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(8);
 /// ([`held_to`]). At the end of a way, `way` is the size the window had for it (`Way`): with another by then, the desktop
 /// gave it one meanwhile (a shortcut that tiles, a window manager), and it keeps that.
 #[tauri::command]
-pub async fn resize_window(window: Window, width: f64, height: f64, way: Option<Size>) -> Result<Size, String> {
+pub async fn resize_window(window: Window, width: f64, height: f64, way: Option<Size>, stays: Option<Stays>) -> Result<Size, String> {
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::Before).await;
     if let Some(way) = way {
@@ -179,7 +200,7 @@ pub async fn resize_window(window: Window, width: f64, height: f64, way: Option<
             return Ok(has);
         }
     }
-    let landed = or_whole(&window, resize(&window, Size { width, height }).await);
+    let landed = or_whole(&window, resize(&window, Size { width, height }, stays.unwrap_or_default()).await);
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;
     landed
@@ -219,7 +240,7 @@ async fn land(window: &Window, size: Size, content: Size) -> tauri::Result<(Size
     Ok((landed, if waits { Frame { width: size.width, height: size.height, ..before } } else { window_frame(window)? }))
 }
 
-async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
+async fn resize(window: &Window, size: Size, stays: Stays) -> tauri::Result<Size> {
     let before = window_frame(window)?;
     let on = kept_in(window)?;
     let (landed, after) = land(window, size, size).await?;
@@ -228,7 +249,9 @@ async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     // Asked again: a screen may have come or gone while the size landed.
     let screens: Vec<Frame> = window.available_monitors().unwrap_or_default().iter().filter_map(work_area).collect();
     let now = window.current_monitor().ok().flatten().as_ref().and_then(work_area);
-    if let Some((x, y)) = held_to(before, on, &screens, now).and_then(|(before, area)| pulled_back(before, after, area)) {
+    let wanted = if places() { stays.moved(before, after, page_unit(window)?) } else { after };
+    let held = held_to(before, on, &screens, now).and_then(|(before, area)| pulled_back(before, wanted, area));
+    if let Some((x, y)) = held.or_else(|| (wanted != after).then_some((wanted.x, wanted.y))) {
         window.set_position(desktop_position(x, y))?;
     }
     Ok(landed)
@@ -253,7 +276,7 @@ pub struct Way {
 /// page asks for the exact size at the end (`resize_window`). Past its screen's edge, it says how far the window goes
 /// back on the way, by the resize's own rule (`place_window`), where windows can go back ([`kept_in`]).
 #[tauri::command]
-pub async fn stretch_window(window: Window, content: Size, to: Size) -> Result<Way, String> {
+pub async fn stretch_window(window: Window, content: Size, to: Size, stays: Option<Stays>) -> Result<Way, String> {
     #[cfg(feature = "control")]
     {
         crate::control::hold::pause(crate::control::hold::At::Before).await;
@@ -261,18 +284,19 @@ pub async fn stretch_window(window: Window, content: Size, to: Size) -> Result<W
             return Err("refused".into());
         }
     }
-    let way = or_whole(&window, stretch(&window, content, to).await);
+    let way = or_whole(&window, stretch(&window, content, to, stays.unwrap_or_default()).await);
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;
     way
 }
 
-async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way> {
-    let unit = if cfg!(windows) { window.scale_factor()? } else { 1.0 };
+async fn stretch(window: &Window, content: Size, to: Size, stays: Stays) -> tauri::Result<Way> {
+    let unit = page_unit(window)?;
     let place = window_frame(window)?;
     let sized = |size: Size| Frame { width: size.width * unit, height: size.height * unit, ..place };
     let on = kept_in(window)?;
-    let end = on.and_then(|area| pulled_back(sized(content), sized(to), area)).unwrap_or((place.x, place.y));
+    let goes = if places() { stays.moved(sized(content), sized(to), unit) } else { place };
+    let end = on.and_then(|area| pulled_back(sized(content), Frame { x: goes.x, y: goes.y, ..sized(to) }, area)).unwrap_or((goes.x, goes.y));
     let now = inner(window)?;
     let both = Size { width: now.width.max(to.width), height: now.height.max(to.height) };
     let has = if both.near(now) {
@@ -284,6 +308,88 @@ async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way>
         land(window, both, content).await?.0
     };
     Ok(Way { from: (place.x, place.y), by: (end.0 - place.x, end.1 - place.y), size: taking(has) })
+}
+
+/// The window at `to` in one step, its top `up` px higher (lower, under 0), with the page that plays where it was on the
+/// screen: the room for an ad over and under the clip, or that room given back. As much of `up` as its screen has; on one
+/// with no room for all of the window under it, higher. Where no window goes where it asks to be, none. Answers with how
+/// far up its top really went, in the page's pixels. A border in the person's hand is an error, and nothing changes.
+#[tauri::command]
+pub async fn ad_room(window: Window, to: Size, up: f64) -> Result<f64, String> {
+    room_for_ad(&window, to, up).await.map_err(|error| error.to_string())
+}
+
+async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
+    let unit = page_unit(window)?;
+    let on = kept_in(window)?;
+    let before = window_frame(window)?;
+    let after = Frame { y: before.y - if places() { up * unit } else { 0.0 }, width: to.width * unit, height: to.height * unit, ..before };
+    let after = match on.and_then(|area| pulled_back(before, after, area)) {
+        Some((x, y)) => Frame { x, y, ..after },
+        None => after,
+    };
+    let main = window.clone();
+    crate::ytmusic::on_main(window, move || {
+        if drag(&main).is_some() {
+            return Err(std::io::Error::other("the border is in the person's hand").into());
+        }
+        crate::pointer::program_asks(inner_now(&main)?, to);
+        put_whole(&main, before, after)?;
+        crate::ytmusic::shift_page(&main, (before.x - after.x) / unit, (before.y - after.y) / unit)
+    })?;
+    let asked = Instant::now();
+    while !inner(window)?.near(to) && asked.elapsed() < LANDS_WITHIN {
+        tokio::time::sleep(LOOK_EVERY).await;
+    }
+    Ok((before.y - window_frame(window)?.y) / unit)
+}
+
+/// [`inner`], from the main thread itself.
+fn inner_now(window: &Window) -> tauri::Result<Size> {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        if let Some(surface) = window.gtk_window()?.window() {
+            return Ok(Size { width: surface.width().into(), height: surface.height().into() });
+        }
+    }
+    Ok(Size::from(window.inner_size()?.to_logical::<f64>(window.scale_factor()?)))
+}
+
+/// Place and size in one call to the system, on the main thread: in two, a frame of the window between them would show.
+#[cfg(target_os = "macos")]
+fn put_whole(window: &Window, before: Frame, after: Frame) -> tauri::Result<()> {
+    use objc2_app_kit::NSWindow;
+    // SAFETY: the window's own NSWindow, alive as long as it; this is the main thread.
+    let ns_window = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
+    let mut frame = ns_window.frame();
+    // From its foot up: its top goes by what `after` says of it.
+    let top = frame.origin.y + frame.size.height + (before.y - after.y);
+    frame.origin.x += after.x - before.x;
+    frame.size.width = after.width;
+    frame.size.height = after.height;
+    frame.origin.y = top - after.height;
+    ns_window.setFrame_display(frame, false);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn put_whole(window: &Window, _before: Frame, after: Frame) -> tauri::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+    let (outer, inner) = (window.outer_size()?, window.inner_size()?);
+    let border = |outer: u32, inner: u32| outer.saturating_sub(inner) as i32;
+    let whole = |side: f64| side.round() as i32;
+    let (width, height) = (whole(after.width) + border(outer.width, inner.width), whole(after.height) + border(outer.height, inner.height));
+    // SAFETY: the window's own handle, alive as long as it; this is its thread.
+    let put = unsafe { SetWindowPos(window.hwnd()?.0.cast(), std::ptr::null_mut(), whole(after.x), whole(after.y), width, height, SWP_NOACTIVATE | SWP_NOZORDER) };
+    if put == 0 { Err(std::io::Error::last_os_error().into()) } else { Ok(()) }
+}
+
+/// GTK tells the window manager of both at once.
+#[cfg(target_os = "linux")]
+fn put_whole(window: &Window, _before: Frame, after: Frame) -> tauri::Result<()> {
+    window.set_position(desktop_position(after.x, after.y))?;
+    window.set_size(LogicalSize::new(after.width, after.height))
 }
 
 /// Whether the desktop frames the window by itself (`Desktop::frames`): Linux's alone.
@@ -444,6 +550,30 @@ mod tests {
     }
 
     const SCREEN: Frame = Frame { x: 0.0, y: 25.0, width: 1512.0, height: 900.0 };
+
+    #[test]
+    fn what_stays_of_a_window_that_takes_another_size_is_its_right_end_or_what_is_so_far_down() {
+        let (small, wide) = (frame(300.0, 100.0, 600.0, 600.0), frame(300.0, 100.0, 800.0, 450.0));
+        assert_eq!(Stays::default().moved(small, wide, 1.0), wide);
+        assert_eq!(Stays { right: true, down: 0.0 }.moved(small, wide, 1.0), frame(100.0, 100.0, 800.0, 450.0));
+        assert_eq!(Stays { right: true, down: 0.0 }.moved(wide, small, 1.0), frame(500.0, 100.0, 600.0, 600.0));
+        assert_eq!(Stays { right: false, down: 48.0 }.moved(small, wide, 2.0), frame(300.0, 196.0, 800.0, 450.0), "a page's pixel is two of a 200% screen on Windows");
+        // To the left of its screen's start it does not go.
+        let near = frame(100.0, 100.0, 600.0, 600.0);
+        assert_eq!(pulled_back(near, Stays { right: true, down: 0.0 }.moved(near, frame(100.0, 100.0, 800.0, 450.0), 1.0), SCREEN), Some((0.0, 100.0)));
+    }
+
+    #[test]
+    fn the_room_for_an_ad_is_as_much_over_the_window_as_its_screen_has() {
+        let with_room = |y: f64| {
+            let (before, after) = (frame(100.0, y, 800.0, 450.0), frame(100.0, y - 48.0, 800.0, 647.0));
+            pulled_back(before, after, SCREEN).map_or(after.y, |(_, y)| y)
+        };
+        assert_eq!(with_room(200.0), 152.0);
+        assert_eq!(with_room(45.0), 25.0, "20 px of the 48");
+        assert_eq!(with_room(25.0), 25.0, "none: it grows down alone");
+        assert_eq!(with_room(400.0), 278.0, "no room under it: higher");
+    }
 
     #[test]
     fn a_window_put_back_never_grows_by_its_border() {

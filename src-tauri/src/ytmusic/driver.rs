@@ -120,6 +120,8 @@ pub enum Effect {
     Tell(String),
     /// Move the page there; `None` is out of sight.
     Move(Option<Bounds>),
+    /// The page is drawn with these corners from now on, where it does not round its video itself.
+    Corners([u32; 4]),
     /// The size it has out of sight, from now on.
     Stays(PhysicalSize<u32>),
     /// An address that is not the page's: the person's browser opens it.
@@ -272,8 +274,10 @@ const GOOGLES: [&str; 2] = ["https://consent.youtube.com", "https://accounts.goo
 
 pub struct Driver {
     origin: String,
-    /// The corners the page gives its video, in its px (0: the system rounds the page itself).
-    radius: u32,
+    /// The page rounds its video's corners itself; if not, it is drawn round ([`Effect::Corners`]).
+    rounds: bool,
+    /// Their radii, in its px, as the last place kept has them.
+    corners: [u32; 4],
     page: Page,
     reader: Reader,
     /// The song wanted in the page: the last `Load`, whether it was told or not.
@@ -336,10 +340,11 @@ fn awaited(now: Now) -> bool {
 
 impl Driver {
     /// For the page of `origin` (`https://music.youtube.com`), whose clip goes to no bigger a place than `first`, the first time.
-    pub fn new(origin: &str, radius: u32, first: Rect) -> Self {
+    pub fn new(origin: &str, rounds: bool, first: Rect) -> Self {
         Driver {
             origin: origin.into(),
-            radius,
+            rounds,
+            corners: [super::RADIUS; 4],
             page: Page::None,
             reader: Reader::default(),
             load: None,
@@ -456,8 +461,14 @@ impl Driver {
                 self.kept = kept;
                 self.clip_now = kept.filter(|kept| kept.clip && bounds(kept.rect, now.scale).is_some()).map(|kept| (kept.rect, now.ms));
                 self.gone = kept.is_none().then_some(now.ms);
-                if let Some(Kept { clip, .. }) = kept {
-                    self.wants_clip(clip, &mut fx);
+                if let Some(Kept { clip, corners, .. }) = kept {
+                    let same = std::mem::replace(&mut self.corners, corners) == corners;
+                    if !same && !self.rounds {
+                        fx.push(Effect::Corners(corners));
+                    }
+                    if !self.wants_clip(clip, &mut fx) && !same && self.rounds && self.takes_words() {
+                        fx.push(self.only());
+                    }
                     if clip {
                         self.looked_at(now, &mut fx);
                     }
@@ -714,15 +725,22 @@ impl Driver {
         }
     }
 
-    /// Whether the clip is to be seen, said to the page when it changes.
-    fn wants_clip(&mut self, clip: bool, fx: &mut Vec<Effect>) {
-        if clip != std::mem::replace(&mut self.clip, clip) && matches!(self.page, Page::Ready | Page::Asleep | Page::Called) {
+    /// Whether the clip is to be seen, said to the page when it changes: answers whether it was.
+    fn wants_clip(&mut self, clip: bool, fx: &mut Vec<Effect>) -> bool {
+        let says = clip != std::mem::replace(&mut self.clip, clip) && self.takes_words();
+        if says {
             fx.push(self.only());
         }
+        says
+    }
+
+    /// The page hears what is told to it.
+    fn takes_words(&self) -> bool {
+        matches!(self.page, Page::Ready | Page::Asleep | Page::Called)
     }
 
     fn only(&self) -> Effect {
-        Effect::Tell(format!("only(true, {}, {})", self.radius, self.clip))
+        Effect::Tell(format!("only(true, {:?}, {})", if self.rounds { self.corners } else { [0; 4] }, self.clip))
     }
 
     /// One more tick with nothing of the page's at its address.
@@ -836,8 +854,8 @@ mod tests {
 
     const ORIGIN: &str = "https://music.youtube.com";
     const RECT: Rect = Rect { x: 20.0, y: 50.0, width: 480.0, height: 270.0 };
-    const CLIP: Kept = Kept { rect: RECT, clip: true };
-    const COVER: Kept = Kept { rect: RECT, clip: false };
+    const CLIP: Kept = Kept { rect: RECT, clip: true, corners: [10; 4] };
+    const COVER: Kept = Kept { rect: RECT, clip: false, corners: [10; 4] };
 
     struct Rig {
         driver: Driver,
@@ -846,7 +864,7 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            let mut rig = Rig { driver: Driver::new(ORIGIN, 10, RECT), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, scale: 1.0 } };
+            let mut rig = Rig { driver: Driver::new(ORIGIN, true, RECT), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, scale: 1.0 } };
             assert_eq!(rig.on(Event::Rescaled), [Effect::Stays(PhysicalSize::new(480, 270))]);
             rig
         }
@@ -1101,7 +1119,7 @@ mod tests {
         // Loading: nothing of it is ready, or its script is not there yet.
         assert_eq!(rig.reads(Some(Snapshot { ready: false, only: false, ..idle() })), []);
         assert_eq!(rig.reads(None), []);
-        assert_eq!(rig.reads(Some(Snapshot { only: false, ..idle() })), [tell("only(true, 10, true)"), Effect::Ready(3)]);
+        assert_eq!(rig.reads(Some(Snapshot { only: false, ..idle() })), [tell("only(true, [10, 10, 10, 10], true)"), Effect::Ready(3)]);
     }
 
     #[test]
@@ -1149,11 +1167,11 @@ mod tests {
     #[test]
     fn the_page_is_never_smaller_than_the_clip_will_be_as_a_song_is_loaded() {
         let first = Rect { x: 0.0, y: 0.0, width: 960.0, height: 530.0 };
-        let clip = |width: f64, height: f64| Event::Place(Some(Kept { rect: Rect { width, height, ..RECT }, clip: true }));
+        let clip = |width: f64, height: f64| Event::Place(Some(Kept { rect: Rect { width, height, ..RECT }, ..CLIP }));
         let stays = |width, height| Effect::Stays(PhysicalSize::new(width, height));
         for (scale, px) in [(1.0, 1), (2.0, 2)] {
             let mut rig = Rig::new();
-            rig.driver = Driver::new(ORIGIN, 10, first);
+            rig.driver = Driver::new(ORIGIN, true, first);
             rig.now.scale = scale;
             // The first song: the page opens at that size, whatever asks for it.
             assert_eq!(rig.awaited(1), [stays(960 * px, 530 * px), Effect::Open]);
@@ -1180,13 +1198,25 @@ mod tests {
     fn over_the_cover_only_an_ad_is_seen_and_the_page_draws_nothing_else() {
         let mut rig = Rig::playing();
         rig.on(Event::Place(Some(CLIP)));
-        assert_eq!(rig.on(Event::Place(Some(COVER))), [Effect::Move(None), tell("only(true, 10, false)")], "the song has a clip, and it is not wanted");
+        assert_eq!(rig.on(Event::Place(Some(COVER))), [Effect::Move(None), tell("only(true, [10, 10, 10, 10], false)")], "the song has a clip, and it is not wanted");
         assert_eq!(rig.on(Event::Place(None)), []);
         assert_eq!(rig.on(Event::Place(Some(COVER))), []);
         let there = Bounds { x: 20, y: 50, width: 480, height: 270 };
         assert!(rig.reads(with(|_, song| song.ad = true)).contains(&Effect::Move(Some(there))));
         assert!(rig.reads(Some(snapshot())).contains(&Effect::Move(None)));
-        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, 10, true)")]);
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, [10, 10, 10, 10], true)")]);
+    }
+
+    #[test]
+    fn the_videos_corners_are_its_places_own() {
+        let mut rig = Rig::ready();
+        rig.on(Event::Place(Some(CLIP)));
+        let whole = Kept { corners: [18, 18, 0, 0], ..CLIP };
+        assert_eq!(rig.on(Event::Place(Some(whole))), [tell("only(true, [18, 18, 0, 0], true)")]);
+        assert_eq!(rig.on(Event::Place(Some(whole))), []);
+        // Where the page is drawn round, it is not told.
+        rig.driver.rounds = false;
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Corners([10; 4])]);
     }
 
     #[test]
@@ -1197,14 +1227,14 @@ mod tests {
         // From one form to another.
         assert_eq!(rig.on(Event::Place(None)), [Effect::Move(None)]);
         rig.now.ms += AT_REST_MS - 1;
-        assert!(!rig.on(Event::Tick).contains(&tell("only(true, 10, false)")));
+        assert!(!rig.on(Event::Tick).contains(&tell("only(true, [10, 10, 10, 10], false)")));
         assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there))]);
         // To the bar, and back.
         rig.on(Event::Place(None));
         rig.now.ms += AT_REST_MS;
-        assert!(rig.on(Event::Tick).contains(&tell("only(true, 10, false)")));
-        assert!(!rig.on(Event::Tick).contains(&tell("only(true, 10, false)")), "once");
-        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, 10, true)")]);
+        assert!(rig.on(Event::Tick).contains(&tell("only(true, [10, 10, 10, 10], false)")));
+        assert!(!rig.on(Event::Tick).contains(&tell("only(true, [10, 10, 10, 10], false)")), "once");
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, [10, 10, 10, 10], true)")]);
     }
 
     #[test]
@@ -1864,7 +1894,7 @@ mod tests {
         rig.on(Event::Seen);
         leave(&mut rig);
         let after: Vec<_> = (0..2 * WAKES).flat_map(|_| rig.tick()).filter(|fx| !matches!(fx, Effect::Read(_))).collect();
-        assert_eq!(after, [tell("only(true, 10, false)"), Effect::Close], "it may still wake up, and nobody sees its clip");
+        assert_eq!(after, [tell("only(true, [10, 10, 10, 10], false)"), Effect::Close], "it may still wake up, and nobody sees its clip");
         let mut rig = Rig::playing();
         leave(&mut rig);
         assert_eq!(rig.document("https://ads.example/offer"), [Effect::Close], "nobody followed it");

@@ -19,6 +19,7 @@
     "title": "Linea player one",
     "author": "Linea E2E",
     "clip": true,
+    "picture": [1920, 1080],
     "frame": true
   },
   "again": null,

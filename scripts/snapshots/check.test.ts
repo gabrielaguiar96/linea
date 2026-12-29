@@ -628,18 +628,22 @@ describe("nenhuma faixa vazia grande", () => {
       ...hugging,
       layout: "column" as const,
       width: 600,
-      height: 741,
-      top: { x: 20, y: 48, width: 560, height: 315 },
-      foot: { x: 0, y: 606, width: 600, height: 135 },
-      panel: { x: 0, y: 363, width: 600, height: 243 },
+      height: 716,
+      top: { x: 0, y: 0, width: 600, height: 338 },
+      foot: { x: 0, y: 581, width: 600, height: 135 },
+      panel: { x: 0, y: 338, width: 600, height: 243 },
       scroller: null,
       pill: null,
     };
     expect(emptyBandFailures(column, 15)).toEqual([]);
     expect(emptyBandFailures({ ...column, panel: { ...column.panel, height: column.panel.height - CLIP_COLUMN.end } }, 15)).toEqual([]);
     expect(emptyBandFailures({ ...column, panel: { ...column.panel, height: column.panel.height - 30 } }, 15)).toEqual(["empty band: 30 px between the lyrics and the block (at most 12)"]);
-    expect(emptyBandFailures({ ...column, height: 800 }, 15)).toEqual(["empty band: 59 px between the block and the window's foot (want 0)"]);
-    expect(emptyBandFailures({ ...column, top: { x: 60, y: 48, width: 480, height: 270 } }, 15)).toEqual(["empty band: 60 px at the video's left (at most 20)", "empty band: 60 px at the video's right (at most 20)", "empty band: 45 px between the video and the lyrics (want 0)"]);
+    expect(emptyBandFailures({ ...column, height: 800 }, 15)).toEqual(["empty band: 84 px between the block and the window's foot (want 0)"]);
+    expect(emptyBandFailures({ ...column, top: { x: 60, y: 0, width: 480, height: 270 } }, 15)).toEqual(["empty band: 60 px at the video's left (at most 0)", "empty band: 60 px at the video's right (at most 0)", "empty band: 68 px between the video and the lyrics (want 0)"]);
+    // In an ad the bar has its own place over the video.
+    const down = (box: { x: number; y: number; width: number; height: number }) => ({ ...box, y: box.y + 48 });
+    expect(emptyBandFailures({ ...column, height: 764, top: down(column.top), foot: down(column.foot), panel: down(column.panel) }, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, layout: "over", panel: null }, 15)).toEqual([]);
   });
 
   test("beside_the_video_its_sides_are_the_drawn_margin_too", () => {

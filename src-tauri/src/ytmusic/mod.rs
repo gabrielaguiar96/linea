@@ -103,7 +103,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] corners: Arc::new([const { std::sync::atomic::AtomicU32::new(RADIUS) }; 4]), #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, cfg!(not(target_os = "linux")), first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -204,13 +204,11 @@ fn value_of(answer: &str, most: usize) -> Option<Value> {
 }
 
 /// The number of the page whose webview has this `label`; `None` for a webview that is no page.
-#[cfg(any(test, feature = "control", target_os = "macos"))]
 fn number_of(label: &str) -> Option<u64> {
     label.strip_prefix(LABEL)?.parse().ok()
 }
 
 /// The page's webview now. One that closes may be there for a moment more.
-#[cfg(feature = "control")]
 pub fn page(app: &AppHandle) -> Option<Webview> {
     app.webviews().into_iter().filter_map(|(label, page)| Some((number_of(&label)?, page))).max_by_key(|(number, _)| *number).map(|(_, page)| page)
 }
@@ -227,6 +225,9 @@ struct Worker {
     times: Times,
     /// The page's, out of sight ([`Effect::Stays`]).
     size: PhysicalSize<u32>,
+    /// The radii it is drawn with ([`Effect::Corners`]).
+    #[cfg(target_os = "linux")]
+    corners: native::Corners,
     scale: f64,
     audio: Audio,
     sheet: account::Sheet,
@@ -428,6 +429,18 @@ impl Worker {
                     tracing::warn!(%error, "the YouTube Music page did not move");
                 }
             }
+            #[cfg(target_os = "linux")]
+            Effect::Corners(corners) => {
+                for (now, corner) in self.corners.iter().zip(corners) {
+                    now.store(corner, Ordering::Relaxed);
+                }
+                if let Some(page) = &self.page {
+                    let _ = page.with_webview(|page| gtk::prelude::WidgetExt::queue_draw(&page.inner()));
+                }
+            }
+            // It rounds itself.
+            #[cfg(not(target_os = "linux"))]
+            Effect::Corners(_) => {}
             Effect::Stays(size) => {
                 self.size = size;
                 if let Some(Err(error)) = self.page.as_ref().filter(|_| !self.engine.video_seen()).map(|page| page.set_bounds(self.rect_at(None))) {
@@ -535,7 +548,7 @@ impl Worker {
             page.with_webview(|page| crate::pointer::border::lets_drag(&page.inner()))?;
             #[cfg(feature = "control")]
             crate::player::window::allow_popups_without_gesture(&page);
-            native::draw_apart(&page, f64::from(RADIUS))?;
+            native::draw_apart(&page, self.corners.clone())?;
         }
         self.page = Some(page);
         Ok(())
@@ -543,10 +556,22 @@ impl Worker {
 }
 
 /// `does` in one turn of the window's thread, and what came of it.
-fn on_main<T: Send + 'static>(window: &tauri::Window, does: impl FnOnce() -> tauri::Result<T> + Send + 'static) -> tauri::Result<T> {
+pub fn on_main<T: Send + 'static>(window: &tauri::Window, does: impl FnOnce() -> tauri::Result<T> + Send + 'static) -> tauri::Result<T> {
     let (tx, done) = std::sync::mpsc::channel();
     window.run_on_main_thread(move || drop(tx.send(does())))?;
     done.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?
+}
+
+/// The page moved by this much in the window, in Linea's own pixels, if it is seen: the window's corner goes the other way in
+/// the same turn (`window_size::ad_room`), and the clip stays on the screen. On the main thread. Linea's screen says the same
+/// place a moment later ([`Engine::place`]), and from then on it is that one's.
+pub fn shift_page(window: &tauri::Window, right: f64, down: f64) -> tauri::Result<()> {
+    let app = window.app_handle();
+    let seen = app.state::<AppContext>().engine.as_ref().is_some_and(Engine::video_seen);
+    let Some(page) = page(app).filter(|_| seen) else { return Ok(()) };
+    let scale = window.scale_factor()?;
+    let at = page.position()?;
+    page.set_position(PhysicalPosition::new(at.x + (right * scale).round() as i32, at.y + (down * scale).round() as i32))
 }
 
 /// Where the clip goes before Linea's screen has had a place for it: the whole window it is seen in, at its last size or

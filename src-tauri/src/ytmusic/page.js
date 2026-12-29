@@ -12,7 +12,7 @@
 //   volume(percent)                  how loud whatever it plays is, 0 (mute) to 100, from now on; `snapshot().volume` says
 //                                    `{ told, now }`: another `now` is of somebody who changed it here
 //   prepare(id)                      the song that comes next: its `load` then finds it ready. Nothing is heard nor seen of it
-//   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
+//   only(on, corners, clip)          nothing but the video, with its four corners' radii in px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
 //   radio(id) open(id) pairs(ids)    a song's radio; the songs of an album, playlist or mix; songs with their clips
@@ -81,6 +81,7 @@ const see = () => {
     status: (playabilityStatus && playabilityStatus.status) || null,
     about: (videoDetails && videoDetails.videoId) || null,
     clip: videoDetails ? videoDetails.musicVideoType !== NO_CLIP : null,
+    picture: video && video.videoWidth > 0 ? [video.videoWidth, video.videoHeight] : null,
     frames: video && video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : null,
     cut: Boolean(video && video.error),
     ad: p && p.classList.contains("ad-showing") ? { playing: Boolean(video && !video.paused), ready: Boolean(video && video.readyState >= COULD_PLAY), timeS: number(video && video.currentTime) } : null,
@@ -571,15 +572,15 @@ window.__linea = {
    *  given which one it has ready. */
   prepare: (id) => void ask("preloadVideoByPlayerVars", { videoId: id }),
 
-  only(on, radius, clip) {
+  only(on, corners, clip) {
     isolates = on;
     clipGoes = on && clip;
     keepOnly();
     root().classList.toggle("linea-video", on);
     root().classList.toggle("linea-cover", on && !clip);
     rest();
-    root().classList.toggle("linea-round", on && radius > 0);
-    root().style.setProperty("--linea-radius", `${radius}px`);
+    root().classList.toggle("linea-round", on && corners.some((radius) => radius > 0));
+    root().style.setProperty("--linea-radius", corners.map((radius) => `${radius}px`).join(" "));
     const p = player();
     if (on) return isolate();
     // As it was: a popover that is not open is not drawn at all.

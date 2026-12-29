@@ -27,6 +27,7 @@ export interface Song {
   title: string | null;
   author: string | null;
   clip: boolean | null;
+  picture: [number, number] | null;
   frame: boolean;
 }
 
@@ -101,7 +102,7 @@ export interface Linea {
   volume: (percent: number) => void;
   prepare: (id: string) => void;
   audio: (load: number, n: number, at: number | null, most: number, pieces: number) => Heard | null;
-  only: (on: boolean, radius: number, clip: boolean) => void;
+  only: (on: boolean, corners: [number, number, number, number], clip: boolean) => void;
   home: (again: boolean) => number;
   more: () => number;
   radio: (id: string) => number;

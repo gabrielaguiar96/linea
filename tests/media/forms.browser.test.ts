@@ -17,7 +17,7 @@ const SHOTS = process.env.LINEA_FORMS_SHOTS;
 const FRAME_MS = 1000 / 60;
 setDefaultTimeout(120_000);
 
-const FORMS = { column: [600, 600], wide: [960, 600], clipColumn: [600, 741], youtube: [960, 530], bar: [600, 80] } as const;
+const FORMS = { column: [600, 600], wide: [960, 600], clipColumn: [600, 716], immersive: [800, 450], youtube: [960, 530], bar: [600, 80] } as const;
 type Form = keyof typeof FORMS;
 
 /** The page's clock is the test's: `__step(ms)` is one frame, for the code's frames and for the CSS's transitions. */
@@ -70,8 +70,9 @@ const CLOCK = `(() => {
       dots: [...line.querySelectorAll(".instr")].map((e) => box(e.getBoundingClientRect())),
       aux: [...line.querySelectorAll("[data-aux]")].map((e) => ({ seen: seen(e), cut: e.querySelectorAll(".row").length, rows: rows(e) })),
     }));
+    const caption = [...document.querySelectorAll(".caption > .line, .caption > .next")].map((e) => ({ next: e.matches(".next"), seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
     const bar = [...document.querySelectorAll(".bar-line")].map((e) => ({ seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
-    return { moving: document.querySelector("[data-form-moving]") !== null, size: [playing.width, playing.height], lines, bar };
+    return { moving: document.querySelector("[data-form-moving]") !== null, size: [playing.width, playing.height], lines, bar, caption };
   };
 })()`;
 
@@ -92,6 +93,8 @@ interface Frame {
   size: [number, number];
   lines: Line[];
   bar: { seen: number; rows: Row[]; dots: Rect[] }[];
+  /** The two lines on the clip. */
+  caption: { next: boolean; seen: number; rows: Row[]; dots: Rect[] }[];
 }
 
 describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", () => {
@@ -159,6 +162,16 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
     ["bar", "clipColumn"],
     ["clipColumn", "column", { after: 12, then: "clipColumn" }],
     ["clipColumn", "column"],
+    // And with the lyrics on it, two lines of their own: the same, and from one to the other.
+    ["column", "immersive"],
+    ["immersive", "clipColumn"],
+    ["clipColumn", "immersive"],
+    ["immersive", "youtube"],
+    ["youtube", "immersive"],
+    ["immersive", "bar"],
+    ["bar", "immersive"],
+    ["immersive", "column", { after: 12, then: "immersive" }],
+    ["immersive", "column"],
   ];
 
   test.concurrent.each(["playing-words", "playing-instrumental", "playing-aux"])("%s", async (fixture) => {
@@ -193,6 +206,7 @@ function faults(frames: Frame[], turned: boolean): string[] {
       line.aux.forEach((aux, k) => aux.rows.forEach((row, n) => put(`${line.id} aux ${k} row ${n}`, row, row[4])));
     }
     frame.bar.forEach((line, k) => [...line.rows, ...line.dots].forEach((box) => put(line.dots.length > 0 ? "bar dots" : `bar ${frame.bar.length - k}`, box, line.seen)));
+    for (const line of frame.caption) [...line.rows, ...line.dots].forEach((box, n) => put(`caption ${line.next ? "next" : "current"} row ${n}`, box, line.seen));
     return all;
   };
   const before = frames.map(places);

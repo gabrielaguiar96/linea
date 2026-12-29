@@ -122,6 +122,8 @@ export interface WirePlayer {
   ad: boolean;
   /** The page says whether the current item has a clip, or only its art; absent until it does. */
   clip?: boolean;
+  /** The width and the height of its picture; absent until the page has it. */
+  picture?: [number, number];
 }
 
 /** 0 (mute) to 100, or "unasked": it can be changed, and the system tells it once the person, using it, lets it. */
