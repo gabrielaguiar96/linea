@@ -3570,6 +3570,19 @@ fn a_search_that_failed_is_made_again_later_and_a_late_answer_is_dropped() {
 }
 
 #[test]
+fn a_song_whose_search_never_answers_does_not_hold_the_others() {
+    let rig = playing_lone(&["a", "b"]);
+    let mut asked = Vec::new();
+    for tries in 1..=4 {
+        let search = rig.player.take_pair_search().unwrap();
+        rig.player.pair_found(search.id, if search.video_id == "a" { Err(()) } else { Ok(None) });
+        asked.push(search.video_id);
+        rig.at(T + tries * RADIO_RETRY_MS);
+    }
+    assert_eq!(asked, ["a", "b", "a", "a"]);
+}
+
+#[test]
 fn a_clip_the_search_found_never_changes_what_plays_and_a_press_does() {
     let rig = playing_lone(&["a", "b"]);
     rig.player.set_recording(ResultKind::Video);

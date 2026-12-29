@@ -1106,7 +1106,7 @@ impl YouTubePlayer {
     /// [`PAIR_SEARCH_AHEAD`] after it, one at a time, each once, and never while the current one is on its way. The app asks
     /// this at every tick it asks [`take_pairs_request`](Self::take_pairs_request) at, and answers with
     /// [`pair_found`](Self::pair_found) and the search's `id`, an `Err` included. After no answer there is none for
-    /// [`RADIO_RETRY_MS`], and then the same one again.
+    /// [`RADIO_RETRY_MS`], and then that one waits for the others: one that never answers does not hold them.
     pub fn take_pair_search(&self) -> Option<PairSearch> {
         self.step(|inner, fx| {
             if !inner.shown || !inner.frame_ready || inner.status == PlayerStatus::Loading {
@@ -1128,7 +1128,9 @@ impl YouTubePlayer {
             if inner.search.as_ref().is_some_and(|asked| asked.retry_at_ms.is_none_or(|at_ms| fx.now < at_ms)) {
                 return None;
             }
-            let (video_id, title, artist) = near.into_iter().find_map(|video_id| match inner.alone.get(&video_id)? {
+            let failed = inner.search.as_ref().map(|asked| asked.video_id.clone());
+            let (again, others): (Vec<String>, Vec<String>) = near.into_iter().partition(|video_id| Some(video_id) == failed.as_ref());
+            let (video_id, title, artist) = others.into_iter().chain(again).find_map(|video_id| match inner.alone.get(&video_id)? {
                 Alone::Named { title, artist } => Some((video_id, title.clone(), artist.clone())),
                 Alone::Unsaid | Alone::Searched(_) => None,
             })?;

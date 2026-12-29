@@ -264,9 +264,10 @@ person wrote for the video, only correct their timing.
     of Music | Video does (`player_recording`).
   - What YouTube Music says of the two stands. Only of a song it **said** it has none of does its public search decide
     (`take_pair_search`, `YouTubeMusic::other_recording`, no account, never through the page), by one rule
-    (`crates/linea-core/src/youtube/recording.rs`): the one official video (`OMV`, no upload else) with the same artists, the same
-    name with no other word on the recording ("(Live)", "(lyrics)") and a length within 1 s (`SAME_LENGTH_MS`, which has the measurement:
-    with no map the two are taken to start together). With none, or two, the song stays alone; a clip finds its song by the same
+    (`crates/linea-core/src/youtube/recording.rs`): the song's only official video (`OMV`, no upload else), whichever of the
+    two asks, with the same artists, the same name with no other word on the recording ("(Live)", "(lyrics)") and a length
+    within 1 s (`SAME_LENGTH_MS`, which has the measurement: with no map the two are taken to start together). With none, or
+    two, the song stays alone; a clip finds its song by the same
     rule. It is asked for the current song and the 3 after it, one at a time, once each, never while a song is on its way; no
     answer is not "there is none", and is asked again later.
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by

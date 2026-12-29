@@ -1082,6 +1082,7 @@ fn with_two_that_could_be_it_there_is_none() {
     let (song, one, other) = (("ATV", "greedy", "Tate McRae", "2:12"), ("OMV", "greedy", "Tate McRae", "2:12"), ("OMV", "greedy", "Tate McRae", "2:13"));
     assert_eq!(other_of_the_first(&[song, one]), Some(1));
     assert_eq!(other_of_the_first(&[song, one, other]), None);
+    assert_eq!([other_of_the_first(&[one, song, other]), other_of_the_first(&[other, song, one])], [None; 2], "whichever asks");
     assert_eq!(other_of_the_first(&[song, one, ("OMV", "greedy", "Tate McRae", "2:27")]), Some(1), "that one could not");
 }
 

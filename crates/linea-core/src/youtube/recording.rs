@@ -3,20 +3,26 @@
 use std::collections::HashMap;
 
 use super::music::Details;
-use super::{Pair, SAME_LENGTH_MS};
+use super::{Pair, ResultKind, SAME_LENGTH_MS};
 use crate::artist::{credits_another, same_artist};
 use crate::guests::plain_guests;
 use crate::track_normalization::{is_clip_label, remove_segments, split_artist_title_parts, BRACKETS};
 
 /// The one of `described` that is the other recording of `video_id`: of the other kind, a song's official video or an
-/// official video's song, by the same artists, under the same name and as long. With two that could be it there is none:
-/// two videos of a song, under one name and 1 s apart, started 1.4 s apart (measured), and nothing says which is the clip.
+/// official video's song, by the same artists, under the same name and as long. With two that could be it there is none, and
+/// whichever of the two asks, the song has that official video alone: two videos of a song, under one name and 1 s apart,
+/// started 1.4 s apart (measured), and nothing says which is the clip.
 pub(super) fn other_of(video_id: &str, described: &HashMap<String, Details>) -> Option<Pair> {
     let own = described.get(video_id)?;
     let own_kind = own.official?;
     let others = described.iter().filter_map(|(id, other)| Some((id, other, other.official.filter(|kind| *kind != own_kind)?)));
     let mut same = others.filter(|(_, other, _)| same_recording(own, other));
     let (id, other, kind) = same.next().filter(|_| same.next().is_none())?;
+    let song = if kind == ResultKind::Song { other } else { own };
+    let videos = described.values().filter(|one| one.official == Some(ResultKind::Video) && same_recording(song, one)).count();
+    if videos != 1 {
+        return None;
+    }
     Some(Pair { video_id: id.clone(), kind, duration_ms: Some(other.duration_ms), thumbnail_url: other.thumbnail_url.clone(), segments: Vec::new() })
 }
 
