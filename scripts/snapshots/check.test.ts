@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { CLIP_COLUMN } from "../../src/player/columnClip";
 import {
   emptyBandFailures,
   type Box,
@@ -635,6 +636,8 @@ describe("nenhuma faixa vazia grande", () => {
       pill: null,
     };
     expect(emptyBandFailures(column, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, panel: { ...column.panel, height: column.panel.height - CLIP_COLUMN.end } }, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, panel: { ...column.panel, height: column.panel.height - 30 } }, 15)).toEqual(["empty band: 30 px between the lyrics and the block (at most 12)"]);
     expect(emptyBandFailures({ ...column, height: 800 }, 15)).toEqual(["empty band: 59 px between the block and the window's foot (want 0)"]);
     expect(emptyBandFailures({ ...column, top: { x: 60, y: 48, width: 480, height: 270 } }, 15)).toEqual(["empty band: 60 px at the video's left (at most 20)", "empty band: 60 px at the video's right (at most 20)", "empty band: 45 px between the video and the lyrics (want 0)"]);
   });

@@ -304,11 +304,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await ctlOk("click", "[data-action=home]");
       await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
     };
-    // The song as a song, with its cover: one column with the clip has a size of its own (`columnClip.ts`).
+    // A song, with its cover: one column with the clip has a size of its own (`columnClip.ts`).
     await ctlOk("player", "clear");
-    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000", "--song", "--thumbnail", `${process.env.LINEA_INNERTUBE_URL}/yt3/lineasong01=w544-h544-l90-rj`);
+    await ctlOk("player", "add", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song", "--thumbnail", `${process.env.LINEA_INNERTUBE_URL}/yt3/lineasong01=w544-h544-l90-rj`);
     await ctlOk("player", "play", "0");
-    await plays("lineaplay01");
+    await plays("lineasong01");
     await until("the cover", async () => (await surface()) === "wide");
     // A border dragged before the way there or back is no size of the next screen's: that one takes its own.
     await home();

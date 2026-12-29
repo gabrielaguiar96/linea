@@ -1470,8 +1470,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
   test("a_refused_song_says_so_in_the_videos_place_and_tries_again", async () => {
     await reset();
     await play("linearefusx", "lineaplay01");
-    const { title, channel } = PAGE_CATALOG.videos.find((v) => v.videoId === "linearefusx")!;
-    await ctlOk("player", "add", "--id", "linearefusx", "--title", title, "--channel", channel, "--duration", "20000", "--song", "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`);
+    await add("linearefuso");
     expect(await playerIs("failed")).toBe(true);
     await showTheClip();
     const now = await state();

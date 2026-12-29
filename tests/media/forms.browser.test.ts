@@ -40,6 +40,8 @@ const CLOCK = `(() => {
       if (animation.__at >= animation.effect.getComputedTiming().endTime) animation.finish(); else animation.currentTime = animation.__at;
     }
     await window.__painted();
+    // One that began as this frame was laid out (a ResizeObserver) ran by the browser's own clock since.
+    for (const animation of document.getAnimations()) if (animation.__at === undefined) { animation.pause(); animation.currentTime = animation.__at = 0; }
     return window.__read();
   };
   const seen = (el) => { let all = 1; for (let e = el; e instanceof Element; e = e.parentElement) all *= Number(getComputedStyle(e).opacity); return getComputedStyle(el).visibility === "hidden" ? 0 : all; };

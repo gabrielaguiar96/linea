@@ -21,6 +21,7 @@
     { "videoId": "lineagone01", "title": "Linea removed", "channel": "Linea E2E", "durationS": 20, "bad": "removed" },
     { "videoId": "linearefus2", "title": "Linea refused twice", "channel": "Linea E2E", "durationS": 20, "refusals": 2 },
     { "videoId": "linearefusx", "title": "Linea always refused", "channel": "Linea E2E", "durationS": 20, "refusals": 1000000 },
+    { "videoId": "linearefuso", "title": "Linea song always refused", "channel": "Linea Refused", "durationS": 20, "kind": "song", "refusals": 1000000 },
     { "videoId": "lineastuck1", "title": "Linea never starts", "channel": "Linea E2E", "durationS": 20, "stuck": true },
     { "videoId": "lineasings1", "title": "Linea sync fixture", "channel": "Linea Sync", "durationS": 44, "sings": true },
     { "videoId": "lineasings2", "title": "Linea sync after an ad", "channel": "Linea Sync", "durationS": 44, "sings": true, "adBeforeS": [3] },

@@ -1,6 +1,7 @@
 // The measurement the gallery runs on each shot. Pure: the browser side (`measure.ts`) only reads boxes
 // and pixels; the verdicts live here, in CSS pixels and 0-255 channels, and are tested without a browser.
-// Imports only `src/lib/contrast.ts` (never the lens), so the lens can go without touching this.
+// Imports nothing of the lens, which can go without touching this.
+import { CLIP_COLUMN } from "../../src/player/columnClip";
 import { type RGB, contrastRatio, over, relativeLuminance } from "../../src/lib/contrast";
 import { STRINGS } from "../../src/lib/i18n";
 import { AUX, type AuxRole, BACKDROP_LOOKS, type BackdropLookName, type ContrastRole, type Floor, FADED_OUT, LIST, LYRICS, type LitRole, NEXT_SLACK, fadeAlpha } from "../../src/lib/look";
@@ -329,8 +330,10 @@ export function emptyBandFailures(boxes: PlayerBoxes, pillTop: number): string[]
   if (layout === "column") {
     band("at the video's left", top.x, EMPTY_SIDE_COLUMN);
     band("at the video's right", boxes.width - top.x - top.width, EMPTY_SIDE_COLUMN);
-    const meets: [string, number, number][] = [["the bar and the video", bar, top.y], ["the video and the lyrics", top.y + top.height, panel.y], ["the lyrics and the block", panel.y + panel.height, foot.y], ["the block and the window's foot", foot.y + foot.height, boxes.height]];
+    const meets: [string, number, number][] = [["the bar and the video", bar, top.y], ["the video and the lyrics", top.y + top.height, panel.y], ["the block and the window's foot", foot.y + foot.height, boxes.height]];
     for (const [between, end, start] of meets) if (Math.abs(start - end) > EDGE_TOLERANCE) out.push(`empty band: ${round(start - end)} px between ${between} (want 0)`);
+    // The lists end as far over the title as the lines do, whose box goes on to it.
+    band("between the lyrics and the block", foot.y - panel.y - panel.height, CLIP_COLUMN.end);
     return out;
   }
   band("over the content", top.y - bar, most);
