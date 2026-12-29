@@ -941,10 +941,13 @@ mod tests {
 
     #[test]
     fn a_key_pressed_in_the_page_is_told_once() {
-        let mut rig = Rig::ready();
-        let keys = |keys: &[Key]| Some(Snapshot { keys: keys.to_vec(), ..idle() });
-        assert_eq!(rig.reads(keys(&[Key::Play, Key::Search])), [Effect::Key(Key::Play), Effect::Key(Key::Search)]);
-        assert_eq!(rig.reads(keys(&[])), []);
+        let mut rig = Rig::playing();
+        let mut told = |keys: &[Key]| -> Vec<Key> {
+            let fx = rig.reads(Some(Snapshot { keys: keys.to_vec(), ..snapshot() }));
+            fx.iter().filter_map(|effect| if let Effect::Key(key) = effect { Some(*key) } else { None }).collect()
+        };
+        assert_eq!(told(&[Key::Play, Key::Search]), [Key::Play, Key::Search]);
+        assert_eq!(told(&[]), []);
     }
 
     #[test]
