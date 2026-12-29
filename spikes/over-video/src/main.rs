@@ -233,6 +233,9 @@ impl Probe {
                     let took = Instant::now();
                     // Linea's own background first, then the ad's page over it, in the place an ad has today.
                     self.ask(&self.linea, "window.controls.over(false, false)");
+                    while self.ask(&self.linea, "window.controls.drawn()") != json!(true) {
+                        sleep(2);
+                    }
                     self.ask(&self.page, "window.page.ad(true)");
                     put(&self.page, place_of(self.size.0, self.size.1));
                     self.raise(&self.page);

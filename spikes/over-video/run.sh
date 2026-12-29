@@ -27,6 +27,8 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 for round in $(seq "${OV_ROUNDS:-2}"); do
   for mode in ${OV_MODES:-hoje cheio a b}; do
+    # One thing at a time on a person's Mac: the app's own tests come first.
+    while [ "$(uname -s)" = Darwin ] && pgrep -f linea-watch > /dev/null; do sleep 2; done
     to="$OUT/$mode-$round"
     parts="${OV_PARTS:-points,fps,cost,resize,form,ad,busy}"
     [ "$round" = 1 ] || parts=cost

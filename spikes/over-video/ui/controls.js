@@ -59,6 +59,7 @@ window.lineaControls = (host, how) => {
   };
   requestAnimationFrame(frame);
   const all = $(".all");
+  let drawn = true;
   return {
     root,
     ticks: () => ({ ...ticks }),
@@ -67,7 +68,11 @@ window.lineaControls = (host, how) => {
       $(".bg").style.transition = slow ? "opacity .3s" : "none";
       all.classList.toggle("over", yes);
       all.classList.toggle("around", !yes);
+      drawn = false;
+      requestAnimationFrame(() => requestAnimationFrame(() => (drawn = true)));
     },
+    /** What `over` last changed was drawn. */
+    drawn: () => drawn,
     /** What of the controls is under a point of the page. */
     at: (x, y) => {
       const one = root.elementFromPoint(x, y);
