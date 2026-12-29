@@ -17,7 +17,8 @@ const state = async () => (await ctl("state")) as State;
 const press = async (action: string, text: RegExp) => {
   const said = await until(`the Home's ${action}`, async () => ((await ctl("eval", "document.querySelector('[data-home-invite=update]')?.innerText ?? ''")) as { value: string }).value, 20_000);
   expect(said.replace(/\s+/g, " ")).toMatch(text);
-  await ctl("click", `[data-action=${action}]`);
+  // Once this is answered: on Windows the app is gone as soon as the press is heard, with no answer.
+  await ctl("eval", `setTimeout(() => document.querySelector("[data-action=${action}]").click()), true`);
 };
 const becomes = (status: string) => until(status, async () => { const now = await update(); return now.status === status && now; }, 60_000);
 
