@@ -18,7 +18,7 @@ pub use queue::{Queue, HISTORY_MAX};
 pub use rating::{Rating, RatingButton, RatingChange, RatingRequest};
 pub(crate) use same_line::HeardLines;
 pub(crate) use source::SOURCE;
-pub use source::{YouTubePlayer, END_ROOM_MS, MARKS_IN_A_ROW, PAIRS_BATCH, PAIR_SEARCH_AHEAD, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS};
+pub use source::{YouTubePlayer, END_ROOM_MS, LEAVES_AFTER_MS, MARKS_IN_A_ROW, PAIRS_BATCH, PAIR_SEARCH_AHEAD, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS};
 
 /// Where a queue item's metadata came from. A `queue.json` from an older build may still name
 /// `data-api` (the removed Data API search): [`Queue::from_json`] reads those items as `Player`.
@@ -284,6 +284,14 @@ pub struct PlayerState {
     /// Music takes no rating.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<Rating>,
+    /// There is an account to rate the recording that plays for, and YouTube Music takes one of it: like and dislike have
+    /// something to do, from before `rating` is known.
+    #[serde(default)]
+    pub rates: bool,
+    /// The person disliked what plays, and in a moment ([`LEAVES_AFTER_MS`]) this item of the queue comes in its place:
+    /// until then to take the dislike back, or to like it, keeps the song.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaving_to: Option<usize>,
 }
 
 /// The player's state a report carries.
@@ -351,4 +359,7 @@ pub enum PlayerCommand {
     Stop,
     /// How loud from now on, 0 (mute) to 100 ([`Wants::volume`]).
     Volume { percent: u8 },
+    /// What plays fades out in this long, under the volume there is, which stays what it was; 0: it is heard in full again, at
+    /// once. The next `Load` is always heard in full.
+    Fade { ms: u64 },
 }

@@ -3972,16 +3972,204 @@ fn each_press_changes_the_rating_at_once_and_the_same_one_again_takes_it_back() 
     }
 }
 
-/// To go to the next song is another order, whatever the rating.
+/// Paused or playing, `a` was just disliked, with `b` after it: `(rig, change)`, the fade's order taken.
+fn leaving(state: ReportedState) -> (Rig, RatingChange) {
+    let rig = Rig::new(Queue { volume: 62, ..queue_of(&["a", "b"]) });
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.report(report("a", ReportedState::Playing, 10_000, T));
+    if state == ReportedState::Paused {
+        rig.player.act(PlaybackAction::Pause, T);
+        rig.player.report(report("a", ReportedState::Paused, 10_000, T + 100));
+    }
+    rated(&rig, Rating::None);
+    rig.take();
+    let change = rig.player.press_rating("a", RatingButton::Dislike).unwrap();
+    assert_eq!(rig.take(), [PlayerCommand::Fade { ms: LEAVES_AFTER_MS }]);
+    assert_eq!((rig.player.state().leaving_to, rig.player.leaves(&change)), (Some(1), true));
+    (rig, change)
+}
+
+/// No fade is ever the volume: neither the one shown, nor the one the page is told, nor the one kept.
+fn as_loud_as_before(rig: &Rig) {
+    assert_eq!((rig.player.volume(), rig.player.wants().volume), (Some(Loudness::At(62)), Some(62)));
+    rig.player.quit();
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().volume, 62);
+}
+
 #[test]
-fn a_song_disliked_plays_on() {
-    let rig = playing(&["a", "b"], 0);
+fn a_song_disliked_fades_out_and_the_next_one_comes_in_its_place() {
+    let (rig, change) = leaving(ReportedState::Playing);
+    let moved_on = rig.player.wants().moved_on;
+    assert!(!rig.player.rating_changed(&change, true));
+    assert_eq!((rig.take(), rig.player.state().leaving_to), (vec![], Some(1)), "the change made, it still has its time");
+    rig.player.leave_song(&change);
+    assert_eq!(rig.take(), [load("b", true, 0)], "a load is always heard in full");
+    let state = rig.player.state();
+    assert_eq!((state.current, state.leaving_to, rig.player.wants().moved_on), (Some(1), None, moved_on));
+    rig.player.leave_song(&change);
+    assert_eq!(rig.take(), [], "once");
+    as_loud_as_before(&rig);
+}
+
+#[test]
+fn a_paused_song_disliked_gives_its_place_and_the_next_one_waits_paused() {
+    let (rig, change) = leaving(ReportedState::Paused);
+    rig.player.leave_song(&change);
+    assert_eq!(rig.take(), [load("b", false, 0)]);
+    assert!(!rig.player.wants().plays);
+    // Paused as it was leaving: it leaves all the same.
+    let (rig, change) = leaving(ReportedState::Playing);
+    rig.player.act(PlaybackAction::Pause, T);
+    assert_eq!((rig.take(), rig.player.leaves(&change)), (vec![PlayerCommand::Pause], true));
+    rig.player.leave_song(&change);
+    assert_eq!(rig.take(), [load("b", false, 0)]);
+    as_loud_as_before(&rig);
+}
+
+#[test]
+fn a_song_that_is_leaving_is_kept_by_whatever_takes_the_dislike_back() {
+    type Keeps = fn(&Rig, &RatingChange);
+    let keeps: [(&str, Keeps, Rating); 5] = [
+        ("dislike again", |rig, _| { rig.player.press_rating("a", RatingButton::Dislike); }, Rating::None),
+        ("like", |rig, _| { rig.player.press_rating("a", RatingButton::Like); }, Rating::Liked),
+        ("refused", |rig, change| assert!(rig.player.rating_changed(change, false)), Rating::None),
+        ("an ad", |rig, _| rig.player.report(PlayerReport { ad: true, ..report("a", ReportedState::Playing, 0, T + 500) }), Rating::Disliked),
+        ("nothing after it", |rig, _| { rig.player.queue(QueueOp::Remove { index: 1 }); }, Rating::Disliked),
+    ];
+    for (how, keep, is) in keeps {
+        let (rig, change) = leaving(ReportedState::Playing);
+        keep(&rig, &change);
+        assert_eq!((rig.take(), shown(&rig)), (vec![PlayerCommand::Fade { ms: 0 }], Some(is)), "{how}");
+        assert_eq!((rig.player.leaves(&change), rig.player.state().leaving_to), (false, None), "{how}");
+        rig.player.leave_song(&change);
+        assert_eq!((rig.take(), rig.player.state().current), (vec![], Some(0)), "{how}");
+        as_loud_as_before(&rig);
+    }
+}
+
+#[test]
+fn a_song_kept_and_disliked_again_has_all_its_time_again() {
+    let (rig, first) = leaving(ReportedState::Playing);
+    rig.player.press_rating("a", RatingButton::Dislike).unwrap();
+    let last = rig.player.press_rating("a", RatingButton::Dislike).unwrap();
+    assert_eq!(rig.take(), [PlayerCommand::Fade { ms: 0 }, PlayerCommand::Fade { ms: LEAVES_AFTER_MS }]);
+    rig.player.leave_song(&first);
+    assert_eq!(rig.take(), []);
+    rig.player.leave_song(&last);
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+#[test]
+fn a_song_that_goes_by_itself_or_by_the_person_as_it_leaves_goes_once() {
+    type Goes = fn(&Rig);
+    let goes: [(&str, Goes, &[&str], usize); 4] = [
+        ("its end", |rig| rig.player.report(report("a", ReportedState::Ended, 200_000, T + 500)), &["b"], 1),
+        ("next", |rig| { rig.player.act(PlaybackAction::Next, T); }, &["b"], 1),
+        ("itself again", |rig| { rig.player.queue(QueueOp::Play { index: 0 }); }, &["a"], 0),
+        ("another added", |rig| { rig.player.add(vec![item("c")], true, true); }, &["c"], 1),
+    ];
+    for (how, go, loaded, current) in goes {
+        let (rig, change) = leaving(ReportedState::Playing);
+        go(&rig);
+        assert_eq!(rig.take(), loaded.iter().map(|id| load(id, true, 0)).collect::<Vec<_>>(), "{how}");
+        rig.player.leave_song(&change);
+        assert_eq!((rig.take(), rig.player.state().current, rig.player.state().leaving_to), (vec![], Some(current), None), "{how}");
+        as_loud_as_before(&rig);
+    }
+}
+
+#[test]
+fn a_song_that_leaves_as_the_player_closes_or_fails_does_not_go_on_leaving() {
+    type Closes = fn(&Rig);
+    let closes: [(&str, Closes); 4] = [
+        ("hidden", |rig| rig.player.hide()),
+        ("left", |rig| rig.player.leave()),
+        ("failed", |rig| rig.player.fail(Some(rig.last_id()), "ytmusic-crashed")),
+        ("the session over", |rig| rig.player.forget_ratings()),
+    ];
+    for (how, close) in closes {
+        let (rig, change) = leaving(ReportedState::Playing);
+        close(&rig);
+        assert_eq!(rig.take().last(), Some(&PlayerCommand::Fade { ms: 0 }), "{how}");
+        rig.player.leave_song(&change);
+        assert_eq!((rig.take(), rig.player.state().current), (vec![], Some(0)), "{how}");
+        as_loud_as_before(&rig);
+    }
+}
+
+#[test]
+fn a_volume_changed_as_the_song_leaves_is_the_persons_and_the_song_still_leaves() {
+    let (rig, change) = leaving(ReportedState::Playing);
+    rig.at(T + 1_500);
+    rig.player.set_volume(30);
+    assert_eq!((rig.take(), rig.player.leaves(&change)), (vec![PlayerCommand::Volume { percent: 30 }], true));
+    rig.player.leave_song(&change);
+    assert_eq!(rig.player.volume(), Some(Loudness::At(30)));
+    rig.player.quit();
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().volume, 30);
+}
+
+#[test]
+fn a_dislike_with_nothing_to_go_to_or_of_what_does_not_play_is_only_a_dislike() {
+    // The last one.
+    let rig = playing(&["a", "b"], 1);
     rated(&rig, Rating::None);
     let before = rig.player.state();
+    let change = rig.player.press_rating("b", RatingButton::Dislike).unwrap();
+    assert!(!rig.player.leaves(&change));
+    rig.player.leave_song(&change);
+    assert_eq!((rig.take(), rig.player.state()), (vec![], PlayerState { rating: Some(Rating::Disliked), ..before }));
+    // One gone by.
+    let rig = playing(&["a", "b", "c"], 0);
+    rated(&rig, Rating::None);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    rig.take();
     let change = rig.player.press_rating("a", RatingButton::Dislike).unwrap();
-    rig.player.rating_changed(&change, true);
-    assert_eq!(rig.take(), []);
-    assert_eq!(rig.player.state(), PlayerState { rating: Some(Rating::Disliked), ..before });
+    assert_eq!((rig.player.leaves(&change), rig.take()), (false, vec![]));
+    // An ad over it.
+    let rig = playing(&["a", "b"], 0);
+    rated(&rig, Rating::None);
+    rig.player.report(PlayerReport { ad: true, ..report("a", ReportedState::Playing, 0, T + 500) });
+    let change = rig.player.press_rating("a", RatingButton::Dislike).unwrap();
+    assert_eq!((rig.player.leaves(&change), rig.take()), (false, vec![]));
+}
+
+/// From song to song like and dislike stay where they are, and a press before the rating is known is taken.
+#[test]
+fn with_an_account_every_song_can_be_rated_but_what_youtube_music_takes_no_rating_of() {
+    let rates = |rig: &Rig| rig.player.state().rates;
+    let rig = playing(&["a", "b"], 0);
+    assert!(!rates(&rig), "nobody said there is an account");
+    rig.player.signed_in();
+    assert_eq!((rates(&rig), shown(&rig)), (true, None));
+    assert_eq!(serde_json::to_value(rig.player.state()).unwrap()["rates"], true);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert!(rates(&rig), "before the page has it");
+    let change = rig.player.press_rating("b", RatingButton::Like).unwrap();
+    assert_eq!((change.rating, shown(&rig)), (Rating::Liked, Some(Rating::Liked)));
+    rig.player.report(report("b", ReportedState::Playing, 0, T));
+    assert_eq!(rating_asked(&rig), None, "the change says what it is");
+    // Taken by none.
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.report(report("a", ReportedState::Playing, 0, T));
+    let request = rig.player.take_rating_request().unwrap();
+    rig.player.rating(request.id, Ok(None));
+    assert_eq!((rates(&rig), rig.player.press_rating("a", RatingButton::Like)), (false, None));
+    // YouTube Music says the session is over, and the page still thinks there is one.
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert!(rates(&rig));
+    rig.player.forget_ratings();
+    rig.player.signed_in();
+    assert!(!rates(&rig));
+    // Another page, with an account.
+    rig.player.asks_anew();
+    assert!(!rates(&rig));
+    rig.player.signed_in();
+    assert!(rates(&rig));
+    rig.player.leave();
+    assert!(!rates(&rig));
 }
 
 #[test]

@@ -99,6 +99,7 @@ export interface Linea {
   anew: () => void;
   renew: () => void;
   volume: (percent: number) => void;
+  fade: (ms: number) => void;
   prepare: (id: string) => void;
   audio: (load: number, n: number, at: number | null, most: number, pieces: number) => Heard | null;
   only: (on: boolean, radius: number, clip: boolean) => void;

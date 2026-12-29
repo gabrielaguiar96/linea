@@ -562,6 +562,7 @@ impl Driver {
                 ("stop()".into(), false)
             }
             PlayerCommand::Volume { percent } => (format!("volume({percent})"), false),
+            PlayerCommand::Fade { ms } => (format!("fade({ms})"), false),
             PlayerCommand::Show => return,
         };
         let is_load = words.starts_with("load(");
@@ -969,6 +970,17 @@ mod tests {
         assert_eq!(rig.command(PlayerCommand::Volume { percent: 0 }), [tell("volume(0)")]);
         assert_eq!(rig.reads(Some(at(40, 40))), [tell("volume(0)"), Effect::Ready(1)], "a reading from before it is of nobody else");
         assert_eq!(rig.reads(Some(at(0, 0))), [Effect::Ready(1)]);
+    }
+
+    /// The fade is the page's own: what the player wants of the volume stays, and so does what the page says of it.
+    #[test]
+    fn a_song_fades_with_no_word_on_the_volume_and_a_page_that_is_not_there_does_not_open_for_it() {
+        let mut rig = Rig::new();
+        assert_eq!(rig.command(PlayerCommand::Fade { ms: 0 }), []);
+        let mut rig = Rig::playing();
+        rig.now.wants.volume = Some(40);
+        assert_eq!(rig.command(PlayerCommand::Fade { ms: 2_000 }), [tell("fade(2000)")]);
+        assert!(matches!(rig.reads(Some(Snapshot { volume: Some(Volume { told: 40, now: 40 }), ..snapshot() }))[..], [Effect::Report(_)]));
     }
 
     #[test]

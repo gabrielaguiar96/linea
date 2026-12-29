@@ -189,6 +189,89 @@ describe("how loud it plays", () => {
     await page.run(1_000);
     expect(page.last().volume).toEqual({ told: 0, now: 0 });
   });
+
+  describe("as_the_song_fades_out", () => {
+    const FADE_MS = 2_000;
+    /** `ONE` heard at 40, fading for `ms` by now. Its readings from the fade on are `page.read`. */
+    const fades = async (ms: number, told = 40) => {
+      const page = await openPage();
+      page.eval((l) => l.volume(told));
+      page.eval((l) => l.load(ONE, true, 0, 1));
+      await page.until("playing", playing);
+      await page.run(1_000);
+      page.read.length = 0;
+      page.eval((l) => l.fade(FADE_MS));
+      if (ms > 0) await page.run(ms);
+      return page;
+    };
+    const nobodyChangedIt = (page: Page, told = 40) => expect(page.read.every((s) => s.volume?.told === told && s.volume.now === told)).toBe(true);
+
+    test("it_goes_down_evenly_to_almost_nothing_and_the_volume_said_stays", async () => {
+      const page = await fades(0);
+      page.calls.length = 0;
+      const heardAt: number[] = [];
+      for (let i = 0; i < 4; i++) await page.run(FADE_MS / 4), heardAt.push(at(page));
+      expect(heardAt).toEqual([30, 20, 10, 1]);
+      const steps = page.calls.filter((call) => call.name === "setVolume").map((call) => call.percent!);
+      expect(steps.every((percent, i) => i === 0 || percent <= steps[i - 1]!)).toBe(true);
+      expect(new Set(steps).size, "little by little").toBeGreaterThan(30);
+      expect(page.calls.some((call) => call.name === "mute")).toBe(false);
+      nobodyChangedIt(page);
+    });
+
+    test("kept_it_is_heard_at_once_exactly_as_it_was", async () => {
+      for (const ms of [0, 250, 1_000, 1_750, 2_250]) {
+        const page = await fades(ms);
+        page.eval((l) => l.fade(0));
+        expect(at(page), `after ${ms} ms`).toBe(40);
+        await page.run(3_000);
+        expect(at(page)).toBe(40);
+        nobodyChangedIt(page);
+        // And from there on somebody can change it again.
+        page.player.setVolume(75);
+        await page.run(POLL_MS);
+        expect(page.last().volume).toEqual({ told: 40, now: 75 });
+      }
+    });
+
+    test("the_next_song_is_heard_in_full_from_its_first_moment", async () => {
+      const page = await fades(FADE_MS);
+      page.eval((l) => l.load(TWO, true, 0, 2));
+      expect(at(page)).toBe(40);
+      await page.until("the next one", (s) => playing(s) && s.song!.loadId === 2);
+      expect(at(page)).toBe(40);
+      nobodyChangedIt(page);
+    });
+
+    test("with_nobody_to_end_it_the_song_comes_back_by_itself", async () => {
+      const page = await fades(FADE_MS);
+      await page.run(2_000, false);
+      expect(at(page)).toBe(40);
+    });
+
+    test("a_volume_changed_meanwhile_is_the_one_it_fades_from_and_comes_back_to", async () => {
+      const page = await fades(FADE_MS / 2);
+      page.eval((l) => l.volume(80));
+      expect(at(page)).toBe(40);
+      page.eval((l) => l.fade(0));
+      expect(at(page)).toBe(80);
+      page.read.length = 0;
+      await page.run(1_000);
+      nobodyChangedIt(page, 80);
+    });
+
+    test("muted_it_stays_muted_and_paused_it_comes_back_too", async () => {
+      const muted = await fades(FADE_MS / 2, 0);
+      muted.eval((l) => l.fade(0));
+      expect([at(muted), muted.calls.some((call) => call.name === "unMute")]).toEqual([0, false]);
+      const page = await fades(FADE_MS / 2);
+      page.eval((l) => l.pause());
+      await page.run(500);
+      page.eval((l) => l.fade(0));
+      expect(at(page)).toBe(40);
+      nobodyChangedIt(page);
+    });
+  });
 });
 
 describe("a load", () => {

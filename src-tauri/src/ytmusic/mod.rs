@@ -344,6 +344,7 @@ impl Worker {
                 #[cfg(target_os = "macos")]
                 self.asks_whether_anything_comes();
                 if self.driver.has_account() {
+                    context.player.signed_in();
                     pairs::keep(&app, &self.engine);
                     pairs::search(&app);
                     rating::keep(&app, &self.engine);

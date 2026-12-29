@@ -1,6 +1,6 @@
 //! What the account thinks of the songs that play: liked, disliked or neither, as YouTube Music has it. It keeps it of each
 //! `videoId`, so of a song and of its clip apart, and so does this: the one shown and changed is of the recording that plays.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -76,9 +76,23 @@ enum ReadState {
     Failed { retry_at_ms: u64 },
 }
 
+/// Whether the page has an account to rate the songs for.
+#[derive(Default, PartialEq, Eq)]
+enum Account {
+    /// The page has not said yet.
+    #[default]
+    Unknown,
+    There,
+    /// YouTube Music says there is none, whatever this page still thinks: only another page has one.
+    Over,
+}
+
 #[derive(Default)]
 pub(super) struct Ratings {
+    account: Account,
     of: HashMap<String, Rated>,
+    /// What YouTube Music takes no rating of.
+    refused: HashSet<String>,
     read: Option<Read>,
     /// The `id` of the last request or change (0 before any).
     numbers: u64,
@@ -88,6 +102,18 @@ impl Ratings {
     /// `None`: not known, or YouTube Music takes none of this one.
     pub(super) fn of(&self, video_id: &str) -> Option<Rating> {
         self.of.get(video_id).map(Rated::shown)
+    }
+
+    /// The page has an account.
+    pub(super) fn signed_in(&mut self) {
+        if self.account == Account::Unknown {
+            self.account = Account::There;
+        }
+    }
+
+    /// Whether a press on this one is taken: from before its rating is known, so that nothing comes and goes at each song.
+    pub(super) fn takes(&self, video_id: &str) -> bool {
+        self.account == Account::There && !self.refused.contains(video_id)
     }
 
     /// The request for the rating of `playing`, when it is due. The one of a song gone by is waited for no more.
@@ -121,18 +147,27 @@ impl Ratings {
             Ok(_) => ReadState::Done,
             Err(()) => ReadState::Failed { retry_at_ms: now_ms + RADIO_RETRY_MS },
         };
+        if answer.is_ok() {
+            self.account = Account::There;
+        }
         match answer {
             Ok(Some(confirmed)) => {
+                self.refused.remove(&read.video_id);
                 self.of.insert(read.video_id.clone(), Rated { confirmed, change: None });
             }
             Ok(None) => {
                 self.of.remove(&read.video_id);
+                self.refused.insert(read.video_id.clone());
             }
             Err(()) => {}
         }
     }
 
     pub(super) fn press(&mut self, video_id: &str, button: RatingButton) -> Option<RatingChange> {
+        // One not known yet is shown with none, and that is what is pressed.
+        if !self.of.contains_key(video_id) && self.takes(video_id) {
+            self.of.insert(video_id.into(), Rated { confirmed: Rating::None, change: None });
+        }
         let rated = self.of.get_mut(video_id)?;
         let rating = rated.shown().pressed(button);
         self.numbers += 1;
@@ -174,11 +209,14 @@ impl Ratings {
     /// There is no account any more. When one is asked for next stays as it was.
     pub(super) fn forget(&mut self) {
         self.of.clear();
+        self.refused.clear();
+        self.account = Account::Over;
     }
 
     /// Another page is there to answer, maybe of another account.
     pub(super) fn asks_anew(&mut self) {
         self.forget();
+        self.account = Account::Unknown;
         self.read = None;
     }
 }
