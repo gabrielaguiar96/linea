@@ -12,7 +12,7 @@ import { type Rect, VIDEO_MIN, bandsOf, fit16x9 } from "./layout";
 const ROWS_EM = Math.max(4 * LYRICS.lineHeight + 2 * LYRICS.gapEm, 5 * LYRICS.lineHeight);
 /** The lyrics under the video: their type, how far over the title they and the lists end, and where the current line's middle
  *  rests. */
-export const CLIP_COLUMN = { fontPx: 32, end: 12, anchor: 0.4155 } as const;
+export const CLIP_COLUMN = { fontPx: 32, end: 12, anchor: 0.407 } as const;
 
 /** The title's block, with its margin. */
 const BLOCK = BOTTOM_BLOCK.marginBottom + bottomBlockHeight();

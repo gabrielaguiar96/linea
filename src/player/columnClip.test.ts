@@ -16,7 +16,7 @@ describe("the clip in one column", () => {
     const { video, lyrics } = columnClip(600, 741);
     expect(video).toEqual({ x: 20, y: 48, width: 560, height: 315 });
     // The one decision of where the lyrics are: in the window's whole width, right under the video, to the title's block.
-    expect(lyrics).toMatchObject({ room: { x: 0, y: 363, width: 600, height: 243 }, fontPx: 32, anchor: 0.4155, end: 12 });
+    expect(lyrics).toMatchObject({ room: { x: 0, y: 363, width: 600, height: 243 }, fontPx: 32, anchor: 0.407, end: 12 });
   });
 
   test("a_long_line_on_five_rows_is_whole_under_the_pill", () => {
@@ -25,6 +25,14 @@ describe("the clip in one column", () => {
       const { lyrics } = columnClip(fitted.width, fitted.height);
       expect(lyrics.room.height - SYNC_PILL_BAND - lyrics.end).toBeGreaterThanOrEqual(5 * LYRICS.lineHeight * lyrics.fontPx);
     }
+  });
+
+  test("a_line_on_one_row_has_the_one_before_and_a_next_one_on_two_rows_whole", () => {
+    const { lyrics } = columnClip(600, 741);
+    const [row, gap] = [LYRICS.lineHeight * lyrics.fontPx, LYRICS.gapEm * lyrics.fontPx];
+    const area = lyrics.room.height - SYNC_PILL_BAND - lyrics.end;
+    expect(lyrics.anchor * area - 1.5 * row - gap).toBeGreaterThanOrEqual(0);
+    expect(lyrics.anchor * area + 2.5 * row + gap).toBeLessThanOrEqual(area);
   });
 
   test("the_video_is_never_under_480_by_270_in_a_size_the_app_gives_and_reaches_the_sides_where_there_is_no_room", () => {
