@@ -22,6 +22,7 @@ import { startLrclibFake } from "../media/lrclib-fake";
 import { PAGE_CATALOG, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { type Pill, PILL_PROBE, PILL_READ, PILL_TEXT, type PillRead, clear } from "./pill-probe";
 import { okWith } from "./ctl-ok";
+import { cutAtTop, nextTop, saidTop } from "./line-step";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -325,10 +326,15 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
         after = await pill();
       }
       expect(corrected).toContain(after ?? "");
-      // It is a cue of 4 s: no line is under it, and as it goes the lyrics are drawn over its band and none moves (the song is
-      // paused, and the line it is at has been reached by now).
+      // It is a cue of 4 s, and the song is paused. A line goes up to the pill's band and melts there, never cut by it.
+      await ctlOk("action", "seek", "29500");
+      await Bun.sleep(700);
+      const under = await nextTop(evaluate, () => ctlOk("action", "seek", "34500"));
+      console.log(`MEASURE top under the pill: ${saidTop(under)}`);
+      expect(under.some(({ band }) => band > 0)).toBe(true);
+      expect(cutAtTop(under)).toEqual([]);
+      // No line is under it, and as it goes the lyrics are drawn over its band and none moves.
       const probe = async () => JSON.parse(await evaluate(PILL_PROBE)) as Pill;
-      await Bun.sleep(1_500);
       const cue = await probe();
       expect(corrected).toContain(cue.text ?? "");
       expect(clear(cue)).toBe(true);

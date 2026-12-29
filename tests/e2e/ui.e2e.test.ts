@@ -246,13 +246,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       expect(back.melted).toEqual([true, false]);
       melts(`and back in ${size.width}x${size.height}`, back.top);
     }
-    // Under the pill, which takes the top of the lyrics side by side: a track of its own, whose sync has just ended.
-    await at("the cure", 60_000, WIDE, "the cure line 14");
-    await play("wrap song", 10_500);
-    expect(await until(async () => (await evaluate(lineOn("wrap song line 2"))) === "true" && (await evaluate("document.querySelector('[data-lyrics-scroller]').dataset.edge")) !== "0", 2_400)).toBe(true);
-    const under = await nextTop(evaluate);
-    expect(under.some(({ band }) => band > 0)).toBe(true);
-    melts("under the pill", under);
+    // Under the pill: sync.e2e, where a sync corrects the lyrics and says so.
   }, 2 * TEST_LIMIT);
 
   test("quick_lines_go_on_from_where_the_list_is", async () => {
