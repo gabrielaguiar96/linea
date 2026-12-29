@@ -1,9 +1,9 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::intent::{Intent, Wait};
 use super::same_line::{same_line, HeardLines, InBoth};
-use super::{error_rule, ErrorRule, PairsRequest, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, NextUp, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
+use super::{error_rule, ErrorRule, PairSearch, PairsRequest, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, NextUp, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
 use crate::playback::{advanced_ms, now_ms, Bell, Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 use crate::youtube::{Pair, ResultKind, Segment};
 
@@ -38,6 +38,10 @@ pub const RADIO_RETRY_MS: u64 = 30_000;
 /// The most songs of one [`PairsRequest`]: a radio and most lists whole. The page was answered 200 at once (measured).
 pub const PAIRS_BATCH: usize = 100;
 
+/// The other recording of this many songs after the one that plays is searched for, once YouTube Music said they have none:
+/// each search is two calls.
+pub const PAIR_SEARCH_AHEAD: usize = 3;
+
 /// This many songs marked unplayable with none playing in between stop the queue: it is not the songs,
 /// and with autoplay the queue would go on through marked songs for ever.
 pub const MARKS_IN_A_ROW: usize = 5;
@@ -66,6 +70,24 @@ enum RadioOutcome {
 struct PairsAsk {
     id: u64,
     video_ids: Vec<String>,
+    retry_at_ms: Option<u64>,
+}
+
+/// What is known of a video YouTube Music gave no other recording of.
+enum Alone {
+    /// Its answer said nothing of the video at all, or not its names: that is not that there is none.
+    Unsaid,
+    /// It said there is none, and gave it these names. Not searched for yet, or with no answer.
+    Named { title: String, artist: String },
+    /// What the search found: `None` when none is for sure.
+    Searched(Option<Pair>),
+}
+
+/// The last search for another recording: the request's id and its video. With `retry_at_ms` nothing came, and none is made
+/// until then; without, the answer is on its way.
+struct SearchAsk {
+    id: u64,
+    video_id: String,
     retry_at_ms: Option<u64>,
 }
 
@@ -140,7 +162,10 @@ struct Inner {
     /// The `id` of the last [`PairsRequest`] (0 before any).
     pairs_requests: u64,
     /// The videos YouTube Music gave no other recording of, in this run.
-    alone: HashSet<String>,
+    alone: HashMap<String, Alone>,
+    search: Option<SearchAsk>,
+    /// The `id` of the last [`PairSearch`] (0 before any).
+    searches: u64,
     /// The lines of a song heard in both of its recordings ([`YouTubePlayer::heard`]).
     heard: Option<HeardLines>,
     /// How loud it plays, 0 (mute) to 100. The queue keeps the last one that was heard ([`Queue::volume`]).
@@ -183,6 +208,27 @@ impl Inner {
     fn save(&mut self, fx: &mut Effects) {
         self.saved_at_ms = fx.now;
         fx.save = Some(self.queue.clone());
+    }
+
+    /// The songs of the queue that are `video_id`, and have no other recording, have `pair` from now on. The one that plays goes
+    /// on as it is.
+    fn pair_with(&mut self, video_id: &str, pair: &Pair) -> bool {
+        let plays = self.queue.current.filter(|index| self.queue.items.get(*index).is_some_and(|item| item.pair.is_none() && item.video_id == video_id));
+        let mut paired = false;
+        for item in self.queue.items.iter_mut().filter(|item| item.pair.is_none() && item.video_id == video_id) {
+            item.pair = Some(pair.clone());
+            paired = true;
+        }
+        if plays.is_some() {
+            self.stays = Some(video_id.to_string());
+        }
+        paired
+    }
+
+    /// Songs have their other recordings now: an automatic one that turns out to be that of one before it goes.
+    fn came_paired(&mut self, fx: &mut Effects) {
+        self.queue.drop_repeated_automatic();
+        self.save(fx);
     }
 
     /// Opens the mode: the player marks it shown and the window visible, then the sink shows it.
@@ -727,7 +773,9 @@ impl YouTubePlayer {
             stays: None,
             pairs: None,
             pairs_requests: 0,
-            alone: HashSet::new(),
+            alone: HashMap::new(),
+            search: None,
+            searches: 0,
             heard: None,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), bell: OnceLock::new(), clock: Arc::new(now_ms) }
@@ -1004,7 +1052,7 @@ impl YouTubePlayer {
             }
             let mut video_ids: Vec<String> = Vec::new();
             for item in inner.queue.items.iter().skip(inner.queue.current.unwrap_or(0)) {
-                if item.pair.is_none() && !inner.alone.contains(&item.video_id) && !video_ids.contains(&item.video_id) {
+                if item.pair.is_none() && !inner.alone.contains_key(&item.video_id) && !video_ids.contains(&item.video_id) {
                     video_ids.push(item.video_id.clone());
                     if video_ids.len() == PAIRS_BATCH {
                         break;
@@ -1032,7 +1080,6 @@ impl YouTubePlayer {
                 return;
             };
             let mut filled = false;
-            let current = inner.current_id();
             for video_id in asked.video_ids {
                 // YouTube Music may give a clip as the other recording of its song.
                 let pair = came.iter().find(|item| item.pair.is_some() && item.is(&video_id)).cloned().and_then(|mut item| {
@@ -1041,22 +1088,73 @@ impl YouTubePlayer {
                     }
                     item.pair
                 });
-                let Some(pair) = pair else {
-                    inner.alone.insert(video_id);
-                    continue;
-                };
-                for item in inner.queue.items.iter_mut().filter(|item| item.pair.is_none() && item.video_id == video_id) {
-                    item.pair = Some(pair.clone());
-                    filled = true;
-                }
-                if current.as_ref() == Some(&video_id) {
-                    inner.stays = current.clone();
+                match pair {
+                    Some(pair) => filled |= inner.pair_with(&video_id, &pair),
+                    None => {
+                        let said = came.iter().find(|item| item.video_id == video_id).and_then(|item| item.title.clone().zip(item.channel.clone()));
+                        inner.alone.insert(video_id, said.map_or(Alone::Unsaid, |(title, artist)| Alone::Named { title, artist }));
+                    }
                 }
             }
             if filled {
-                inner.queue.drop_repeated_automatic();
-                inner.save(fx);
+                inner.came_paired(fx);
             }
+        });
+    }
+
+    /// The next search for the other recording of a song YouTube Music said it has none of: of the current one and the
+    /// [`PAIR_SEARCH_AHEAD`] after it, one at a time, each once, and never while the current one is on its way. The app asks
+    /// this at every tick it asks [`take_pairs_request`](Self::take_pairs_request) at, and answers with
+    /// [`pair_found`](Self::pair_found) and the search's `id`, an `Err` included. After no answer there is none for
+    /// [`RADIO_RETRY_MS`], and then that one waits for the others: one that never answers does not hold them.
+    pub fn take_pair_search(&self) -> Option<PairSearch> {
+        self.step(|inner, fx| {
+            if !inner.shown || !inner.frame_ready || inner.status == PlayerStatus::Loading {
+                return None;
+            }
+            let near = inner.queue.items.iter().skip(inner.queue.current.unwrap_or(0)).take(1 + PAIR_SEARCH_AHEAD);
+            let near: Vec<String> = near.filter(|item| item.pair.is_none()).map(|item| item.video_id.clone()).collect();
+            // One that was found, and came to the queue again.
+            let mut paired = false;
+            for video_id in &near {
+                if let Some(Alone::Searched(Some(pair))) = inner.alone.get(video_id) {
+                    let pair = pair.clone();
+                    paired |= inner.pair_with(video_id, &pair);
+                }
+            }
+            if paired {
+                inner.came_paired(fx);
+            }
+            if inner.search.as_ref().is_some_and(|asked| asked.retry_at_ms.is_none_or(|at_ms| fx.now < at_ms)) {
+                return None;
+            }
+            let failed = inner.search.as_ref().map(|asked| asked.video_id.clone());
+            let (again, others): (Vec<String>, Vec<String>) = near.into_iter().partition(|video_id| Some(video_id) == failed.as_ref());
+            let (video_id, title, artist) = others.into_iter().chain(again).find_map(|video_id| match inner.alone.get(&video_id)? {
+                Alone::Named { title, artist } => Some((video_id, title.clone(), artist.clone())),
+                Alone::Unsaid | Alone::Searched(_) => None,
+            })?;
+            inner.searches += 1;
+            let id = inner.searches;
+            inner.search = Some(SearchAsk { id, video_id: video_id.clone(), retry_at_ms: None });
+            Some(PairSearch { id, video_id, title, artist })
+        })
+    }
+
+    /// The answer to the search `id` of [`take_pair_search`](Self::take_pair_search): the other recording, `None` when there is
+    /// none for sure. As with [`pairs`](Self::pairs), what plays goes on as it is. One that came meanwhile from YouTube Music
+    /// stays.
+    pub fn pair_found(&self, id: u64, answer: Result<Option<Pair>, ()>) {
+        self.step(|inner, fx| {
+            let Some(asked) = inner.search.take_if(|asked| asked.id == id && asked.retry_at_ms.is_none()) else { return };
+            let Ok(pair) = answer else {
+                inner.search = Some(SearchAsk { retry_at_ms: Some(fx.now + RADIO_RETRY_MS), ..asked });
+                return;
+            };
+            if pair.as_ref().is_some_and(|pair| inner.pair_with(&asked.video_id, pair)) {
+                inner.came_paired(fx);
+            }
+            inner.alone.insert(asked.video_id, Alone::Searched(pair));
         });
     }
 

@@ -5,5 +5,8 @@
   { "videoId": "lineablock1", "title": "Linea player blocked", "channel": "Linea E2E", "durationS": 20 },
   { "videoId": "lineasyncfx", "title": "Linea sync fixture", "channel": "Linea E2E", "durationS": 44 },
   { "videoId": "lineasyncpl", "title": "Linea sync plain", "channel": "Linea E2E", "durationS": 44 },
-  { "videoId": "lineastuck1", "title": "Linea anti-bot stuck", "channel": "Linea E2E", "durationS": 20 }
+  { "videoId": "lineastuck1", "title": "Linea anti-bot stuck", "channel": "Linea E2E", "durationS": 20 },
+  { "videoId": "lineaduet01", "title": "Linea duet", "channel": "Linea Duo", "durationS": 20, "kind": "song" },
+  { "videoId": "lineaduetcl", "title": "Linea duet", "channel": "Linea Duo", "durationS": 21 },
+  { "videoId": "lineaduetlv", "title": "Linea duet (Live)", "channel": "Linea Duo", "durationS": 20 }
 ]

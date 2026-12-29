@@ -1,7 +1,8 @@
 //! YouTube's searches, two decisions with one searcher each and no fallback between them (AGENTS.md,
 //! rule 1), both with no key:
 //! - the 🔍 of the player mode ("which song does the person want"): YouTube Music's own search
-//!   ([`YouTubeMusic`], songs and videos);
+//!   ([`YouTubeMusic`], songs and videos), and so is the official video of a song it gives with no other recording
+//!   ([`YouTubeMusic::other_recording`]);
 //! - the audio sync's equivalent upload ("which exact video is playing"): YouTube's own video search
 //!   ([`YouTubeVideos`], the WEB client with the "Type: Video" filter), which finds the playing
 //!   upload where YouTube Music leaves it out (measured 2026-12-15: `crates/linea-sync/src/fetch/searched.rs`).
@@ -11,6 +12,7 @@
 pub mod home;
 mod music;
 pub mod radio;
+mod recording;
 mod videos;
 #[cfg(test)]
 mod tests;
@@ -36,6 +38,12 @@ pub fn is_video_id(id: &str) -> bool {
 const SEARCH_DEADLINE: Duration = Duration::from_secs(10);
 /// A search returns at most this many results.
 const MAX_RESULTS: usize = 20;
+
+/// Two recordings of a song whose lengths differ by this much at most are taken to start together, with no map of the two:
+/// the player goes from one to the other at the same time, and the lyrics keep theirs. Measured on 2026-12-29 by the sound of
+/// songs and their official videos, in the whole seconds YouTube Music gives: up to 1 s apart, both start within 0.3 s of each
+/// other; at 2 s there is already another performance under the very same name, and at 3 s a clip that opens 2.7 s earlier.
+pub(crate) const SAME_LENGTH_MS: u64 = 1_000;
 
 /// What a result is, as YouTube Music labels it: a song (the art track, album art for a picture)
 /// or a video.
@@ -64,7 +72,8 @@ pub struct SearchResult {
     pub pair: Option<Pair>,
 }
 
-/// The other recording of the same song, when YouTube Music gives one with it: a song's clip, or a clip's song.
+/// The other recording of the same song: a song's clip, or a clip's song. YouTube Music gives it with the song; where it says
+/// there is none, its search may find it ([`YouTubeMusic::other_recording`]).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pair {

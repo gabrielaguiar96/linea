@@ -54,7 +54,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   let youtube: YouTubeFake;
   beforeAll(() => {
     const port = (name: string) => Number(new URL(process.env[name]!).port);
-    lyrics = startLrclibFake(port("LINEA_LRCLIB_URL"), ["Linea player one", "Linea song one", "Linea song two", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20)));
+    const texts = ["Linea player one", "Linea song one", "Linea song two", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20));
+    lyrics = startLrclibFake(port("LINEA_LRCLIB_URL"), [...texts, lineaE2ELyrics("Linea duet", 20, "Linea Duo")]);
     fakes.push(lyrics);
     youtube = startYouTubeFake(port("LINEA_INNERTUBE_URL"));
     ytmusic = startYtmusicFake(port("LINEA_YTMUSIC_URL"), {}, process.env.LINEA_INNERTUBE_URL);
@@ -672,6 +673,34 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("click", "[data-view=music]");
     await plays("lineasong02");
     await until("the cover again", async () => (await surface()) === "wide" && (await lit()) === "music");
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+  }, 120_000);
+
+  // The page gives the account this song with no other recording, as the real one does with some whose clip its own search finds.
+  // Its channel is its own, so that no shelf, grid or radio of the other tests has it.
+  test.if(shares)("a_song_with_no_clip_from_the_account_has_the_official_one_its_search_finds", async () => {
+    await ctlOk("player", "clear");
+    const heard = ytmusic.sounds().length;
+    await ctlOk("player", "choose", "--id", "lineaduet01", "--title", "Linea duet", "--channel", "Linea Duo", "--duration", "20000", "--song");
+    await plays("lineaduet01");
+    await until("its lyrics", async () => (await state()).lyrics.status === "found"); // without them two columns are not the cover's
+    const ms = await until("its clip", async () => (await state()).player!.queue[0]?.pair !== undefined);
+    console.log(`MEASURE the clip the search found known ${ms} ms after the song played`);
+    expect((await state()).player!.queue[0]).toMatchObject({ videoId: "lineaduet01", pair: { videoId: "lineaduetcl", kind: "video" } });
+    if ((await surface()) === "home") await ctlOk("click", "[data-action=backToSong]");
+    const lit = () => evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? 'none'");
+    await until("the choice, with the song lit", async () => (await lit()) === "music");
+    // The song played before it was known, and plays on.
+    await Bun.sleep(1_000);
+    expect(ytmusic.sounds().slice(heard).map((sound) => sound.videoId)).toEqual(["lineaduet01"]);
+    await ctlOk("click", "[data-view=video]");
+    await plays("lineaduetcl");
+    await until("the clip", async () => (await surface()) === "youtube" && (await lit()) === "video");
+    await ctlOk("click", "[data-view=music]");
+    await plays("lineaduet01");
+    await until("the cover again", async () => (await surface()) === "wide" && (await lit()) === "music");
+    expect(youtube.searched().filter((query) => query === "Linea Duo Linea duet")).toHaveLength(1);
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
   }, 120_000);

@@ -17,7 +17,7 @@ use crate::lang::romanize::{romanize_lines, Romanization};
 use crate::lyrics::{Resolution, ResolutionOrigin, Resolver};
 use crate::player::{HeardLines, PlayerState, YouTubePlayer};
 use crate::types::{LyricDocument, LyricLine, LyricsTrackRequest};
-use crate::youtube::{Pair, ResultKind};
+use crate::youtube::{Pair, ResultKind, SAME_LENGTH_MS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -165,9 +165,6 @@ pub const ARTIST_WAIT: Duration = Duration::from_millis(DURATION_WAIT_MS);
 
 /// A line on the screen is not put out by times that would light it again this soon.
 const LIT_MS: u64 = 1_000;
-
-/// A song's other recording is synced beforehand when the two are this different in length and nothing says how.
-const OTHER_LENGTH_MS: u64 = 1_000;
 
 /// The track being followed and its lyrics. `epoch` is bumped on every track change, under
 /// the same lock as `key`, and a resolution only lands if its epoch is still current.
@@ -1027,7 +1024,7 @@ fn start_background_sync(shared: &Arc<Shared>, current: &mut Current, np: Option
         return;
     }
     let (Some(own_ms), Some(duration_ms), Some(original)) = (np.duration_ms, pair.duration_ms, &current.original) else { return };
-    if own_ms.abs_diff(duration_ms) <= OTHER_LENGTH_MS {
+    if own_ms.abs_diff(duration_ms) <= SAME_LENGTH_MS {
         return;
     }
     let request = SyncRequestCore {
