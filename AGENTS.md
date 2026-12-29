@@ -213,14 +213,26 @@ person wrote for the video, only correct their timing.
   never plays, pauses nor loads, and Music | Video never changes the form. The YouTube Music page plays out of sight and is
   only seen where the screen keeps a place for it (`src/player/pagePlace.svelte.ts`): the clip's, in one column and in two
   with "Video", or an ad's, in every form but the bar, which says there is one. Plan: `docs/plans/2026-12-24-modos-da-janela.md`.
-- **The clip in one column** (`clipColumn`, under 640 px wide) is on top, where the cover's picture was, with the lyrics under
-  it. `src/player/columnClip.ts` alone says where the video and the lyrics go there, and what size hugs them: 600 × 741 at
-  first, never under 480 wide, whatever the cover's column was; on a screen that does not hold it, narrower, and then the
-  type gives way. Its size is kept apart from the cover's (`lastColumnClipSize`), so "Music" gives that one back.
-- **With the clip**, every size the app itself gives the window has room for a 480 × 270 video, and nothing (glass,
-  drag area, lyrics, search, queue, the top strip) is ever over it. In two columns (`src/player/layout.ts`) it hugs its content: once
+- **The clip in one column has the lyrics on it, or under it**, by the button beside the queue's (`lyricsOnVideo`, kept; on it at
+  first), which is there only then. The form is `formOf`'s to say (`src/lib/forms.ts`): with the lyrics on the clip the width says
+  nothing of it, and only a button leaves one column.
+  - **On it** (`immersive`), the clip is the window, 16:9 from edge to edge: 800 × 450 at first, never under 640 × 360. The line that is
+    sung and the next one (`src/player/Caption.svelte`), and all of the cover's column where that one has it, are over it, and only the
+    top and the foot are darker. A clip of another shape is whole, in the middle, with the background around it.
+    `src/player/immersive.ts` alone says all of it. What the lyrics' own screen would say (none, no timing, not loaded) the
+    sync's pill does (`pillFace`), and how a line reads (below, "Under each line of the lyrics") is not said there.
+  - **Under it** (`clipColumn`), the clip is at the window's top, from side to side, and melts into the lyrics: 600 × 716 at first, never
+    under 480 wide; on a screen that does not hold it, narrower, and then the type gives way (`src/player/columnClip.ts`).
+  - Each has its size (`lastImmersiveSize`, `lastColumnClipSize`), apart from the cover's, so "Music" gives that one back.
+- **During an ad nothing is over the video**: no control, caption, shade, panel nor drag area, at any frame, and it takes the clicks.
+  With the clip in one column the window makes room for them and the video stays still on the screen: 48 px over it and what the
+  title's block needs under it (800 × 647; 600 × 764 with the lyrics under it), all of it down where the screen has no room above
+  (`ad_room` in `src-tauri/src/window_size.rs`). With the queue or the search open the video is smaller, beside them (800 × 467). The
+  room goes with the ad, and no size with it is remembered. Without an ad only the clip in one column has anything over it; in two
+  columns nothing ever is.
+- **With the clip**, every size the app itself gives the window has room for a 480 × 270 video. In two columns (`src/player/layout.ts`) it hugs its content: once
   the border a person drags is released, it takes the height its width gives, or the width its height gives, never under
-  640 × 423 nor more than its screen holds (`src/player/fit.ts`, both forms' one owner). None of that is the window's own least size: a drag
+  640 × 423 nor more than its screen holds (`src/player/fit.ts`; one column's are its own two files'). None of that is the window's own least size: a drag
   goes on past it to one column or to the bar, and at every height on the way there (or on Wayland, which never says when
   the border is released, so the window is never fitted) the video, and an ad, are as big as they fit, never gone.
 - **Only a border drag that the person did and finished chooses a size**: it is what each form
@@ -231,7 +243,8 @@ person wrote for the video, only correct their timing.
   work it out from the size the window is at.
 - **Every size the page gives the window goes through `resize_window`** (`src-tauri/src/window_size.rs`), which also
   pulls back a window that grew past its screen's work area; the page has no leave to size or move the window
-  by itself (`capabilities/default.json`: only its least and most sizes).
+  by itself (`capabilities/default.json`: only its least and most sizes). As the song and its clip change places, and the lyrics go
+  onto the clip or under it, the window's right end stays where it is (`Stays`), and with it the button that was pressed.
 - **The window on Linux** (`src-tauri/src/desktop.rs`, the one owner of what the session lets it do): it is an X11 client wherever
   there is a `DISPLAY`, a Wayland desktop's XWayland too, unless `GDK_BACKEND` leaves X11 out (`wayland` alone). COSMIC tells every
   Wayland window that floats that it is tiled, and GTK 3 then never changes its size. COSMIC also frames every window (round
@@ -467,7 +480,7 @@ person wrote for the video, only correct their timing.
 - **How a line in Japanese, Chinese or Korean reads** (`crates/linea-core/src/lang/romanize/`): rules and dictionaries in the
   app, with nothing downloaded. The script of each stretch says who reads it, and the language of the whole lyrics only decides
   the Han (`lang::language_of`, the one owner of the language, the audio sync's too). It comes in the same state as the lyrics
-  (`LyricsState.romanization`), in every form but the bar and the strip on a video, which are one line.
+  (`LyricsState.romanization`), in every form but the bar, the strip on a video and the lyrics on the clip, which are a line or two.
 - The dictionaries are files of the repository, made by `scripts/dictionaries/` (`make-ipadic.sh`, `make-pinyin.ts`): never edit
   them by hand. A reading that is wrong is put right in the tables of those scripts, or in `ja.rs`. To read some lines:
   `cargo run -p linea-core --release --example romanize -- FILE`. The letters of pinyin that the interface's font does not have

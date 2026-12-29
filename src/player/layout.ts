@@ -3,7 +3,7 @@
 // the info strip (title, transport, progress) right under the video, and the panel (lyrics, queue,
 // search). One rule, with no empty space left over (spec 10.1): the window hugs its content
 // (`besideHeight`, `belowMinHeight`, applied by `fit.ts`), and a window that cannot change is filled.
-// Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and it is never below 480 × 270 in a window
+// Nothing is ever over the video here, and in one column nothing is during an ad (`immersive.ts`, `columnClip.ts`). It is never below 480 × 270 in a window
 // the app sizes (480 × 423 and up). A drag past that, on its way to another form, shows it as big as it fits. The window's one background (the thumbnail,
 // blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
 import { LYRICS, PILL, STACK_META, TOP_BAR, belowFontPx, lyricFontPx } from "../lib/look";

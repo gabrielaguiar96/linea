@@ -255,7 +255,17 @@ waitSurface column
 ctl window --size 380x600 >/dev/null; shoot player-column
 ctl window --size 348x360 >/dev/null; shootVolume player-volume-column
 ctl click "[data-view=video]" >/dev/null
-waitSurface clipColumn # at the size the app gives it there: 600 x 741, or what the screen holds
+waitSurface immersive # at the size the app gives it there: 800 x 450, or what the screen holds
+shoot player-video-immersive 3
+shootVolume player-volume-video-immersive
+ctl click "[data-player-tab=queue]" >/dev/null; shoot player-video-immersive-queue
+ctl click "[data-player-tab=search]" >/dev/null
+typeSearch
+shoot player-video-immersive-search
+ctl click "[data-player-tab=search]" >/dev/null
+ctl window --size 640x360 >/dev/null; shoot player-video-immersive-640 1
+ctl click "[data-action=lyricsOnVideo]" >/dev/null
+waitSurface clipColumn # 600 x 716, or what the screen holds
 shoot player-video-column 3
 shootVolume player-volume-video-column
 ctl click "[data-player-tab=queue]" >/dev/null; shoot player-video-column-queue
@@ -263,7 +273,7 @@ ctl click "[data-player-tab=search]" >/dev/null
 typeSearch
 shoot player-video-column-search
 ctl click "[data-player-tab=search]" >/dev/null
-ctl window --size 480x660 >/dev/null; shoot player-video-column-480 1
+ctl window --size 480x648 >/dev/null; shoot player-video-column-480 1
 ctl click "[data-action=twoColumns]" >/dev/null
 waitSurface youtube
 playFirst

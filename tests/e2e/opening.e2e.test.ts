@@ -22,7 +22,7 @@ import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
 import { startYtmusicFake } from "../media/ytmusic-fake";
 import { SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
 import { preferMotion } from "./line-step";
-import { clipColumnSize, cornerAt, insets, placedOnScreen } from "./screen-place";
+import { clipColumnSize, cornerAt, immersiveSizeOn, insets, placedOnScreen } from "./screen-place";
 
 const chosen = process.env.LINEA_E2E === "1" && process.env.LINEA_E2E_OPENING === "1";
 /** Away from the runner's own app, and one for each app: a port just let go may not be taken again at once. */
@@ -279,7 +279,7 @@ describe.skipIf(!chosen)("the opening", () => {
     // What is in no other Home plays as ever; and by the house, the new one.
     expect((await app.ctl("click", "[data-home] [aria-label*='Kept, two']")).code).toBe(0);
     expect(await until(async () => ((await app.ctl("state")).output as { nowPlaying: { videoId?: string } | null } | null)?.nowPlaying?.videoId === "lineasyncfx")).toBe(true);
-    expect(await until(async () => (await surface(app)) === "clipColumn")).toBe(true); // it is a clip
+    expect(await until(async () => (await surface(app)) === "immersive")).toBe(true); // it is a clip
     expect((await app.ctl("click", "[data-action=home]")).code).toBe(0);
     expect(await until(async () => (await surface(app)) === "home" && (await titlesOf(app))[0] === "Vídeos em alta")).toBe(true);
     expect(await titlesOf(app)).not.toContain("Kept");
@@ -626,17 +626,21 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await looked.answers()).toBe(true);
     const evaluate = async (expression: string) => ((await looked.ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
     const [first, left] = [await clipColumnSize(evaluate), await clipColumnSize(evaluate, { width: 520, height: 600 })];
-    for (const [name, saved, size] of [
-      ["never dragged", {}, first],
-      ["as it was left", { lastColumnClipSize: [left.width, left.height], lastColumnSize: [420, 640] }, left],
+    const [onIt, dragged] = [await immersiveSizeOn(evaluate), await immersiveSizeOn(evaluate, null, { width: 720, height: 405 })];
+    const under = { lyricsOnVideo: false };
+    for (const [name, saved, size, screen] of [
+      ["never dragged", {}, onIt, "immersive"],
+      ["as it was left", { lastImmersiveSize: [dragged.width, dragged.height], lastColumnSize: [420, 640] }, dragged, "immersive"],
+      ["the lyrics under it", under, first, "clipColumn"],
+      ["the lyrics under it, as it was left", { ...under, lastColumnClipSize: [left.width, left.height], lastColumnSize: [420, 640] }, left, "clipColumn"],
     ] as const) {
       const app = start({ queue: { items: [item], current: 0, positionMs: 15_000 }, settings: { playerView: "video", ...saved } });
       expect(await app.answers()).toBe(true);
       expect((await app.ctl("player", "open")).code).toBe(0);
       await opensAt(app, `one column with the clip, ${name}`, size);
-      expect(await surface(app)).toBe("clipColumn");
+      expect(await surface(app)).toBe(screen);
     }
-  }, 3 * HANG);
+  }, 5 * HANG);
 
   test("linea_s_player_opened_the_first_time_is_all_of_the_first_opening", async () => {
     const { title, artist, durationMs } = THE_CURE;
