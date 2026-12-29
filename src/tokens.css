@@ -119,7 +119,7 @@ body,
 :focus-visible,
 [data-field]:has(input:focus-visible),
 :focus-visible > [data-ring] {
-  outline: 2px solid var(--focus);
+  outline: 1.5px solid var(--focus);
   outline-offset: 2px;
 }
 /* What is typed in shows it on the whole field, and a cover's card on the cover. */

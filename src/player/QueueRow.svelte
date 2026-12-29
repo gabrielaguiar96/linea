@@ -310,11 +310,16 @@
       left: var(--row-text-x);
       --tall: 24px;
     }
-    /* "Remove" has an edge of its own: on the text's, and off the line above it. */
+  }
+  /* "Remove" goes under while the longest reason why the song does not play ("Só toca no YouTube", 123 px) would be cut
+     beside it: the reason is what the row is there to say. It has an edge of its own: on the text's, and off the line above. */
+  @container (max-width: 295px) {
     .row.is-unplayable .row__text {
-      padding-bottom: 30px;
+      padding-bottom: 34px;
     }
     .row.is-unplayable .row__controls {
+      position: absolute;
+      bottom: var(--row-pad-y);
       left: var(--row-text-x);
     }
   }

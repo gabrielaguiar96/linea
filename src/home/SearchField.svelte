@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
+  import { withKey } from "../lib/shortcuts";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import { FIELD, fieldAt } from "./home";
 
@@ -46,7 +47,7 @@
     onRun();
   }}
 >
-  <button type="submit" style:color={TOP_BAR.color} aria-label={t("searchButton")} title={t("searchButton")} data-action="homeSearch"><StrokeIcon name="search" size={14} contrast="control" /></button>
+  <button type="submit" style:color={TOP_BAR.color} aria-label={t("searchButton")} title={withKey(t("searchButton"), "search")} data-action="homeSearch"><StrokeIcon name="search" size={14} contrast="control" /></button>
   <input
     bind:this={input}
     type="text"

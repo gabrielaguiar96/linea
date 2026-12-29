@@ -104,6 +104,27 @@ describe.skipIf(!HAS_CHROME)("the window, in a real browser", () => {
     expect(await has("[data-regular-panel]")).toBe(false);
   });
 
+  test("the_reason_a_song_does_not_play_is_whole_at_every_width", async () => {
+    for (const [fixture, width, height] of [["youtube-beside-queue", 760, 423], ["youtube-beside-queue", 810, 423], ["youtube-beside-queue", 830, 440], ["youtube-beside-queue", 960, 530], ["playing-queue", 320, 600]] as const) {
+      await open(fixture, width, height);
+      const [reasons, over] = (await browser.evaluate<[number, string[]]>(`(() => {
+        const all = [...document.querySelectorAll(".row__reason")];
+        const crosses = (a, b) => a.right > b.left && b.right > a.left && a.bottom > b.top && b.bottom > a.top;
+        return [all.length, all.filter((el) => el.scrollWidth > el.clientWidth || crosses(el.getBoundingClientRect(), el.closest(".row").querySelector(".row__remove").getBoundingClientRect())).map((el) => el.textContent)];
+      })()`))!;
+      expect(reasons).toBeGreaterThan(0);
+      expect(over, `${fixture} ${width}`).toEqual([]);
+    }
+  });
+
+  test("a_screen_reader_hears_how_the_lyrics_are", async () => {
+    const said = () => browser.evaluate<[string, string]>("(() => { const e = document.querySelector('[data-lyrics-said]'); return [e.getAttribute('role'), e.textContent]; })()");
+    for (const [fixture, words] of [["playing-resolving", "Procurando a letra…"], ["nolyrics", "Sem letra para esta música"], ["nolyrics-stalled", "A letra não carregou"], ["playing-column", ""]] as const) {
+      await open(fixture, 380, 600);
+      expect(await said()).toEqual(["status", words]);
+    }
+  });
+
   // Whatever Tab reaches, one ring: its colour, its line and its width.
   test("where_the_keyboard_is_has_one_drawing", async () => {
     const seen = new Map<string, string[]>();
@@ -126,7 +147,7 @@ describe.skipIf(!HAS_CHROME)("the window, in a real browser", () => {
       }
       expect(first.size, fixture).toBeGreaterThan(1);
     }
-    expect([...seen.keys()]).toEqual(["solid 2px rgba(255, 255, 255, 0.72)"]);
+    expect([...seen.keys()]).toEqual(["solid 1px rgba(255, 255, 255, 0.72)"]); // 1.5, in whole pixels of this screen
   });
 
   // Letters that touch are drawn one over the other where they meet: in a see-through white, each join was a brighter blotch.
