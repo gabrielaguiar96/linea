@@ -358,7 +358,8 @@ person wrote for the video, only correct their timing.
   the screen (`crates/linea-core/src/browser/`). The system's source owns the clock and the buttons, and without the extension
   all goes on as before. A tab is the track's when its page's own `mediaSession` names, raw, are the ones the system shows.
 - **It reaches the app through the bridge** (`src-tauri/src/bridge/`), `http://127.0.0.1:17931`, always on: `POST /v1/report`
-  and `POST /v1/preferences`, no more. Only the extension's own origin is answered (`EXTENSION_ORIGINS`; the manifest's `key`
+  and `POST /v1/preferences`, no more. While another program has the port, that same one is asked for every 3 s (`AGAIN`), never
+  another, and the extension's page says so when what answers is not Linea. Only the extension's own origin is answered (`EXTENSION_ORIGINS`; the manifest's `key`
   gives the id), the `Host` is checked, the body is JSON of 16 KB at most, and an answer never has lyrics, a title or the app's
   state. A web page cannot get past that. A program that runs as the person can forge an origin, and is out of the
   model: it can already read all that Linea keeps, and all it would gain is to say where a video is.
@@ -431,8 +432,9 @@ person wrote for the video, only correct their timing.
   Mac's), `tile.svg` (with no margins: the other systems' and the browsers' small ones) and `menu-bar.svg` (the shape alone).
   `sh scripts/release/make-icons.sh` writes all the others from them, the extension's too.
 - **Updates** (`src-tauri/src/update/`, `app_exit.rs`): found and downloaded by themselves, installed only as the app ends, by
-  the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. The window says it on the Home of
-  Linux alone (`notice.rs`): what is only told, and what waits where no tray can end the app. Every way out of the app goes
+  the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. The window says it on the Home
+  (`notice.rs`): what is only told, on Linux, and what waits wherever the end of the session installs nothing (Windows and Linux).
+  There the package stays on the disk, and the next run takes it by its signature, with no download. Every way out of the app goes
   through `app_exit`, and the ports only one app can have are left before the next one is opened (`port.rs`). A config with no `plugins.updater` looks for nothing. Control builds look only at
   `LINEA_UPDATER_URL`, with `LINEA_UPDATER_POLICY=self|notify`; both are needed. `linea-ctl update [check | restart |
   open]`, `quit [--as-system]` and `wait --update STATUS` drive it. End to end, with two real packages:
@@ -442,6 +444,12 @@ person wrote for the video, only correct their timing.
     sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"
   ```
   On macOS and Windows it installs the app and writes to the session's environment: CI machines only.
+- **With no tray** (`tray_shown`, asked anew each time; GNOME has none by itself) the window's X quits Linea, and Home's "…" menu
+  has the tray's items that are nowhere else (`window.rs`: `close_window`, `app_menu`, and `press`, the one place that says what
+  an item of either menu does). A run under Xvfb has none: `window --hide` hides there, and a click on the X ends the app.
+- **The log a person can send** (`src-tauri/src/log_file.rs`): `logs/linea.log` in the cache, two files of 256 KB at most, in
+  every build. Nothing of what plays nor of who listens goes in: a field that is text is left out unless it is in `WORDS`, and
+  what an error says is cleaned. Never put a title, an id or a name in a log's message itself.
 - **Keys**: the public half of the owner's updater key is in `tauri.conf.json`, and `release-config.test.ts` holds it there
   (`OWNER_KEY`): with another one, no installed Linea could take a new version. The private one and its password are the
   repository's secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which only `release.yml` reads;

@@ -58,9 +58,32 @@ From the [latest release](https://github.com/gabrielaguiar96/linea/releases/late
   The "N" editions also need Microsoft's Media Feature Pack.
 - If the AppImage asks for FUSE, install your system's `libfuse2`, or run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
-**Updates.** Linea looks for a new version on GitHub, downloads it, and installs it when you quit from the tray; "Restart now"
-does it at once (on a desktop with no tray, it is on Linea's Home). Installed from the `.deb`, or in a folder you cannot write to, it only tells you there is one. "Check for
-updates automatically", in the tray, turns it off.
+**Updates.** Linea looks for a new version on GitHub, downloads it, and installs it when you quit; "Restart now", in the tray,
+does it at once. On Windows and Linux that button is on Linea's Home too, since there a version does not go in as you turn the
+computer off: it waits for the next time. Installed from the `.deb`, or in a folder you cannot write to, it only tells you
+there is one. "Check for updates automatically", in the tray, turns it off.
+
+**With no tray**, as on GNOME without the AppIndicator extension, closing the window quits Linea, and what the tray would have
+is in the "…" menu of Linea's Home.
+
+## Uninstall
+
+**First, sign out:** if you signed in to YouTube Music, open Linea's Home and choose "Sign out of YouTube Music" in the menu at
+the top right. That takes the session off your computer. Then quit Linea and remove it:
+
+| System | Remove the app | Then delete what it leaves |
+|---|---|---|
+| **macOS** | Drag Linea from Applications to the Trash. | In the Finder, Go > Go to Folder: `~/Library/Caches/app.linea.Linea`, `~/Library/Application Support/app.linea.Linea`, `~/Library/WebKit/app.linea.desktop`, `~/Library/Caches/app.linea.desktop`. In `~/Library/HTTPStorages`, delete what begins with `app.linea.desktop` |
+| **Windows** | Settings > Apps > Linea > Uninstall. Tick "Delete the application data", and there is nothing else to do. | If you did not tick it, paste each in the Explorer's address bar: `%LOCALAPPDATA%\linea`, `%APPDATA%\linea` and `%LOCALAPPDATA%\app.linea.desktop` |
+| **Linux**, `.deb` | `sudo apt remove linea` | `~/.cache/linea`, `~/.config/linea` and `~/.local/share/app.linea.desktop` |
+| **Linux**, `.AppImage` | Delete the file. | The same three |
+
+- The first folder of each has the speech model, about 500 MB, with the lyrics, the covers and the error log.
+- The second has your settings and your queue.
+- The ones named `app.linea.desktop` have what YouTube Music's and Google's pages keep, your session among it. Some may not be
+  there.
+
+The browser's extension, if you have it, goes in the browser's own list of extensions.
 
 ## The first song
 
@@ -73,7 +96,9 @@ Linea has no telemetry, no analytics and no server of its own. It does not use t
 
 **On your computer:** the speech recognition, the timing and the romanization. Lyrics, covers and the words heard in each
 song are kept in a local cache, and so are your queue, Home's last shelves and, if you sign in, YouTube Music's session. The
-audio downloaded to time a song is deleted once it is decoded.
+audio downloaded to time a song is deleted once it is decoded. A short log of errors, half a megabyte at most, stays on your
+computer too, and is sent nowhere: it has no song, lyrics, account, web address or name of yours. "Open the error log folder",
+in the tray, shows it.
 
 **Over the network:**
 
