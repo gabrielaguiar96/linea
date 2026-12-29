@@ -511,7 +511,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       await attempt("layouts", async () => {
         const second = results.find((r) => r.videoId !== VIDEO);
         if (second) await ctlOk("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs), ...thumbnailFlag(second));
-        // Two columns with the clip: the song's other recording, when what plays is not a clip itself.
+        // The clip: the song's other recording, when what plays is not one itself. Two columns come with the sizes below.
         expect(await until(() => there("[data-action=twoColumns]"))).toBe(true);
         await ctlOk("click", (await there("[data-view=video]")) ? "[data-view=video]" : "[data-action=twoColumns]");
         expect(await until(async () => (await there("[data-yt-place]")) && !(await there("[data-form-moving]")))).toBe(true);

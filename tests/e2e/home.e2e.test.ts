@@ -14,6 +14,7 @@ import { NOBODY, CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type Ytmu
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
+import { clipColumnSize } from "./screen-place";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
 type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; status: { status: string } } | null };
@@ -122,7 +123,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the song, with nothing over the shelves", async () => (await page()).x < -1000 && (await kept()).ad === null && ((await state()).positionMs ?? 0) > 500);
     expect(await surface()).toBe("home");
     await ctlOk("click", "[data-action=backToSong]");
-    await until("the song's screen", async () => (await surface()) === "column");
+    await until("the clip's screen", async () => (await surface()) === "clipColumn");
   }, 120_000);
 
   /** The background's covers, the last on top, and the one at `of`: the size each came at, and its colours at the top and at the foot, which tell one cover from another. */
@@ -301,6 +302,12 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await ctlOk("click", "[data-action=home]");
       await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
     };
+    // The song as a song, with its cover: one column with the clip has a size of its own (`columnClip.ts`).
+    await ctlOk("player", "clear");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000", "--song");
+    await ctlOk("player", "play", "0");
+    await plays("lineaplay01");
+    await until("the cover", async () => (await surface()) === "wide");
     // A border dragged before the way there or back is no size of the next screen's: that one takes its own.
     await home();
     await ctlOk("window", "--drag", "1000x650");
@@ -328,13 +335,13 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const drawn = () => evaluate("(() => { const at = document.getElementById('linea').getBoundingClientRect(); return `${at.width}x${at.height}`; })()");
     await until("the column drawn as it was dragged", async () => (await surface()) === "column" && (await drawn()) === "600x600", 10_000);
     await ctlOk("click", "[data-action=twoColumns]");
-    await until("the clip's screen", async () => (await surface()) === "youtube");
+    await until("two columns", async () => (await surface()) === "wide");
     await home();
     // The bar, lower than Home may be.
     await ctlOk("click", "[data-action=dock]");
     await until("the bar", async () => (await surface()) === "bar" && (await sized()).endsWith("x70"));
     await ctlOk("click", "[data-action=expand]");
-    await until("the clip's screen", async () => (await surface()) === "youtube");
+    await until("two columns", async () => (await surface()) === "wide");
     // With nothing playing it is the mini-player; and a song that comes while the window still takes that size, slowly,
     // has its own screen, not a column squeezed in there.
     await home();
@@ -349,7 +356,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await plays("lineaplay01");
     await Bun.sleep(1_000); // past the mini-player's debounce
     await ctlOk("hold", "--end");
-    await until("one column", async () => (await surface()) === "column" && (await sized()) === "600x600", 10_000);
+    const { width, height } = await clipColumnSize(evaluate);
+    await until("one column, with the clip", async () => (await surface()) === "clipColumn" && (await sized()) === `${width}x${height}`, 10_000);
     await ctlOk("click", "[data-action=twoColumns]");
     await until("the clip's screen", async () => (await surface()) === "youtube");
   }, 120_000);
@@ -610,17 +618,20 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(await turns("video", CLIPS.lineasong02, CLIP_OPENING_MS)).toBe(songs);
     expect((await state()).nowPlaying!.title).toBe("Linea song two");
     await clipShows("two columns");
-    // Where there is no place for it the clip goes on out of sight, and it is there again after.
-    for (const [action, form] of [["oneColumn", "column"], ["dock", "bar"]] as const) {
-      await ctlOk("click", `[data-action=${action}]`);
-      await until(form, async () => (await surface()) === form);
-      const [a, b] = await look();
-      expect([b.at.x < -1000, b.paused, b.timeS > a.timeS]).toEqual([true, false, true]);
-      // The recording that plays stays lit where its picture has no place (the bar has no such choice).
-      if (form === "column") expect(await evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? ''")).toBe("video");
-      await ctlOk("click", `[data-action=${form === "bar" ? "expand" : "twoColumns"}]`);
-      await clipShows(`two columns, from ${form}`);
-    }
+    await ctlOk("click", "[data-action=oneColumn]");
+    await until("one column", async () => (await surface()) === "clipColumn");
+    await clipShows("one column");
+    expect(await evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? ''")).toBe("video");
+    await ctlOk("click", "[data-action=twoColumns]");
+    await until("two columns", async () => (await surface()) === "youtube");
+    await clipShows("two columns, from one");
+    // The bar has no place for it: the clip goes on out of sight, and it is there again after.
+    await ctlOk("click", "[data-action=dock]");
+    await until("the bar", async () => (await surface()) === "bar");
+    const [a, b] = await look();
+    expect([b.at.x < -1000, b.paused, b.timeS > a.timeS]).toEqual([true, false, true]);
+    await ctlOk("click", "[data-action=expand]");
+    await clipShows("two columns, from the bar");
     // Back in what the song has too, which is 20 s long.
     const rewind = async () => {
       await ctlOk("action", "seek", String(CLIP_OPENING_MS + 3_000));

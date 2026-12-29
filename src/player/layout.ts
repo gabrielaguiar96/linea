@@ -1,4 +1,5 @@
-// Where the YouTube surface puts its pieces: the 48 px top bar across the window, the video under it,
+// Where the YouTube surface, two columns with the clip, puts its pieces (one column's are `columnClip.ts`'s, and under
+// 640 px wide this rule only draws the way between the two): the 48 px top bar across the window, the video under it,
 // the info strip (title, transport, progress) right under the video, and the panel (lyrics, queue,
 // search). One rule, with no empty space left over (spec 10.1): the window hugs its content
 // (`besideHeight`, `belowMinHeight`, applied by `fit.ts`), and a window that cannot change is filled.
