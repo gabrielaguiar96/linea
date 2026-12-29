@@ -4147,6 +4147,7 @@ fn with_an_account_every_song_can_be_rated_but_what_youtube_music_takes_no_ratin
     assert_eq!(serde_json::to_value(rig.player.state()).unwrap()["rates"], true);
     rig.player.queue(QueueOp::Play { index: 1 });
     assert!(rates(&rig), "before the page has it");
+    assert_eq!(rig.player.press_rating("a", RatingButton::Like), None, "one that does not play, and nobody said");
     let change = rig.player.press_rating("b", RatingButton::Like).unwrap();
     assert_eq!((change.rating, shown(&rig)), (Rating::Liked, Some(Rating::Liked)));
     rig.player.report(report("b", ReportedState::Playing, 0, T));

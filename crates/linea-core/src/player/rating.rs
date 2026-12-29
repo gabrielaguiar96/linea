@@ -163,9 +163,10 @@ impl Ratings {
         }
     }
 
-    pub(super) fn press(&mut self, video_id: &str, button: RatingButton) -> Option<RatingChange> {
+    /// `plays`: it is the one that plays, whose buttons are there from before its rating is known.
+    pub(super) fn press(&mut self, video_id: &str, button: RatingButton, plays: bool) -> Option<RatingChange> {
         // One not known yet is shown with none, and that is what is pressed.
-        if !self.of.contains_key(video_id) && self.takes(video_id) {
+        if plays && !self.of.contains_key(video_id) && self.takes(video_id) {
             self.of.insert(video_id.into(), Rated { confirmed: Rating::None, change: None });
         }
         let rated = self.of.get_mut(video_id)?;

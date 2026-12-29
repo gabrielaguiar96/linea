@@ -200,7 +200,7 @@
     return null;
   });
   const shownTitle = $derived(clip ? ((!fixture && title) || (item ? (shownText(item, item.title) ?? t("youtubeVideo")) : t("nothingPlaying"))) : title);
-  const shownDetail = $derived(note?.text ?? (clip && fixture && item && !rating?.leaving ? (shownText(item, item.channel) ?? "") : detail));
+  const shownDetail = $derived(note?.text ?? (clip && fixture && item && !rating?.leaving && !rating?.locked ? (shownText(item, item.channel) ?? "") : detail));
 
   const adTold = $derived(player?.shown === true && player.ad);
   // svelte-ignore state_referenced_locally

@@ -717,6 +717,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test.if(shares)("the_accounts_rating_is_of_the_recording_that_plays_and_a_press_changes_it", async () => {
     ytmusic.ratings.set("lineasong01", "LIKE");
     await ctlOk("player", "autoplay", "off");
+    await ctlOk("player", "clear");
     await chooses("lineasong01", "Linea song one");
     console.log(`MEASURE the rating of a song ${await until("liked before", async () => (await rating()) === "liked")} ms after it plays`);
     await chooses("lineasong02", "Linea song two");
@@ -727,8 +728,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       expect(await rate("lineasong02", button)).toMatchObject({ code: 0, output: { rating: says } });
       expect([await rating(), ytmusic.ratings.get("lineasong02")]).toEqual([says, kept]);
     }
-    // Disliked with nothing after it, it plays on.
-    await Bun.sleep(1_000);
+    // Disliked with nothing after it, it plays on, for longer than a song that leaves does.
+    await Bun.sleep(3_000);
     expect((await state()).nowPlaying?.videoId).toBe("lineasong02");
     expect(ytmusic.sounds()).toHaveLength(sounds);
     await ctlOk("action", "seek", "2000"); // it is 20 s long
@@ -752,8 +753,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   const heardAt40 = async () => {
     ytmusic.ratings.clear();
     await ctlOk("player", "clear");
-    await ctlOk("volume", "40");
     await chooses("lineasong02", "Linea song two");
+    await ctlOk("volume", "40");
     await ctlOk("player", "add", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
     await until("heard at 40, with no rating", async () => (await rating()) === "none" && (await pageVolume()) === 40);
     await until("the two hands", async () => (await hands()).length === 2);
@@ -800,7 +801,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await press("dislike");
       await until("fading", async () => (await pageVolume()) < 40, 1_500);
       await press(button);
-      expect([how, await rating()]).toEqual([how, says]);
+      await until(`${how}: ${says}`, async () => (await rating()) === says, 1_500);
       await stays(how);
       await ctlOk("action", "seek", "1000"); // it is 20 s long
     }
@@ -853,6 +854,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     }
     await ctlOk("click", "[data-action=dock]");
     await until("the bar", async () => (await surface()) === "bar" && (await hands()).length === 2 && (await at()).before);
+    await ctlOk("action", "seek", "1000"); // it is 20 s long
     // Pressed there too: the bar says where it goes, and a second press keeps the song.
     await press("dislike");
     await until("said in the bar", async () => (await detail()).includes("Linea song one"), 1_500);
@@ -865,7 +867,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("an ad", async () => (await state()).player?.ad === true);
     await until("locked", async () => Bun.deepEquals(await hands(), [["like", false, true], ["dislike", false, true]]), 3_000);
     await press("dislike");
-    expect([await rating(), (await state()).player!.leavingTo]).not.toContain("disliked");
+    await Bun.sleep(500);
+    expect([(await state()).player!.ad, (await state()).player!.leavingTo, await hands()]).toEqual([true, undefined, [["like", false, true], ["dislike", false, true]]]);
     await until("the song", async () => (await state()).player?.ad === false);
     await until("free", async () => Bun.deepEquals(await hands(), [["like", false, false], ["dislike", false, false]]));
     // Another player's song has none.
@@ -877,13 +880,12 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     } finally {
       await ctlOk("fake", "--clear");
     }
-    await ctlOk("player", "autoplay", "on");
-    await chooses("lineasong01", "Linea song one");
   }, 120_000);
 
   test.if(shares)("a_change_that_fails_is_taken_back_and_one_under_way_stays_with_its_song", async () => {
     ytmusic.ratings.clear();
     ytmusic.ratings.set("lineasong01", "LIKE").set("lineasong02", "DISLIKE");
+    await ctlOk("player", "clear"); // with nothing after it, a song disliked does not leave
     await chooses("lineasong01", "Linea song one");
     await until("liked before", async () => (await rating()) === "liked");
     Object.assign(ytmusic.options, { rateMs: 2_000, rateRefused: true });
@@ -902,6 +904,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     } finally {
       Object.assign(ytmusic.options, { rateMs: 0, rateRefused: false });
     }
+    await ctlOk("player", "autoplay", "on");
     // Of a song whose rating nobody said there is none to change.
     const calls = ytmusic.calls().length;
     expect(await rate("lineanobody", "like")).toEqual({ code: 1, output: { error: "unknown" } });

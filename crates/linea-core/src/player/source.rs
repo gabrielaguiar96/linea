@@ -1244,8 +1244,9 @@ impl YouTubePlayer {
     /// disliked fades out, with a song after it to go to ([`leaves`](Self::leaves)).
     pub fn press_rating(&self, video_id: &str, button: RatingButton) -> Option<RatingChange> {
         self.step(|inner, fx| {
-            let change = inner.ratings.press(video_id, button)?;
-            if change.rating == Rating::Disliked && inner.current_id().as_deref() == Some(video_id) {
+            let plays = inner.current_id().as_deref() == Some(video_id);
+            let change = inner.ratings.press(video_id, button, plays)?;
+            if plays && change.rating == Rating::Disliked {
                 inner.leaving = Some(Leaving { id: change.id, load: inner.loads });
                 if inner.leaves_to().is_some() {
                     inner.send(PlayerCommand::Fade { ms: LEAVES_AFTER_MS }, fx);
