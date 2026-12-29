@@ -338,6 +338,7 @@ impl Worker {
                 self.asks_whether_anything_comes();
                 if self.driver.has_account() {
                     pairs::keep(&app, &self.engine);
+                    pairs::search(&app);
                 }
             }
             match &event {

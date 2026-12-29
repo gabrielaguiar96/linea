@@ -983,16 +983,18 @@ async fn a_search_that_failed_does_not_say_there_is_no_other_recording() {
     assert!(matches!(music(&no_queue.url).other_recording("6VQxCgQU8Do", "Corsetry", "Rebecca Black").await, Err(SearchError::Network(_))));
 }
 
-/// The other recording of the first of some videos, each its type, title, artist and length, as `music/get_queue` gives them.
+/// A video as `music/get_queue` describes it.
+fn described_as(id: &str, video_type: &str, title: &str, artist: &str, length: &str) -> Value {
+    json!({"content": {"playlistPanelVideoRenderer": {
+        "videoId": id, "title": {"runs": [{"text": title}]}, "shortBylineText": {"runs": [{"text": artist}]}, "lengthText": {"runs": [{"text": length}]},
+        "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": format!("MUSIC_VIDEO_TYPE_{video_type}")}}}},
+    }}})
+}
+
+/// The other recording of the first of some videos, each its type, title, artist and length.
 fn other_of_the_first(videos: &[(&str, &str, &str, &str)]) -> Option<usize> {
-    let content = |(at, (video_type, title, artist, length)): (usize, &(&str, &str, &str, &str))| {
-        json!({"content": {"playlistPanelVideoRenderer": {
-            "videoId": at.to_string(), "title": {"runs": [{"text": title}]}, "shortBylineText": {"runs": [{"text": artist}]}, "lengthText": {"runs": [{"text": length}]},
-            "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": format!("MUSIC_VIDEO_TYPE_{video_type}")}}}},
-        }}})
-    };
-    let answer = json!({"queueDatas": videos.iter().enumerate().map(content).collect::<Vec<_>>()});
-    super::recording::other_of("0", &details_in(&answer).unwrap()).map(|pair| pair.video_id.parse().unwrap())
+    let queue: Vec<Value> = videos.iter().enumerate().map(|(at, (video_type, title, artist, length))| described_as(&at.to_string(), video_type, title, artist, length)).collect();
+    super::recording::other_of("0", &details_in(&json!({"queueDatas": queue})).unwrap()).map(|pair| pair.video_id.parse().unwrap())
 }
 
 /// Songs and videos as YouTube Music gave them on 2026-12-29, but for the last ones.
@@ -1052,6 +1054,26 @@ fn a_video_that_may_be_another_recording_is_no_clip() {
             assert_eq!(other_of_the_first(&[video, song]), None, "{video:?} / {song:?}");
         }
     }
+}
+
+/// The rule over all that the search found for 25 songs. No clip of another recording is taken. Two clips are missed that do
+/// start with the song, 2 s shorter than it (As It Was, H5v3kku4y6Q, and Grenade, SR6iYWJxHqs): so long apart, others do not.
+#[test]
+fn of_25_songs_only_the_ones_whose_clip_is_for_sure_have_it() {
+    let mut pairs = Vec::new();
+    let songs: Vec<&str> = include_str!("fixtures/ytm-other-recordings.tsv").split("\n= ").skip(1).collect();
+    assert_eq!(songs.len(), 25);
+    for answer in songs {
+        let (song, videos) = answer.split_once('\n').unwrap();
+        let videos: Vec<[&str; 5]> = videos.lines().map(|line| line.split('\t').collect::<Vec<_>>().try_into().unwrap()).collect();
+        let entry = |[id, video_type, title, artist, length]: &[&str; 5]| described_as(id, video_type, title, artist, length);
+        let described = details_in(&json!({"queueDatas": videos.iter().map(entry).collect::<Vec<_>>()})).unwrap();
+        assert!(described.contains_key(song), "{song}");
+        pairs.extend(super::recording::other_of(song, &described).map(|clip| (song, clip.video_id)));
+    }
+    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(song, clip)| (*song, clip.as_str())).collect();
+    // Corsetry, Envolver, Flowers, Midnight Sky.
+    assert_eq!(pairs, [("6VQxCgQU8Do", "vJcFbedIJkk"), ("qu1_lRJ-hPA", "hFCjGiawJi4"), ("BkSSOGNeWTM", "G7KNmW9a75Y"), ("ytiqx4Qrias", "CI75k86plrc")]);
 }
 
 /// Two clips that could both be it: nobody says which, and they may not start together ("greedy", 1.4 s apart).
