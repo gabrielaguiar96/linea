@@ -281,14 +281,25 @@ pub fn raise(_window: &Window, webview: &Webview) {
 pub fn draws_in_order(webview: &Webview) {
     use gtk::prelude::*;
     let _ = webview.with_webview(|webview| {
-        let Some(container) = webview.inner().parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()) else { return eprintln!("no container") };
-        container.connect_draw(|container, context| {
+        let linea = webview.inner();
+        let Some(container) = linea.parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()) else { return eprintln!("no container") };
+        // OV_BANDS=TOP,FOOT: of Linea over the video only its two bands are blended, since between them it is empty.
+        let bands = std::env::var("OV_BANDS").ok().and_then(|both| both.split_once(',').and_then(|(top, foot)| Some((top.parse::<f64>().ok()?, foot.parse::<f64>().ok()?))));
+        container.connect_draw(move |container, context| {
             let children = container.children();
             let Some(first) = children.first().and_then(|child| child.window()).and_then(|own| own.parent()) else { return gtk::glib::Propagation::Proceed };
-            for own in first.children().iter().rev() {
-                if let Some(child) = children.iter().find(|child| child.window().as_ref() == Some(own)) {
-                    container.propagate_draw(child, context);
+            let order = first.children();
+            for (place, own) in order.iter().enumerate().rev() {
+                let Some(child) = children.iter().find(|child| child.window().as_ref() == Some(own)) else { continue };
+                let _ = context.save();
+                if let (0, true, Some((top, foot))) = (place, child == linea.upcast_ref::<gtk::Widget>(), bands) {
+                    let (width, height) = (f64::from(child.allocated_width()), f64::from(child.allocated_height()));
+                    context.rectangle(0.0, 0.0, width, top);
+                    context.rectangle(0.0, (height - foot).max(top), width, foot);
+                    context.clip();
                 }
+                container.propagate_draw(child, context);
+                let _ = context.restore();
             }
             gtk::glib::Propagation::Stop
         });
