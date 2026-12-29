@@ -268,7 +268,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await loaded("lineaplay01");
     await ctlOk("click", "[data-action=expand]");
     expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
-    await Bun.sleep(1_200);
+    await large();
     // An ad's place over a song's cover is smaller, and no clip's.
     await add("lineasongal");
     await ctlOk("player", "play", "2");
@@ -1471,7 +1471,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     await play("linearefusx", "lineaplay01");
     const { title, channel } = PAGE_CATALOG.videos.find((v) => v.videoId === "linearefusx")!;
-    await ctlOk("player", "add", "--id", "linearefusx", "--title", title, "--channel", channel, "--duration", "20000", "--song");
+    await ctlOk("player", "add", "--id", "linearefusx", "--title", title, "--channel", channel, "--duration", "20000", "--song", "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`);
     expect(await playerIs("failed")).toBe(true);
     await showTheClip();
     const now = await state();
