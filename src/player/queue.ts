@@ -60,7 +60,7 @@ export type Radio = Pick<WirePlayer, "autoplay" | "automatic" | "radio">;
 /** What the "Autoplay" section says while it has no song; `null`: it is off, or not looking for any yet. */
 export function radioNote({ autoplay, automatic, radio }: Radio): StringKey | null {
   if (!autoplay || automatic > 0 || radio === "idle") return null;
-  return { loading: "radioLoading", empty: "radioEmpty", failed: "radioFailed" }[radio] as StringKey;
+  return { loading: "radioLoading", empty: "radioEmpty", failed: "ytmusicOffline" }[radio] as StringKey;
 }
 
 /** A queue section's heading (`QueuePanel`): its line and the padding above and below it, 31 px. */

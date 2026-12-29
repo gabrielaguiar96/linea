@@ -62,7 +62,7 @@
     style:width="{metrics.play + HIT}px"
     onclick={onPlayPause}
     aria-label={isPlaying ? t("pause") : t("play")}
-    title={isPlaying ? t("pause") : t("play")}
+    title={t(isPlaying ? "pauseKey" : "playKey")}
     data-action="playPause"
     data-playing={String(isPlaying)}
   >
@@ -120,8 +120,6 @@
     }
   }
   .transport__button:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
     border-radius: 6px;
   }
 </style>

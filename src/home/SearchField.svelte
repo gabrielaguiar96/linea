@@ -40,6 +40,7 @@
   style:background={FIELD.fill}
   role="search"
   data-in-bar
+  data-field
   onsubmit={(event) => {
     event.preventDefault();
     onRun();
@@ -50,13 +51,10 @@
     bind:this={input}
     type="text"
     enterkeyhint="search"
-    placeholder={t((at?.width ?? 0) < FIELD.short ? "searchButton" : "homeSearch")}
-    aria-label={t("homeSearch")}
+    placeholder={t((at?.width ?? 0) < FIELD.short ? "searchButton" : "searchPlaceholder")}
+    aria-label={t("searchPlaceholder")}
     value={query}
     oninput={({ currentTarget: { value } }) => (value === "" ? onClear() : onQuery(value))}
-    onkeydown={(event) => {
-      if (event.key === "Escape" && query !== "") clear();
-    }}
     data-contrast="meta"
     data-home-search
   />
@@ -74,9 +72,6 @@
     align-items: center;
     overflow: hidden;
   }
-  form:focus-within {
-    outline: 2px solid rgba(255, 255, 255, 0.5);
-  }
   button {
     display: grid;
     flex: none;
@@ -90,7 +85,6 @@
     cursor: pointer;
   }
   button:focus-visible {
-    outline: 2px solid #fff;
     outline-offset: -2px;
   }
   input {
@@ -99,7 +93,6 @@
     height: 100%;
     padding: 0 8px 0 0;
     border: 0;
-    outline: none;
     color: #fff;
     background: none;
     font-family: inherit;

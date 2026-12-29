@@ -63,7 +63,7 @@ describe("autoplay", () => {
 
   test("with_none_it_says_how_the_search_for_them_goes", () => {
     const said = (radio: "idle" | "loading" | "empty" | "failed", rest = {}) => radioNote({ autoplay: true, automatic: 0, radio, ...rest });
-    expect([said("loading"), said("empty"), said("failed"), said("idle")]).toEqual(["radioLoading", "radioEmpty", "radioFailed", null]);
+    expect([said("loading"), said("empty"), said("failed"), said("idle")]).toEqual(["radioLoading", "radioEmpty", "ytmusicOffline", null]);
     // There are some, or none is wanted.
     expect([said("loading", { automatic: 3 }), said("failed", { autoplay: false })]).toEqual([null, null]);
   });

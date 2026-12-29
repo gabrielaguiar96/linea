@@ -37,6 +37,26 @@ describe("search session", () => {
     expect(session.get()).toEqual({ query: "", results: null, error: null, searching: false });
   });
 
+  test("a_search_that_failed_goes_again_with_what_it_had", async () => {
+    const asked: string[] = [];
+    let fails = true;
+    const session = createSearchSession(async (query) => {
+      asked.push(query);
+      if (fails) throw "network";
+      return [RESULT];
+    });
+    session.setQuery("the cure");
+    await session.run();
+    expect(session.get()).toMatchObject({ error: "network", results: null });
+    session.setQuery(""); // the field emptied over the error
+    fails = false;
+    await session.retry();
+    expect(session.get()).toEqual({ query: "the cure", results: [RESULT], error: null, searching: false });
+    session.setQuery("another"); // what is written now is what goes
+    await session.retry();
+    expect(asked).toEqual(["the cure", "the cure", "another"]);
+  });
+
   test("only the last search lands", async () => {
     const answers: ((results: SearchResult[]) => void)[] = [];
     const session = createSearchSession((_query) => new Promise((resolve) => answers.push(resolve)));

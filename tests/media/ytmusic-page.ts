@@ -40,6 +40,7 @@ export interface Snapshot {
   song: Song | null;
   again: string | null;
   gaveUp: string | null;
+  keys: string[];
 }
 
 export interface Answer {

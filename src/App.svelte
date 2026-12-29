@@ -11,6 +11,7 @@
   import IdleScreen from "./lib/IdleScreen.svelte";
   import { forgetReading } from "./lib/LyricLines.svelte";
   import type { VolumeFace } from "./lib/Volume.svelte";
+  import { KEY_EVENT, type WindowKey, onMac, windowKey } from "./lib/shortcuts";
   import { VolumeControl, volumeShortcut } from "./lib/volume";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
@@ -109,6 +110,12 @@
   // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
   // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
   const lyricsPhase = $derived(lyrics.phase);
+  /** What there is to tell of the lyrics to who does not see them: that they are looked for, and that there are none. */
+  const lyricsSaid = $derived.by(() => {
+    if (!hasTrack || surface === "home") return "";
+    if (lyricsPhase === "resolving") return t("loadingLyrics");
+    return lyricsPhase === "none" ? t(lyrics.cause === "stalled" ? "stalledTitle" : "noLyrics") : "";
+  });
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const RIG_PLAYER: WirePlayer = { queue: [], current: null, status: { status: "idle" }, shown: true, visible: true, frameReady: true, session: 0, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false };
   const rigQueue = fixture?.regular?.queue;
@@ -213,6 +220,7 @@
   });
   /** The lines' auxiliary lines (the romanization, and the translation of plan 6). */
   const aux = $derived(fixture ? (fixture.aux ?? null) : view.aux);
+  const language = $derived(fixture ? (fixture.language ?? null) : view.language);
 
   /** The person's own jumps in this window: the lyrics go straight to where one lands. */
   let seeks = $state(0);
@@ -739,6 +747,29 @@
   $effect(() => {
     if (panels.chosen !== null && view.videoId === panels.chosen) [panels.chosen, panels.panel] = [null, "lyrics"];
   });
+  /** Space, Ctrl+F or Esc, on any screen of the window's (`windowKey`). Under a sheet and over the first opening's own screens
+   *  they are nobody's; its song only plays and pauses. */
+  function keyPressed(key: WindowKey) {
+    if (sheetShown || ink !== null || placesShown || surface === "attached") return;
+    if (key === "play") {
+      if (hasTrack) act({ kind: "playPause" });
+    } else if (demo !== null) {
+      return;
+    } else if (key === "close") {
+      // The bar shows neither: what was open is there again with the form that has it.
+      if (surface !== "bar") void panels.close(surface === "home");
+    } else if (surface === "bar") {
+      // No room for it there: in the form the bar opens to, as the bar's own button.
+      typesNext = true;
+      pressed("expand");
+    } else void panels.goSearch(surface === "home");
+  }
+  let typesNext = $state(false);
+  $effect(() => {
+    if (!typesNext || surface === "bar" || !still) return;
+    typesNext = false;
+    void untrack(() => panels.goSearch(surface === "home"));
+  });
   /** A result chosen in the search plays at once (`player_choose`: Rust pauses the system player and plays it), in the
    *  form the window is in. */
   function choose(result: SearchResult) {
@@ -1159,8 +1190,14 @@
       // During a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && !atHome) inWindow(look);
     };
-    const onVolumeKey = (event: KeyboardEvent) => {
-      const by = volume === null ? 0 : volumeShortcut(event, /Mac/.test(navigator.platform));
+    const onKey = (event: KeyboardEvent) => {
+      const key = windowKey(event, onMac());
+      if (key !== null) {
+        event.preventDefault(); // nor does the browser's own search open
+        if (!event.repeat) keyPressed(key);
+        return;
+      }
+      const by = volume === null ? 0 : volumeShortcut(event, onMac());
       if (by === 0) return;
       event.preventDefault();
       volume?.step(by);
@@ -1175,19 +1212,21 @@
     };
     const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<SignIn>("linea://music-sign-in", (event) => (signIn = event.payload));
     const stopStrip = fixture ? Promise.resolve(() => {}) : listen<boolean>("linea://strip", (event) => onStrip(event.payload));
+    const stopKeys = fixture ? Promise.resolve(() => {}) : listen<WindowKey>(KEY_EVENT, (event) => keyPressed(event.payload));
     if (!fixture) void stopStrip.then(() => (hears = true));
     window.addEventListener("resize", onResize);
-    window.addEventListener("keydown", onVolumeKey);
+    window.addEventListener("keydown", onKey);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(lookAgain);
       ticker.setActive(false);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
-      window.removeEventListener("keydown", onVolumeKey);
+      window.removeEventListener("keydown", onKey);
       void stop.then((unlisten) => unlisten());
       void stopSignIn.then((unlisten) => unlisten());
       void stopStrip.then((unlisten) => unlisten());
+      void stopKeys.then((unlisten) => unlisten());
     };
   });
 </script>
@@ -1209,6 +1248,7 @@
       cover={shown.cover}
       phase={lyrics.phase}
       line={displayLines[currentIndex] ?? null}
+      {language}
       lineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
       wordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
       positionMs={positionMs - offsetMs}
@@ -1238,6 +1278,7 @@
       wordIndex={surface === "bar" ? currentWordIndex(displayLines, currentLineId, positionMs - offsetMs) : null}
       pill={pillShown}
       {aux}
+      {language}
       phase={lyrics.phase}
       cause={lyrics.cause}
       onRetry={fixture ? noop : retryNow}
@@ -1305,6 +1346,7 @@
               song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
+              onSearch={(session) => (panels.home = session)}
               onAccount={(is) => (account = fixture?.onboarding?.account ?? is)}
               onSignOut={signOut}
               onPlayPause={() => act({ kind: "playPause" })}
@@ -1339,6 +1381,8 @@
       </RegularWindow>
     </FloatingPanel>
   {/if}
+  <!-- Always here, and only its words change: a screen reader tells what comes into it, whichever screen shows it. -->
+  <p class="unseen" role="status" data-lyrics-said>{lyricsSaid}</p>
   {#if ink !== null}
     <Ink
       windowSize={size}

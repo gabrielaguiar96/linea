@@ -68,6 +68,8 @@
   .sheet {
     --paper: #fff;
     --ink: #1c1c1f;
+    /* The one ring of the app (`tokens.css`), in this paper's ink. */
+    --focus: color-mix(in srgb, var(--ink) 72%, transparent);
     --quiet: #5b5b62;
     --ghost: #e9e9ee;
     position: absolute;
@@ -122,7 +124,6 @@
     cursor: pointer;
   }
   button:focus-visible {
-    outline: 2px solid currentColor;
     outline-offset: -2px;
   }
   .ghosts {
@@ -176,7 +177,6 @@
   }
   .failed button:focus-visible {
     outline-offset: 2px;
-    outline-color: var(--ink);
   }
   @media (prefers-reduced-motion: reduce) {
     .dim,

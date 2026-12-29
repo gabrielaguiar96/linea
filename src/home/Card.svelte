@@ -49,7 +49,7 @@
   data-action="homePlay"
   onclick={onPlay}
 >
-  <span class="card__cover" class:is-opening={opening} style:border-radius="{HOME.coverRadius}px" style:background={EMPTY_COVER.fill} style:color={EMPTY_COVER.note} data-cover={!!cover}>
+  <span class="card__cover" class:is-opening={opening} style:border-radius="{HOME.coverRadius}px" style:background={EMPTY_COVER.fill} style:color={EMPTY_COVER.note} data-cover={!!cover} data-ring>
     {#if cover}<img class:comes src={cover} alt="" draggable="false" />{:else if cover === null}<StrokeIcon name="note" size={32} strokePx={EMPTY_COVER.strokePx} />{/if}
     {#if opening}<i class="card__wait"></i>{/if}
   </span>
@@ -88,13 +88,6 @@
   }
   .card:active .card__cover {
     transform: scale(0.98);
-  }
-  .card:focus-visible {
-    outline: none;
-  }
-  .card:focus-visible .card__cover {
-    outline: 2px solid #fff;
-    outline-offset: 3px;
   }
   img {
     position: absolute;

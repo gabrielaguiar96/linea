@@ -160,6 +160,8 @@ export const SHOTS: Shot[] = [
   // row, in the slot; the first line at the anchor).
   { fixture: "playing-first-long", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "held" },
   { fixture: "playing-first-aux", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "held" },
+  // Joined letters: a dimmed line is one even white, with no lighter stroke where a letter meets the next.
+  { fixture: "playing-arabic", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-first-rtl", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "slot" },
   { fixture: "playing-intro", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "slot" },
   // Side by side (screen 2) and the switch between it and the column (screen 3): measured, the gate of Task 4.
@@ -171,6 +173,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
   { fixture: "playing-wide-first", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR, first: "slot" },
   // Bigger windows (spec 10.3): the cover grows with them, and no band is left empty.
+  { fixture: "playing-wide-arabic", width: 820, height: 560, group: "wide", tones: ["dark"], check: true, optics: BAR },
   { fixture: "playing-wide", width: 1280, height: 800, group: "wide", tones: BOTH, check: true, name: "playing-wide-1280x800", optics: BAR },
   { fixture: "playing-wide", width: 1440, height: 900, group: "wide", tones: ALL, check: true, name: "playing-wide-1440x900", optics: BAR },
   // Deep in the song, the lines before the current one go up to the top of the lyrics and melt there (`topGapFailures`).
@@ -198,6 +201,7 @@ export const SHOTS: Shot[] = [
     { fixture: "dock", width, height: 70, group: "dock", tones: BOTH, check: true, name: `dock-${width}`, optics: NONE, dom: barRow("end") },
     { fixture: "dock-rtl", width, height: 70, group: "dock", tones: BOTH, check: true, name: `dock-rtl-${width}`, optics: NONE, dom: [...barRow("end"), { selector: ".bar-line", count: 2, attrs: { dir: "rtl" } }] },
   ]),
+  { fixture: "dock-arabic", width: 460, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE, dom: [{ selector: ".bar-line", count: 2, attrs: { lang: "ar" } }] },
   // Too low for a second row: the line in one, with "…".
   { fixture: "dock-long", width: 420, height: 54, group: "dock", tones: ["dark"], check: true, name: "dock-long-low", optics: NONE, dom: [{ selector: ".bar-line", count: 1 }] },
   { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: ALL, check: true, optics: NONE, dom: barRow("next") },
@@ -315,7 +319,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-queue-empty", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-queue", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   // Nothing playing (screen 5) and no lyrics (screen 6), the mini-player at its content's height
-  // (`COMPACT_SIZES`: 252, 488, and 528 with a panel open or with "Try again"): measured, the gate of Task 6.
+  // (`COMPACT_SIZES`: 252, 488, 528 with a panel open and 539 with "Try again"): measured, the gate of Task 6.
   // The search over both is measured too (Task 8).
   // Linea's Home, at the size it opens and at each number of covers in a row.
   { fixture: "home", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
@@ -379,8 +383,8 @@ export const SHOTS: Shot[] = [
   { fixture: "idle-search", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-queue", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "nolyrics", width: 320, height: 488, group: "nolyrics", tones: ALL, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "nolyrics-stalled", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "nolyrics-retrying", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: RETRYING_ROW },
+  { fixture: "nolyrics-stalled", width: 320, height: 539, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "nolyrics-retrying", width: 320, height: 539, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: RETRYING_ROW },
   { fixture: "nolyrics-nocover", width: 320, height: 488, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-search", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-queue", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },

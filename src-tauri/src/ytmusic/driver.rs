@@ -4,7 +4,7 @@ use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
 use tauri::{PhysicalSize, Url};
 
 use super::place::{bounds, place, Bounds, Kept, Rect};
-use super::reading::{state, Failure, Reader, Snapshot, Volume};
+use super::reading::{state, Failure, Key, Reader, Snapshot, Volume};
 
 /// The page is read this often.
 pub const READ_MS: u64 = 250;
@@ -134,6 +134,8 @@ pub enum Effect {
     /// The page plays this loud, and nobody in Linea asked for it (`YouTubePlayer::sounds_at`).
     SoundsAt(u8),
     Fail(Option<u64>, &'static str),
+    /// A key of Linea's window, pressed with the focus in the page.
+    Key(Key),
 }
 
 /// Where the page is. Only the last three hear what is told to them.
@@ -735,7 +737,8 @@ impl Driver {
 
     fn answer(&mut self, page: Option<Snapshot>, now: Now, fx: &mut Vec<Effect>) {
         let Some(asked) = self.asked.take() else { return };
-        let Some(page) = page else { return self.is_strange(now, fx) };
+        let Some(mut page) = page else { return self.is_strange(now, fx) };
+        fx.extend(std::mem::take(&mut page.keys).into_iter().map(Effect::Key));
         (self.silent, self.strange) = (0, 0);
         self.may_sleep = !due(now);
         if page.ready {
@@ -934,6 +937,14 @@ mod tests {
 
     fn tell(words: &str) -> Effect {
         Effect::Tell(words.into())
+    }
+
+    #[test]
+    fn a_key_pressed_in_the_page_is_told_once() {
+        let mut rig = Rig::ready();
+        let keys = |keys: &[Key]| Some(Snapshot { keys: keys.to_vec(), ..idle() });
+        assert_eq!(rig.reads(keys(&[Key::Play, Key::Search])), [Effect::Key(Key::Play), Effect::Key(Key::Search)]);
+        assert_eq!(rig.reads(keys(&[])), []);
     }
 
     #[test]

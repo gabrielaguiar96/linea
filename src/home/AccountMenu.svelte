@@ -13,6 +13,7 @@
   $effect(() => item?.focus());
   function onKey(event: KeyboardEvent) {
     if (event.key !== "Escape" || !open) return;
+    event.preventDefault(); // this one is the menu's, and not the search's under it (`windowKey`)
     open = false;
     root.querySelector("button")?.focus();
   }
@@ -22,7 +23,7 @@
   onpointerdown={(event) => {
     if (!root.contains(event.target as Node)) open = false;
   }}
-  onkeydown={onKey}
+  onkeydowncapture={onKey}
 />
 
 <div
@@ -84,7 +85,6 @@
     background: var(--btn-lit-fill);
   }
   button:focus-visible {
-    outline: 2px solid #fff;
     outline-offset: -2px;
   }
   .menu {
