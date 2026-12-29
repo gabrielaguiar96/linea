@@ -277,7 +277,7 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-below-lyrics", width: 600, height: 900, group: "clip-column", tones: ["dark"], check: true, name: "clip-column-lyrics-900", optics: BAR_AND_BLOCK },
   { fixture: "youtube-below-lyrics", width: 480, height: 672, group: "clip-column", tones: ["dark"], check: true, name: "clip-column-lyrics-672", optics: BAR_AND_BLOCK },
   { fixture: "youtube-min-tall", width: 600, height: 741, group: "clip-column", tones: ["dark"], check: true, name: "clip-column-four-rows", optics: BAR_AND_BLOCK },
-  ...([["lyrics-syncing", VIDEO], ["loading", BOTH], ["failed", BOTH], ["blocked", BOTH], ["lyrics-resolving", BOTH], ["nolyrics", BOTH], ["nolyrics-alone", ["dark"]], ["lyrics-stalled", BOTH], ["long", BOTH], ["below-queue", BOTH], ["below-search", BOTH]] satisfies [string, Tone[]][]).map(
+  ...([["lyrics-syncing", VIDEO], ["loading", BOTH], ["failed", BOTH], ["blocked", BOTH], ["lyrics-resolving", BOTH], ["nolyrics", BOTH], ["nolyrics-alone", ["dark"]], ["lyrics-stalled", BOTH], ["long", BOTH], ["below-queue", BOTH], ["below-search", BOTH]] as [string, Shot["tones"]][]).map(
     ([state, tones]): Shot => ({ fixture: `youtube-${state}`, width: 600, height: 741, group: "clip-column", tones, check: true, name: `clip-column-${state.replace("below-", "")}`, optics: BAR_AND_BLOCK }),
   ),
   // The queue and the search (screens 9 and 10), in the YouTube mode at the mode's sizes and over the
