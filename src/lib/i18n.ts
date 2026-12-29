@@ -187,7 +187,7 @@ export const STRINGS: Record<Locale, Record<StringKey, string>> = {
     quit: "Sair do Linea",
     homeSearch: "Buscar músicas e artistas",
     signOut: "Desconectar do YouTube Music",
-    signOutFailed: "Não deu para desconectar do YouTube Music",
+    signOutFailed: "Não deu para desconectar a conta",
     cancel: "Cancelar",
     playCard: "Tocar {title}",
     playCardBy: "Tocar {title}, de {detail}",
