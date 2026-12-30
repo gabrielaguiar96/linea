@@ -145,7 +145,8 @@ fn machine(vulkan_loader_present: bool) -> Vec<String> {
     engine.into_iter().chain([format!("vulkan loader: {vulkan_loader_present}")]).chain(system::graphics()).collect()
 }
 
-/// The backend remembered in `models_dir/backend.json` for this very `machine`. Without one it is decided and written down:
+/// The backend remembered in `models_dir/backend.json` for this very `machine`. Without one it is decided and written down
+/// (one the disk does not take serves all the same):
 /// - no Vulkan loader on the machine (`vulkan_loader_present` false, Windows only): the CPU build,
 ///   without starting the Vulkan build;
 /// - otherwise [`choose_backend`] decides by what `probe` proved. A probe that could not even start the
@@ -166,8 +167,10 @@ where
         return Ok(choice.backend);
     }
     let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
-    let json = serde_json::to_vec(&BackendChoice { backend, machine }).map_err(std::io::Error::other)?;
-    linea_core::disk::write_whole(&path, &json)?;
+    let written = serde_json::to_vec(&BackendChoice { backend, machine }).map_err(std::io::Error::other).and_then(|json| linea_core::disk::write_whole(&path, &json));
+    if let Err(error) = written {
+        tracing::warn!(%error, "the speech build was not written down: it is chosen again the next time");
+    }
     Ok(backend)
 }
 

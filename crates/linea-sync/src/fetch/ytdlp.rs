@@ -1,7 +1,7 @@
 //! yt-dlp: the pinned binary (downloaded and verified on first use), the fixed command lines, and a
 //! runner whose processes die with Linea and with a dropped call.
 use std::fs::{File, TryLockError};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -165,13 +165,8 @@ async fn read_stamp(bin: &Path, name: &str) -> Option<u64> {
 
 /// Writes the mark `name` whole or not at all: a half-written one would read as none.
 async fn write_stamp(bin: &Path, name: &str, at: u64) -> std::io::Result<()> {
-    let (dir, path) = (bin.to_path_buf(), bin.join(name));
-    let write = move || {
-        let mut part = tempfile::NamedTempFile::new_in(dir)?;
-        part.write_all(at.to_string().as_bytes())?;
-        part.persist(path).map_err(|e| e.error).map(drop)
-    };
-    tokio::task::spawn_blocking(write).await.map_err(std::io::Error::other)?
+    let path = bin.join(name);
+    tokio::task::spawn_blocking(move || linea_core::disk::write_whole(&path, at.to_string().as_bytes())).await.map_err(std::io::Error::other)?
 }
 
 /// Whether the downloads of the directory `bin` are paused ([`robot_pause`]). A mark from the future

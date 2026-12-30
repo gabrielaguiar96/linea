@@ -413,12 +413,16 @@ pub fn allow_popups_without_gesture(page: &Webview) {
 }
 
 /// The app is ending: the player stops and saves where the video was (the owner's decision 5: the
-/// queue comes back at that point), on disk before this returns. The one exit path: the tray's Quit,
+/// queue comes back at that point), on disk before this returns, with all that the person chose and the disk did not
+/// have yet. The one exit path: the tray's Quit,
 /// `RunEvent::ExitRequested` (`app.exit`), `RunEvent::Exit` (Cmd+Q and the session's end on the Mac,
 /// the session's end on Windows) and SIGTERM on Unix (the session's end on Linux). Idempotent.
 pub fn save_on_exit(context: &AppContext) {
     context.player.quit();
     context.queue_file.settle();
+    context.aux.settle();
+    context.bridge.preferences.settle();
+    crate::settings::settle();
 }
 
 /// [`save_on_exit`], for whatever the app holds.

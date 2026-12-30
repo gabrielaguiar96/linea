@@ -134,6 +134,15 @@ fn the_machine_changes_with_its_card_its_drivers_and_the_engine() {
     assert_ne!(machine(true), machine(false));
 }
 
+/// (A folder with its name is what no system replaces with a file.)
+#[tokio::test]
+async fn a_choice_the_disk_does_not_take_serves_all_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("backend.json")).unwrap();
+    let calls = AtomicUsize::new(0);
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
+}
+
 #[tokio::test]
 async fn a_failed_probe_is_not_remembered() {
     let dir = tempfile::tempdir().unwrap();
