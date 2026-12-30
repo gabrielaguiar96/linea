@@ -418,6 +418,9 @@ const SIGN_IN = `<script>window.bornWidth = innerWidth</script><h1>Fazer login</
 /** Where nothing listens. A port browsers refuse, as 1, would be no load at all. */
 export const NOBODY = "http://127.0.0.1:17919/";
 
+/** Neither Google's nor YouTube's, and nothing answers there (`YtmusicFake.company` is one that does). */
+export const ELSEWHERE = "http://example.invalid/";
+
 /** YouTube's question: a yes and a no lead to the same place. */
 const CONSENT = `<h1>Antes de continuar</h1><p style="height:140px">O YouTube usa cookies</p><form method="post" action="/consent"><button name="answer" value="no">Rejeitar tudo</button><button name="answer" value="yes">Aceitar tudo</button></form>`;
 
@@ -428,9 +431,9 @@ export interface YtmusicFake {
   url: string;
   /** What the next page to open is like; `signedIn` is the cookie's, not this. `signInLost`, `consentLost`: they leave no cookie.
    *  `documentMs`, `listMs`, `signInMs`: how long the page's document, the songs of a list, and Google's page take to be
-   *  answered. `signInGone`: Google's page is somewhere nothing answers. `signInRefuses`: it comes as a 403. `noMore`: the Home's next part never is.
+   *  answered. `signInGone`: Google's page is somewhere nothing answers. `signInRefuses`: it comes as a 403. `signInFrame`: it has a frame of another site (`ELSEWHERE`). `noMore`: the Home's next part never is.
    *  `rateMs`: how long a change of a rating takes to be answered. `rateRefused`: it is not made, and the answer says so. */
-  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; consentLost: boolean; signInLost: boolean; documentMs: number; listMs: number; signInMs: number; signInGone: boolean; signInRefuses: boolean; noMore: boolean; rateMs: number; rateRefused: boolean };
+  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; consentLost: boolean; signInLost: boolean; documentMs: number; listMs: number; signInMs: number; signInGone: boolean; signInRefuses: boolean; signInFrame: boolean; noMore: boolean; rateMs: number; rateRefused: boolean };
   /** Every sound the page made, in order. */
   sounds: () => Sound[];
   /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
@@ -447,13 +450,16 @@ export interface YtmusicFake {
   openings: () => number;
   /** What was answered to the question of consent, in order. */
   answered: () => string[];
+  /** The page of a site that is neither Google's nor YouTube's, and answers; and how many times it was asked for. */
+  company: string;
+  companySeen: () => number;
   stop: () => void;
 }
 
 /** `pictures`: where the thumbnails come from, when the app only takes them from there; else from this page. */
 export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}, pictures: string | null = null): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
-  const options = { ...defaults, needsConsent: false, consentLost: false, signInLost: false, documentMs: 0, listMs: 0, signInMs: 0, signInGone: false, signInRefuses: false, noMore: false, rateMs: 0, rateRefused: false, ...given };
+  const options = { ...defaults, needsConsent: false, consentLost: false, signInLost: false, documentMs: 0, listMs: 0, signInMs: 0, signInGone: false, signInRefuses: false, signInFrame: false, noMore: false, rateMs: 0, rateRefused: false, ...given };
   const ratings: Ratings = new Map();
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
   const said: { now: { videoId: string; ad: boolean } | null; atMs: number; nth: number }[] = [];
@@ -469,6 +475,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
   let down = false;
   let openings = 0;
   const answered: string[] = [];
+  let companySeen = 0;
   const tone = toneWav(60);
   /** YouTube's own site, between Google's pages and the page. A cookie is of a host, whatever the port. */
   const between: Bun.Server<undefined> = Bun.serve({
@@ -497,14 +504,19 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/fake/tone.webm") return new Response(TONE);
         if (url.pathname === "/tone.wav") return waveAnswer(req, tone);
         if (url.pathname === "/frame") return html("<p>A frame</p>");
+        if (url.pathname === "/company") {
+          companySeen += 1;
+          return html("<h1>A company's sign-in</h1>");
+        }
         if (url.pathname === "/consent") return html(CONSENT);
         if (url.pathname === "/signin") {
           await Bun.sleep(options.signInMs);
           if (options.signInGone) return Response.redirect(NOBODY, 303);
+          if (options.signInFrame) return html(`${SIGN_IN}<iframe src="${ELSEWHERE}" width="1" height="1"></iframe>`);
           return options.signInRefuses ? new Response(SIGN_IN, { status: 403, headers: { "Content-Type": "text/html; charset=utf-8" } }) : html(SIGN_IN);
         }
         // Where the sign-in may not go, reached through its own site; and a page of it that never is answered.
-        if (url.pathname === "/signin/away") return Response.redirect("http://example.invalid/", 303);
+        if (url.pathname === "/signin/away") return Response.redirect(ELSEWHERE, 303);
         if (url.pathname === "/signin/never") return new Promise<Response>(() => {});
         if (url.pathname === "/" && down) return new Promise<Response>(() => {});
         if (url.pathname === "/") {
@@ -547,5 +559,5 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       return Response.json(answer);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], unanswered: () => unanswered, ratings, expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, answered: () => [...answered], stop: () => (server.stop(true), between.stop(true)) };
+  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], unanswered: () => unanswered, ratings, expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, answered: () => [...answered], company: `http://company.localhost:${server.port}/company`, companySeen: () => companySeen, stop: () => (server.stop(true), between.stop(true)) };
 }
