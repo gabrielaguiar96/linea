@@ -6,15 +6,26 @@ use std::time::Duration;
 
 use dbus::arg::{self, ArgType, RefArg, Variant};
 use dbus::blocking::{Connection, Proxy};
+use dbus::channel::MatchingReceiver;
+use dbus::message::{MatchRule, MessageType};
+use dbus::Message;
 use linea_core::playback::{Loudness, NowPlaying, NowPlayingSource, PlaybackAction};
 
 use super::{bus_name_for_source, now_playing_from_props, MprisPlayerProps, Volumes, BUS_PREFIX};
-use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
+use crate::latest::{now_ms, Latest};
 use crate::own::OwnIdentity;
 use crate::presence::Presence;
+use crate::wake::{spawn_reader, Found, Look, ReaderHandle, Wake, RETRY};
 
 const DBUS_TIMEOUT: Duration = Duration::from_millis(200);
-const POLL: Duration = Duration::from_millis(250);
+/// How often the position of a track that plays is read, while the window is on the screen: no player tells of it. A jump is a
+/// `Seeked`, but a player says nothing of a speed that is not 1× (Chrome gives `Rate` as 1.0 whatever the video's is) nor of a
+/// stall, and not every one says it jumped.
+const POSITION: Duration = Duration::from_millis(250);
+/// How often the session bus is looked for, where there is none.
+const BUS: Duration = Duration::from_secs(1);
+/// For how long the bus is listened to at a time.
+const LISTEN: Duration = Duration::from_secs(60);
 const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 
@@ -29,6 +40,58 @@ pub(crate) fn connect(address: Option<&str>) -> Result<Connection, dbus::Error> 
             channel.register()?;
             Ok(Connection::from(channel))
         }
+    }
+}
+
+/// What the bus says of its players: one comes or goes, and what one has or where it is changed.
+const NOTICES: [&str; 3] = [
+    "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
+    "type='signal',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/mpris/MediaPlayer2'",
+    "type='signal',interface='org.mpris.MediaPlayer2.Player',member='Seeked',path='/org/mpris/MediaPlayer2'",
+];
+
+/// Rings `wake` at each notice, for as long as `conn` lasts and somebody reads.
+fn listen(conn: &Connection, wake: &Wake) -> Result<(), dbus::Error> {
+    let bus = conn.with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", DBUS_TIMEOUT);
+    for notice in NOTICES {
+        bus.method_call::<(), _, _, _>("org.freedesktop.DBus", "AddMatch", (notice,))?;
+    }
+    let rings = wake.clone();
+    let heard = move |_: Message, _: &Connection| {
+        rings.ring();
+        true
+    };
+    conn.start_receive(MatchRule::new().with_type(MessageType::Signal), Box::new(heard));
+    // What went by before it listened.
+    wake.ring();
+    while !wake.over() {
+        conn.process(LISTEN)?;
+    }
+    Ok(())
+}
+
+/// The bus, for as long as the reader reads; one that goes, or is not there yet, is looked for again.
+fn spawn_listener(address: Option<String>, wake: Wake) {
+    let spawned = std::thread::Builder::new().name("linea-media-mpris-bus".into()).spawn(move || {
+        while !wake.over() {
+            if let Err(error) = connect(address.as_deref()).and_then(|conn| listen(&conn, &wake)) {
+                tracing::debug!(%error, "the session bus is not heard");
+                // Its players went with it.
+                wake.ring();
+            }
+            std::thread::sleep(BUS);
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "cannot listen to the session bus");
+    }
+}
+
+fn pace(look: Look) -> Option<Duration> {
+    match look {
+        Look { unsure: true, .. } => Some(RETRY),
+        Look { plays: true, seen: true, .. } => Some(POSITION),
+        _ => None,
     }
 }
 
@@ -183,22 +246,34 @@ fn turn_up_to(bus_name: &str, percent: u8) -> Result<(), dbus::Error> {
     player(&conn, bus_name).method_call("org.freedesktop.DBus.Properties", "Set", (PLAYER_IFACE, "Volume", volume))
 }
 
-/// The Linux source: every 250 ms, read every MPRIS player and keep the one that owns the clock.
+/// The Linux source: as the bus tells of a change, and at the [`pace`] of what plays, reads every MPRIS player and keeps the
+/// one that owns the clock.
 pub struct MprisSource {
     latest: Latest,
     volumes: Volumes,
-    _poller: PollerHandle,
+    wake: Wake,
+    _reader: ReaderHandle,
 }
 
 impl MprisSource {
     pub fn start(own: OwnIdentity) -> Arc<Self> {
+        Self::on(None, own)
+    }
+
+    /// On the bus at `address` ([`connect`]).
+    fn on(address: Option<String>, own: OwnIdentity) -> Arc<Self> {
         let latest = Latest::with_own(own);
         let mut conn = None;
         let mut presence = Presence::new("mpris player");
         let volumes = Volumes::default();
         let read = volumes.clone();
-        let poller = spawn_poller("mpris", POLL, latest.clone(), move || Ok(read_once(&mut conn, || connect(None).ok(), &mut presence, &read)));
-        Arc::new(Self { latest, volumes, _poller: poller })
+        let wake = Wake::default();
+        spawn_listener(address.clone(), wake.clone());
+        let reader = spawn_reader("mpris", wake.clone(), latest.clone(), None, pace, move || {
+            let players = read_once(&mut conn, || connect(address.as_deref()).ok(), &mut presence, &read);
+            Found { sessions: Ok(players), quiet: presence.quiet() }
+        });
+        Arc::new(Self { latest, volumes, wake, _reader: reader })
     }
 }
 
@@ -217,6 +292,10 @@ impl NowPlayingSource for MprisSource {
 
     fn release(&self) -> bool {
         self.latest.release()
+    }
+
+    fn watched(&self, seen: bool) {
+        self.wake.watched(seen);
     }
 
     fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
@@ -379,6 +458,90 @@ mod tests {
         assert_eq!(read_once(&mut conn, || None::<FakeBus>, &mut presence, &volumes).len(), 1, "the reconnect that fails");
         // Before any listing, no bus is no player.
         assert!(read_once(&mut None, || None::<FakeBus>, &mut Presence::new("mpris player"), &Volumes::default()).is_empty());
+    }
+
+    /// A real bus of the test's own, with one player on it, which counts how often it is asked.
+    /// `LINEA_MEDIA_E2E=1` selects it (`media.yml`): it needs `dbus-daemon`.
+    #[test]
+    fn a_paused_player_is_only_read_as_the_bus_tells_of_it() {
+        use dbus::channel::Sender;
+        use std::io::BufRead;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Mutex;
+        use std::time::Instant;
+        if std::env::var("LINEA_MEDIA_E2E").as_deref() != Ok("1") {
+            eprintln!("not run: LINEA_MEDIA_E2E=1 selects it");
+            return;
+        }
+        let mut daemon = std::process::Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut address = String::new();
+        std::io::BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut address).unwrap();
+        let address = address.trim().to_string();
+        let source = MprisSource::on(Some(address.clone()), OwnIdentity::nobody());
+
+        let (song, asked, leaves) = (Arc::new(Mutex::new(("one", 5_i64))), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (says, tells) = std::sync::mpsc::channel::<Message>();
+        let (has, counts, gone) = (song.clone(), asked.clone(), leaves.clone());
+        let player = std::thread::spawn(move || {
+            let conn = connect(Some(&address)).unwrap();
+            conn.start_receive(
+                MatchRule::new_method_call(),
+                Box::new(move |message: Message, conn: &Connection| {
+                    counts.fetch_add(1, Ordering::SeqCst);
+                    let (title, seconds) = *has.lock().unwrap();
+                    let metadata = HashMap::from([("xesam:title".to_string(), variant(title.to_string()))]);
+                    let all = [("PlaybackStatus", variant("Paused".to_string())), ("Metadata", variant(metadata)), ("Position", variant(seconds * 1_000_000))];
+                    let _ = conn.send(message.method_return().append1(all.into_iter().map(|(key, value)| (key.to_string(), value)).collect::<Props>()));
+                    true
+                }),
+            );
+            conn.request_name("org.mpris.MediaPlayer2.test", false, false, true).unwrap();
+            while !gone.load(Ordering::SeqCst) {
+                conn.process(Duration::from_millis(20)).unwrap();
+                for signal in tells.try_iter() {
+                    conn.send(signal).unwrap();
+                }
+            }
+        });
+        let has = |what: Option<(&str, u64)>| {
+            let limit = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < limit {
+                if source.current().as_ref().map(|np| (np.title.as_str(), np.position_ms)) == what {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(has(Some(("one", 5_000))), "it came to the bus");
+        std::thread::sleep(Duration::from_millis(600));
+        asked.store(0, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "nothing was told, and nobody asked");
+
+        *song.lock().unwrap() = ("two", 5);
+        let changed = Message::new_signal(PLAYER_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged").unwrap();
+        says.send(changed.append3(PLAYER_IFACE, Props::new(), vec!["Metadata"])).unwrap();
+        assert!(has(Some(("two", 5_000))));
+        *song.lock().unwrap() = ("two", 90);
+        says.send(Message::new_signal(PLAYER_PATH, PLAYER_IFACE, "Seeked").unwrap().append1(90_000_000_i64)).unwrap();
+        assert!(has(Some(("two", 90_000))));
+        leaves.store(true, Ordering::SeqCst);
+        player.join().unwrap();
+        assert!(has(None), "it left the bus");
+        daemon.kill().unwrap();
+        daemon.wait().unwrap();
+    }
+
+    #[test]
+    fn only_what_no_player_tells_of_is_read_at_a_pace() {
+        let look = Look { plays: false, unsure: false, seen: true };
+        assert_eq!(pace(look), None, "with nothing playing, or paused, the bus tells of all there is");
+        assert_eq!(pace(Look { plays: true, ..look }), Some(POSITION));
+        assert_eq!(pace(Look { plays: true, seen: false, ..look }), None, "nobody sees where it is");
+        for (plays, seen) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(pace(Look { plays, seen, unsure: true }), Some(RETRY));
+        }
     }
 
     /// A change asked for while a `GetAll` is on its way: that answer has the level from before it.

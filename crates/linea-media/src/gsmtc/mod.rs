@@ -18,9 +18,12 @@ mod winrt_io;
 #[cfg(windows)]
 pub use winrt_io::GsmtcSource;
 
+use std::time::Duration;
+
 use linea_core::playback::NowPlaying;
 
 use crate::presence::Presence;
+use crate::wake::{Look, RETRY};
 
 /// 100 ns intervals from 1601-01-01 (WinRT `DateTime`) to 1970-01-01 UTC.
 const UNIX_EPOCH_IN_UNIVERSAL_TIME: i64 = 116_444_736_000_000_000;
@@ -123,7 +126,7 @@ pub(crate) fn session_name(app_id: &str, place: usize, count: usize) -> String {
 /// change (a tab closed during a failure is gone, and a tab that fails right then is left out until
 /// it answers: the two track switches above, when a sibling is there). Known cost: the place assumes
 /// `GetSessions` keeps its order while the count stays the same. A reorder, or a tab closed and
-/// another opened within one poll (250 ms), while the session that moved fails, reads another
+/// another opened within one read, while the session that moved fails, reads another
 /// session's last answer for up to `QUIET_LIMIT_MS` (30 s); whether WinRT returns the same session
 /// objects from one listing to the next (an identity that could replace the place) is still to be
 /// measured on Windows. A session whose app id cannot be read has no name: it is read when it
@@ -159,8 +162,20 @@ pub(crate) fn read_sessions<S: SessionRead>(sessions: &[S], presence: &mut Prese
 /// an event stays as it was until the next change: a song that plays reads as stopped, or with no length. Measured on
 /// Windows 11, 8 readers of each kind over the same 73 openings of a browser: held for good, 18 of 584 times one was still
 /// wrong 2.6 s on, and another manager in the same process was right in all 18; renewed every 2 s, none. A request takes
-/// 14 ms: too much for every poll.
+/// 14 ms: too much for every read.
 pub(crate) const RENEW_MS: u64 = 2_000;
+
+/// The sessions tell of every change, position included (it holds at `LastUpdatedTime`), so nothing is read at a pace but for
+/// the event a manager misses ([`RENEW_MS`]): while the window is on the screen, another one says how it all is, and as it
+/// comes back it is read at once.
+pub(crate) fn pace(look: Look) -> Option<Duration> {
+    match look {
+        Look { unsure: true, .. } => Some(RETRY),
+        // A little more, so that by then the one held is old.
+        Look { seen: true, .. } => Some(Duration::from_millis(RENEW_MS + 20)),
+        Look { seen: false, .. } => None,
+    }
+}
 
 /// The manager in use, and since when (unix ms).
 pub(crate) struct Held<M> {
@@ -181,9 +196,10 @@ pub(crate) fn poll<M, S: SessionRead, E: std::fmt::Display>(
     presence: &mut Presence,
     now_ms: impl Fn() -> u64,
 ) -> Result<Vec<NowPlaying>, String> {
-    if held.as_ref().is_none_or(|held| now_ms().abs_diff(held.since) >= RENEW_MS) {
+    let since = now_ms();
+    if held.as_ref().is_none_or(|held| since.abs_diff(held.since) >= RENEW_MS) {
         match manager() {
-            Ok(manager) => *held = Some(Held { manager, since: now_ms() }),
+            Ok(manager) => *held = Some(Held { manager, since }),
             Err(error) if held.is_some() => tracing::debug!(%error, "no other gsmtc manager: the one held is read on"),
             Err(error) if presence.has_players() => return Ok(presence.unlisted(error, now_ms())),
             Err(error) => return Err(error.to_string()),

@@ -329,3 +329,14 @@ mod presence {
         }
     }
 }
+
+#[test]
+fn a_missed_event_is_looked_for_only_while_somebody_sees_the_window() {
+    let look = Look { plays: false, unsure: false, seen: true };
+    for plays in [false, true] {
+        let every = pace(Look { plays, ..look }).unwrap().as_millis() as u64;
+        assert!((RENEW_MS..RENEW_MS + 100).contains(&every), "the manager held is old by then: {every}");
+        assert_eq!(pace(Look { plays, seen: false, ..look }), None);
+        assert_eq!(pace(Look { plays, seen: false, unsure: true }), Some(RETRY));
+    }
+}

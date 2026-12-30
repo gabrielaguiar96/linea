@@ -12,6 +12,7 @@ use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_
 use crate::latest::{now_ms, Latest};
 use crate::own::{is_own_session, OwnIdentity};
 use crate::volume::Kept;
+use crate::wake::Wake;
 
 const PERL: &str = "/usr/bin/perl";
 /// After a seek, re-read with `get` at +0.5 s, +1.5 s and +3 s.
@@ -76,7 +77,8 @@ impl MediaRemoteSource {
         }
         tracing::info!("mediaremote adapter: {}", paths.framework.display());
         let shared = Arc::new(Shared { paths, feed: Feed::new(Latest::event_driven(own), Box::new(process_runs)), control: Arc::default(), rechecks: RecheckGate::default() });
-        let reader = shared.clone();
+        let (reader, heard) = (shared.clone(), Wake::default());
+        let changed = heard.clone();
         let spawned = std::thread::Builder::new().name("linea-media-mediaremote".into()).spawn(move || {
             let stream_args = script_args(&reader.paths, &["stream", "--no-diff", "--micros", "--no-artwork"]);
             let on_line = |line: &str| {
@@ -88,6 +90,7 @@ impl MediaRemoteSource {
                     spawn_recheck(reader.clone());
                 }
                 reader.feed.report(&payload, track, read_at);
+                changed.ring();
             };
             let on_exit = || reader.feed.stopped(now_ms());
             run_stream(reader.control.clone(), || spawn_adapter(PERL, &stream_args), on_line, on_exit);
@@ -98,7 +101,7 @@ impl MediaRemoteSource {
         }
         let plays = shared.clone();
         let who = move || plays.feed.current(now_ms()).and_then(|track| Some((plays.turns(&track)?, track.playing)));
-        let kept = Kept::start(MacMixer { may_ask }, Box::new(who));
+        let kept = Kept::start(MacMixer { may_ask }, Box::new(who), heard);
         Some(Arc::new(Self { shared, kept }))
     }
 }
@@ -124,6 +127,11 @@ impl NowPlayingSource for MediaRemoteSource {
 
     fn release(&self) -> bool {
         self.shared.feed.latest.release()
+    }
+
+    /// The track comes as events, seen or not; the volume does not.
+    fn watched(&self, seen: bool) {
+        self.kept.wake.watched(seen);
     }
 
     fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
