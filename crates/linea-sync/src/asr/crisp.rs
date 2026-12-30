@@ -169,7 +169,7 @@ impl Running {
 
 /// Local only: never through a proxy from the environment.
 fn local_client() -> Result<reqwest::Client, AsrError> {
-    reqwest::Client::builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))
+    linea_core::http::client_builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))
 }
 
 /// Starts a server once the one before it is gone.

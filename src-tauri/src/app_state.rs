@@ -987,4 +987,39 @@ mod tests {
         }
         assert_eq!(sync_event(SyncUpdate::Times(vec![Some(1), None])), SyncEvent::Times(vec![Some(1), None]));
     }
+
+    /// `setup` makes the context on the thread that opens the window. This test runs itself with certificates that never
+    /// come (a pipe nobody writes to): a client made there would wait for them for good.
+    #[cfg(unix)]
+    #[test]
+    fn the_window_waits_for_no_certificate() {
+        const CERTIFICATES: &str = "SSL_CERT_FILE";
+        const ITSELF: &str = "CERTIFICATES_NEVER_COME";
+        /// Not 0, which a run that found no test by that name ends with too.
+        const MADE: i32 = 42;
+        let dir = tempfile::tempdir().unwrap();
+        if std::env::var_os(ITSELF).is_some() {
+            drop(AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path(), None, None, PlayerEnds::youtube(Storage::Person)));
+            // Not by the test's end: the lyrics' clients, on a thread of their own, still wait.
+            std::process::exit(MADE);
+        }
+        let pipe = dir.path().join("certificates.pem");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let mut itself = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app_state::tests::the_window_waits_for_no_certificate"])
+            .env(CERTIFICATES, &pipe)
+            .env(ITSELF, "1")
+            .spawn()
+            .unwrap();
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_secs(20) {
+            if let Some(status) = itself.try_wait().unwrap() {
+                return assert_eq!(status.code(), Some(MADE), "{status}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        itself.kill().unwrap();
+        itself.wait().unwrap();
+        panic!("the window waits for the certificates");
+    }
 }

@@ -18,6 +18,7 @@ mod videos;
 mod tests;
 
 use std::future::Future;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -147,6 +148,12 @@ impl SearchError {
             SearchError::Changed => "changed",
         }
     }
+}
+
+/// Both searches' client, made at the first question: the searches themselves are made while the app opens.
+fn client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| crate::http::client_builder().build().expect("the searches' client builds"))
 }
 
 /// A network failure as a [`SearchError`], without the URL.
