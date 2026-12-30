@@ -374,8 +374,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const kept = (size: string) => until(`the column's ${size} kept`, async () => JSON.parse(readFileSync(saved, "utf8")).lastColumnSize?.join("x") === size, 10_000);
     await ctlOk("window", "--drag", "560x580");
     await kept("560x580");
-    // Also on the way, with the window just made to hold both, and the page not told yet.
+    // Also on the way, with the window just made to hold both, and the page not told yet: with less motion there is no way.
     await home();
+    await preferMotion(evaluate, "full");
     await ctlOk("hold", "--after");
     await ctlOk("click", "[data-action=backToSong]");
     await until("the room for both", async () => ((await ctlOk("hold")) as { resizeHeld: boolean }).resizeHeld);
@@ -385,6 +386,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await kept("600x600");
     const drawn = () => evaluate("(() => { const at = document.getElementById('linea').getBoundingClientRect(); return `${at.width}x${at.height}`; })()");
     await until("the column drawn as it was dragged", async () => (await surface()) === "column" && (await drawn()) === "600x600", 10_000);
+    await preferMotion(evaluate, null);
     await ctlOk("click", "[data-action=twoColumns]");
     await until("the clip's screen", async () => (await surface()) === "youtube");
     await home();

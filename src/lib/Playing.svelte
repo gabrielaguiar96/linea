@@ -24,7 +24,7 @@
   import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
   import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
-  import LyricLines from "./LyricLines.svelte";
+  import LyricLines, { type FirstRow } from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
@@ -232,7 +232,7 @@
   const barKey = $derived(`${barWidth} ${barText}`);
   let barMeasure = $state<HTMLElement | null>(null);
   let fontsLoaded = $state(0);
-  let barCut = $state.raw<Stamp<{ at: number | null; dir: "ltr" | "rtl" }>>(null);
+  let barCut = $state.raw<Stamp<{ at: number | null; dir: "ltr" | "rtl"; em: number | null }>>(null);
   $effect(() => {
     const count = () => (fontsLoaded += 1);
     document.fonts.addEventListener("loadingdone", count);
@@ -242,7 +242,12 @@
     void fontsLoaded;
     const text = barMeasure?.firstChild;
     if (!barMeasure || !(text instanceof Text)) return;
-    barCut = { key: barKey, value: { at: breaksOf([text])[0] ?? null, dir: getComputedStyle(barMeasure).direction === "rtl" ? "rtl" : "ltr" } };
+    const at = breaksOf([text])[0] ?? null;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    // How wide it is, whole in its row.
+    const em = at === null ? range.getBoundingClientRect().width / DOCK.linePx : null;
+    barCut = { key: barKey, value: { at, dir: getComputedStyle(barMeasure).direction === "rtl" ? "rtl" : "ltr", em } };
   });
   const cut = $derived(stamped(barCut, barKey));
   /** What of the bar's line has no room in its row. */
@@ -341,13 +346,10 @@
     lineIn = top;
     slide = listShown ? (lyricLines?.slid() ?? 0) : 0;
   }
-  /** The current line's first row, in em: the bar's line is over it as they turn into each other. */
-  let firstRow = $state.raw({ em: 0, fromRight: false });
+  /** The first row of each line near the current one: the bar's line is over the current one's as they turn into each other. */
+  let firstRows = $state.raw<ReadonlyMap<string, FirstRow>>(new Map());
   function cutRows() {
-    if (lyricLines === null || lay === null) return;
-    lyricLines.cutRows();
-    const { width, fromRight } = lyricLines.firstRow();
-    firstRow = { em: width / lay.fontPx, fromRight };
+    if (lyricLines !== null) firstRows = lyricLines.cutRows();
   }
   /** The page off the clip's place, or the ad's, before the way there: `leave` says the window is no longer still. By the
    *  place itself (`PagePlace`), or the page put away would read as the ad's end, and its box would go for a moment. */
@@ -483,8 +485,17 @@
   /** The instrumental's dots on the way, as drawn; and in what is drawn `scale` times as big. */
   const dots = $derived(dotsBetween(at.bar ?? 0, DOCK.linePx * BAR_LINE.line));
   const dotsIn = (scale: number) => ({ size: dots.size / scale, gap: dots.gap / scale, down: dots.down / scale });
-  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRow.em * at.textPx);
-  const barTextX = $derived(at.textX + (flight === null ? 0 : rowShare(at.centre, at.bar ?? 0, firstRow.fromRight) * (at.textW - firstRowW)));
+  const firstRow = $derived(currentLineId === null ? undefined : firstRows.get(currentLineId));
+  const firstRowEm = $derived(firstRow === undefined || lay === null ? 0 : firstRow.width / lay.fontPx);
+  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRowEm * at.textPx);
+  const barTextX = $derived(at.textX + (flight === null ? 0 : rowShare(at.centre, at.bar ?? 0, firstRow?.fromRight ?? false) * (at.textW - firstRowW)));
+  /** How much wider than laid out the list's row and the bar's line are drawn as they turn into each other: WebKitGTK rounds the
+   *  width of each letter by the size of the type, and the same line laid out at the two sizes ended up to 6 px apart. */
+  const stretch = $derived.by(() => {
+    if (flight === null || !firstRow?.whole || firstRowEm === 0 || !cut?.em) return { list: 1, bar: 1 };
+    const em = firstRowEm + (cut.em - firstRowEm) * (at.bar ?? 0);
+    return { list: em / firstRowEm, bar: em / cut.em };
+  });
 
   const px = (value: number) => `${value}px`;
   const boxOf = (x: number, y: number, width: number, height: number) => `left:${x}px;top:${y}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`;
@@ -611,7 +622,7 @@
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y + slides - slide * drawn.scale}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
+        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y + slides - slide * drawn.scale}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)};--first:${stretch.list}`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
@@ -714,7 +725,7 @@
         class:leaves={textLeaves}
         class:rests={flight === null}
         dir={cut?.dir ?? "auto"}
-        style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
+        style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale * stretch.bar},${scale})`}"
         style:opacity={flight === null ? undefined : barLineAlpha(at.bar) * chromeAlpha(at.home)}
         data-contrast={textLeaves || pieces.length > 0 ? undefined : "current"}
         data-content
