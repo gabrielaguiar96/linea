@@ -713,6 +713,13 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("player", "choose", "--id", id, "--title", title, "--channel", "Linea E2E", "--duration", "20000", "--song");
     await plays(id);
   };
+  /** The song's own screen: a song that comes after a silence leads there by itself, one that follows another does not. */
+  const outOfHome = () =>
+    until("out of Home", async () => {
+      if ((await surface()) !== "home") return true;
+      await evaluate("(document.querySelector('[data-action=backToSong]')?.click(), '')");
+      return false;
+    });
 
   test.if(shares)("the_accounts_rating_is_of_the_recording_that_plays_and_a_press_changes_it", async () => {
     ytmusic.ratings.set("lineasong01", "LIKE");
@@ -735,10 +742,12 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("action", "seek", "2000"); // it is 20 s long
     // Its clip is another video for YouTube Music, with a rating of its own.
     await until("its clip", async () => (await state()).player!.queue[(await state()).player!.current!]?.pair?.videoId === CLIPS.lineasong02);
-    await invokes("player_recording", '{ view: "video" }');
+    await outOfHome();
+    await until("the choice", async () => (await evaluate("document.querySelector('[data-view=music]')?.getAttribute('aria-pressed') ?? 'none'")) === "true");
+    await ctlOk("click", "[data-view=video]");
     await plays(CLIPS.lineasong02);
     await until("the clip's", async () => (await rating()) === "none");
-    await invokes("player_recording", '{ view: "music" }');
+    await ctlOk("click", "[data-view=music]");
     await plays("lineasong02");
     await until("the song's", async () => (await rating()) === "disliked");
   }, 120_000);
@@ -749,12 +758,12 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   const detail = () => evaluate("document.getElementById('linea').innerText");
   const hands = async () => JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-rate]')].map((b) => [b.dataset.rate, b.getAttribute('aria-pressed') === 'true', b.disabled]))")) as unknown[];
   const press = (button: "like" | "dislike") => ctlOk("click", `[data-rate=${button}]`);
-  /** `lineasong02` heard at 40 in one column, with `lineasong01` after it and nothing else, both rated by nobody. */
+  /** `lineasong02` heard at 40 on its own screen, with `lineasong01` after it and nothing else, both rated by nobody. */
   const heardAt40 = async () => {
     ytmusic.ratings.delete("lineasong01"); // read as it comes to play
     await ctlOk("player", "clear");
     await chooses("lineasong02", "Linea song two");
-    if ((await surface()) === "home") await ctlOk("click", "[data-action=backToSong]");
+    await outOfHome();
     await ctlOk("volume", "40");
     // What the test before it left is taken back, before there is a song to go to.
     await until("its rating", async () => (await rating()) !== undefined, 15_000);
