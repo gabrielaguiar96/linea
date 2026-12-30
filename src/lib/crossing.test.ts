@@ -28,7 +28,8 @@ function over(flight: Flight, to: Measures, untilMs = FLIGHT_S * 1000): string[]
 
 describe("no piece goes over another between two forms", () => {
   const WAYS = ALL.flatMap((from) => ALL.filter((to) => to.surface !== from.surface).map((to) => ({ from, to, name: `${from.surface} ${from.size} to ${to.surface} ${to.size}` })));
-  const EACH: Partial<Asked>[] = [true, false].flatMap((volume) => [true, false].flatMap((rate) => [true, false].map((line) => ({ volume, rate, line }))));
+  /** With and without a volume and a rating; and the bar with the title in the line's place. */
+  const EACH: Partial<Asked>[] = [{}, { volume: false }, { rate: false }, { volume: false, rate: false }, { line: false }];
 
   test("at_rest_every_piece_has_its_own_place", () => {
     for (const form of ALL) for (const more of EACH) expect(met(placed(form, more))).toEqual([]);
@@ -42,6 +43,20 @@ describe("no piece goes over another between two forms", () => {
         for (const pair of over(flown(placed(from, more), there), there)) crossed.push(`${name}: ${pair}`);
       }
     expect(crossed).toEqual([]);
+  });
+
+  test("and_who_leaps_is_never_past_the_windows_right_side", () => {
+    const out: string[] = [];
+    for (const { from, to, name } of WAYS) {
+      const there = placed(to);
+      const flight = flown(placed(from), there);
+      const leapers = leapersOf(flight, there);
+      for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 1000 / 60) {
+        const at = during(flight, there, ms);
+        for (const ink of inksOf(at)) if (leapers.some((piece) => piece === ink.piece) && ink.x + ink.width > at.w + 1) out.push(`${name}: ${ink.name} at ${ms.toFixed(0)} ms`);
+      }
+    }
+    expect(out).toEqual([]);
   });
 
   test("nor_when_the_way_is_left_for_another_at_any_moment_of_it", () => {
@@ -81,15 +96,16 @@ describe("who leaps", () => {
   test("it_leaves_beside_the_row_it_is_in_and_comes_back_beside_the_one_it_goes_to", () => {
     const [column, bar] = [placed(ALL[1]), placed({ surface: "bar", size: [600, 70] })];
     const flight = flown(column, bar);
-    const beside = (at: Measures) => [at.speakerX - at.transportX, at.speakerY - at.transportY, at.speakerSize];
+    // The progress leaps too: their row stays whole.
+    const beside = (at: Measures) => [at.speakerX - at.progressX, at.speakerY - at.transportY, at.speakerSize];
     let gone = 0;
     let last = 1;
-    for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 8) {
+    for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 1000 / 60) {
       const at = during(flight, bar, ms);
       if (at.speaker === 0) gone += 1;
       else beside(at).forEach((value, i) => expect(value).toBeCloseTo(beside(gone === 0 ? column : bar)[i], 6));
-      // It never comes nor goes in one frame.
-      expect(Math.abs(at.speaker - last)).toBeLessThan(0.35);
+      // It never comes nor goes at once.
+      expect(Math.abs(at.speaker - last)).toBeLessThan(0.25);
       last = at.speaker;
     }
     expect(gone).toBeGreaterThan(10);

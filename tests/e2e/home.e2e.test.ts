@@ -1040,6 +1040,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     }
     expect(crossed).toEqual([]);
     await go("oneColumn", at("column"));
+    await go("home", atHome); // where the next ones begin
     await preferMotion(evaluate, null);
   }, 120_000);
 

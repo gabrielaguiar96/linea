@@ -3,7 +3,7 @@
 // with the row it is in and comes back with the one it goes to (`during`). Those that meet nothing go on together with the window.
 // Who leaps is decided once, as the flight begins, from its two ends.
 import { DOCK } from "./dock";
-import { BOTTOM_BLOCK, ENDS, META_LINE, RATE, TRANSPORT, rateInk } from "./look";
+import { BOTTOM_BLOCK, ENDS, META_LINE, TRANSPORT, rateInk } from "./look";
 import { FLIGHT_S, type Flight, type Leap, type Measures, during } from "./morph";
 import { expandAlpha } from "./places";
 
@@ -11,9 +11,9 @@ import { expandAlpha } from "./places";
 const PIECES = {
   speaker: { place: ["speakerX", "speakerY", "speakerSize"], alpha: ["speaker"] },
   queue: { place: ["queueX", "queueY", "queueSize"], alpha: ["queue"] },
-  rate: { place: ["rateX", "rateY", "rateSize", "rateApart"], alpha: ["rate"] },
   text: { place: ["titleX", "titleY", "titleW", "titlePx", "titleWeight", "artistX", "artistY", "artistW", "artistPx"], alpha: ["title", "artist"] },
   progress: { place: ["progressX", "progressY", "progressW", "progressH", "timesPx", "times"], alpha: ["progress"] },
+  rate: { place: ["rateX", "rateY", "rateSize", "rateApart"], alpha: ["rate"] },
 } as const satisfies Record<string, Leap>;
 export type Piece = keyof typeof PIECES;
 const ORDER = Object.keys(PIECES) as Piece[];
@@ -71,8 +71,8 @@ export function met(at: Measures, seen = SEEN): [Ink, Ink][] {
   return inks.flatMap((a, i) => inks.slice(i + 1).flatMap((b): [Ink, Ink][] => (a.piece !== b.piece && meet(a, b) ? [[a, b]] : [])));
 }
 
-/** The moments of the way that are looked at, and from what opacity: closer than any screen shows them. */
-const STEP_MS = 4;
+/** The moments of the way that are looked at, one for each frame of a 120 Hz screen, and from what opacity: less than is seen. */
+const STEP_MS = 1000 / 120;
 const BARELY = SEEN / 2;
 
 /** Who leaps on this flight to `to`. */

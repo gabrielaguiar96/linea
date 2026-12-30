@@ -49,25 +49,29 @@ export const landed = (flight: Flight, atMs: number): boolean => (atMs - flight.
 export const away = (flight: Flight, atMs: number): number => response(Math.max(0, atMs - flight.startedAtMs) / 1000).away;
 
 /** How much of the way a piece that leaps takes to leave, and from where to where it comes back: with the others about to stop. */
-const LEAVES = 0.12;
+const LEAVES = 0.18;
 const RETURNS = { from: 0.9, to: 0.998 } as const;
 const share = (value: number) => Math.min(1, Math.max(0, value));
-/** What a place that leaps goes along with meanwhile, so that it keeps its distance to the row it is beside: the transport. */
-const rowOf = (name: string) => (name.endsWith("X") ? "transportX" : name.endsWith("Y") ? "transportY" : undefined);
+/** How far the pieces that leap have gone from `here`, all together: as the transport, which they are around, so that each keeps
+ *  its distance to it and to the others; but never past the window's right side. */
+function along(now: Measures, here: Measures, leaps: readonly Leap[]): { X: number; Y: number } {
+  // The speaker's and the rating's places are where they end, and the others' where they begin.
+  const ends = leaps.flatMap(({ place, alpha }) => (alpha.some((name) => here[name] > 0) ? place.filter((name) => name.endsWith("X")).map((name) => here[name] + (here[name.replace("X", "W")] ?? 0)) : []));
+  return { X: Math.min(now.transportX - here.transportX, now.w - Math.min(here.w, Math.max(...ends, 0))), Y: now.transportY - here.transportY };
+}
 
 /** Every measure of `to`, on its way there. One the flight did not start with is already where it goes. */
 export function during(flight: Flight, to: Measures, atMs: number): Measures {
   const r = response(Math.max(0, atMs - flight.startedAtMs) / 1000);
   const now: Measures = {};
   for (const name in to) now[name] = name in flight.from ? to[name] + (flight.from[name] - to[name]) * r.away + (flight.speed[name] ?? 0) * r.push : to[name];
-  const gone = 1 - r.away;
-  const [here, seen] = gone < 0.5 ? [flight.from, share(1 - gone / LEAVES)] : [to, share((gone - RETURNS.from) / (RETURNS.to - RETURNS.from))];
-  for (const { place, alpha } of flight.leaps ?? []) {
-    for (const name of place) {
-      const row = rowOf(name);
-      now[name] = (here[name] ?? to[name]) + (row ? now[row] - (here[row] ?? to[row]) : 0);
-    }
-    for (const name of alpha) now[name] = (here[name] ?? to[name]) * seen;
+  const passed = 1 - r.away;
+  const [here, seen] = passed < 0.5 ? [flight.from, share(1 - passed / LEAVES)] : [to, share((passed - RETURNS.from) / (RETURNS.to - RETURNS.from))];
+  const leaps = flight.leaps ?? [];
+  const gone = along(now, here, leaps);
+  for (const { place, alpha } of leaps) {
+    for (const name of place) now[name] = here[name] + (gone[name.slice(-1) as "X" | "Y"] ?? 0);
+    for (const name of alpha) now[name] = here[name] * seen;
   }
   return now;
 }
@@ -77,7 +81,7 @@ export function speeds(flight: Flight, to: Measures, atMs: number): Measures {
   const r = response(Math.max(0, atMs - flight.startedAtMs) / 1000);
   const now: Measures = {};
   for (const name in to) now[name] = name in flight.from ? (flight.from[name] - to[name]) * r.awayRate + (flight.speed[name] ?? 0) * r.pushRate : 0;
-  for (const { place, alpha } of flight.leaps ?? []) for (const name of [...place, ...alpha]) now[name] = now[rowOf(name) ?? ""] ?? 0;
+  for (const { place, alpha } of flight.leaps ?? []) for (const name of [...place, ...alpha]) now[name] = name.endsWith("X") ? now.transportX : name.endsWith("Y") ? now.transportY : 0;
   return now;
 }
 
