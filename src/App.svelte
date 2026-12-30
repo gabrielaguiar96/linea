@@ -49,7 +49,7 @@
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { currentWordIndex } from "./lib/wordHighlight";
   import { type BeforeAd, windowForAd } from "./player/adWindow";
-  import { painted, through } from "./player/through.svelte";
+  import { painted, paintedAt, through } from "./player/through.svelte";
   import { near } from "./player/fit";
   import type { AdRoom } from "./player/immersive";
   import { PANEL_RADIUS, isOver } from "./player/layers";
@@ -896,6 +896,9 @@
       }
       lifted = by;
       from.asideFor({ by, up, grown: true });
+      // Until then what is under the clip is held where it was (`foot.rs`), and nothing begins that nobody would see.
+      await paintedAt(to.height);
+      await invoke("ad_drawn").catch(() => {});
     }
     stretched = ad === null ? { ...size } : to;
     const goes = !framed && !calm();

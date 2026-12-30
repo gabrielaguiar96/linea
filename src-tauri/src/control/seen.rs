@@ -53,6 +53,20 @@ pub fn note_frame(window: &Window) {
     }
 }
 
+/// How often what is under the clip was looked at as the window's top went up for an ad, and how often it was not there: on Linux at each
+/// time Linea's page is drawn until it has its new size, on Windows once, as what holds it is put up (`crate::foot`).
+static FEET: Mutex<(u32, u32)> = Mutex::new((0, 0));
+
+pub fn note_foot(there: bool) {
+    let mut feet = FEET.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *feet = (feet.0 + 1, feet.1 + u32::from(!there));
+}
+
+/// `[looked, bare]`, since the app started.
+pub fn feet() -> (u32, u32) {
+    *FEET.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// `[when (ms since 1970), x, y, width, height]`, in order.
 pub fn frames() -> Vec<Seen> {
     AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().copied().collect()

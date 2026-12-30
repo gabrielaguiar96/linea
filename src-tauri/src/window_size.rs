@@ -325,6 +325,12 @@ pub fn ad_lift(window: Window, to: Size, up: f64) -> Result<f64, String> {
     ad_way(&window, to, up).map(|(before, after, unit)| (before.y - after.y) / unit).map_err(|error| error.to_string())
 }
 
+/// Linea's page is painted at the size [`ad_room`] gave it: what stayed under the clip until then goes (`foot`).
+#[tauri::command]
+pub async fn ad_drawn(window: Window) -> Result<(), String> {
+    crate::foot::painted(&window).map_err(|error| error.to_string())
+}
+
 /// Where the window is, where it goes for an ad, and the unit of both.
 fn ad_way(window: &Window, to: Size, up: f64) -> tauri::Result<(Frame, Frame, f64)> {
     let unit = page_unit(window)?;
@@ -346,6 +352,9 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
             return Err(std::io::Error::other("the border is in the person's hand").into());
         }
         crate::pointer::program_asks(inner_now(&main)?, to);
+        if before.y - after.y > 0.5 {
+            crate::foot::stays(&main, (before.y - after.y) / unit, before.height / unit);
+        }
         // The window and the page in it go by two calls: from the start of one of the screen's frames, both are in the next.
         #[cfg(windows)]
         // SAFETY: it takes nothing, and only waits.
@@ -354,7 +363,11 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
         }
         #[cfg(target_os = "linux")]
         drawn_stays(&main, true)?;
-        crate::ytmusic::stays_as(&main, ((before.x - after.x) / unit, (before.y - after.y) / unit), || put_whole(&main, before, after))
+        let gone = crate::ytmusic::stays_as(&main, ((before.x - after.x) / unit, (before.y - after.y) / unit), || put_whole(&main, before, after));
+        if gone.is_err() {
+            crate::foot::lets_go();
+        }
+        gone
     })?;
     let asked = Instant::now();
     while !inner(window)?.near(to) && asked.elapsed() < LANDS_WITHIN {
@@ -363,7 +376,12 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
     #[cfg(target_os = "linux")]
     {
         let main = window.clone();
-        crate::ytmusic::on_main(window, move || drawn_stays(&main, false))?;
+        crate::ytmusic::on_main(window, move || {
+            if !inner_now(&main)?.near(to) {
+                crate::foot::lets_go();
+            }
+            drawn_stays(&main, false)
+        })?;
     }
     Ok((before.y - window_frame(window)?.y) / unit)
 }
