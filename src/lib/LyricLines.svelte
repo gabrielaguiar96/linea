@@ -441,8 +441,6 @@
     if (step === null && !stepping) return;
     stopSlide();
     stepping = false;
-    // WebKit lets a transition under way run to its end though nothing asks for it any more (measured).
-    for (const one of scroller?.getAnimations({ subtree: true }) ?? []) if (one instanceof CSSTransition) letGo(one);
   }
 
   function stopSlide() {
@@ -833,9 +831,11 @@
     margin: 0;
     overflow-wrap: anywhere;
     color: rgba(255, 255, 255, var(--dim));
+    transition: none;
   }
   /* The light passes with the list, and what an edge hides or lets go fades with them: only during a step. At any other
-     time (a scroll by hand, a resize, a jump) all of it is there at once. */
+     time (a scroll by hand, a resize, a jump) all of it is there at once: `none` is said, for with nothing said (`all 0s`) a
+     transition under way runs to its end. */
   [data-stepping] .line {
     transition:
       --dim var(--step) var(--curve),

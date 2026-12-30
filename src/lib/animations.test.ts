@@ -55,4 +55,11 @@ describe("the interface's animations", () => {
     expect(without).toEqual([]);
     expect(found).toBeGreaterThan(0);
   });
+
+  test("nobody_takes_the_transitions_of_the_css_in_script", async () => {
+    const taken: string[] = [];
+    for (const path of new Bun.Glob("src/**/*.{svelte,ts}").scanSync({ cwd: `${import.meta.dir}/../..`, absolute: true }))
+      if (!path.endsWith(".test.ts") && /\.getAnimations\(/.test(await Bun.file(path).text())) taken.push(path);
+    expect(taken).toEqual([]);
+  });
 });
