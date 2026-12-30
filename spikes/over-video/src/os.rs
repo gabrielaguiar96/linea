@@ -244,13 +244,22 @@ pub fn keyboard(_window: &Window, linea: &Webview, page: &Webview) -> Value {
     }
 }
 
+/// By the cycles each process used: the times Windows keeps count whole ticks of its clock, and these pages, which wake at each
+/// tick and are done before the next one, had none (measured on a virtual machine: 0 % with a video on).
 #[cfg(windows)]
 pub fn processor(_window: &Window, _linea: &Webview, _page: &Webview) -> Value {
-    let script = format!(
-        "$all = Get-CimInstance Win32_Process; $own = @({}); for ($i = 0; $i -lt $own.Count; $i++) {{ $own += @($all | Where-Object {{ $_.ParentProcessId -eq $own[$i] -and $_.Name -ne 'powershell.exe' -and $_.Name -ne 'ffmpeg.exe' -and $_.ProcessId -notin $own }} | ForEach-Object {{ $_.ProcessId }}) }}; \
-         $o = [ordered]@{{}}; foreach ($p in $all) {{ if ($p.ProcessId -in $own -or $p.Name -eq 'dwm.exe') {{ $n = $p.Name; if ($p.CommandLine -match '--type=([a-z-]+)') {{ $n = $Matches[1] }}; $o[$n] = [double]$o[$n] + ($p.KernelModeTime + $p.UserModeTime) / 1e7 }} }}; $o | ConvertTo-Json -Compress",
-        std::process::id()
-    );
+    let script = r#"
+Add-Type -Namespace W -Name C -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool b, uint c); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h); [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr h, out ulong c);'
+$hz = [double](Get-ItemProperty 'HKLM:/HARDWARE/DESCRIPTION/System/CentralProcessor/0').'~MHz' * 1e6
+$all = Get-CimInstance Win32_Process; $own = @(OWN)
+for ($i = 0; $i -lt $own.Count; $i++) { $own += @($all | Where-Object { $_.ParentProcessId -eq $own[$i] -and $_.Name -ne 'powershell.exe' -and $_.Name -ne 'ffmpeg.exe' -and $_.ProcessId -notin $own } | ForEach-Object { $_.ProcessId }) }
+$o = [ordered]@{}
+foreach ($p in $all) { if ($p.ProcessId -in $own -or $p.Name -eq 'dwm.exe') {
+  $n = $p.Name; if ($p.CommandLine -match '--type=([a-z-]+)') { $n = $Matches[1] }
+  $h = [W.C]::OpenProcess(0x1000, $false, $p.ProcessId); $c = [uint64]0; $null = [W.C]::QueryProcessCycleTime($h, [ref]$c); $null = [W.C]::CloseHandle($h)
+  $o[$n] = [double]$o[$n] + $c / $hz } }
+$o | ConvertTo-Json -Compress"#
+        .replace("OWN", &std::process::id().to_string());
     let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     serde_json::from_str(out.trim()).unwrap_or(Value::Null)
 }
