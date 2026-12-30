@@ -204,6 +204,8 @@ impl Backoff {
 }
 
 struct State {
+    /// The build it is started from ([`CrispServer::start_next_with`]).
+    bin: PathBuf,
     /// `None` after a failure, until its restart (`backoff`), and while the server rests ([`CrispServer::rest`]).
     running: Option<Running>,
     backoff: Backoff,
@@ -211,7 +213,6 @@ struct State {
 
 /// A running CrispASR server. A failed request restarts it and loses only that chunk (`ChunkFailed`).
 pub struct CrispServer {
-    bin: PathBuf,
     model: PathBuf,
     client: reqwest::Client,
     crashes: AtomicU32,
@@ -228,8 +229,8 @@ impl CrispServer {
         let client = local_client()?;
         let room = Room::default();
         let running = launch(&bin, &model, &client, &room).await?;
-        let state = State { running: Some(running), backoff: Backoff::default() };
-        Ok(Self { bin, model, client, crashes: AtomicU32::new(0), room, state: tokio::sync::Mutex::new(state) })
+        let state = State { bin, running: Some(running), backoff: Backoff::default() };
+        Ok(Self { model, client, crashes: AtomicU32::new(0), room, state: tokio::sync::Mutex::new(state) })
     }
 
     /// Failed requests and failed restarts so far.
@@ -245,9 +246,15 @@ impl CrispServer {
         state.running.is_some() && is_due() && state.running.take().is_some() // stops in the background
     }
 
+    /// Another build from its next start on; the process that is there goes on.
+    pub(crate) async fn start_next_with(&self, bin: PathBuf) {
+        self.state.lock().await.bin = bin;
+    }
+
     /// Starts the process that is not there, and gives its port. A failed start counts as any other failure.
     async fn wake(&self, state: &mut State) -> Result<u16, AsrError> {
-        match launch(&self.bin, &self.model, &self.client, &self.room).await {
+        let started = launch(&state.bin, &self.model, &self.client, &self.room).await;
+        match started {
             Ok(running) => Ok(state.running.insert(running).port),
             Err(error) => {
                 self.crashed(state, &error.to_string());
