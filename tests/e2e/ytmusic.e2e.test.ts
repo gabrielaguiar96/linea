@@ -60,7 +60,7 @@ const evaluate = async (expression: string) => ((await ctl("eval", expression)).
 const page = async <T>(expression: string) => {
   const { code, output } = await ctl("player", "page", expression);
   if (code !== 0) throw new Error(`the page did not answer ${expression}: ${JSON.stringify(output)}`);
-  return output as { value: T; at: Box; kept: Kept };
+  return output as { value: T; at: Box; movedAtMs: number; kept: Kept };
 };
 
 async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
@@ -459,8 +459,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-view=music]");
     expect(await playerIs("playing", "lineasonglg")).toBe(true);
     expect(await screenIs("column", 600, 600)).toBe(true);
-    const [left, stills] = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify([window.__left, window.__stills]))")) as [number, number[]];
-    const loadedAt = (await page<number>(`window.ytmusicFake.calls.findLast((call) => call.videoId === "lineasonglg" && call.name === "loadVideoById").atMs`)).value;
+    const stills = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__stills))")) as number[];
+    // Put away once for it, and nowhere since: by the app's own clock, for the window hears of it later than it is so.
+    const { value: loadedAt, movedAtMs: left, at } = await page<number>(`window.ytmusicFake.calls.findLast((call) => call.videoId === "lineasonglg" && call.name === "loadVideoById").atMs`);
+    expect(at.x).toBeLessThan(-1000);
     console.log(`MEASURE clip to music ${process.platform}: the page left ${loadedAt - left} ms before the song's load, ${stills.length} frames with the still`);
     expect(left).toBeGreaterThan(0);
     expect(loadedAt).toBeGreaterThanOrEqual(left);
@@ -1273,7 +1275,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await ctlOk("player", "play", "0");
       expect(await playerIs("playing", "lineasong01")).toBe(true);
       expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-action=twoColumns]'))")) === "true")).toBe(true);
-      if (["column", "bar"].includes(await surface())) await ctlOk("click", "[data-action=twoColumns]");
+      // The screen may still be the clip's, of what played before.
+      expect(await until(async () => ["column", "wide", "bar"].includes(await surface()))).toBe(true);
+      if ((await surface()) !== "wide") await ctlOk("click", "[data-action=twoColumns]");
       expect(await until(async () => (await surface()) === "wide" && (await settled()), 10_000)).toBe(true);
     }
   }, TEST_LIMIT);

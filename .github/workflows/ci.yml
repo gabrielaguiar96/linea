@@ -78,6 +78,9 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: cargo clippy -p linea --all-targets --features control -- -D warnings
+      # Files are replaced, held and refused there by rules of its own. (The core's lint is `core`'s, but for what is Windows' alone.)
+      - if: runner.os == 'Windows'
+        run: cargo clippy -p linea-core --all-targets -- -D warnings && cargo test -p linea-core
       - name: What the other jobs build of the dependencies
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash

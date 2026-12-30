@@ -119,7 +119,7 @@ struct BackendChoice {
 }
 
 /// The backend remembered in `models_dir/backend.json`. Without a readable one it is decided and
-/// written down:
+/// written down (one the disk does not take serves all the same):
 /// - no Vulkan loader on the machine (`vulkan_loader_present` false, Windows only): the CPU build,
 ///   without starting the Vulkan build;
 /// - otherwise `probe` gives the Vulkan build's startup log and [`choose_backend`] decides. A probe
@@ -135,8 +135,10 @@ where
         return Ok(choice.backend);
     }
     let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
-    let json = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other)?;
-    linea_core::disk::write_whole(&path, &json)?;
+    let written = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other).and_then(|json| linea_core::disk::write_whole(&path, &json));
+    if let Err(error) = written {
+        tracing::warn!(%error, "the speech build was not written down: it is chosen again the next time");
+    }
     Ok(backend)
 }
 

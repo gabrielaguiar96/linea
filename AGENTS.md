@@ -37,7 +37,7 @@ person wrote for the video, only correct their timing.
   cache of dependencies is kept by one job and taken by the others (`scripts/ci/cache.test.ts`), so that they fit in the
   10 GB GitHub keeps; and a pull request's release builds go without LTO, which `main` and a release have.
 - A workflow installs Ubuntu's packages by `bash scripts/ci/apt.sh PACKAGE...` alone: it leaves out Azure's mirror where that one is slow.
-- Core: `cargo test -p linea-core`
+- Core: `cargo test -p linea-core` (the CI runs it on Linux and on Windows, whose files have rules of their own).
 - Core: how many tracks of a sample get their own lyrics, `docs/spikes/lyrics-gate/README.md`: run it before and after a change to how the
   lyrics are looked up or judged.
 - Web and scripts: `bun test`
@@ -461,6 +461,16 @@ person wrote for the video, only correct their timing.
   (`with-apple.sh`). To try it with no tag: `gh workflow run package-signed.yml`.
 - **The `.dmg`'s window** is `scripts/release/dmg/`: `background.html` drawn by `draw.sh`, and written into the image by
   `make-dmg.sh`, with no Finder.
+
+## What is kept on the disk
+
+- **What the person chose or left** (the settings, the queue, what goes under the lyrics, the extension's preference) is in the
+  app's memory, which reads its file once, and is written by `KeptFile` (`crates/linea-core/src/disk/kept.rs`), on a thread of its
+  own. What the disk refuses is given to it again, a few times by itself, with the next change and as the app ends
+  (`save_on_exit`). A file that is there and cannot be read is not written over.
+- **Every file is written by `disk::write_whole`**, whole or not at all. On Windows a file another program has open may be refused
+  to who replaces it: that is waited for, 300 ms at most, and never answered by writing in the file itself. `tempfile`'s `persist` is
+  not for this: there, any program reading the file makes it fail.
 
 ## Under each line of the lyrics
 
