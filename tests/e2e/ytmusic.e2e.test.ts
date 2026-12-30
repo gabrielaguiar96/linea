@@ -1242,8 +1242,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // How often the page was put away, by its own word to the app: as a song goes, and never for the window's way.
     await evaluate(`(() => { const t = window.__TAURI_INTERNALS__; window.__away = 0; void t.invoke("plugin:event|listen", { event: "linea://video-seen", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => { if (!payload) window.__away += 1; }) }); return ''; })()`);
     const away = async () => Number(await evaluate("(() => { const n = window.__away; window.__away = 0; return String(n); })()"));
-    // With room over the window it goes up for the top bar; at the top of the screen, only down.
-    for (const [name, gapTop] of [["with room over it", 60], ["at the top of the screen", 0]] as const) {
+    // With room over the window it goes up for the top bar; at the top of the screen, only down; and the same with reduced motion.
+    for (const [name, gapTop, motion] of [["with room over it", 60, "full"], ["at the top of the screen", 0, "full"], ["with reduced motion", 60, "reduced"]] as const) {
+      await preferMotion(evaluate, motion);
       const { window, area } = await placedOnScreen(evaluate);
       const by = process.platform === "win32" ? window.scale : area.scale;
       await ctlOk("window", "--at", `${Math.round(area.x / by) + 10},${Math.round(area.y / by) + gapTop}`);
@@ -1270,6 +1271,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(await away()).toBeLessThanOrEqual(1);
     }
     // As the other tests find it.
+    await preferMotion(evaluate, "full");
     await ctlOk("window", "--drag", `${first.width}x${first.height}`);
     await immersiveIs(null, first);
   }, TEST_LIMIT);
@@ -1315,9 +1317,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-player-tab=search]");
     const typing = () => evaluate("document.activeElement?.tagName ?? ''");
     expect(await until(async () => (await evaluate("(() => { document.querySelector('.playing input')?.focus(); return document.activeElement?.tagName ?? ''; })()")) === "INPUT")).toBe(true);
-    // Windows does not say it of a webview, whose keyboard is another process's.
     const { keyboard } = await asked(5, 5);
-    expect(keyboard).toBe(process.platform === "win32" ? "other" : "linea");
+    expect(keyboard).toBe("linea");
     const thePageIsOver = async (what: string) => {
       expect([what, await until(async () => (await inPlace()) && (await isOpen()) === "false")]).toEqual([what, true]);
       const { at, value } = await page<string>("document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName ?? ''");

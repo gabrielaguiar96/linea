@@ -765,7 +765,7 @@
     const hugs = near(sizeOf("one", "clip", sizes, now.room, adRoom), at, 1);
     const { to, before } = windowForAd({ at, hugs, asked, had: adRoom, ad, before: beforeAd });
     beforeAd = before;
-    const aside = screen !== null && still && opened && !hidden && !framed && !calm() && ad?.panel !== true && adRoom?.panel !== true;
+    const aside = screen !== null && still && opened && !hidden && ad?.panel !== true && adRoom?.panel !== true;
     if (aside) await adMoves(ad, to, now.drag);
     else await change(to, () => {}, { ad });
   }
@@ -778,6 +778,7 @@
    * The window makes room for an ad, `ad`, or takes it back, and the video stays still on the screen all the way: the window
    * grows up and down in one step with the page that plays kept where it is (`ad_room`), and only then what was over the
    * video leaves from behind it; back, it goes under the video first. Every other change of the window waits for all of it.
+   * With reduced motion, and where the desktop frames the window, what was over the video is in its place at once.
    */
   async function adMoves(ad: AdRoom | null, to: Size, had: WindowNow["drag"]) {
     const from = screen!;
@@ -795,10 +796,11 @@
       from.asideFor({ by, up: TOP_BAR.height, grown: true });
     }
     stretched = ad === null ? { ...size } : to;
-    from.depart();
+    const goes = !framed && !calm();
+    if (goes) from.depart();
     [size, adRoom] = [to, ad];
     flushSync();
-    if (screen === from) await new Promise<void>((resolve) => void from.arrive({ from: [0, 0], by: [0, 0], framed: false }, resolve));
+    if (goes && screen === from) await new Promise<void>((resolve) => void from.arrive({ from: [0, 0], by: [0, 0], framed: false }, resolve));
     // The border taken on the way: the size is the person's (`landOn`). One let go before it, which the window tells of until
     // it has another size, is not that.
     const theirs = ad === null && (await windowNow().then(({ drag }) => drag !== null && !(had?.over && drag.over && near(had.from, drag.from, 0)), () => false));
