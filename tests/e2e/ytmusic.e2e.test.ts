@@ -1261,7 +1261,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         expect(during.video).toEqual(before.video);
         expect(before.top - during.top).toBe(48);
       } else if (gapTop === 0) expect(during.top).toBe(before.top);
-      expect(await over()).toBe("[]");
+      // The caption goes in its own time, under the ad.
+      expect(await until(async () => (await over()) === "[]") || (await over())).toBe(true);
       expect(await away()).toBeLessThanOrEqual(1);
       await ctlOk("player", "play", gapTop > 0 ? "2" : "0");
       expect(await playerIs("playing", gapTop > 0 ? "lineaplay01" : "lineaplong1")).toBe(true);
