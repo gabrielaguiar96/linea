@@ -9,10 +9,19 @@ use std::time::{Duration, Instant};
 const IDLE: Duration = Duration::from_secs(5 * 60);
 /// The track that plays ends this soon: the next one is about to need the server.
 const NEXT_SOON: Duration = Duration::from_secs(60);
+/// With no session for this long, the song that plays has all it needed.
+const QUIET: Duration = Duration::from_secs(30);
+/// How often it is asked whether a session began ([`Uses::begun`]).
+const LOOK: Duration = Duration::from_millis(100);
 
 /// The rule: nobody has used it for [`IDLE`], and no other track is about to begin. `left`: until the one that plays ends.
 pub(super) fn is_due(idle: Duration, left: Option<Duration>) -> bool {
     idle >= IDLE && left.is_none_or(|left| left > NEXT_SOON)
+}
+
+/// Whether nobody needs the machine for now, and no other track is about to: the time for what no song waits for.
+pub(super) fn is_quiet(idle: Duration, left: Option<Duration>) -> bool {
+    idle >= QUIET && left.is_none_or(|left| left > NEXT_SOON)
 }
 
 /// The sessions there are, and since when there is none.
@@ -39,6 +48,13 @@ impl Uses {
     pub(super) fn idle_at(&self, now: Instant) -> Option<Duration> {
         let (uses, since) = *self.lock();
         (uses == 0).then(|| now.saturating_duration_since(since))
+    }
+
+    /// Returns once somebody uses it.
+    pub(super) async fn begun(&self) {
+        while self.idle_at(Instant::now()).is_some() {
+            tokio::time::sleep(LOOK).await;
+        }
     }
 }
 
@@ -68,6 +84,19 @@ mod tests {
             (s(0), Some(s(600)), false),
         ] {
             assert_eq!(is_due(idle, left), due, "{idle:?} {left:?}");
+        }
+    }
+
+    #[test]
+    fn it_is_quiet_once_the_song_has_what_it_needs_and_while_no_other_is_about_to_begin() {
+        let s = Duration::from_secs;
+        for (idle, left, quiet) in [
+            (QUIET, None, true),
+            (QUIET - s(1), None, false),
+            (QUIET, Some(s(120)), true),
+            (QUIET, Some(NEXT_SOON), false),
+        ] {
+            assert_eq!(is_quiet(idle, left), quiet, "{idle:?} {left:?}");
         }
     }
 

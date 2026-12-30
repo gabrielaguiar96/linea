@@ -515,9 +515,11 @@ One model and one runtime, everywhere (decided 2026-12-07):
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
 - **Vulkan is for a card that proved it works**, never one that is only listed: the Vulkan build loads the model and transcribes a
-  second of audio (`crisp::prove`), and by that alone `choose_backend` decides, in `models/backend.json`. The choice stands until the
-  card, its driver or the engine change (`machine`). A card that failed for something that passes, such as another program holding its memory, stays
-  out until then.
+  second of audio (`crisp::prove`), and by that alone `choose_backend` decides, in `models/backend.json`. A card that passed stands until the
+  card, its driver or the engine change (`machine`). One that failed is out for a day, and for twice as long at each failure in a row after it, 32 days at
+  most (`BackendChoice::is_due`): what it failed for may pass, such as another program holding its memory. Then it is proved again, once a run, in the background,
+  while no session needs the machine (`OnDemandServer::rest`). It is written down as out before its proof begins, so a card that takes the machine down with
+  it waits as long as any other.
 - **The sync tries again by itself** while the track plays, never paused, when what failed may pass (`playback/sync.rs`, `Tries`): the
   search, the download or the model's download after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes, each with its
   own count. Nothing asks the person to.
