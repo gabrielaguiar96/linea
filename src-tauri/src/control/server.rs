@@ -402,7 +402,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             // Whether it is visible first: a window shown between the two readings is never told at a size it had hidden.
             match app.get_window("main").and_then(|w| Some((w.is_visible().ok()?, w.is_minimized().ok()?, window_size(&w)?))) {
                 Some((visible, minimized, size)) => {
-                    let mut body = serde_json::json!({ "width": size.width.round(), "height": size.height.round(), "visible": visible, "minimized": minimized, "seenSizes": super::seen::list(), "seenFrames": super::seen::frames() });
+                    let mut body = serde_json::json!({ "width": size.width.round(), "height": size.height.round(), "visible": visible, "minimized": minimized, "seenSizes": super::seen::list(), "seenFrames": super::seen::frames(), "seenFeet": super::seen::feet() });
                     if let Some(main) = app.get_window("main") {
                         place(&main, &mut body);
                     }

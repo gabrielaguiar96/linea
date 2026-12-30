@@ -6,6 +6,7 @@ mod bridge;
 mod captions;
 #[cfg(target_os = "linux")]
 mod desktop;
+mod foot;
 mod helpers;
 mod instance;
 mod log;
@@ -36,7 +37,7 @@ use settings::{get_settings, set_settings};
 use tauri::Manager;
 use update::{update_notice, update_open_release, update_restart};
 use window::{app_menu, app_menu_press, close_window};
-use window_size::{ad_lift, ad_room, outline_window, place_window, resize_window, stretch_window, window_now};
+use window_size::{ad_drawn, ad_lift, ad_room, outline_window, place_window, resize_window, stretch_window, window_now};
 use ytmusic::account::{music_sign_in, music_sign_in_again, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
 
@@ -81,6 +82,7 @@ pub fn run() {
         resize_window,
         stretch_window,
         place_window,
+        ad_drawn,
         ad_lift,
         ad_room,
         outline_window,

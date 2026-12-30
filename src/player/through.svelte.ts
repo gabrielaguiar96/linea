@@ -13,6 +13,26 @@ export function painted(): Promise<void> {
   });
 }
 
+/** How long the window's new height has to reach the page. */
+const LANDS_MS = 400;
+
+/** The page is at least `height` tall, and painted so. */
+export async function paintedAt(height: number): Promise<void> {
+  if (!document.hidden && innerHeight < height - 1) {
+    await new Promise<void>((resolve) => {
+      const over = () => {
+        clearTimeout(late);
+        removeEventListener("resize", grows);
+        resolve();
+      };
+      const grows = () => innerHeight >= height - 1 && over();
+      const late = setTimeout(over, LANDS_MS);
+      addEventListener("resize", grows);
+    });
+  }
+  await painted();
+}
+
 /**
  * Linea's page is over the clip, in the forms with controls there, and its background is open in the clip's place, by Rust's word
  * alone (`linea://video-through`; `Driver::goes_to`): the page that plays never leaves or moves from under it before the

@@ -1516,6 +1516,38 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await keeps("lastImmersiveSize", first)).toBe(true);
   }, TEST_LIMIT);
 
+  // On Linux what is drawn says it, each time Linea's page is drawn before it has its new size; on Windows only that the still was there
+  // for it: the browser draws there, and its pixels are the screen's alone. On a Mac the app does nothing for it.
+  test.if(process.platform !== "darwin")("as_an_ad_comes_what_is_under_the_clip_stays_and_the_desktop_never_shows_there", async () => {
+    await reset();
+    await play("lineaplong1", "lineaadlong", "lineaplay01");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    if ((await surface()) !== "immersive") await ctlOk("click", "[data-action=oneColumn]");
+    await immersiveIs();
+    await lyricsGo("under");
+    await clipColumnIs();
+    const { window, area } = await placedOnScreen(evaluate);
+    const by = process.platform === "win32" ? window.scale : area.scale;
+    await ctlOk("window", "--at", `${Math.round(area.x / by) + 10},${Math.round(area.y / by) + 60}`);
+    const feet = async () => ((await ctl("window")).output as { seenFeet: [looked: number, bare: number] }).seenFeet;
+    for (let time = 0; time < 3; time++) {
+      expect(await until(inPlace)).toBe(true);
+      const before = await feet();
+      await ctlOk("player", "play", "1");
+      await clipColumnIs(undefined, true);
+      expect(await until(inPlace)).toBe(true);
+      const [looked, bare] = (await feet()).map((times, i) => times - before[i]);
+      console.log(`MEASURE under the clip as an ad comes ${process.platform}: ${JSON.stringify({ looked, bare })}`);
+      expect(looked).toBeGreaterThan(0);
+      expect(bare).toBe(0);
+      await ctlOk("player", "play", "0");
+      expect(await playerIs("playing", "lineaplong1")).toBe(true);
+      await clipColumnIs();
+    }
+    await lyricsGo("on");
+    await immersiveIs();
+  }, TEST_LIMIT);
+
   test("lineas_page_is_over_the_clip_where_it_has_controls_and_the_videos_everywhere_else_and_in_an_ad", async () => {
     await reset();
     await play("lineaplong1", "lineaadlong", "lineaplay01");

@@ -74,6 +74,32 @@ unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, 
 /// The radii of a webview's corners, from the top left one and clockwise, which its owner may change.
 pub type Corners = Arc<[AtomicU32; 4]>;
 
+/// The window's top goes up by `by` for an ad, and with it the corner Linea's page is drawn from: what it showed is drawn as much lower,
+/// where it was on the screen, while WebKit has no picture of a page taller than `from`. From the moment the window is asked to go, as the
+/// clip is: GTK may draw once more before it hears that the window went, and what it draws is then on the one that did (measured, 2 of 40
+/// ways, when it waited for the page's new size). It is over by itself in the time a picture may take ([`Settled::WITHIN`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lowered {
+    by: i32,
+    from: i32,
+    since: Instant,
+}
+
+thread_local! {
+    /// Of Linea's own page, on GTK's thread.
+    static LOWERED: Cell<Option<Lowered>> = const { Cell::new(None) };
+}
+
+/// Linea's page, `from` px tall, shows its last picture `by` px lower until it has one of the size it is about to take.
+pub fn lowers(by: f64, from: f64) {
+    LOWERED.set(Some(Lowered { by: by.round() as i32, from: from.round() as i32, since: Instant::now() }));
+}
+
+/// It is drawn from its corner again.
+pub fn lowers_no_more() {
+    LOWERED.set(None);
+}
+
 /// WebKitGTK clears a transparent webview's place before it draws: the desktop would show there, not the webview under
 /// it, whichever of the two that is. So it draws on a surface of its own, painted over what is there (a cairo group is not enough: accelerated, it draws
 /// that one 50 px off). `corners` rounds them, from the top left one and clockwise: a CSS `clip-path` stops an accelerated video.
@@ -94,12 +120,13 @@ pub fn draw_apart(webview: &Webview, corners: Corners) -> tauri::Result<()> {
             let now = Settled::next(settled.get(), (view.allocated_width(), view.allocated_height()), Instant::now());
             settled.set(Some(now));
             let cut = now.cut(Instant::now());
-            if is_linea(view) && cut.is_none() && !shares(view) {
+            let lowered = LOWERED.get().filter(|lowered| is_linea(view) && lowered.since.elapsed() < Settled::WITHIN);
+            if is_linea(view) && cut.is_none() && lowered.is_none() && !shares(view) {
                 return Propagation::Proceed;
             }
             let height = cut.unwrap_or(view.allocated_height());
             let radii = [0, 1, 2, 3].map(|corner| f64::from(corners[corner].load(Ordering::Relaxed)));
-            if draw(view, context, radii, height).is_ok() { Propagation::Stop } else { Propagation::Proceed }
+            if draw(view, context, radii, height, lowered).is_ok() { Propagation::Stop } else { Propagation::Proceed }
         });
         webview.inner().queue_draw();
     })
@@ -178,8 +205,16 @@ fn shares(view: &webkit2gtk::WebView) -> bool {
     parent.children().iter().any(|other| other != view.upcast_ref::<gtk::Widget>() && other.is_mapped() && here.intersect(&other.allocation()).is_some())
 }
 
+/// Whether the middle of this row of the picture is painted. Linea's background goes from edge to edge: with nothing in its last row,
+/// the picture is of a page that was shorter.
+fn painted(surface: &ImageSurface, row: i32) -> bool {
+    let (at, mut alpha) = ((row * surface.stride() + surface.width() / 2 * 4) as usize, 0);
+    let read = surface.with_data(|data| alpha = data.get(at..at + 4).map_or(0, |pixel| u32::from_ne_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]) >> 24));
+    read.is_ok() && alpha > 0
+}
+
 /// `tall` is the surface's height, the view's own or more ([`Settled`]): what is past the view is not painted.
-fn draw(view: &webkit2gtk::WebView, context: &Context, radii: [f64; 4], tall: i32) -> Result<(), gtk::cairo::Error> {
+fn draw(view: &webkit2gtk::WebView, context: &Context, radii: [f64; 4], tall: i32, lowered: Option<Lowered>) -> Result<(), gtk::cairo::Error> {
     let (width, height, scale) = (view.allocated_width(), view.allocated_height(), view.scale_factor());
     let surface = ImageSurface::create(Format::ARgb32, width * scale, tall * scale)?;
     surface.set_device_scale(f64::from(scale), f64::from(scale));
@@ -195,12 +230,23 @@ fn draw(view: &webkit2gtk::WebView, context: &Context, radii: [f64; 4], tall: i3
     }
     drop(own);
     surface.flush();
+    let late = lowered.filter(|lowered| height <= lowered.from || !painted(&surface, height * scale - 1));
+    if lowered.is_some() && late.is_none() {
+        lowers_no_more();
+        // All of it: WebKit may have asked only for what is new in its picture.
+        view.queue_draw();
+    }
+    let down = late.map_or(0, |late| late.by);
+    #[cfg(feature = "control")]
+    if let Some(Lowered { by, from, .. }) = lowered.filter(|lowered| height > lowered.from) {
+        crate::control::seen::note_foot(painted(&surface, (by + from - down) * scale - 1));
+    }
     if radii.iter().any(|&radius| radius > 0.0) {
         round(context, f64::from(width), f64::from(height), radii);
     }
     context.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
     context.clip();
-    context.set_source_surface(&surface, 0.0, 0.0)?;
+    context.set_source_surface(&surface, 0.0, f64::from(down))?;
     context.paint()
 }
 
@@ -230,6 +276,17 @@ mod tests {
         assert!(wide.changes(at(5_000)) && wide.changes(at(5_999)) && !wide.changes(at(6_000)));
         assert_eq!(Settled::next(Some(wide), (960, 530), at(5_500)), wide, "drawn again at one size, it settles all the same");
         assert!(Settled::next(Some(wide), (960, 531), at(5_900)).changes(at(6_500)), "a drag starts it over");
+    }
+
+    #[test]
+    fn a_picture_of_a_shorter_page_has_nothing_in_the_last_row() {
+        let surface = ImageSurface::create(Format::ARgb32, 6, 8).unwrap();
+        let own = Context::new(&surface).unwrap();
+        own.rectangle(0.0, 0.0, 6.0, 5.0);
+        own.fill().unwrap();
+        drop(own);
+        surface.flush();
+        assert_eq!([0, 4, 5, 7, 8, -1].map(|row| painted(&surface, row)), [true, true, false, false, false, false]);
     }
 
     #[test]

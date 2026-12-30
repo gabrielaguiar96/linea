@@ -673,13 +673,24 @@ pub fn on_main<T: Send + 'static>(window: &tauri::Window, does: impl FnOnce() ->
     done.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?
 }
 
+/// The page that plays, if it is seen.
+fn seen_page(app: &AppHandle) -> Option<Webview> {
+    let seen = app.state::<AppContext>().engine.as_ref().is_some_and(Engine::video_seen);
+    page(app).filter(|_| seen)
+}
+
+/// How far down the window the page that plays ends, in real pixels, if it is seen.
+#[cfg(windows)]
+pub fn seen_until(window: &tauri::Window) -> Option<i32> {
+    let page = seen_page(window.app_handle())?;
+    Some(page.position().ok()?.y + page.size().ok()?.height as i32)
+}
+
 /// The window goes (`window_goes`: its corner, by as much the other way) and the page moves by this much in it, in Linea's own
 /// pixels, if it is seen: the clip stays on the screen (`window_size::ad_room`). On the main thread. Linea's screen says the same
 /// place a moment later ([`Engine::place`]), and from then on it is that one's.
 pub fn stays_as(window: &tauri::Window, (right, down): (f64, f64), window_goes: impl FnOnce() -> tauri::Result<()>) -> tauri::Result<()> {
-    let app = window.app_handle();
-    let seen = app.state::<AppContext>().engine.as_ref().is_some_and(Engine::video_seen);
-    let Some(page) = page(app).filter(|_| seen) else { return window_goes() };
+    let Some(page) = seen_page(window.app_handle()) else { return window_goes() };
     let scale = window.scale_factor()?;
     let from = page.position()?;
     let to = PhysicalPosition::new(from.x + (right * scale).round() as i32, from.y + (down * scale).round() as i32);
