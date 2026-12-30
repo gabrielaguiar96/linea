@@ -13,6 +13,7 @@ import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { NOBODY, CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { lineaE2ELyrics } from "./lyrics-fake";
+import { CROSSINGS, type Crossings, NOTE_CROSSINGS } from "./crossing";
 import { okWith } from "./ctl-ok";
 import { GIVEN, NOTE_VALUES } from "./kept-in-memory";
 import { preferMotion } from "./line-step";
@@ -995,6 +996,51 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     } finally {
       await ctlOk("fake", "--clear");
     }
+  }, 120_000);
+
+  test("on_no_way_between_two_forms_a_control_goes_over_another_nor_the_progress_through_a_text", async () => {
+    if (shares) await heardAt40();
+    else {
+      await ctlOk("player", "clear");
+      await chooses("lineasong02", "Linea song two");
+      await outOfHome();
+    }
+    await ctlOk("action", "pause"); // it is 20 s long
+    await until("paused", async () => (await state()).player?.status.status === "paused");
+    await preferMotion(evaluate, "full");
+    const still = async () => (await evaluate("String(document.querySelector('[data-form-moving]') === null)")) === "true";
+    const go = async (action: string, there: () => Promise<boolean>) => {
+      await ctlOk("click", `[data-action=${action}]`);
+      await until(`the way by ${action}`, async () => (await there()) && (await still()));
+    };
+    const at = (form: string) => async () => (await surface()) === form;
+    await go("oneColumn", at("column"));
+    const crossed: [string, Crossings["met"]][] = [];
+    for (const [name, action, there] of [
+      ["one column to two", "twoColumns", at("wide")],
+      ["two to one", "oneColumn", at("column")],
+      ["one to Home", "home", atHome],
+      ["Home to one", "backToSong", leftHome],
+      ["one to the bar", "dock", at("bar")],
+      ["the bar to one", "expand", at("column")],
+      ["", "twoColumns", at("wide")],
+      ["two to Home", "home", atHome],
+      ["Home to two", "backToSong", leftHome],
+      ["two to the bar", "dock", at("bar")],
+      ["the bar to two", "expand", at("wide")],
+    ] as const) {
+      await evaluate(NOTE_CROSSINGS);
+      await go(action, there);
+      const { frames, seen, met } = JSON.parse(await evaluate(CROSSINGS)) as Crossings;
+      if (name === "") continue;
+      console.log(`MEASURE crossings ${name} ${process.platform}: ${frames} frames, ${JSON.stringify(met)}, seen in ${JSON.stringify(seen)}`);
+      // A way that was not looked at proves nothing.
+      expect([name, frames > 10, ["previous", "playPause", "next", "speaker", "progress", ...(shares ? ["like"] : [])].filter((piece) => !seen[piece])]).toEqual([name, true, []]);
+      if (Object.keys(met).length > 0) crossed.push([name, met]);
+    }
+    expect(crossed).toEqual([]);
+    await go("oneColumn", at("column"));
+    await preferMotion(evaluate, null);
   }, 120_000);
 
   test.if(shares)("a_change_that_fails_is_taken_back_and_one_under_way_stays_with_its_song", async () => {

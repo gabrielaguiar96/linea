@@ -18,6 +18,7 @@
   import { artworkFor } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
   import { HEIGHT_DOCK } from "./design";
+  import { leapsOf } from "./crossing";
   import { DOCK, DOCK_RESIZE_EDGE, dockCenter } from "./dock";
   import type { FormButtons } from "./forms";
   import { t } from "./i18n";
@@ -31,7 +32,7 @@
   import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds } from "./morph";
-  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, homeAlpha, listAlpha, lyricsBesideHome, placesOf } from "./places";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, expandAlpha, homeAlpha, listAlpha, lyricsBesideHome, placesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
   import { type RowsWay, breaksOf, cutAt, piecesAt, rowShare } from "./rows";
   import { pictureAt } from "../player/thumb";
@@ -321,6 +322,8 @@
 
   const to = $derived<Measures>(shown === "bar" ? { ...placed.at, ...ends } : { ...placed.at, ...ends, lineY: placed.at.lyricsY + lineIn });
   const at = $derived(flight === null ? to : during(flight, to, clock));
+  /** An alert is whole white, and the spinner is no text: they come and go with the artist, whose place they have. */
+  const noteSeen = $derived(Math.min(1, Math.max(0, at.artist / BOTTOM_BLOCK.artistAlpha)));
   /** The lyrics as laid out: the tall form's, and on the way to the bar still the one before it. */
   let before: LyricsLay | null = null;
   const lay = $derived(placed.lyrics === null ? before : (before = placed.lyrics));
@@ -411,7 +414,7 @@
     }
     // Cut anew, as the new form wraps them.
     cutRows();
-    flight = { ...flight, startedAtMs: clock };
+    flight = { ...flight, startedAtMs: clock, leaps: leapsOf(flight, to) };
     let last = performance.now();
     const goes = way.by[0] !== 0 || way.by[1] !== 0;
     cancelAnimationFrame(frame);
@@ -709,7 +712,7 @@
       class:rests={flight === null}
       style={text(at.artistX, at.artistY, at.artistW, at.artistPx, placed.at.artistPx)}
       style:font-weight={note?.alert ? STRIP_ALERT.weight : undefined}
-      style:color={note?.alert ? "#fff" : `rgba(255,255,255,${Math.max(0, at.artist)})`}
+      style:color={note?.alert ? `rgba(255,255,255,${noteSeen})` : `rgba(255,255,255,${Math.max(0, at.artist)})`}
       data-contrast={textLeaves ? undefined : "meta"}
       data-content={note ? undefined : ""}
       data-player-note={note ? "" : undefined}
@@ -717,7 +720,7 @@
       data-tauri-drag-region
     >
       <!-- Decorative: the text beside it says the player is loading. -->
-      {#if note?.spinner}<span class="text__spinner" aria-hidden="true"></span>{/if}<span class="text__in" dir="auto" data-tauri-drag-region>{shownDetail}</span>
+      {#if note?.spinner}<span class="text__spinner" style:opacity={noteSeen < 1 ? noteSeen : undefined} aria-hidden="true"></span>{/if}<span class="text__in" dir="auto" data-tauri-drag-region>{shownDetail}</span>
       {#if retries}<button class="text__retry" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t(againKey(status))}</span></button>{/if}
     </span>
   {/if}
@@ -801,7 +804,7 @@
       type="button"
       style="right:{DOCK.padX}px;top:{at.transportY}px;height:{Math.min(at.h, placed.at.h, HEIGHT_DOCK)}px;width:{TRANSPORT.bar.skip + 12}px"
       style:color={TOP_BAR.activeColor}
-      style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
+      style:opacity={flight === null ? undefined : expandAlpha(at.bar)}
       onclick={onExpand}
       title={expandLabel}
       aria-label={expandLabel}
@@ -815,7 +818,7 @@
 
   <!-- At the ends of the transport's row, each at a point of it: the queue, and the speaker, whose pill is over the rest, the bar's line too. -->
   {#if at.queue > 0.001}
-    <div class="row-end" style="left:{at.queueX}px;top:{at.transportY}px" style:opacity={at.queue < 1 ? at.queue : undefined}>
+    <div class="row-end" style="left:{at.queueX}px;top:{at.queueY}px" style:opacity={at.queue < 1 ? at.queue : undefined}>
       <QueueButton queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }} size={at.queueSize} covered={covered === "queue"} />
     </div>
   {/if}
@@ -825,7 +828,7 @@
     </div>
   {/if}
   {#if volume && at.speaker > 0.001}
-    <div class="row-end" style="left:{at.speakerX}px;top:{at.transportY}px" style:opacity={at.speaker < 1 ? at.speaker : undefined}>
+    <div class="row-end" style="left:{at.speakerX}px;top:{at.speakerY}px" style:opacity={at.speaker < 1 ? at.speaker : undefined}>
       <Volume {volume} size={at.speakerSize} width={placed.pill.width} flat={clip} still={flight === null} bind:open={volumeOpen} />
     </div>
   {/if}

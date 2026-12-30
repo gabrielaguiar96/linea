@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test";
+import { inksOf, leapersOf, leapsOf, met } from "./crossing";
+import { FLIGHT_S, type Flight, type Measures, during, speeds } from "./morph";
+import { type Asked, type PlayingSurface, placesOf } from "./places";
+
+/** Each form as small as it goes, at its own size and big. */
+const SIZES: Record<PlayingSurface, [number, number][]> = {
+  column: [[360, 480], [600, 600], [900, 700]],
+  wide: [[820, 560], [1100, 700]],
+  youtube: [[480, 423], [620, 640], [960, 530]],
+  bar: [[420, 54], [600, 70], [900, 90]],
+  home: [[360, 480], [712, 470], [1280, 800]],
+};
+const FORMS = Object.keys(SIZES) as PlayingSurface[];
+const ALL = FORMS.flatMap((surface) => SIZES[surface].map((size) => ({ surface, size })));
+const placed = ({ surface, size: [width, height] }: (typeof ALL)[number], more: Partial<Asked> = {}): Measures =>
+  placesOf({ surface, width, height, hasTrack: true, hasDetail: true, alert: false, band: true, line: true, next: true, panel: false, ad: false, volume: true, rate: true, queue: true, ...more }).at;
+const flown = (from: Measures, to: Measures, speed: Measures = {}): Flight => {
+  const flight = { from, speed, startedAtMs: 0 };
+  return { ...flight, leaps: leapsOf(flight, to) };
+};
+/** What is one over another in some frame of the way, once each. */
+function over(flight: Flight, to: Measures, untilMs = FLIGHT_S * 1000): string[] {
+  const seen = new Set<string>();
+  for (let ms = 0; ms <= untilMs; ms += 1000 / 60) for (const [a, b] of met(during(flight, to, ms))) seen.add(`${a.name} over ${b.name}`);
+  return [...seen];
+}
+
+describe("no piece goes over another between two forms", () => {
+  const WAYS = ALL.flatMap((from) => ALL.filter((to) => to.surface !== from.surface).map((to) => ({ from, to, name: `${from.surface} ${from.size} to ${to.surface} ${to.size}` })));
+  const EACH: Partial<Asked>[] = [true, false].flatMap((volume) => [true, false].flatMap((rate) => [true, false].map((line) => ({ volume, rate, line }))));
+
+  test("at_rest_every_piece_has_its_own_place", () => {
+    for (const form of ALL) for (const more of EACH) expect(met(placed(form, more))).toEqual([]);
+  });
+
+  test("in_no_frame_of_any_way_there_or_back", () => {
+    const crossed: string[] = [];
+    for (const { from, to, name } of WAYS)
+      for (const more of EACH) {
+        const there = placed(to, more);
+        for (const pair of over(flown(placed(from, more), there), there)) crossed.push(`${name}: ${pair}`);
+      }
+    expect(crossed).toEqual([]);
+  });
+
+  test("nor_when_the_way_is_left_for_another_at_any_moment_of_it", () => {
+    const crossed: string[] = [];
+    const own = (surface: PlayingSurface) => placed({ surface, size: SIZES[surface][1] });
+    for (const a of FORMS)
+      for (const b of FORMS)
+        for (const c of FORMS)
+          for (const turn of [40, 120, 260, 480, 620]) {
+            if (a === b || b === c) continue;
+            const first = flown(own(a), own(b));
+            const from = during(first, own(b), turn);
+            for (const pair of over(flown(from, own(c), speeds(first, own(b), turn)), own(c))) crossed.push(`${a}, ${b} for ${turn} ms, ${c}: ${pair}`);
+          }
+    expect(crossed).toEqual([]);
+  });
+
+  test("the_rule_is_what_keeps_them_apart", () => {
+    const [column, bar, home] = [placed(ALL[1]), placed({ surface: "bar", size: [600, 70] }), placed({ surface: "home", size: [712, 470] })];
+    const as = (from: Measures): Flight => ({ from, speed: {}, startedAtMs: 0 });
+    expect(over(as(column), bar)).toContain("previous over speaker");
+    expect(over(as(column), bar)).toContain("playPause over speaker");
+    expect(over(as(home), column)).toContain("title over progress");
+    expect(over(as(home), column)).toContain("artist over progress");
+  });
+});
+
+describe("who leaps", () => {
+  test("nobody_between_one_column_and_two_and_the_transport_never", () => {
+    const [column, wide, bar] = [placed(ALL[1]), placed({ surface: "wide", size: [820, 560] }), placed({ surface: "bar", size: [600, 70] })];
+    expect(leapersOf({ from: column, speed: {}, startedAtMs: 0 }, wide)).toEqual([]);
+    expect(leapersOf({ from: wide, speed: {}, startedAtMs: 0 }, column)).toEqual([]);
+    const flight = flown(column, bar);
+    for (const ms of [0, 100, 300, 600]) expect(during(flight, bar, ms).transportX).toBe(during({ ...flight, leaps: [] }, bar, ms).transportX);
+  });
+
+  test("it_leaves_beside_the_row_it_is_in_and_comes_back_beside_the_one_it_goes_to", () => {
+    const [column, bar] = [placed(ALL[1]), placed({ surface: "bar", size: [600, 70] })];
+    const flight = flown(column, bar);
+    const beside = (at: Measures) => [at.speakerX - at.transportX, at.speakerY - at.transportY, at.speakerSize];
+    let gone = 0;
+    let last = 1;
+    for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 8) {
+      const at = during(flight, bar, ms);
+      if (at.speaker === 0) gone += 1;
+      else beside(at).forEach((value, i) => expect(value).toBeCloseTo(beside(gone === 0 ? column : bar)[i], 6));
+      // It never comes nor goes in one frame.
+      expect(Math.abs(at.speaker - last)).toBeLessThan(0.35);
+      last = at.speaker;
+    }
+    expect(gone).toBeGreaterThan(10);
+    expect(last).toBeGreaterThan(0.95);
+    expect(inksOf(during(flight, bar, FLIGHT_S * 1000)).map((ink) => ink.name)).toContain("speaker");
+  });
+
+  test("interrupted_a_piece_goes_on_from_where_it_is_and_as_seen_as_it_is", () => {
+    const [column, bar] = [placed(ALL[1]), placed({ surface: "bar", size: [600, 70] })];
+    const there = flown(column, bar);
+    for (const turn of [30, 200, 560]) {
+      const from = during(there, bar, turn);
+      const back = flown(from, column, speeds(there, bar, turn));
+      const now = during(back, column, 0);
+      for (const name in column) expect(now[name]).toBeCloseTo(from[name], 6);
+    }
+  });
+});
