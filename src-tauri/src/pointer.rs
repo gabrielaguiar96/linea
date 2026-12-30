@@ -19,6 +19,13 @@ pub struct Drag {
     over: bool,
 }
 
+impl Drag {
+    /// The border is in the person's hand.
+    pub fn goes_on(self) -> bool {
+        !self.over
+    }
+}
+
 /// How long with no other size, the border let go, before a drag is over: its last size may come after the release.
 const SETTLED: Duration = Duration::from_millis(150);
 
@@ -203,19 +210,30 @@ pub mod border {
     }
 
     /// Tauri's border, a window of its own over the webviews; null when there is none.
-    fn over(main: HWND) -> HWND {
+    pub fn over(main: HWND) -> HWND {
         // SAFETY: a live handle, and names that live as long as the app.
         unsafe { FindWindowExW(main, std::ptr::null_mut(), w!("TAURI_DRAG_RESIZE_BORDERS"), std::ptr::null()) }
     }
 
-    /// The border goes back over `page`, which was born over it: the video may reach the window's edge.
-    pub fn above(page: &tauri::Webview) -> tauri::Result<()> {
-        let main = page.window().hwnd()?.0 as isize;
-        page.with_webview(move |_| {
-            // SAFETY: handles of this thread's own windows.
-            let raised = unsafe { SetWindowPos(over(main as HWND), HWND_TOP, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
-            if raised == 0 {
-                tracing::warn!(error = %std::io::Error::last_os_error(), "the border stays under the YouTube Music page");
+    /// The window a webview is in, one of the main window's own; 0 if it does not say.
+    pub fn window_of(webview: &tauri::webview::PlatformWebview) -> isize {
+        let mut own = Default::default();
+        // SAFETY: the webview's own controller, on its thread.
+        match unsafe { webview.controller().ParentWindow(&mut own) } {
+            Ok(()) => own.0 as isize,
+            Err(_) => 0,
+        }
+    }
+
+    /// `webview` goes over the others, and the border over it: what it shows may reach the window's edge.
+    pub fn raise_under(webview: &tauri::Webview) -> tauri::Result<()> {
+        let main = webview.window().hwnd()?.0 as isize;
+        webview.with_webview(move |webview| {
+            for one in [window_of(&webview) as HWND, over(main as HWND)] {
+                // SAFETY: handles of this thread's own windows; of a null one it only says that it is none.
+                if unsafe { SetWindowPos(one, HWND_TOP, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) } == 0 {
+                    tracing::warn!(error = %std::io::Error::last_os_error(), "the window's webviews, or its border, are not in their order");
+                }
             }
         })
     }

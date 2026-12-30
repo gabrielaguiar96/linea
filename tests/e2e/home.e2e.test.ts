@@ -15,7 +15,7 @@ import { NOBODY, CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type Ytmu
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
-import { clipColumnSize } from "./screen-place";
+import { immersiveSizeOn } from "./screen-place";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
 type State = { positionMs: number | null; volume: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; rating?: string; rates?: boolean; leavingTo?: number; status: { status: string; reason?: string } } | null };
@@ -86,10 +86,10 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // The first song, with no clip shown yet: loaded with the page as big as the window a clip is first seen in.
     expect(((await ctlOk("player", "page", "window.ytmusicFake.calls.find((call) => call.videoId === 'lineaplay01').size")) as { value: unknown }).value).toEqual([960, 530]);
     // In the form the window had, which for the first time is one column.
-    await until("the clip's screen", async () => (await surface()) === "clipColumn");
+    await until("the clip's screen", async () => (await surface()) === "immersive");
     // The window comes to its size a little after the screen is there (`straight`, App.svelte).
     const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
-    const { width, height } = await clipColumnSize(evaluate);
+    const { width, height } = await immersiveSizeOn(evaluate);
     await until("one column's own size with a clip", async () => (await sized()) === `${width}x${height}`, 10_000);
   }, 120_000);
 
@@ -104,7 +104,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("click", "[data-home-song] [data-action=playPause]");
     await until("paused", async () => (await state()).player?.status.status === "paused");
     await ctlOk("click", "[data-action=backToSong]");
-    await until("the clip's screen", async () => (await surface()) === "clipColumn");
+    await until("the clip's screen", async () => (await surface()) === "immersive");
   }, 120_000);
 
   test("an_ad_is_seen_over_the_shelves_and_goes_when_the_song_starts", async () => {
@@ -126,7 +126,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the song, with nothing over the shelves", async () => (await page()).x < -1000 && (await kept()).ad === null && ((await state()).positionMs ?? 0) > 500);
     expect(await surface()).toBe("home");
     await ctlOk("click", "[data-action=backToSong]");
-    await until("the clip's screen", async () => (await surface()) === "clipColumn");
+    await until("the clip's screen", async () => (await surface()) === "immersive");
   }, 120_000);
 
   /** The background's covers, the last on top, and the one at `of`: the size each came at, and its colours at the top and at the foot, which tell one cover from another. */
@@ -359,8 +359,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await plays("lineaplay01");
     await Bun.sleep(1_000); // past the mini-player's debounce
     await ctlOk("hold", "--end");
-    const { width, height } = await clipColumnSize(evaluate);
-    await until("one column, with the clip", async () => (await surface()) === "clipColumn" && (await sized()) === `${width}x${height}`, 10_000);
+    const { width, height } = await immersiveSizeOn(evaluate);
+    await until("one column, with the clip", async () => (await surface()) === "immersive" && (await sized()) === `${width}x${height}`, 10_000);
     await ctlOk("click", "[data-action=twoColumns]");
     await until("the clip's screen", async () => (await surface()) === "youtube");
   }, 120_000);
@@ -647,7 +647,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect((await state()).nowPlaying!.title).toBe("Linea song two");
     await clipShows("two columns");
     await ctlOk("click", "[data-action=oneColumn]");
-    await until("one column", async () => (await surface()) === "clipColumn");
+    await until("one column", async () => (await surface()) === "immersive");
     await clipShows("one column");
     expect(await evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? ''")).toBe("video");
     await ctlOk("click", "[data-action=twoColumns]");

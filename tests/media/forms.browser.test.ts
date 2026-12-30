@@ -15,9 +15,10 @@ const ROOT = join(import.meta.dir, "../..");
 /** Pictures of every flight, for a person to look at. */
 const SHOTS = process.env.LINEA_FORMS_SHOTS;
 const FRAME_MS = 1000 / 60;
-setDefaultTimeout(120_000);
+// Every frame of some twenty ways, with the lines' blur drawn by the processor.
+setDefaultTimeout(400_000);
 
-const FORMS = { column: [600, 600], wide: [960, 600], clipColumn: [600, 741], youtube: [960, 530], bar: [600, 80] } as const;
+const FORMS = { column: [600, 600], wide: [960, 600], clipColumn: [600, 716], immersive: [800, 450], youtube: [960, 530], bar: [600, 80] } as const;
 type Form = keyof typeof FORMS;
 
 /** The page's clock is the test's: `__step(ms)` is one frame, for the code's frames and for the CSS's transitions. */
@@ -70,10 +71,11 @@ const CLOCK = `(() => {
       dots: [...line.querySelectorAll(".instr")].map((e) => box(e.getBoundingClientRect())),
       aux: [...line.querySelectorAll("[data-aux]")].map((e) => ({ seen: seen(e), cut: e.querySelectorAll(".row").length, rows: rows(e) })),
     }));
+    const caption = [...document.querySelectorAll(".caption > .line, .caption > .next")].map((e) => ({ next: e.matches(".next"), seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
     const bar = [...document.querySelectorAll(".bar-line")].map((e) => ({ seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
     const hands = [...document.querySelectorAll("[data-rate]")].map((e) => ({ name: e.dataset.rate, seen: seen(e), box: box(e.querySelector("g").getBoundingClientRect()) }));
     const words = [...document.querySelectorAll(".text")].map((e) => ({ seen: seen(e), box: box(e.getBoundingClientRect()) }));
-    return { hands, words, moving: document.querySelector("[data-form-moving]") !== null, size: [playing.width, playing.height], lines, bar };
+    return { hands, words, moving: document.querySelector("[data-form-moving]") !== null, size: [playing.width, playing.height], lines, bar, caption };
   };
 })()`;
 
@@ -97,6 +99,8 @@ interface Frame {
   hands: { name: string; seen: number; box: Rect }[];
   words: { seen: number; box: Rect }[];
   bar: { seen: number; rows: Row[]; dots: Rect[] }[];
+  /** The two lines on the clip. */
+  caption: { next: boolean; seen: number; rows: Row[]; dots: Rect[] }[];
 }
 
 describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", () => {
@@ -164,6 +168,16 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
     ["bar", "clipColumn"],
     ["clipColumn", "column", { after: 12, then: "clipColumn" }],
     ["clipColumn", "column"],
+    // And with the lyrics on it, two lines of their own: the same, and from one to the other.
+    ["column", "immersive"],
+    ["immersive", "clipColumn"],
+    ["clipColumn", "immersive"],
+    ["immersive", "youtube"],
+    ["youtube", "immersive"],
+    ["immersive", "bar"],
+    ["bar", "immersive"],
+    ["immersive", "column", { after: 12, then: "immersive" }],
+    ["immersive", "column"],
   ];
 
   test.concurrent.each(["playing-words", "playing-instrumental", "playing-aux"])("%s", async (fixture) => {
@@ -171,7 +185,9 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
     const wrong: string[] = [];
     try {
       for (const [from, to, turn] of WAYS) {
+        const began = Date.now();
         const frames = await fly(from, to, turn);
+        console.log(`MEASURE ${fixture} ${from} to ${to}${turn ? `, then ${turn.then}` : ""}: ${frames.length} frames in ${Date.now() - began} ms`);
         wrong.push(...faults(frames, turn !== undefined).map((fault) => `${from} ${to}${turn ? ` ${turn.then}` : ""}: ${fault}`));
       }
     } finally {
@@ -199,13 +215,17 @@ function faults(frames: Frame[], turned: boolean): string[] {
     }
     for (const hand of frame.hands) put(hand.name, hand.box, hand.seen);
     frame.bar.forEach((line, k) => [...line.rows, ...line.dots].forEach((box) => put(line.dots.length > 0 ? "bar dots" : `bar ${frame.bar.length - k}`, box, line.seen)));
+    for (const line of frame.caption) [...line.rows, ...line.dots].forEach((box, n) => put(`caption ${line.next ? "next" : "current"} row ${n}`, box, line.seen));
     return all;
   };
   const before = frames.map(places);
   // How far each one goes: the spring gathers speed by it, under two hundredths of it more in each frame than in the last.
-  // Turned back, by more than it covered.
+  // Turned back, by more than it covered. The two lines on the clip are gone long before they get there: all of their way counts.
   const gathers = (name: string) => {
-    const at = before.flatMap((here) => (here.get(name)?.seen ?? 0) > 0.05 ? [here.get(name)!.at] : []);
+    const at = before.flatMap((frame) => {
+      const here = frame.get(name);
+      return here && (name.startsWith("caption") || here.seen > 0.05) ? [here.at] : [];
+    });
     const wide = (axis: 0 | 1) => Math.max(...at.map((one) => one[axis])) - Math.min(...at.map((one) => one[axis]));
     return 1.5 + (turned ? 0.06 : 0.03) * Math.hypot(wide(0), wide(1));
   };

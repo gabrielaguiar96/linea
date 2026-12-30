@@ -20,10 +20,9 @@
   import { artworkFor } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
-  import { WIDTH_TWO_COLUMN_MIN } from "./lib/design";
   import { fixtureFor } from "./lib/fixtures";
-  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type Picture, type TallForm, type Turning, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./lib/forms";
-  import { IDLE } from "./lib/look";
+  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type Picture, type TallForm, type Turning, type WindowSettings, fitClip, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./lib/forms";
+  import { IDLE, TOP_BAR } from "./lib/look";
   import { locale, t } from "./lib/i18n";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
   import { retryLyrics, retryShown } from "./lib/retry";
@@ -40,14 +39,18 @@
     isWindowSize,
     lyricsPhaseFor,
     playerSizeToKeep,
+    isClip,
     surfaceFor,
     WINDOW_MIN_SIZE,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
-  import { syncPillKind, syncPillLabel, syncPillPercent } from "./lib/syncPill";
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { currentWordIndex } from "./lib/wordHighlight";
+  import { type BeforeAd, windowForAd } from "./player/adWindow";
+  import { painted, through } from "./player/through.svelte";
   import { near } from "./player/fit";
+  import type { AdRoom } from "./player/immersive";
+  import { PANEL_RADIUS, isOver } from "./player/layers";
   import { playerMinSize } from "./player/layout";
   import { againKey, PAGE_FAILURES, shownText, UNPLAYABLE_REASONS } from "./player/queue";
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
@@ -74,8 +77,13 @@
     return fixtureFor(query.get("fixture") ?? "", tone === "light" || tone === "white" || tone === "thumbnail" ? tone : "dark");
   })();
 
+  /** `&form=immersive|clipColumn|youtube`: the form the rig shows the clip in; an ad's in the first two with `&ad=on`, the
+   *  window as the shot sizes it, and `&ratio=` the clip's own shape. */
+  const rig = fixture === null ? null : new URLSearchParams(location.search);
+  const rigClip = (["immersive", "clipColumn"] as const).find((form) => form === rig?.get("form")) ?? "youtube";
+  const rigAd = rig?.get("ad") === "on";
   /** `&volume=open`: the rig sees the pill, which opens under the pointer or with the focus alone. */
-  const volumeHeld = fixture !== null && new URLSearchParams(location.search).get("volume") === "open";
+  const volumeHeld = rig?.get("volume") === "open";
 
   /** `&rating=`: the rig's song can be liked and disliked, and was, or is on its way out, or has an ad over it. */
   const ratingHeld = ((): Partial<WirePlayer> => {
@@ -150,6 +158,7 @@
           queue: fixture.youtube.queue,
           current: fixture.youtube.current,
           status: fixture.youtube.status,
+          ad: rigAd || ratingHeld.ad === true,
           loadingPlays: fixture.youtube.status.status === "loading" && fixture.isPlaying,
         }
       : view.player,
@@ -158,12 +167,16 @@
   const playerItem = $derived(player === null || player.current === null || (!fixture && view.videoId === null) ? null : (player.queue[player.current] ?? null));
   /** The other recording, just asked for: the player turns to it in a moment, or once its ad is over. */
   let turning = $state.raw<Turning | null>(null);
+  /** The clip's width by its height, once its player says; until then, as nearly all are. */
+  const clipRatio = $derived(Number(rig?.get("ratio")) || (player?.picture ? player.picture[0] / player.picture[1] : 16 / 9));
   /** The recording that plays, or is to; `null` for another player's track. */
   const recording = $derived(playerItem === null ? null : turning?.ids.includes(playerItem.videoId) ? turning.view : recordingOf(playerItem, player?.clip));
   /** What the tall forms show of this track. */
   const picture = $derived<Picture>(recording === "video" ? "clip" : "cover");
   /** What they show now: `picture`, once its turn comes (`settlePicture`). */
   let pictureShown = $state<Picture>("cover");
+  /** The room the window has made for an ad, with the clip in one column (`settleAd`). */
+  let adRoom = $state.raw<AdRoom | null>(rigAd && rigClip !== "youtube" ? { panel: rigClip === "immersive" && (fixture?.youtube?.tab ?? "lyrics") !== "lyrics" } : null);
   /** The window is the mini-player, until it has another form's size. */
   let mini = $state(false);
   /** The way Home, in the top bar; in the rig, only over the Home itself and where it is asked for. */
@@ -185,14 +198,14 @@
     attached
       ? "attached"
       : fixture?.youtube
-      ? size.width < WIDTH_TWO_COLUMN_MIN ? "clipColumn" : "youtube"
+      ? rigClip
       : fixture?.surface === "idle"
       ? "idle"
       : fixture?.surface === "dock"
       ? "bar"
       : fixture?.surface === "twoColumn"
         ? "wide"
-        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, clip: pictureShown === "clip", mini, home: atHome }),
+        : surfaceFor({ form: formOf(size, settings, pictureShown), hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, clip: pictureShown === "clip", lyricsOnVideo: settings.lyricsOnVideo, mini, home: atHome }),
   );
 
   /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
@@ -223,12 +236,9 @@
     lit = seekShownAt ? activeLineId(displayLines, positionMs, offsetMs, synced) : steadyLineId(displayLines, lit, positionMs, offsetMs, synced);
     return lit;
   });
-  // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces. The
+  // The pill over the lyrics: one rule (`pillFace`, its cue) and one owner, for every surface. The
   // gallery holds an ended sync's cue, so its shot never depends on the clock.
-  const pill = cuedSyncPill(() => ({ lines, synced, sync }), { hold: fixture !== null });
-  const pillShown = $derived(
-    pill.text === null ? null : { text: pill.text, kind: syncPillKind(synced, sync), label: syncPillLabel(synced, sync), percent: syncPillPercent(sync) },
-  );
+  const pill = cuedSyncPill(() => ({ lines, synced, sync, onClip: surface === "immersive" ? { ...lyrics, retrying } : null }), { hold: fixture !== null });
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
 
   const coverUrl = $derived(view.artwork.status === "found" ? view.artwork.url : null);
@@ -330,7 +340,10 @@
   /** Every size the program gives the window (`window_size.rs`): what it grew never puts it past its screen, and
    *  a drag from before it is forgotten. Answers with the size it really has then. At the end of a `way`, the size the
    *  window had for it: one that has another by then keeps it. */
-  const resize = (next: Size, way: Size | null = null) => invoke<Size>("resize_window", { width: next.width, height: next.height, way });
+  const resize = (next: Size, way: Size | null = null, stays: Stays = {}) => invoke<Size>("resize_window", { width: next.width, height: next.height, way, stays });
+  /** What of the window keeps its place on the screen as it takes another size, besides its top left corner: its right end
+   *  (`right`), or what is this far `down` from its top. */
+  type Stays = { right?: boolean; down?: number };
 
   /** Window geometry changes run one at a time, in order: two chains never interleave. */
   let geometry: Promise<unknown> = Promise.resolve();
@@ -352,7 +365,7 @@
   /** The change of form the window is on: a later one takes its place on the way. */
   let turn = 0;
   /** The desktop rounds the window and draws around it (`desktop.rs`): one frame, its own (`tokens.css`). */
-  let framed = false;
+  let framed = $state(false);
   /** The size the window was given for that way (`stretch_window`). */
   let stretched: Size | null = null;
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -374,7 +387,7 @@
   }
 
   /** The window's own size again, `to`, once what it shows is there. `straight`: with no way before it. */
-  async function landOn(to: Size, mine: number, straight = false) {
+  async function landOn(to: Size, mine: number, straight = false, stays: Stays = {}) {
     if (still || mine !== turn) return;
     // The person took the border on the way (`stretch_window` forgets any drag from before it): the size is theirs. With
     // no way there was no time to: a drag the window still tells of is from before, and the form asked for takes its size.
@@ -382,7 +395,7 @@
     const now = straight ? null : await windowNow().catch(() => null);
     const theirs = now !== null && now.drag !== null;
     if (theirs && framed) await invoke("outline_window", { content: null }).catch(() => {});
-    const has = theirs ? now.size : await resize(to, straight ? null : stretched).catch(() => to);
+    const has = theirs ? now.size : await resize(to, straight ? null : stretched, stays).catch(() => to);
     await pageIs(has);
     // Or as it landed, which nothing else says: until here the window's sizes are not heard (`onResize`).
     const landed = await windowNow().catch(() => null);
@@ -406,38 +419,46 @@
    * (measured on Linux, `docs/plans/2026-12-24-modos-da-janela.md`). Hidden, under the first opening's mark, or with reduced
    * motion, straight there.
    * It answers once the way has begun, so another change can take its place.
+   *
+   * `ad`: the room the new form has for an ad. With none, the window gives back how far up it went for one.
    */
-  async function change(to: Size, mutate: () => void) {
+  async function change(to: Size, mutate: () => void, { ad = null, right = false }: { ad?: AdRoom | null; right?: boolean } = {}) {
     const from = screen;
-    if (from === null || !opened || hidden || ink !== null || calm()) return straight(to, mutate);
+    const stays = { right: right && opened, down: ad === null ? lifted : 0 };
+    const shows = () => {
+      if (ad === null) lifted = 0;
+      adRoom = ad;
+      mutate();
+    };
+    if (from === null || !opened || hidden || ink !== null || calm()) return straight(to, shows, stays);
     const mine = ++turn;
     // No page over the clip's place, nor the ad's, from the first step on.
     await from.uncover(() => (still = false));
-    const way = await invoke<{ from: [number, number]; by: [number, number]; size: Size }>("stretch_window", { content: from.content(), to }).catch(() => null);
+    const way = await invoke<{ from: [number, number]; by: [number, number]; size: Size }>("stretch_window", { content: from.content(), to, stays }).catch(() => null);
     // The window did not make room for the way: it goes there without one.
-    if (way === null) return straight(to, mutate);
+    if (way === null) return straight(to, shows, stays);
     stretched = way.size;
     if (screen !== from) {
       // What it showed is gone meanwhile (the track ended).
       [size, mini] = [to, false];
-      mutate();
+      shows();
       return landOn(to, mine);
     }
     from.depart();
     [size, mini] = [to, false];
-    mutate();
+    shows();
     flushSync();
     if (screen !== from) return landOn(to, mine);
     await from.arrive({ ...way, framed }, () => inWindow(() => landOn(to, mine)));
   }
   /** The window at `to` at once, with the new form in it. */
-  function straight(to: Size, mutate: () => void) {
+  function straight(to: Size, mutate: () => void, stays: Stays = {}) {
     const mine = ++turn;
     still = false;
     screen?.rest();
     [size, mini] = [to, false];
     mutate();
-    return landOn(to, mine, true);
+    return landOn(to, mine, true, stays);
   }
   // Out of sight there are no frames to go by, and a screen that is no more goes nowhere: the window takes its size.
   $effect(() => {
@@ -468,7 +489,7 @@
   let away: Settings | null = null;
 
   /** The form of the window at `size`: the one the person had, under a mini-player or Home. */
-  const formAt = (size: Size): Form => homeFrom?.form ?? compactForm ?? formOf(size, settings.dockLocked);
+  const formAt = (size: Size): Form => homeFrom?.form ?? compactForm ?? formOf(size, settings, pictureShown);
 
   /** The recordings asked for, in the order they were pressed. */
   let recorded: Promise<unknown> = Promise.resolve();
@@ -512,7 +533,7 @@
         });
       }
       await release();
-      await take(form, shows, now.room);
+      await take(form, shows, now.room, form === from);
     });
   }
 
@@ -520,8 +541,8 @@
   const placeNow = (now: WindowNow): Size => (still ? placeOf(now) : { ...size });
 
   /** The window in a tall form that shows `shows`: at the person's size there, or the mini-player's when that is all its
-   *  screen has. */
-  async function take(form: TallForm, shows: Picture, room: Size) {
+   *  screen has. `same`: only the picture changes, and the window's right end stays where it is, with the hand that pressed. */
+  async function take(form: TallForm, shows: Picture, room: Size, same = false) {
     const taken = () => {
       leftHome();
       pictureShown = shows;
@@ -529,10 +550,12 @@
     };
     const fixed = !hasTrack || (lyricsPhase === "none" && shows !== "clip");
     if (!fixed) {
-      const to = sizeOf(form, shows, away ?? settings, room);
+      const ad = adFor(form, shows);
+      const to = sizeOf(form, shows, away ?? settings, room, ad);
       away = null;
-      return change(to, taken);
+      return change(to, taken, { ad, right: same });
     }
+    [adRoom, lifted] = [null, 0];
     taken();
     stop();
     [compactForm, mini] = [form, true];
@@ -560,7 +583,7 @@
       const now = await windowNow();
       const at = placeNow(now);
       const from = formAt(at);
-      if (compactForm === null) away = kept(settings, at, pictureShown);
+      if (compactForm === null) away = kept(settings, at, from, pictureShown, adRoom);
       await release();
       wentHome = true;
       await enterHome(from, at, now.room);
@@ -571,11 +594,13 @@
   async function enterHome(from: Form, at: Size, room: Size, barWidth = at.width) {
     const side = (name: "width" | "height") => (at.width < HOME_SIZE.width || at.height < HOME_SIZE.height ? Math.min(room[name], HOME_SIZE[name]) : at[name]);
     await straight({ width: side("width"), height: side("height") }, () => {
+      adRoom = null;
       homeFrom = { form: from, width: barWidth };
       atHome = true;
       if (demo !== null) endDemo();
       if (panels.panel === "search") panels.panel = "lyrics"; // Home has its own, and no 🔍 to close this one
-    });
+    }, { down: lifted });
+    lifted = 0;
     await leastHome();
   }
   const leastHome = () => getCurrentWindow().setMinSize(new LogicalSize(HOME_MIN.width, HOME_MIN.height));
@@ -739,12 +764,123 @@
       pictureShown = next; // out of sight
       return;
     }
-    await take(form, next, now.room);
+    await take(form, next, now.room, true);
   }
   $effect(() => {
     void [picture, hasTrack];
     if (!fixture && opened) inWindow(settlePicture);
   });
+
+  // --- An ad with the clip in one column: nothing is over it, and what was has room of its own around it ---
+  /** One is on. */
+  const adOn = $derived(player?.shown === true && player.ad);
+  /** The room a form has for it. */
+  const adFor = (form: Form, shows: Picture): AdRoom | null => (form === "one" && shows === "clip" && adOn ? { panel: settings.lyricsOnVideo && panelOpen } : null);
+  /** How far up the window's top went for it, which it gives back. */
+  let lifted = 0;
+  let beforeAd: BeforeAd | null = null;
+
+  /** The room for the ad there is, for the panel that opened or closed meanwhile, or none (`windowForAd`). */
+  async function settleAd() {
+    if (!isOver(surface)) return;
+    await look();
+    if (!isOver(surface)) return;
+    const ad = adFor("one", "clip");
+    if (ad?.panel === adRoom?.panel) return;
+    const now = await windowNow();
+    const at = placeNow(now);
+    const sizes = kept(settings, at, "one", "clip", adRoom);
+    const asked = sizeOf("one", "clip", sizes, now.room, ad);
+    const hugs = near(sizeOf("one", "clip", sizes, now.room, adRoom), at, 1);
+    const { to, before } = windowForAd({ at, hugs, asked, had: adRoom, ad, before: beforeAd });
+    beforeAd = before;
+    const seen = screen !== null && still && opened && !hidden;
+    if (seen && ad?.panel !== true && adRoom?.panel !== true) await adMoves(ad, to, now.drag);
+    else if (seen && ad !== null) await adSteps(ad, at, to);
+    else await change(to, () => {}, { ad });
+  }
+  $effect(() => {
+    void [adOn, panelOpen, surface];
+    if (!fixture && opened) inWindow(settleAd);
+  });
+
+  /**
+   * The ad goes beside the queue or the search, or back from there, in one step and never out of sight: on a way as the other
+   * forms have (`change`) its place would have the clip's still meanwhile. A window that grows does it first, so that the ad is whole.
+   */
+  async function adSteps(ad: AdRoom, at: Size, to: Size) {
+    const mine = ++turn;
+    screen!.asideFor({ by: 0, up: TOP_BAR.height, grown: false });
+    still = false;
+    if (to.height > at.height) await pageIs(await resize(to).catch(() => at));
+    [size, adRoom] = [to, ad];
+    await screen?.placedPage();
+    await landOn(to, mine, true);
+    screen?.asideFor(null);
+  }
+
+  /**
+   * The window makes room for an ad, `ad`, or takes it back, and the video stays still on the screen all the way: the window
+   * grows up and down in one step with the page that plays kept where it is (`ad_room`), and only then what was over the
+   * video leaves from behind it; back, it goes under the video first. Every other change of the window waits for all of it.
+   * With reduced motion, and where the desktop frames the window, what was over the video is in its place at once.
+   */
+  async function adMoves(ad: AdRoom | null, to: Size, had: WindowNow["drag"]) {
+    const from = screen!;
+    const mine = ++turn;
+    const up = TOP_BAR.height;
+    from.asideFor({ by: ad === null ? lifted : 0, up, grown: ad === null });
+    still = false;
+    flushSync();
+    if (ad !== null) {
+      // What the window shows goes down in it as its top goes up, by the window's own height: told of it, it would be some frames late.
+      const lift = await invoke<number>("ad_lift", { to, up }).catch(() => 0);
+      from.asideFor({ by: 0, up, grown: false, turns: { height: size.height, by: lift } });
+      await painted();
+      const by = await invoke<number>("ad_room", { to, up }).catch(() => null);
+      if (by === null) {
+        from.asideFor(null);
+        return straight(to, () => (adRoom = ad));
+      }
+      lifted = by;
+      from.asideFor({ by, up, grown: true });
+    }
+    stretched = ad === null ? { ...size } : to;
+    const goes = !framed && !calm();
+    if (goes) from.depart();
+    [size, adRoom] = [to, ad];
+    flushSync();
+    if (goes && screen === from) await new Promise<void>((resolve) => void from.arrive({ from: [0, 0], by: [0, 0], framed: false }, resolve));
+    // The border taken on the way: the size is the person's (`landOn`). One let go before it, which the window tells of until
+    // it has another size, is not that.
+    const theirs = ad === null && (await windowNow().then(({ drag }) => drag !== null && !(had?.over && drag.over && near(had.from, drag.from, 0)), () => false));
+    if (ad === null && !theirs) {
+      from.asideFor({ by: lifted, up, grown: true, turns: { height: to.height, by: lifted } });
+      await painted();
+      await invoke("ad_room", { to, up: -lifted }).catch(() => {});
+    }
+    if (ad === null) {
+      lifted = 0;
+      from.asideFor({ by: 0, up, grown: false });
+    }
+    // Until the window is at rest: before it, the page would be put away for a moment, and its still seen in the video's place.
+    await landOn(to, mine, ad === null && !theirs);
+    from.asideFor(null);
+  }
+
+  /** The lyrics on the clip, or under it. */
+  function swapLyrics() {
+    if (fixture) return;
+    inWindow(async () => {
+      if (!isOver(surface)) return;
+      await look();
+      const now = await windowNow();
+      const next = { ...settings, lyricsOnVideo: !settings.lyricsOnVideo };
+      const ad = adOn ? { panel: next.lyricsOnVideo && panelOpen } : null;
+      beforeAd = null;
+      await change(sizeOf("one", "clip", next, now.room, ad), () => saveSettings(next), { ad, right: true });
+    });
+  }
 
   /** The gallery's buttons: drawn, nothing resizes. */
   const noop = () => {};
@@ -846,7 +982,7 @@
         await look();
         const at = placeNow(await windowNow());
         if (compactNow() !== true) return;
-        away = kept(settings, at, pictureShown);
+        away = kept(settings, at, formOf(at, settings, pictureShown), pictureShown, adRoom);
         [compactForm, mini] = [away.twoColumns ? "two" : "one", true];
       }
       stop();
@@ -859,14 +995,17 @@
   }
 
   /** The mini-player's window given back the size from before it. */
-  async function uncompact(go: typeof change) {
+  async function uncompact(go: (to: Size, mutate: () => void) => Promise<unknown>) {
     if (compactApplied === null) return;
     const now = await windowNow();
     const back = compactForm !== null && restoreStillValid(placeOf(now), compactApplied) && !settings.dockLocked ? compactForm : null;
     await release();
     const sizes = away ?? settings;
     away = null;
-    if (back) await go(sizeOf(back, pictureShown, sizes, now.room), () => {});
+    if (back) {
+      const ad = adFor(back, pictureShown);
+      await go(sizeOf(back, pictureShown, sizes, now.room, ad), () => (adRoom = ad));
+    }
     else mini = false;
   }
 
@@ -1106,23 +1245,28 @@
     if (!still || atHome || compactForm !== null) return;
     // The window keeps its drag until another size: a reading that failed is only asked again.
     const now = await windowNow().catch(() => null);
-    const clip = surface === "youtube" || surface === "clipColumn";
-    const asked = now && looked(clip ? "mode" : settings.dockLocked ? "bar" : "free", now);
+    const clip = isClip(surface);
+    const asked = now && looked(clip ? (from, to, room) => fitClip(from, to, room, settings, adRoom) : settings.dockLocked ? "bar" : "free", now);
     if (now === null || asked === "again") lookAgain = setTimeout(() => inWindow(look), LOOK_AGAIN_MS);
     else if (asked === "unlock") {
       saveSettings({ ...settings, dockLocked: false });
       await look(); // the same drag gave the form it came to its size
     }
     else if (asked !== null && !clip) {
-      saveSettings(kept(settings, now.size, pictureShown));
+      const form = formOf(now.size, settings, pictureShown);
+      saveSettings(kept(settings, now.size, form, pictureShown));
       // The form the person gave it by the border is theirs, as one picked: no verse takes it away.
-      if (demo !== null) demo = { ...demo, picked: formOf(now.size, false) };
+      if (demo !== null) demo = { ...demo, picked: form };
     }
     else if (asked !== null) {
+      // The form is the one it was let go in: fitted, one column with the lyrics on the clip is as wide as two.
+      const form = formOf(now.size, settings, "clip");
+      if (form !== "bar") settings = { ...settings, twoColumns: form === "two" };
+      if (form === "two") [adRoom, lifted] = [null, 0];
       // The size to remember is the one it really has.
       const size = asked.fit !== null ? await resize(asked.fit).catch(() => now.size) : now.size;
-      const [width, height] = playerSizeToKeep(size, formOf(size, false) === "two" ? playerMinSize(now.follows) : size);
-      saveSettings(kept(settings, { width, height }, "clip"));
+      const [width, height] = form === "two" ? playerSizeToKeep(size, playerMinSize(now.follows)) : [size.width, size.height];
+      saveSettings(kept(settings, { width, height }, form, "clip", adRoom));
     }
   }
 
@@ -1177,7 +1321,7 @@
     if (player?.status.status === "failed") {
       const page = PAGE_FAILURES[player.status.reason];
       // The page's own failures are said in the clip's place where there is one, empty then.
-      if (page === undefined || (surface !== "youtube" && surface !== "clipColumn")) return t(page ?? "playerFailed");
+      if (page === undefined || !isClip(surface)) return t(page ?? "playerFailed");
     }
     if (skipsTo !== null) return skipsTo;
     return playerItem.unplayable ? t(UNPLAYABLE_REASONS[playerItem.unplayable]) : null;
@@ -1282,6 +1426,7 @@
       hidden = document.hidden;
     };
     const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<{ at: SignIn; of: SheetOf }>("linea://music-sign-in", ({ payload }) => ([signIn, sheetOf] = [payload.at, payload.of]));
+    const stopThrough = fixture ? Promise.resolve(() => {}) : through.follow();
     const stopStrip = fixture ? Promise.resolve(() => {}) : listen<boolean>("linea://strip", (event) => onStrip(event.payload));
     const stopKeys = fixture ? Promise.resolve(() => {}) : listen<WindowKey>(KEY_EVENT, (event) => keyPressed(event.payload));
     if (!fixture) void stopStrip.then(() => (hears = true));
@@ -1297,6 +1442,7 @@
       void stop.then((unlisten) => unlisten());
       void stopSignIn.then((unlisten) => unlisten());
       void stopStrip.then((unlisten) => unlisten());
+      void stopThrough.then((unlisten) => unlisten());
       void stopKeys.then((unlisten) => unlisten());
     };
   });
@@ -1349,8 +1495,13 @@
       {currentIndex}
       nextLine={nextLyricLine(displayLines, currentIndex)}
       lineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
-      wordIndex={surface === "bar" ? currentWordIndex(displayLines, currentLineId, positionMs - offsetMs) : null}
-      pill={pillShown}
+      wordIndex={surface === "bar" || surface === "immersive" ? currentWordIndex(displayLines, currentLineId, positionMs - offsetMs) : null}
+      pill={pill.face}
+      {adRoom}
+      ratio={clipRatio}
+      lyricsOnVideo={fixture ? surface !== "clipColumn" : settings.lyricsOnVideo}
+      panelRadius={framed ? 0 : PANEL_RADIUS}
+      onLyricsOnVideo={swapLyrics}
       {aux}
       {language}
       phase={lyrics.phase}

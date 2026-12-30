@@ -36,6 +36,7 @@
     size,
     width,
     flat = false,
+    solid = false,
     still = true,
     open = $bindable(false),
   }: {
@@ -46,6 +47,8 @@
     width: number;
     /** No shadow outside the pill: the video is right over it. */
     flat?: boolean;
+    /** Its own ink behind it, and no glass: over a clip there is nothing of the page to blur. */
+    solid?: boolean;
     /** Not on its way between two forms, where nothing opens. */
     still?: boolean;
     open?: boolean;
@@ -147,6 +150,7 @@
   class="volume"
   class:open={opens}
   class:flat
+  class:solid
   style:width="{width}px"
   style:right="{-VOLUME_PILL.past}px"
   data-volume={level ?? "unasked"}
@@ -238,6 +242,11 @@
   }
   .flat .pill {
     box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2);
+  }
+  .solid .pill {
+    background: rgba(38, 35, 42, 0.95);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
   .open .pill {
     width: 100%;

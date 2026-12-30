@@ -2,7 +2,9 @@
 // spring takes each number from one form's to the next one's (`morph.ts`). The pieces are the same in all of them
 // (`Playing.svelte`): the cover, the title, the artist, the progress, the transport and the lyrics. The sums are each
 // screen's own (`columnLayout`, `wideLayout`, `playerLayout`, `dockProgressRect`).
+import { CAPTION } from "../player/caption";
 import { columnClip } from "../player/columnClip";
+import { type AdRoom, IMMERSIVE, immersiveClip } from "../player/immersive";
 import { type PlayerLayout, type Rect, VIDEO_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
 import { DOCK, dockBarHeight, dockProgressRect } from "./dock";
 import { BOTTOM_BLOCK, COLUMN_BLOCK, ENDS, LYRICS, META_LINE, PILL, PROGRESS, RATE, STRIP_ALERT, TRANSPORT, VOLUME_PILL, WIDE_COVER, bottomBlockHeight, lyricFontPx, rateInk } from "./look";
@@ -12,8 +14,8 @@ import type { Surface } from "./surface";
 import { SYNC_PILL_BAND } from "./syncPill";
 
 /** The surfaces drawn with the same pieces; nothing playing and no lyrics are screens of their own. */
-export type PlayingSurface = Extract<Surface, "column" | "wide" | "clipColumn" | "youtube" | "bar">;
-const PLAYING: readonly Surface[] = ["column", "wide", "clipColumn", "youtube", "bar"] satisfies PlayingSurface[];
+export type PlayingSurface = Extract<Surface, "column" | "wide" | "immersive" | "clipColumn" | "youtube" | "bar">;
+const PLAYING: readonly Surface[] = ["column", "wide", "immersive", "clipColumn", "youtube", "bar"] satisfies PlayingSurface[];
 export const isPlaying = (surface: Surface): surface is PlayingSurface => PLAYING.includes(surface);
 
 /** What is drawn: a wide window with no room for its cover draws the column. */
@@ -34,14 +36,16 @@ export interface LyricsLay {
   end: number;
 }
 
-/** `column`: the clip over the lyrics, with the column's own block under them. */
-export type ClipSides = Pick<PlayerLayout, "video" | "strip" | "stripShape" | "bands"> & { mode: PlayerLayout["mode"] | "column" };
+/** `column`: the clip over the lyrics, with the column's own block under them; `over`: the block and the lyrics on the clip. */
+export type ClipSides = Pick<PlayerLayout, "video" | "strip" | "stripShape" | "bands"> & { mode: PlayerLayout["mode"] | "column" | "over" };
 
 export interface Placed {
   shown: Shown;
   at: Measures;
-  /** `null` in the bar, which has its own line. */
+  /** The lyrics' list; `null` in the bar and with the lyrics on the clip, which have lines of their own. */
   lyrics: LyricsLay | null;
+  /** The two lines on the clip, in the list's place: where the current one ends. */
+  caption: { base: number } | null;
   /** Where the search and the queue go. */
   room: Rect;
   /** Where an ad goes: the clip's place, or the cover's or the lyrics'. `null` in the bar, which only says there is one. */
@@ -90,6 +94,10 @@ export interface Asked {
   panel: boolean;
   /** An ad plays. */
   ad: boolean;
+  /** The room the window has made for it, with the clip in one column: until it has, everything is where it was. */
+  adRoom: AdRoom | null;
+  /** The clip's width by its height. */
+  ratio: number;
   /** Whoever plays has a volume to change. */
   volume: boolean;
   /** The song can be liked and disliked: it is Linea's own, and there is an account. */
@@ -127,6 +135,8 @@ const transport = (x: number, y: number, height: number, size: { play: number; s
 const ends = (asked: Pick<Asked, "volume" | "queue">, queueX: number, speakerX: number, size: number): Measures => ({
   queueX,
   queueSize: size,
+  // The button that takes the lyrics on the clip or under it, beside the queue's.
+  captionX: queueX + size + ENDS.apart,
   queue: asked.queue ? 1 : 0,
   speakerX,
   speakerSize: size,
@@ -217,8 +227,11 @@ export function columnAd(room: Rect, marginX: number, panel: boolean): { ad: Rec
   return { ad, room: { ...room, y: room.y + top, height: Math.max(0, room.height - top) } };
 }
 
+/** What only the clip in one column has: the shades over it and its foot that melts, the two lines of the lyrics on it, their
+ *  button, and how far down an ad puts the video. */
+const PLAIN: Measures = { topShade: 0, footShade: 0, melt: 0, caption: 0, captionButton: 0, up: 0 };
 /** Whole measures a tall form shares: the bar's line is nowhere, and everything of the window is there. */
-const TALL: Measures = { bar: 0, title: 1, progress: 1, times: 1, transport: 1 };
+const TALL: Measures = { ...PLAIN, bar: 0, title: 1, progress: 1, times: 1, transport: 1 };
 
 function lyricsAt(room: Rect, lay: LyricsLay, pillTop: number): Measures {
   const text = room.x + lay.padX;
@@ -234,6 +247,9 @@ function lyricsAt(room: Rect, lay: LyricsLay, pillTop: number): Measures {
     centre: lay.centred ? 1 : 0,
     // Where the current line is, only the lyrics laid out can say (`Playing.svelte`).
     lineY: room.y,
+    // The pill is of the list's text, also where the lyrics are elsewhere.
+    pillCentre: lay.centred ? 1 : 0,
+    pillW: lay.width - lay.padX - lay.right,
     pillX: text,
     pillY: room.y + pillTop,
   };
@@ -302,6 +318,7 @@ function columnPlaces(asked: Asked): Placed {
       ...adAt(ad.ad, VIDEO_RADIUS, asked.ad && !asked.panel ? 0 : 1),
     },
     lyrics,
+    caption: null,
     room: ad.room,
     ad: ad.ad,
     player: null,
@@ -330,6 +347,7 @@ function widePlaces(asked: Asked): Placed | null {
       ...adAt(square, WIDE_COVER.radius, 1),
     },
     lyrics,
+    caption: null,
     ad: square,
     room: asked.panel ? wideList(wide.cover, wide.lyrics, asked.width) : wide.lyrics,
     player: null,
@@ -400,6 +418,7 @@ function clipPlaces(asked: Asked): Placed {
       ...adAt(video, VIDEO_RADIUS, 1),
     },
     lyrics,
+    caption: null,
     ad: video,
     room: panel,
     player,
@@ -411,27 +430,76 @@ function clipPlaces(asked: Asked): Placed {
   };
 }
 
-/** The column with the clip on top, in the cover's place, and the lyrics where `columnClip` says. */
+const FLAT = [0, 0, 0] as const;
+
+/** The button that takes the lyrics on the clip or under it, where its row has room for one more: not in the narrowest window
+ *  a drag goes through. */
+const captionButton = (at: Measures) => (at.transportX - at.play / 2 - at.gap - at.skip - (at.captionX + at.queueSize) >= ROW_APART - ENDS.queueInk * at.queueSize ? at.queue : 0);
+
+/** The column with the clip on top, from edge to edge, and the lyrics where `columnClip` says. */
 function columnClipPlaces(asked: Asked): Placed {
-  const { video, lyrics: under, block, bands } = columnClip(asked.width, asked.height);
+  const { video, lyrics: under, block, bands } = columnClip(asked.width, asked.height, asked.adRoom !== null);
   const column = columnPlaces(asked);
   const lyrics = lay(under.room, under.fontPx, LYRICS.columnPadX, { centred: true, anchor: under.anchor, anchorEdge: "middle", end: under.end });
+  const over = asked.adRoom === null ? 1 : 0;
   return {
     ...column,
     shown: "clip",
     at: {
       ...column.at,
-      ...cover(video.x, video.y, video.width, video.height, VIDEO_RADIUS, CLIP_SHADOW),
+      ...cover(video.x, video.y, video.width, video.height, 0, FLAT),
       sheet: 0,
       clip: 1,
+      topShade: over,
+      melt: over,
+      captionButton: captionButton(column.at),
+      up: video.y,
       artist: asked.alert ? 1 : COLUMN_BLOCK.artistAlpha,
       ...lyricsAt(under.room, lyrics, PILL.top),
-      ...adAt(video, VIDEO_RADIUS, 1),
+      ...adAt(video, 0, 1),
     },
     lyrics,
     ad: video,
     room: { ...under.room, height: under.room.height - under.end },
     player: { mode: "column", video, strip: block, stripShape: "stack", bands },
+  };
+}
+
+/** The column with everything where the cover's has it, over the clip; in an ad, around it. */
+function immersivePlaces(asked: Asked): Placed {
+  const { width, height, adRoom } = asked;
+  const column = columnPlaces({ ...asked, ad: false });
+  const { clip, up, beside } = immersiveClip(width, height, adRoom, asked.ratio);
+  const top = height - BOTTOM_BLOCK.marginBottom - bottomBlockHeight();
+  const radius = beside === null ? 0 : VIDEO_RADIUS;
+  const over = adRoom === null ? 1 : 0;
+  return {
+    ...column,
+    shown: "clip",
+    at: {
+      ...column.at,
+      ...cover(clip.x, clip.y, clip.width, clip.height, radius, FLAT),
+      sheet: 0,
+      clip: 1,
+      topShade: over,
+      footShade: over,
+      caption: over,
+      captionButton: captionButton(column.at),
+      up,
+      artist: asked.alert ? 1 : over ? IMMERSIVE.detail : COLUMN_BLOCK.artistAlpha,
+      times: over ? IMMERSIVE.detail / COLUMN_BLOCK.progress.timeAlpha : 1,
+      textX: CAPTION.padX,
+      textW: Math.max(0, width - 2 * CAPTION.padX),
+      textPx: CAPTION.sizes[0],
+      centre: 1,
+      lyrics: 1,
+      ...adAt(clip, radius, 1),
+    },
+    lyrics: null,
+    caption: { base: top - IMMERSIVE.captionGap - CAPTION.nextPx * CAPTION.nextLine - CAPTION.gap },
+    room: beside ?? column.room,
+    ad: clip,
+    player: { mode: "over", video: clip, strip: { x: 0, y: top, width, height: height - top }, stripShape: "stack", bands: [] },
   };
 }
 
@@ -486,6 +554,7 @@ function barPlaces(asked: Asked): Placed {
     at: {
       w: width,
       h: height,
+      ...PLAIN,
       bar: 1,
       ...cover(DOCK.padX, top + (strip - DOCK.cover) / 2, DOCK.cover, DOCK.cover, DOCK.coverRadius, [1, 8, 0.3]),
       sheet: 0,
@@ -523,11 +592,14 @@ function barPlaces(asked: Asked): Placed {
       textW: LYRICS.em * DOCK.linePx,
       centre: 0,
       lineY,
+      pillCentre: 0,
+      pillW: LYRICS.em * DOCK.linePx,
       pillX: x,
       pillY: 0,
       ...adAt({ x: DOCK.padX, y: top + (strip - DOCK.cover) / 2, width: DOCK.cover, height: DOCK.cover }, DOCK.coverRadius, asked.ad ? 0 : 1),
     },
     lyrics: null,
+    caption: null,
     ad: null,
     room: { x, y: 0, width: text, height },
     player: null,
@@ -540,6 +612,8 @@ export function placesOf(asked: Asked): Placed {
   switch (asked.surface) {
     case "bar":
       return barPlaces(asked);
+    case "immersive":
+      return immersivePlaces(asked);
     case "clipColumn":
       return columnClipPlaces(asked);
     case "youtube":

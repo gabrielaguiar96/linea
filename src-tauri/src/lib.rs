@@ -31,12 +31,12 @@ use attached::{strip_enter, strip_home, strip_leave};
 use media_commands::{artwork_data_url, ask_volume, control_media, retry_lyrics, set_volume};
 use bridge::invite::{extension_offer, open_extension_page};
 use opening::{first_state, window_ready};
-use player::commands::{music_open, player_add, player_autoplay, player_choose, player_mode, player_place, player_prepare, player_queue, player_rate, player_recording, player_search, player_video_seen};
+use player::commands::{music_open, player_add, player_autoplay, player_choose, player_covered, player_mode, player_place, player_placed, player_prepare, player_queue, player_rate, player_recording, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use update::{update_notice, update_open_release, update_restart};
 use window::{app_menu, app_menu_press, close_window};
-use window_size::{outline_window, place_window, resize_window, stretch_window, window_now};
+use window_size::{ad_lift, ad_room, outline_window, place_window, resize_window, stretch_window, window_now};
 use ytmusic::account::{music_sign_in, music_sign_in_again, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
 
@@ -80,6 +80,8 @@ pub fn run() {
         resize_window,
         stretch_window,
         place_window,
+        ad_lift,
+        ad_room,
         outline_window,
         window_now,
         strip_enter,
@@ -105,6 +107,8 @@ pub fn run() {
         music_sign_in_place,
         music_sign_out,
         player_video_seen,
+        player_placed,
+        player_covered,
         update_notice,
         update_restart,
         update_open_release,

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { fitColumnClip } from "./columnClip";
 import { type Size, fitPlayer as fitOn } from "./fit";
 import { BELOW_PANEL_MIN, belowMinHeight, besideHeight, isBeside, playerLayout } from "./layout";
 
@@ -54,22 +53,6 @@ describe("the fitted size", () => {
           expect(fitPlayer(once, once)).toEqual(once);
           expect(fitPlayer(from, once).height, `${JSON.stringify(from)} ${width}x${height}`).toBe(once.height);
           expect(isBeside(once.width, once.height) ? once.height === besideHeight(once.width) : once.height >= belowMinHeight(once.width)).toBe(true);
-        }
-      }
-    }
-  });
-});
-
-describe("one column", () => {
-  test("let_go_of_under_640_wide_it_is_fitted_as_one_column_and_from_there_as_two", () => {
-    for (const from of [size(960, 530), size(600, 741)]) {
-      for (const room of [size(Infinity, Infinity), size(1280, 672), size(700, 600)]) {
-        for (let width = 330; width <= 700; width += 1) {
-          for (const height of [423, 600, 741, 900]) {
-            const fitted = fitPlayer(from, size(width, height), room);
-            expect({ width, two: fitted.width >= 640 }).toEqual({ width, two: width >= 640 });
-            if (width < 640) expect(fitted).toEqual(fitColumnClip(size(width, height), room));
-          }
         }
       }
     }

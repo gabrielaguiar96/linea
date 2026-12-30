@@ -1,6 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Rect } from "./layout";
+import { type Rect, VIDEO_RADIUS } from "./layout";
+
+/** The place a screen keeps for the page (Rust `place.rs`, `Kept`). */
+export interface Kept {
+  rect: Rect;
+  /** The song's clip goes there; `false`, only an ad does. */
+  clip: boolean;
+  /** Linea has controls over it there: its own page goes over the one that plays, but in an ad. */
+  over: boolean;
+  /** Its corners' radii, from the top left one and clockwise. */
+  corners: [number, number, number, number];
+}
+
+/** The place of an ad alone, where the screen shows no clip. */
+export const onlyAd = (rect: Rect): Kept => ({ rect, clip: false, over: false, corners: [VIDEO_RADIUS, VIDEO_RADIUS, VIDEO_RADIUS, VIDEO_RADIUS] });
 
 /**
  * Where a screen keeps the YouTube Music page (`player_place`): the song's clip, or only an ad, which nothing of Linea
@@ -12,10 +26,9 @@ export class PagePlace {
   #ended = $state(false);
   /** An ad was on as the screen itself put the page away, before the state told of it: it is on until the state tells more. */
   #held = $state(false);
-  #kept: { rect: Rect; clip: boolean } | null = null;
+  #kept: Kept | null = null;
   #stops: Promise<() => void>[] = [];
-  /** Once the page is where it was last told to be. */
-  sent: Promise<unknown> = Promise.resolve();
+  #sent: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly told: () => boolean,
@@ -42,17 +55,23 @@ export class PagePlace {
     return this.#over || this.#held || (this.told() && !this.#ended);
   }
 
-  keep(rect: Rect | null, clip: boolean): void {
-    const kept = rect && { rect: { ...rect }, clip };
+  keep(kept: Kept | null): void {
     if (JSON.stringify(kept) === JSON.stringify(this.#kept)) return;
     this.#kept = kept;
-    this.#held = this.#over && rect === null;
-    if (rect === null || clip) this.#over = false;
-    if (!this.offline) this.sent = invoke("player_place", { kept: this.#kept }).catch(() => {});
+    this.#held = this.#over && kept === null;
+    if (kept === null || kept.clip) this.#over = false;
+    if (!this.offline) this.#sent = invoke("player_place", { kept: this.#kept }).catch(() => {});
+  }
+
+  /** Once the page is where it was last told to be. */
+  async settled(): Promise<void> {
+    if (this.offline) return;
+    await this.#sent;
+    await invoke("player_placed").catch(() => {});
   }
 
   destroy(): void {
-    this.keep(null, false);
+    this.keep(null);
     for (const stop of this.#stops) void stop.then((stops) => stops());
   }
 }

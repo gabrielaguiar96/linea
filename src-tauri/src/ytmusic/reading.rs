@@ -78,6 +78,8 @@ pub struct Song {
     pub author: Option<String>,
     /// `false`: a song with only its art. `None`: not known yet.
     pub clip: Option<bool>,
+    /// The width and the height of the song's own picture; `None` in an ad, and until there is one.
+    pub picture: Option<[u32; 2]>,
     /// The video drew a frame of this load.
     pub frame: bool,
 }
@@ -186,6 +188,7 @@ impl Reader {
             author: song.author.as_deref().map(short),
             ad: song.ad,
             clip: song.clip,
+            picture: song.picture.filter(|sides| sides.iter().all(|&side| side > 0)),
         })
     }
 
@@ -299,6 +302,7 @@ pub(super) mod tests {
             author: Some("Linea E2E".into()),
             ad: false,
             clip: Some(true),
+            picture: Some([1920, 1080]),
         };
         assert_eq!(read(&mut Reader::default(), &snapshot(), 0), Reading { report: Some(expected), again: None, gone: false, failure: None });
     }

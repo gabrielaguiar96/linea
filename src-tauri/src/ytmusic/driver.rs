@@ -3,7 +3,7 @@
 use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
 use tauri::{PhysicalSize, Url};
 
-use super::place::{bounds, place, Bounds, Kept, Rect};
+use super::place::{bounds, is_under, place, Bounds, Kept, Rect};
 use super::reading::{state, Failure, Key, Reader, Snapshot, Volume};
 
 /// The page is read this often.
@@ -110,6 +110,13 @@ pub struct Now {
     pub scale: f64,
 }
 
+/// The two webviews that share the clip's place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Top {
+    Linea,
+    Page,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// Open the page in a new webview; the one before, if there is one, goes.
@@ -122,6 +129,15 @@ pub enum Effect {
     Tell(String),
     /// Move the page there; `None` is out of sight.
     Move(Option<Bounds>),
+    /// This one goes over the other, where it is.
+    Top(Top),
+    /// Linea's page closes the place of the clip in its background, and what follows waits until it is painted: whatever leaves or
+    /// moves under a page that is open there shows the desktop.
+    Cover,
+    /// Linea's page is over the clip, and may open its background there.
+    Through,
+    /// The page is drawn with these corners from now on, where it does not round its video itself.
+    Corners([u32; 4]),
     /// The size it has out of sight, from now on.
     Stays(PhysicalSize<u32>),
     /// An address that is not the page's: the person's browser opens it.
@@ -298,8 +314,10 @@ fn is_consent(url: &Url, origin: &str) -> bool {
 
 pub struct Driver {
     origin: String,
-    /// The corners the page gives its video, in its px (0: the system rounds the page itself).
-    radius: u32,
+    /// The page rounds its video's corners itself; if not, it is drawn round ([`Effect::Corners`]).
+    rounds: bool,
+    /// Their radii, in its px, as the last place kept has them.
+    corners: [u32; 4],
     page: Page,
     reader: Reader,
     /// The song wanted in the page: the last `Load`, whether it was told or not.
@@ -320,6 +338,9 @@ pub struct Driver {
     /// so the clip does not show there for the moment an ad's end takes to be read.
     clip: bool,
     at: Option<Bounds>,
+    /// Linea's page is over it there ([`is_under`]). Never while it is out of sight: a page that opens is born over the
+    /// others, and one told of a song is over them already when an ad comes first.
+    under: bool,
     /// The clip's last place, or one no smaller while there was none. YouTube chooses the picture of a song by the size
     /// the page has as it is loaded, mostly out of sight, and hardly changes it afterwards: this is the one owner of it.
     clip_at: Rect,
@@ -362,10 +383,11 @@ fn awaited(now: Now) -> bool {
 
 impl Driver {
     /// For the page of `origin` (`https://music.youtube.com`), whose clip goes to no bigger a place than `first`, the first time.
-    pub fn new(origin: &str, radius: u32, first: Rect) -> Self {
+    pub fn new(origin: &str, rounds: bool, first: Rect) -> Self {
         Driver {
             origin: origin.into(),
-            radius,
+            rounds,
+            corners: [super::RADIUS; 4],
             page: Page::None,
             reader: Reader::default(),
             load: None,
@@ -379,6 +401,7 @@ impl Driver {
             kept: None,
             clip: true,
             at: None,
+            under: false,
             clip_at: first,
             stays: None,
             clip_now: None,
@@ -482,8 +505,14 @@ impl Driver {
                 self.kept = kept;
                 self.clip_now = kept.filter(|kept| kept.clip && bounds(kept.rect, now.scale).is_some()).map(|kept| (kept.rect, now.ms));
                 self.gone = kept.is_none().then_some(now.ms);
-                if let Some(Kept { clip, .. }) = kept {
-                    self.wants_clip(clip, &mut fx);
+                if let Some(Kept { clip, corners, .. }) = kept {
+                    let same = std::mem::replace(&mut self.corners, corners) == corners;
+                    if !same && !self.rounds {
+                        fx.push(Effect::Corners(corners));
+                    }
+                    if !self.wants_clip(clip, &mut fx) && !same && self.rounds && self.takes_words() {
+                        fx.push(self.only());
+                    }
                     if clip {
                         self.looked_at(now, &mut fx);
                     }
@@ -530,15 +559,12 @@ impl Driver {
             Event::Answer { turn, page } if turn == self.turn => self.answer(page, now, &mut fx),
             Event::Answer { .. } => {}
         }
-        let at = match (&self.last, self.load) {
-            (Some(page), Some(load)) => place(self.kept, now.scale, load, page),
-            _ => None,
+        let (at, under) = match (&self.last, self.load) {
+            (Some(page), Some(load)) => (place(self.kept, now.scale, load, page), is_under(self.kept, page)),
+            _ => (None, false),
         };
-        if at != self.at {
-            self.at = at;
-            // First: the cover is back in the video's place before the page is told of another song.
-            fx.insert(0, Effect::Move(at));
-        }
+        // First: the cover is back in the video's place before the page is told of another song.
+        fx.splice(0..0, self.goes_to(at, under && at.is_some()));
         // Before that: out of sight is at this size, and so is the page that opens.
         let stays = bounds(self.clip_at, now.scale).map(|at| PhysicalSize::new(at.width, at.height));
         if let Some(size) = stays.filter(|_| stays != self.stays) {
@@ -556,6 +582,33 @@ impl Driver {
             self.may_sleep = true;
         }
         fx
+    }
+
+    /// The page's way from where it is to `at`, and under Linea's or over it. The desktop is never seen between the two: Linea's
+    /// background is open only while the clip is still under it.
+    fn goes_to(&mut self, at: Option<Bounds>, under: bool) -> Vec<Effect> {
+        let moves = (std::mem::replace(&mut self.at, at) != at).then_some(Effect::Move(at));
+        let mut way = Vec::new();
+        match (std::mem::replace(&mut self.under, under), under) {
+            (false, true) => {
+                way.push(Effect::Top(Top::Linea));
+                way.extend(moves);
+                way.push(Effect::Through);
+            }
+            // An ad: over all the rest at once, at the size it has.
+            (true, false) if at.is_some() => {
+                way.extend([Effect::Top(Top::Page), Effect::Cover]);
+                way.extend(moves);
+            }
+            // Over the others only once it is gone, or every control would blink.
+            (true, false) => {
+                way.push(Effect::Cover);
+                way.extend(moves);
+                way.push(Effect::Top(Top::Page));
+            }
+            (false, false) | (true, true) => way.extend(moves),
+        }
+        way
     }
 
     /// Somebody wants the page now: it is waited for, or the mode is open on the song it has, or had until there was
@@ -747,15 +800,22 @@ impl Driver {
         }
     }
 
-    /// Whether the clip is to be seen, said to the page when it changes.
-    fn wants_clip(&mut self, clip: bool, fx: &mut Vec<Effect>) {
-        if clip != std::mem::replace(&mut self.clip, clip) && matches!(self.page, Page::Ready | Page::Asleep | Page::Called) {
+    /// Whether the clip is to be seen, said to the page when it changes: answers whether it was.
+    fn wants_clip(&mut self, clip: bool, fx: &mut Vec<Effect>) -> bool {
+        let says = clip != std::mem::replace(&mut self.clip, clip) && self.takes_words();
+        if says {
             fx.push(self.only());
         }
+        says
+    }
+
+    /// The page hears what is told to it.
+    fn takes_words(&self) -> bool {
+        matches!(self.page, Page::Ready | Page::Asleep | Page::Called)
     }
 
     fn only(&self) -> Effect {
-        Effect::Tell(format!("only(true, {}, {})", self.radius, self.clip))
+        Effect::Tell(format!("only(true, {:?}, {})", if self.rounds { self.corners } else { [0; 4] }, self.clip))
     }
 
     /// One more tick with nothing of the page's at its address.
@@ -870,8 +930,10 @@ mod tests {
 
     const ORIGIN: &str = "https://music.youtube.com";
     const RECT: Rect = Rect { x: 20.0, y: 50.0, width: 480.0, height: 270.0 };
-    const CLIP: Kept = Kept { rect: RECT, clip: true };
-    const COVER: Kept = Kept { rect: RECT, clip: false };
+    const CLIP: Kept = Kept { rect: RECT, clip: true, over: false, corners: [10; 4] };
+    /// The same, with Linea's controls over it.
+    const UNDER: Kept = Kept { over: true, ..CLIP };
+    const COVER: Kept = Kept { rect: RECT, clip: false, over: false, corners: [10; 4] };
 
     struct Rig {
         driver: Driver,
@@ -880,7 +942,7 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            let mut rig = Rig { driver: Driver::new(ORIGIN, 10, RECT), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, pressed: false, scale: 1.0 } };
+            let mut rig = Rig { driver: Driver::new(ORIGIN, true, RECT), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, pressed: false, scale: 1.0 } };
             assert_eq!(rig.on(Event::Rescaled), [Effect::Stays(PhysicalSize::new(480, 270))]);
             rig
         }
@@ -968,6 +1030,67 @@ mod tests {
 
     fn tell(words: &str) -> Effect {
         Effect::Tell(words.into())
+    }
+
+    /// Load 7 playing under Linea's controls.
+    fn under() -> Rig {
+        let mut rig = Rig::playing();
+        assert_eq!(rig.on(Event::Place(Some(UNDER))), [Effect::Top(Top::Linea), Effect::Through], "it stays where it is");
+        rig
+    }
+
+    const THERE: Bounds = Bounds { x: 20, y: 50, width: 480, height: 270 };
+    /// The page under Linea's leaves the screen.
+    const LEAVES: [Effect; 3] = [Effect::Cover, Effect::Move(None), Effect::Top(Top::Page)];
+
+    #[test]
+    fn a_clip_with_controls_over_it_comes_under_lineas_page_which_opens_last() {
+        let mut rig = Rig::ready();
+        rig.on(Event::Place(Some(UNDER)));
+        rig.now.wants.plays = true;
+        assert_eq!(rig.command(load(7)), [tell(r#"load("lineaplay01", true, 1500, 7)"#)], "over the others, where a page is born");
+        assert!(!rig.reads(with(|_, song| song.frame = false)).iter().any(|e| matches!(e, Effect::Top(_) | Effect::Through)), "no frame yet");
+        assert_eq!(rig.reads(Some(snapshot()))[..3], [Effect::Top(Top::Linea), Effect::Move(Some(THERE)), Effect::Through]);
+        let moved = Kept { rect: Rect { width: 640.0, height: 360.0, ..RECT }, ..UNDER };
+        assert_eq!(rig.on(Event::Place(Some(moved))), [Effect::Move(Some(Bounds { width: 640, height: 360, ..THERE }))], "who is over whom is said once");
+    }
+
+    #[test]
+    fn an_ad_is_over_everything_at_once_and_moves_only_once_lineas_background_is_back() {
+        let mut rig = under();
+        let ad = rig.reads(with(|_, song| song.ad = true));
+        assert!(matches!(&ad[..], [Effect::Top(Top::Page), Effect::Cover, Effect::Report(_)]), "before the screen is told of it: {ad:?}");
+        // The window makes room for it, and takes it back once it is over: the page stays over it until the screen has controls there.
+        let room = Kept { rect: Rect { y: 98.0, ..RECT }, ..CLIP };
+        assert_eq!(rig.on(Event::Place(Some(room))), [Effect::Move(Some(Bounds { y: 98, ..THERE }))]);
+        assert!(!rig.reads(Some(snapshot())).iter().any(|e| matches!(e, Effect::Top(_) | Effect::Move(_))));
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(THERE))]);
+        assert_eq!(rig.on(Event::Place(Some(UNDER))), [Effect::Top(Top::Linea), Effect::Through]);
+    }
+
+    #[test]
+    fn an_ad_before_a_song_was_never_under_anything() {
+        let mut rig = under();
+        let mut fx = LEAVES.to_vec();
+        fx.push(tell(r#"load("lineaplay01", true, 1500, 8)"#));
+        assert_eq!(rig.command(load(8)), fx, "over the others before the page is told of the song");
+        let ad = rig.reads(with(|_, song| (song.load_id, song.ad, song.frame) = (8, true, false)));
+        assert_eq!(ad[0], Effect::Move(Some(THERE)));
+        assert!(!ad.iter().any(|e| matches!(e, Effect::Top(_) | Effect::Through | Effect::Cover)), "{ad:?}");
+        assert_eq!(rig.reads(with(|_, song| song.load_id = 8))[..2], [Effect::Top(Top::Linea), Effect::Through]);
+    }
+
+    #[test]
+    fn a_page_leaves_from_under_lineas_only_once_the_background_is_back() {
+        assert_eq!(under().on(Event::Place(None)), LEAVES);
+        assert_eq!(under().command(PlayerCommand::Stop)[..3], LEAVES);
+        assert_eq!(under().on(Event::Leaves), [&LEAVES[..], &[Effect::Close]].concat());
+        assert_eq!(under().on(Event::Ended), [&LEAVES[..], &[Effect::Reload(7), Effect::Open]].concat(), "the one that opens is born over the others");
+        assert_eq!(under().on(Event::Place(Some(COVER)))[..3], LEAVES);
+        assert_eq!(under().on(Event::Place(Some(CLIP))), [Effect::Top(Top::Page), Effect::Cover], "with no controls there any more it stays");
+        // What is no place has nobody over it.
+        let nowhere = Kept { rect: Rect { width: 0.0, ..RECT }, ..UNDER };
+        assert_eq!(under().on(Event::Place(Some(nowhere))), LEAVES);
     }
 
     #[test]
@@ -1157,7 +1280,7 @@ mod tests {
         // Loading: nothing of it is ready, or its script is not there yet.
         assert_eq!(rig.reads(Some(Snapshot { ready: false, only: false, ..idle() })), []);
         assert_eq!(rig.reads(None), []);
-        assert_eq!(rig.reads(Some(Snapshot { only: false, ..idle() })), [tell("only(true, 10, true)"), Effect::Ready(3)]);
+        assert_eq!(rig.reads(Some(Snapshot { only: false, ..idle() })), [tell("only(true, [10, 10, 10, 10], true)"), Effect::Ready(3)]);
     }
 
     #[test]
@@ -1205,11 +1328,11 @@ mod tests {
     #[test]
     fn the_page_is_never_smaller_than_the_clip_will_be_as_a_song_is_loaded() {
         let first = Rect { x: 0.0, y: 0.0, width: 960.0, height: 530.0 };
-        let clip = |width: f64, height: f64| Event::Place(Some(Kept { rect: Rect { width, height, ..RECT }, clip: true }));
+        let clip = |width: f64, height: f64| Event::Place(Some(Kept { rect: Rect { width, height, ..RECT }, ..CLIP }));
         let stays = |width, height| Effect::Stays(PhysicalSize::new(width, height));
         for (scale, px) in [(1.0, 1), (2.0, 2)] {
             let mut rig = Rig::new();
-            rig.driver = Driver::new(ORIGIN, 10, first);
+            rig.driver = Driver::new(ORIGIN, true, first);
             rig.now.scale = scale;
             // The first song: the page opens at that size, whatever asks for it.
             assert_eq!(rig.awaited(1), [stays(960 * px, 530 * px), Effect::Open]);
@@ -1236,13 +1359,25 @@ mod tests {
     fn over_the_cover_only_an_ad_is_seen_and_the_page_draws_nothing_else() {
         let mut rig = Rig::playing();
         rig.on(Event::Place(Some(CLIP)));
-        assert_eq!(rig.on(Event::Place(Some(COVER))), [Effect::Move(None), tell("only(true, 10, false)")], "the song has a clip, and it is not wanted");
+        assert_eq!(rig.on(Event::Place(Some(COVER))), [Effect::Move(None), tell("only(true, [10, 10, 10, 10], false)")], "the song has a clip, and it is not wanted");
         assert_eq!(rig.on(Event::Place(None)), []);
         assert_eq!(rig.on(Event::Place(Some(COVER))), []);
         let there = Bounds { x: 20, y: 50, width: 480, height: 270 };
         assert!(rig.reads(with(|_, song| song.ad = true)).contains(&Effect::Move(Some(there))));
         assert!(rig.reads(Some(snapshot())).contains(&Effect::Move(None)));
-        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, 10, true)")]);
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, [10, 10, 10, 10], true)")]);
+    }
+
+    #[test]
+    fn the_videos_corners_are_its_places_own() {
+        let mut rig = Rig::ready();
+        rig.on(Event::Place(Some(CLIP)));
+        let whole = Kept { corners: [18, 18, 0, 0], ..CLIP };
+        assert_eq!(rig.on(Event::Place(Some(whole))), [tell("only(true, [18, 18, 0, 0], true)")]);
+        assert_eq!(rig.on(Event::Place(Some(whole))), []);
+        // Where the page is drawn round, it is not told.
+        rig.driver.rounds = false;
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Corners([10; 4])]);
     }
 
     #[test]
@@ -1253,14 +1388,14 @@ mod tests {
         // From one form to another.
         assert_eq!(rig.on(Event::Place(None)), [Effect::Move(None)]);
         rig.now.ms += AT_REST_MS - 1;
-        assert!(!rig.on(Event::Tick).contains(&tell("only(true, 10, false)")));
+        assert!(!rig.on(Event::Tick).contains(&tell("only(true, [10, 10, 10, 10], false)")));
         assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there))]);
         // To the bar, and back.
         rig.on(Event::Place(None));
         rig.now.ms += AT_REST_MS;
-        assert!(rig.on(Event::Tick).contains(&tell("only(true, 10, false)")));
-        assert!(!rig.on(Event::Tick).contains(&tell("only(true, 10, false)")), "once");
-        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, 10, true)")]);
+        assert!(rig.on(Event::Tick).contains(&tell("only(true, [10, 10, 10, 10], false)")));
+        assert!(!rig.on(Event::Tick).contains(&tell("only(true, [10, 10, 10, 10], false)")), "once");
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, [10, 10, 10, 10], true)")]);
     }
 
     #[test]
@@ -1978,7 +2113,7 @@ mod tests {
         rig.on(Event::Seen);
         leave(&mut rig);
         let after: Vec<_> = (0..2 * WAKES).flat_map(|_| rig.tick()).filter(|fx| !matches!(fx, Effect::Read(_))).collect();
-        assert_eq!(after, [tell("only(true, 10, false)"), Effect::Close], "it may still wake up, and nobody sees its clip");
+        assert_eq!(after, [tell("only(true, [10, 10, 10, 10], false)"), Effect::Close], "it may still wake up, and nobody sees its clip");
         let mut rig = Rig::playing();
         leave(&mut rig);
         assert_eq!(rig.document("https://ads.example/offer"), [Effect::Close], "nobody followed it");

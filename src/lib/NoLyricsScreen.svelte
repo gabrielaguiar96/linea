@@ -1,7 +1,7 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/LyricsStates.svelte (o ramo "sem letra": a cópia por causa e o "Tentar de novo" só no travamento; agora a tela do mini-player, com a capa nítida, o progresso e o transporte) -->
 <script lang="ts">
   import { type Snippet, onDestroy } from "svelte";
-  import { PagePlace } from "../player/pagePlace.svelte";
+  import { PagePlace, onlyAd } from "../player/pagePlace.svelte";
   import Backdrop from "./Backdrop.svelte";
   import { fittedRow } from "./places";
   import QueueButton, { type QueueFace } from "./QueueButton.svelte";
@@ -103,7 +103,7 @@
   const rateRoom = $derived(rating ? rateInk(rateSize, RATE.apart) + RATE.text : 0);
   let volumeOpen = $state(false);
   const adPlace = $derived({ x: 0, y: TOP_BAR.height, width, height: panel ? (NO_LYRICS.cover * 9) / 16 : NO_LYRICS.cover - TOP_BAR.height });
-  $effect(() => page.keep(adPlace, false));
+  $effect(() => page.keep(onlyAd(adPlace)));
   onDestroy(() => page.destroy());
 
   const n = NO_LYRICS;

@@ -28,6 +28,7 @@ const NOTHING = {
   status: null as string | null,
   about: null as string | null,
   clip: null as boolean | null,
+  picture: null as [number, number] | null,
   frames: 0 as number | null,
   cut: false,
   ad: null as { playing: boolean; ready: boolean; timeS: number } | null,

@@ -1,7 +1,7 @@
 // The clip's window hugs its content (spec 10.1): once the person lets go of the border, the other
-// measure follows the one they changed. `fitPlayer` says the size; `modeWindow.ts` says when.
+// measure follows the one they changed. `fitPlayer` says the size in two columns, and `fitClip` (`forms.ts`) which form it
+// is; `modeWindow.ts` says when.
 import { WIDTH_TWO_COLUMN_MIN } from "../lib/design";
-import { fitColumnClip } from "./columnClip";
 import { BESIDE_MIN_WIDTH, PLAYER_MIN_SIZE, belowMinHeight, besideHeight, isBeside } from "./layout";
 
 export type Size = { width: number; height: number };
@@ -36,9 +36,8 @@ function biggest(width: number, room: Size): Size {
 }
 
 /**
- * The size the window takes after a drag from `from` to `to`, on a screen with this much `room`. The form is the one of the
- * width it was let go at, and the fit never takes it to the other: under 640 px, one column (`fitColumnClip`); from there,
- * two:
+ * The size two columns take after a drag from `from` to `to`, 640 px wide or more, on a screen with this much `room`. The fit
+ * never takes them to one:
  * - beside the video before and after, and only the height changed: the width follows it;
  * - beside, any other change: the height follows the width (`besideHeight`);
  * - below: the height is kept, never under the one that gives the video the whole width and the panel its 146
@@ -49,7 +48,6 @@ function biggest(width: number, room: Size): Size {
  * does not hold the result.
  */
 export function fitPlayer(from: Size, to: Size, room: Size): Size {
-  if (to.width < WIDTH_TWO_COLUMN_MIN) return fitColumnClip(to, room);
   const width = Math.round(to.width);
   const height = Math.max(PLAYER_MIN_SIZE.height, Math.round(to.height));
   let fitted: Size;

@@ -882,6 +882,19 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "youtube-above-two": { ...BASE, name: "youtube-above-two", cover: COVERS.dark, surface: "youtube", lines: ABOVE_TWO, youtube: YT_PLAYING },
   "youtube-above-three": { ...BASE, name: "youtube-above-three", cover: COVERS.dark, surface: "youtube", lines: ABOVE_THREE, youtube: YT_PLAYING },
   /** A letra ao lado do vídeo no meio da música: todas as linhas que cabem acima da atual. */
+  /** The two on the clip, as with its cover: word by word, and the dots. */
+  "youtube-words": { ...BASE, name: "youtube-words", cover: COVERS.dark, surface: "youtube", lines: WORD_LINES, positionMs: 7_500, youtube: YT_PLAYING },
+  "youtube-instrumental": {
+    ...BASE,
+    name: "youtube-instrumental",
+    cover: COVERS.dark,
+    surface: "youtube",
+    youtube: YT_PLAYING,
+    lines: INSTRUMENTAL_LINES,
+    currentLineId: INSTRUMENTAL_CURRENT_ID,
+    positionMs: INSTRUMENTAL_POSITION_MS,
+    durationMs: INSTRUMENTAL_DURATION_MS,
+  },
   "youtube-beside-deep": { ...BASE, ...DEEP, name: "youtube-beside-deep", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
   /** O mesmo com o selo na faixa dele: a letra derrete sob o selo, nunca atrás dele. */
   "youtube-beside-deep-pill": { ...BASE, ...DEEP, name: "youtube-beside-deep-pill", cover: COVERS.dark, surface: "youtube", sync: { status: "downloading-audio" }, youtube: YT_PLAYING },

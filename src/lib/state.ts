@@ -127,6 +127,8 @@ export interface WirePlayer {
   ad: boolean;
   /** The page says whether the current item has a clip, or only its art; absent until it does. */
   clip?: boolean;
+  /** The width and the height of its picture; absent until the page has it. */
+  picture?: [number, number];
   /** What the account thinks of the recording that plays, changed by `player_rate`; absent with no account, or not known yet. */
   rating?: Rating;
   /** It can be liked and disliked, from before `rating` is known (absent: an app from before there was any). */

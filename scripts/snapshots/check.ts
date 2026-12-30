@@ -287,7 +287,7 @@ export function firstLineFailures(read: LyricsRead, want: FirstLine): string[] {
  * transport), `panel` the lyrics' rectangle.
  */
 export type PlayerBoxes = {
-  layout: "beside" | "below" | "column" | "wide";
+  layout: "beside" | "below" | "column" | "over" | "wide";
   width: number;
   height: number;
   header: Rect | null;
@@ -304,8 +304,6 @@ const EDGE_TOLERANCE = 0.5;
 export const EMPTY_BAND_SHARE = 0.1;
 /** The widest empty band at each side of the video, below it (spec 10.3). */
 export const EMPTY_SIDE = 16;
-/** In one column the video is as far in as the title under it (`BOTTOM_BLOCK.marginX`). */
-export const EMPTY_SIDE_COLUMN = 20;
 
 /**
  * No big empty band (spec 10.3; the owner's, 2026-12-23: "tem muito espaço vazio ainda", with the leftover
@@ -313,13 +311,15 @@ export const EMPTY_SIDE_COLUMN = 20;
  * side's cover), and under what ends its block, at most 10% of the window's height; at each side of the video, at
  * most 16 px (beside it, up to the panel). Below, the video starts at the bar's foot and the panel ends at the
  * window's. In the YouTube mode beside the video the lyrics take the whole height at its
- * right, from the bar to the window's foot. In one column nothing is between the bar, the video, the lyrics, the title's
- * block and the window's foot. The sync pill beside the video, when shown, sits `pillTop` under the bar.
+ * right, from the bar to the window's foot. In one column the video starts at the window's top, or in an
+ * ad at the bar's foot, goes from side to side, and nothing is between it, the lyrics, the title's block and the window's
+ * foot; with the lyrics on it, it is the window. The sync pill beside the video, when shown, sits `pillTop` under the bar.
  * Nothing to say on another surface.
  */
 export function emptyBandFailures(boxes: PlayerBoxes, pillTop: number): string[] {
   if (!boxes) return [];
   const { layout, header, top, foot, panel, scroller, pill } = boxes;
+  if (layout === "over") return [];
   if (!header || !top || !foot || !panel) return ["empty band: the bar, the video or cover, the block under it or the panel is missing"];
   const out: string[] = [];
   const bar = header.y + header.height;
@@ -328,9 +328,9 @@ export function emptyBandFailures(boxes: PlayerBoxes, pillTop: number): string[]
     if (px > limit + EDGE_TOLERANCE) out.push(`empty band: ${round(px)} px ${where} (at most ${round(limit)})`);
   };
   if (layout === "column") {
-    band("at the video's left", top.x, EMPTY_SIDE_COLUMN);
-    band("at the video's right", boxes.width - top.x - top.width, EMPTY_SIDE_COLUMN);
-    const meets: [string, number, number][] = [["the bar and the video", bar, top.y], ["the video and the lyrics", top.y + top.height, panel.y], ["the block and the window's foot", foot.y + foot.height, boxes.height]];
+    band("at the video's left", top.x, 0);
+    band("at the video's right", boxes.width - top.x - top.width, 0);
+    const meets: [string, number, number][] = [["the window's top, or the bar, and the video", top.y > 0 ? bar : 0, top.y], ["the video and the lyrics", top.y + top.height, panel.y], ["the block and the window's foot", foot.y + foot.height, boxes.height]];
     for (const [between, end, start] of meets) if (Math.abs(start - end) > EDGE_TOLERANCE) out.push(`empty band: ${round(start - end)} px between ${between} (want 0)`);
     // The lists end as far over the title as the lines do, whose box goes on to it.
     band("between the lyrics and the block", foot.y - panel.y - panel.height, CLIP_COLUMN.end);

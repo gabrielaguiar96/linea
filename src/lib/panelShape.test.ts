@@ -104,7 +104,10 @@ describe("the YouTube video's rounded corners", () => {
 
   test("cast the shadow from the box outside the clip, which would cut it", () => {
     const box = declarationsOf(frame(), ".frame");
-    expect(box.get("box-shadow")).toBeDefined();
+    // The place's own (`places.ts`): on the box, in its style, and nowhere inside it.
+    const markup = readFileSync(join(SRC, "player/PlayerFrame.svelte"), "utf8");
+    expect(markup.match(/style:box-shadow=\{shadow\}/g)).toHaveLength(1);
+    expect(markup.indexOf("style:box-shadow")).toBeLessThan(markup.indexOf('<div class="frame__clip">'));
     expect(box.has("clip-path")).toBe(false);
     expect(box.get("border-radius")).toBe("var(--video-radius)");
   });
