@@ -2,7 +2,7 @@
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { artworkFor } from "../lib/artwork";
-  import { t } from "../lib/i18n";
+  import { named, t } from "../lib/i18n";
   import { LIST, type LitRole, REASON_COLOR, disabledInk as disabledInkIn } from "../lib/look";
   import { nearView } from "../lib/nearView";
   import { fitText } from "./ellipsize";
@@ -139,9 +139,9 @@
     </span>
   </button>
 
-  <div class="row__controls" style:--control="{ROW.controlSize}px">
+  <div class="row__controls" style:--control="{ROW.controlSize}px" style:--picture="{THUMB.song.height}px" style:--bleed="{(ROW.controlSize - ROW.controlIcon) / 2}px">
     {#if unplayable}
-      <button class="row__remove" type="button" onclick={onRemove} data-action="queueRemove">
+      <button class="row__remove" type="button" aria-label={named("removeSong", title)} onclick={onRemove} data-action="queueRemove">
         <span data-contrast={role(isPlayed ? "inactive" : "control")}>{t("remove")}</span>
       </button>
     <!-- The current row: the equalizer alone, in a control's box, so it sits where the other rows' ✕ does. -->
@@ -150,13 +150,13 @@
         <Icon name="equalizer" size={ROW.nowIcon} contrast={role("meta")} />
       </span>
     {:else}
-      <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} style:color="rgba(255,255,255,{canMoveUp ? LIST.controlAlpha : disabledInk})" aria-label={t("moveUp")} data-action="queueUp">
+      <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} style:color="rgba(255,255,255,{canMoveUp ? LIST.controlAlpha : disabledInk})" aria-label={named("moveSongUp", title)} data-action="queueUp">
         <Icon name="moveUp" size={ROW.controlIcon} contrast={role(canMoveUp && !isPlayed ? "control" : "inactive")} />
       </button>
-      <button type="button" onclick={() => onMove(false)} disabled={!canMoveDown} style:color="rgba(255,255,255,{canMoveDown ? LIST.controlAlpha : disabledInk})" aria-label={t("moveDown")} data-action="queueDown">
+      <button type="button" onclick={() => onMove(false)} disabled={!canMoveDown} style:color="rgba(255,255,255,{canMoveDown ? LIST.controlAlpha : disabledInk})" aria-label={named("moveSongDown", title)} data-action="queueDown">
         <Icon name="moveDown" size={ROW.controlIcon} contrast={role(canMoveDown && !isPlayed ? "control" : "inactive")} />
       </button>
-      <button type="button" onclick={onRemove} style:color="rgba(255,255,255,{LIST.controlAlpha})" aria-label={t("remove")} data-action="queueRemove">
+      <button type="button" onclick={onRemove} style:color="rgba(255,255,255,{LIST.controlAlpha})" aria-label={named("removeSong", title)} data-action="queueRemove">
         <Icon name="removeRow" size={ROW.controlIcon} contrast={role(isPlayed ? "inactive" : "control")} />
       </button>
     {/if}
@@ -184,6 +184,7 @@
     color: inherit;
     text-align: left;
     background: none;
+    border-radius: 6px;
     cursor: pointer;
   }
 
@@ -249,22 +250,30 @@
     flex: none;
     place-items: center;
     width: var(--control);
-    height: var(--control);
+    height: var(--tall);
     color: #fff;
   }
 
+  /* The buttons are bigger than their glyphs, which are what lines up with the row's side: the rest is over the row's own
+     gap and side, and takes nothing from the text. */
   .row__controls {
+    --tall: var(--picture);
     display: flex;
     flex: none;
     align-items: center;
+    margin-inline: calc(-1 * var(--bleed));
+  }
+  .row.is-unplayable .row__controls {
+    margin-inline: 0;
   }
   .row__controls button {
     display: grid;
     place-items: center;
     width: var(--control);
-    height: var(--control);
+    height: var(--tall);
     padding: 0;
     border: 0;
+    border-radius: 7px;
     color: inherit;
     background: none;
     cursor: pointer;
@@ -274,7 +283,8 @@
   }
   .row__controls .row__remove {
     width: auto;
-    min-width: calc(3 * var(--control));
+    height: var(--control);
+    min-width: 72px;
     padding: 0 10px;
     border-radius: 999px;
     color: #fff;
@@ -284,27 +294,32 @@
     font-weight: 600;
     line-height: 1;
   }
-  .row__controls .row__remove:focus-visible {
-    outline: 2px solid #fff;
+  .row__controls button:focus-visible {
     outline-offset: -2px;
   }
-  /* A narrow panel (beside the video, under 302 px): ↑ ↓ ✕, or the current row's equalizer, go under the text,
-     so the title and the detail keep the whole column next to the picture instead of giving it up to them.
+  /* A narrow panel (beside the smallest video, 248 px): where the text would have under 102 px beside them, ↑ ↓ ✕, or the
+     current row's equalizer, go under it, so the title and the detail keep the whole column next to the picture.
      The two lines and the controls are together as tall as the square, so the row keeps its height. */
-  @container (max-width: 257px) {
+  @container (max-width: 249px) {
     .row__text {
       padding-bottom: 23px;
     }
     .row__controls {
       position: absolute;
       bottom: var(--row-pad-y);
-      left: calc(var(--row-text-x) - 6px);
+      left: var(--row-text-x);
+      --tall: 24px;
     }
-    /* "Remove" has an edge of its own: on the text's, and off the line above it. */
+  }
+  /* "Remove" goes under while the longest reason why the song does not play ("Só toca no YouTube", 123 px) would be cut
+     beside it: the reason is what the row is there to say. It has an edge of its own: on the text's, and off the line above. */
+  @container (max-width: 295px) {
     .row.is-unplayable .row__text {
-      padding-bottom: 30px;
+      padding-bottom: 34px;
     }
     .row.is-unplayable .row__controls {
+      position: absolute;
+      bottom: var(--row-pad-y);
       left: var(--row-text-x);
     }
   }

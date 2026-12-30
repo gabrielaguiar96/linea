@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME_SIZE } from "../../src/home/home";
+import { type StringKey, STRINGS } from "../../src/lib/i18n";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
@@ -16,7 +17,7 @@ import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
-type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; status: { status: string } } | null };
+type State = { positionMs: number | null; volume: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; rating?: string; rates?: boolean; leavingTo?: number; status: { status: string; reason?: string } } | null };
 const state = async () => (await ctlOk("state")) as State;
 const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
 const surface = () => evaluate("document.getElementById('linea').dataset.surface");
@@ -462,16 +463,39 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("closed", async () => (await signIn()) === "closed");
   }, 60_000);
 
-  test("a_load_of_the_sheet_refused_or_cut_short_leaves_it_open_and_one_that_fails_says_so", async () => {
-    const goes = (to: string) => ctlOk("player", "sheet", `(location.href = ${JSON.stringify(to)}, '')`);
+  const goes = (to: string) => ctlOk("player", "sheet", `(location.href = ${JSON.stringify(to)}, '')`);
+  /** The sheet's own words have these, in the app's language. */
+  const says = async (key: StringKey) => {
+    const words = await evaluate("document.querySelector('[data-sign-in]')?.innerText ?? ''");
+    return [STRINGS.en[key], STRINGS["pt-BR"][key]].some((text) => words.includes(text));
+  };
+  const noSheet = async () => (await run(["player", "sheet", "1"], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) })).code !== 0;
+  /** The screen, for a person to look at: only where it is asked for. */
+  function shoot(name: string) {
+    const [dir, display] = [process.env.LINEA_HOME_SHOTS, process.env.XVFB_DISPLAY];
+    if (dir && display) Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-video_size", "1280x800", "-i", display, "-frames:v", "1", join(dir, `${name}.png`)]);
+  }
+
+  test("an_account_that_signs_in_on_its_companys_site_is_told_so_and_another_one_can_be_used", async () => {
     if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
     await sheetOpens();
-    const refusals = () => log().split("a page that is not Google's: refused").length;
-    const before = refusals();
     await goes("/signin/away");
-    await until("refused", async () => refusals() > before);
-    await Bun.sleep(700);
-    expect([await signIn(), (await sheet()).value]).toEqual(["open", expect.stringContaining("Fazer login")]);
+    await until("told so", async () => (await signIn()) === "company", 10_000);
+    expect([await says("companyAccount"), await says("companyAccountWhy")]).toEqual([true, true]);
+    await until("nothing of Google's over it", noSheet, 5_000);
+    expect(log()).not.toContain("example.invalid"); // it names whose company it is
+    shoot("sheet-company");
+    // From the start, with nothing of that account's.
+    await ctlOk("click", "[data-action=signInRetry]");
+    await until("Google's page again", async () => (await signIn()) === "open");
+    expect((await sheet()).value).toContain("Fazer login");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
+
+  test("a_load_of_the_sheet_cut_short_leaves_it_open_and_one_that_fails_says_so", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    await sheetOpens();
     // Stopped by the page itself: WebView2 runs nothing it is asked for while a page is on its way.
     await ctlOk("player", "sheet", "(setTimeout(() => window.stop(), 300), '')");
     await goes("/signin/never");
@@ -531,7 +555,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // The page leaves its first asks with no answer: the clips of the queue's songs are asked for again soon.
     const clips = await until("the queue's clips", async () => log().includes("the songs' other recordings came"), 20_000);
     expect(ytmusic.calls().filter((call) => call.endpoint === "get_queue").length).toBeGreaterThan(1);
-    console.log(`MEASURE the queue's clips ${clips} ms later`);
+    console.log(`MEASURE the queue's clips ${clips} ms later, with ${ytmusic.unanswered()} asks left with no answer`);
+    // Each keeps one of the six connections WebView2 has for a site: with all of them kept nothing of the page's comes.
+    expect(ytmusic.unanswered()).toBeLessThan(6);
     await plays(before.nowPlaying!.videoId!);
     await until("from there on", async () => ((await state()).positionMs ?? 0) > (before.positionMs ?? 0));
     expect(await surface()).toBe("home");
@@ -705,6 +731,228 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
   }, 120_000);
 
+  const rating = async () => (await state()).player?.rating;
+  const rate = (id: string, button: "like" | "dislike") => run(["player", "rate", id, button], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) });
+  const chooses = async (id: string, title: string) => {
+    await ctlOk("player", "choose", "--id", id, "--title", title, "--channel", "Linea E2E", "--duration", "20000", "--song");
+    await plays(id);
+  };
+  /** The song's own screen: a song that comes after a silence leads there by itself, one that follows another does not. */
+  const outOfHome = () =>
+    until("out of Home", async () => {
+      if ((await surface()) !== "home") return true;
+      await evaluate("(document.querySelector('[data-action=backToSong]')?.click(), '')");
+      return false;
+    });
+
+  test.if(shares)("the_accounts_rating_is_of_the_recording_that_plays_and_a_press_changes_it", async () => {
+    ytmusic.ratings.set("lineasong01", "LIKE");
+    await ctlOk("player", "autoplay", "off");
+    await ctlOk("player", "clear");
+    await chooses("lineasong01", "Linea song one");
+    console.log(`MEASURE the rating of a song ${await until("liked before", async () => (await rating()) === "liked")} ms after it plays`);
+    await chooses("lineasong02", "Linea song two");
+    await until("no rating", async () => (await rating()) === "none");
+    const sounds = ytmusic.sounds().length;
+    // The same button again takes it back, and the other one changes it at once.
+    for (const [button, says, kept] of [["like", "liked", "LIKE"], ["like", "none", undefined], ["like", "liked", "LIKE"], ["dislike", "disliked", "DISLIKE"]] as const) {
+      expect(await rate("lineasong02", button)).toMatchObject({ code: 0, output: { rating: says } });
+      expect([await rating(), ytmusic.ratings.get("lineasong02")]).toEqual([says, kept]);
+    }
+    // Disliked with nothing after it, it plays on, for longer than a song that leaves does.
+    await Bun.sleep(3_000);
+    expect((await state()).nowPlaying?.videoId).toBe("lineasong02");
+    expect(ytmusic.sounds()).toHaveLength(sounds);
+    await ctlOk("action", "seek", "2000"); // it is 20 s long
+    // Its clip is another video for YouTube Music, with a rating of its own.
+    await until("its clip", async () => (await state()).player!.queue[(await state()).player!.current!]?.pair?.videoId === CLIPS.lineasong02);
+    await outOfHome();
+    await until("the choice", async () => (await evaluate("document.querySelector('[data-view=music]')?.getAttribute('aria-pressed') ?? 'none'")) === "true");
+    await ctlOk("click", "[data-view=video]");
+    await plays(CLIPS.lineasong02);
+    await until("the clip's", async () => (await rating()) === "none");
+    await ctlOk("click", "[data-view=music]");
+    await plays("lineasong02");
+    await until("the song's", async () => (await rating()) === "disliked");
+  }, 120_000);
+
+  /** The page's own volume, whatever Linea says it is. */
+  const pageVolume = async () => ((await ctlOk("player", "page", "(() => { const p = document.querySelector('#movie_player'); return p.isMuted() ? 0 : p.getVolume(); })()")) as { value: number }).value;
+  const kept = () => (JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR!, "queue.json"), "utf8")) as { volume: number }).volume;
+  const detail = () => evaluate("document.getElementById('linea').innerText");
+  const hands = async () => JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-rate]')].map((b) => [b.dataset.rate, b.getAttribute('aria-pressed') === 'true', b.disabled]))")) as unknown[];
+  const press = (button: "like" | "dislike") => ctlOk("click", `[data-rate=${button}]`);
+  /** `lineasong02` heard at 40 on its own screen, with `lineasong01` after it and nothing else, both rated by nobody. */
+  const heardAt40 = async () => {
+    ytmusic.ratings.delete("lineasong01"); // read as it comes to play
+    await ctlOk("player", "clear");
+    await chooses("lineasong02", "Linea song two");
+    await outOfHome();
+    await ctlOk("volume", "40");
+    // What the test before it left is taken back, before there is a song to go to.
+    await until("its rating", async () => (await rating()) !== undefined, 15_000);
+    const was = await rating();
+    if (was !== "none") expect((await rate("lineasong02", was === "liked" ? "like" : "dislike")).code).toBe(0);
+    await ctlOk("player", "add", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
+    await until("heard at 40, with no rating", async () => (await rating()) === "none" && (await pageVolume()) === 40);
+    await until("the two hands", async () => (await hands()).length === 2);
+    await ctlOk("action", "seek", "1000"); // it is 20 s long
+    expect((await state()).nowPlaying?.videoId).toBe("lineasong02");
+  };
+  /** It goes on for good, as loud as it was. */
+  const stays = async (how: string) => {
+    await until(`as loud as before, ${how}`, async () => (await pageVolume()) === 40, 2_000);
+    expect([how, (await state()).player!.leavingTo]).toEqual([how, undefined]);
+    await Bun.sleep(3_000);
+    expect([how, (await state()).nowPlaying?.videoId, (await state()).volume, await pageVolume()]).toEqual([how, "lineasong02", 40, 40]);
+    expect(await detail()).not.toContain("Linea song one");
+  };
+
+  test.if(shares)("a_song_disliked_fades_out_says_what_comes_and_gives_its_place", async () => {
+    await heardAt40();
+    expect(await hands()).toEqual([["like", false, false], ["dislike", false, false]]);
+    await press("dislike");
+    const from = Date.now();
+    const heard: number[] = [];
+    let said = false;
+    let last = await state();
+    for (; Date.now() - from < 10_000 && last.nowPlaying?.videoId === "lineasong02"; last = await state()) {
+      const volume = await pageVolume();
+      if (last.player!.leavingTo === undefined) continue;
+      heard.push(volume);
+      expect([last.volume, kept(), last.player!.rating]).toEqual([40, 40, "disliked"]);
+      said ||= (await detail()).includes("Linea song one");
+    }
+    const ms = Date.now() - from;
+    console.log(`MEASURE a song disliked gave its place in ${ms} ms, heard at ${heard.join(" ")}`);
+    expect(last.nowPlaying?.videoId).toBe("lineasong01");
+    expect(ms).toBeGreaterThanOrEqual(1_900);
+    expect(ms).toBeLessThan(5_000);
+    expect([said, Math.min(...heard) < 30, Math.min(...heard) > 0]).toEqual([true, true, true]);
+    await plays("lineasong01");
+    await until("the next one, in full", async () => (await pageVolume()) === 40, 2_000);
+    await until("rated by nobody", async () => Bun.deepEquals(await hands(), [["like", false, false], ["dislike", false, false]]));
+    expect([(await state()).volume, kept(), ytmusic.ratings.get("lineasong02")]).toEqual([40, 40, "DISLIKE"]);
+  }, 120_000);
+
+  test.if(shares)("a_song_on_its_way_out_stays_when_the_person_takes_it_back_likes_it_or_youtube_refuses", async () => {
+    await heardAt40();
+    for (const [how, button, says] of [["disliked again", "dislike", "none"], ["liked", "like", "liked"]] as const) {
+      await press("dislike");
+      await until("fading", async () => (await pageVolume()) < 40, 1_500);
+      await press(button);
+      await until(`${how}: ${says}`, async () => (await rating()) === says, 1_500);
+      await stays(how);
+      await ctlOk("action", "seek", "1000"); // it is 20 s long
+    }
+    Object.assign(ytmusic.options, { rateMs: 800, rateRefused: true });
+    try {
+      await press("dislike");
+      await until("shown at once", async () => (await rating()) === "disliked", 700);
+      await until("taken back", async () => (await rating()) === "liked", 5_000);
+      await stays("refused");
+    } finally {
+      Object.assign(ytmusic.options, { rateMs: 0, rateRefused: false });
+    }
+  }, 120_000);
+
+  test.if(shares)("a_paused_song_disliked_gives_its_place_to_one_that_waits_and_a_volume_changed_meanwhile_is_the_persons", async () => {
+    await heardAt40();
+    await ctlOk("action", "pause");
+    await until("paused", async () => (await state()).player?.status.status === "paused");
+    const sounds = ytmusic.sounds().length;
+    await press("dislike");
+    await until("the next one", async () => (await state()).nowPlaying?.videoId === "lineasong01");
+    await until("waiting", async () => (await state()).player?.status.status === "paused");
+    await Bun.sleep(1_000);
+    expect([ytmusic.sounds().length, await pageVolume(), (await state()).volume, kept()]).toEqual([sounds, 40, 40, 40]);
+
+    await heardAt40();
+    await press("dislike");
+    await until("fading", async () => (await pageVolume()) < 40, 1_500);
+    await ctlOk("volume", "70");
+    await plays("lineasong01");
+    await until("at the person's", async () => (await pageVolume()) === 70, 2_000);
+    expect((await state()).volume).toBe(70);
+    await until("kept", async () => kept() === 70);
+  }, 120_000);
+
+  test.if(shares)("the_two_hands_are_in_every_form_wait_under_an_ad_and_are_of_lineas_songs_alone", async () => {
+    await heardAt40();
+    /** Where the last one's ink ends, from the end of the progress (the tall forms) or before the speaker (the bar). */
+    const at = async () =>
+      JSON.parse(
+        await evaluate(`(() => {
+          const box = (one) => document.querySelector(one).getBoundingClientRect();
+          const [hand, track, speaker, title] = [box('[data-rate=dislike] g'), box('.progress__track'), box('[data-volume] svg'), box('[data-rate=like] g')];
+          return JSON.stringify({ fromTrack: Math.round(track.right - hand.right), before: hand.right < speaker.left && title.left > 0 });
+        })()`),
+      ) as { fromTrack: number; before: boolean };
+    for (const [button, form] of [["oneColumn", "column"], ["twoColumns", "wide"]] as const) {
+      await ctlOk("click", `[data-action=${button}]`);
+      await until(form, async () => (await surface()) === form && Math.abs((await at()).fromTrack) <= 2);
+    }
+    await ctlOk("click", "[data-action=dock]");
+    await until("the bar", async () => (await surface()) === "bar" && (await hands()).length === 2 && (await at()).before);
+    await ctlOk("action", "seek", "1000"); // it is 20 s long
+    // Pressed there too: the bar says where it goes, and a second press keeps the song.
+    await press("dislike");
+    await until("said in the bar", async () => (await detail()).includes("Linea song one"), 1_500);
+    await press("dislike");
+    await stays("in the bar");
+    await ctlOk("click", "[data-action=expand]");
+    await until("a tall form", async () => (await surface()) !== "bar");
+    // An ad: they stay, and wait.
+    await ctlOk("player", "choose", "--id", "lineaadbef1", "--title", "Linea ad before", "--channel", "Linea E2E", "--duration", "20000");
+    await until("an ad", async () => (await state()).player?.ad === true);
+    await until("locked", async () => Bun.deepEquals(await hands(), [["like", false, true], ["dislike", false, true]]), 3_000);
+    await press("dislike");
+    await Bun.sleep(500);
+    expect([(await state()).player!.ad, (await state()).player!.leavingTo, await hands()]).toEqual([true, undefined, [["like", false, true], ["dislike", false, true]]]);
+    await until("the song", async () => (await state()).player?.ad === false);
+    await until("free", async () => Bun.deepEquals(await hands(), [["like", false, false], ["dislike", false, false]]));
+    // Another player's song has none.
+    await ctlOk("player", "leave");
+    await ctlOk("fake", "--title", "Linea player one", "--artist", "Linea E2E", "--duration", "20000", "--position", "1000");
+    try {
+      await until("another player's", async () => (await state()).nowPlaying?.title === "Linea player one" && (await surface()) !== "home");
+      expect(await hands()).toEqual([]);
+    } finally {
+      await ctlOk("fake", "--clear");
+    }
+  }, 120_000);
+
+  test.if(shares)("a_change_that_fails_is_taken_back_and_one_under_way_stays_with_its_song", async () => {
+    ytmusic.ratings.clear();
+    ytmusic.ratings.set("lineasong01", "LIKE").set("lineasong02", "DISLIKE");
+    await ctlOk("player", "clear"); // with nothing after it, a song disliked does not leave
+    await chooses("lineasong01", "Linea song one");
+    await until("liked before", async () => (await rating()) === "liked");
+    Object.assign(ytmusic.options, { rateMs: 2_000, rateRefused: true });
+    try {
+      const refused = rate("lineasong01", "dislike");
+      await until("shown at once", async () => (await rating()) === "disliked", 1_500);
+      expect(await refused).toEqual({ code: 1, output: { error: "failed" } });
+      expect([await rating(), ytmusic.ratings.get("lineasong01")]).toEqual(["liked", "LIKE"]);
+      ytmusic.options.rateRefused = false;
+      const undone = rate("lineasong01", "like");
+      await until("shown at once", async () => (await rating()) === "none", 1_500);
+      await chooses("lineasong02", "Linea song two");
+      expect((await undone).code).toBe(0);
+      await until("the other song's own", async () => (await rating()) === "disliked");
+      expect([...ytmusic.ratings]).toEqual([["lineasong02", "DISLIKE"]]);
+    } finally {
+      Object.assign(ytmusic.options, { rateMs: 0, rateRefused: false });
+    }
+    await ctlOk("player", "autoplay", "on");
+    // Of a song whose rating nobody said there is none to change.
+    const calls = ytmusic.calls().length;
+    expect(await rate("lineanobody", "like")).toEqual({ code: 1, output: { error: "unknown" } });
+    expect(ytmusic.calls().slice(calls).filter((call) => call.endpoint === "like")).toEqual([]);
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+  }, 120_000);
+
   test.if(shares)("signed_out_the_music_stops_and_the_home_is_nobodys", async () => {
     const kept = () => readFileSync(join(process.env.LINEA_CACHE_DIR!, "home.json"), "utf8");
     await until("the person's Home on the disk", async () => kept().includes("Ouça de novo"));
@@ -722,6 +970,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const sounds = ytmusic.sounds().length;
     await ctlOk("action", "play");
     await until("it plays again", async () => ytmusic.sounds().length > sounds);
+    expect([await rating(), (await state()).player!.rates, await hands()]).toEqual([undefined, false, []]);
+    expect(await rate((await state()).nowPlaying!.videoId!, "like")).toEqual({ code: 1, output: { error: "unknown" } });
     // Shelves are asked for near the end, and with no account.
     await evaluate("(() => { const home = document.querySelector('[data-home]'); home?.scrollTo(0, home.scrollHeight); return ''; })()");
     await until("asked for something", async () => ytmusic.calls().length > calls);
@@ -876,6 +1126,193 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(said("no more of the Home came") - failed).toBeLessThanOrEqual(1);
     expect((await titles()).slice(0, 2)).toEqual(first); // what was there is where it was, once
     expect(new Set(await titles()).size).toBe((await titles()).length);
+  }, 120_000);
+
+  // YouTube's question of consent, which who has no account is asked in the European Union before any page comes.
+
+  const asked = async () => {
+    const words = await evaluate("document.querySelector('[data-home=failed]')?.innerText ?? ''");
+    return [STRINGS.en, STRINGS["pt-BR"]].some((strings) => words.includes(strings.consentAsked));
+  };
+  /** Nobody is in, nothing plays, and what was answered before went with what the sites kept: Home waits for the answer. */
+  async function untilAsked() {
+    await nobody();
+    const left = said("signed out of YouTube Music");
+    ytmusic.options.needsConsent = true;
+    await invokes("music_sign_out");
+    await until("signed out", async () => said("signed out of YouTube Music") > left);
+    await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
+    await until("Home says so", asked);
+  }
+  /** The question is in the sheet, in its place, over any screen. */
+  async function questionOpens() {
+    await until("the question", async () => (await signIn()) === "open");
+    await until("in its place", async () => (await sheet()).at.x > 0 && (await sheet()).at.height >= 419, 10_000);
+    expect([(await sheet()).value.includes("Antes de continuar"), await says("consentTitle")]).toEqual([true, true]);
+  }
+  const answers = (answer: "yes" | "no") => ctlOk("player", "sheet", `(document.querySelector('form').requestSubmit(document.querySelector('button[value=${answer}]')), '')`);
+  const choosesAsked = () => ctlOk("player", "choose", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
+  const heldBy = async () => (await state()).player?.status.reason;
+  const closes = () => until("closed", async () => (await signIn()) === "closed");
+
+  test("the_question_of_consent_waits_at_home_until_the_person_presses_and_closed_it_can_be_come_back_to", async () => {
+    const before = ytmusic.answered().length;
+    await untilAsked();
+    // It is theirs to answer: Home does not go on trying, and no sheet comes by itself.
+    const openings = ytmusic.openings();
+    await Bun.sleep(6_000);
+    expect([await signIn(), ytmusic.openings()]).toEqual(["closed", openings]);
+    shoot("home-consent");
+    await ctlOk("click", "[data-action=retryHome]");
+    await questionOpens();
+    shoot("sheet-consent-home");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await until("Home says so again", asked);
+    await ctlOk("click", "[data-action=retryHome]");
+    await questionOpens();
+    expect(ytmusic.answered()).toHaveLength(before); // nobody answers for them
+    if (shares) {
+      await answers("no");
+      await closes();
+      await until("the shelves", async () => (await titles()).length >= 2);
+      expect(ytmusic.answered().slice(before)).toEqual(["no"]);
+    } else {
+      await ctlOk("click", "[data-action=signInCancel]");
+      await closes();
+    }
+    expect(log()).toContain("YouTube asks for the person's consent first");
+  }, 120_000);
+
+  test("a_companys_account_from_the_question_is_told_so_too_and_leads_back_to_the_question", async () => {
+    const before = ytmusic.answered().length;
+    await untilAsked();
+    await ctlOk("click", "[data-action=retryHome]");
+    await questionOpens();
+    await goes("/signin/away");
+    await until("told so", async () => (await signIn()) === "company", 10_000);
+    expect(await says("companyAccount")).toBe(true);
+    await until("nothing of Google's over it", noSheet, 5_000);
+    await ctlOk("click", "[data-action=signInRetry]");
+    await questionOpens();
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    expect(ytmusic.answered()).toHaveLength(before);
+  }, 120_000);
+
+  test("a_song_chosen_brings_the_question_and_closed_the_song_says_how_to_come_back_to_it", async () => {
+    await untilAsked();
+    const [before, sounds] = [ytmusic.answered().length, ytmusic.sounds().length];
+    await choosesAsked();
+    await questionOpens();
+    expect([await heldBy(), await surface() === "home"]).toEqual(["ytmusic-consent", false]);
+    expect(log()).toContain('reason="ytmusic-consent"');
+    shoot("sheet-consent-song");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await Bun.sleep(1_500);
+    expect([await signIn(), await heldBy(), ytmusic.sounds().length]).toEqual(["closed", "ytmusic-consent", sounds]);
+    shoot("song-consent");
+    await ctlOk("click", "[data-action=retryPlayer]");
+    await questionOpens();
+    if (!shares) {
+      await ctlOk("click", "[data-action=signInCancel]");
+      return void (await closes());
+    }
+    await answers("yes");
+    await closes();
+    await plays("lineasong01"); // with nothing else pressed
+    expect(ytmusic.answered().slice(before)).toEqual(["yes"]);
+  }, 120_000);
+
+  test.if(shares)("from_the_bar_the_window_makes_room_for_the_question_and_is_the_bar_again", async () => {
+    /** The window's size once the bar is at rest in it: on the way there the window is bigger than what it shows. */
+    const bar = async (what: string) => {
+      const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
+      let now = "";
+      await until(what, async () => (await surface()) === "bar" && (await evaluate("String(document.querySelector('[data-form-moving]') === null)")) === "true" && (now = await sized()).endsWith("x70"), 10_000).catch(async (error) => {
+        throw new Error(`${error.message}; the window has ${await sized()}`);
+      });
+      return now;
+    };
+    await plays("lineasong01");
+    await ctlOk("click", "[data-action=dock]");
+    const before = await bar("the bar");
+    // The page goes with what was answered, and the song is asked for again there.
+    const left = said("signed out of YouTube Music");
+    await invokes("music_sign_out");
+    await until("signed out", async () => said("signed out of YouTube Music") > left);
+    await ctlOk("action", "play");
+    await questionOpens();
+    expect(await surface()).toBe("home");
+    await answers("yes");
+    await closes();
+    await plays("lineasong01");
+    expect(await bar("the bar again")).toBe(before);
+    await ctlOk("click", "[data-action=expand]");
+    await until("a tall form", async () => (await surface()) !== "bar");
+  }, 120_000);
+
+  test("from_the_mini_player_the_window_makes_room_for_the_question_and_is_the_mini_player_again", async () => {
+    const mini = (what: string) =>
+      until(what, async () => {
+        const { width, height } = (await ctlOk("window")) as { width: number; height: number };
+        return (await surface()) === "nolyrics" && `${width}x${height}` === "320x488";
+      }, 15_000);
+    await untilAsked();
+    await ctlOk("player", "choose", "--id", "lineasyncfx", "--title", "zzqx linea sem letra", "--channel", "Linea E2E", "--duration", "44000", "--song");
+    await questionOpens();
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await ctlOk("click", "[data-action=oneColumn]");
+    await mini("the mini-player");
+    await ctlOk("click", "[data-action=retryPlayer]");
+    await questionOpens();
+    expect(await surface()).toBe("home");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await mini("the mini-player again, with no answer");
+    if (shares) {
+      await ctlOk("click", "[data-action=retryPlayer]");
+      await questionOpens();
+      await answers("yes");
+      await closes();
+      await plays("lineasyncfx");
+      await mini("the mini-player again, with the song playing");
+    }
+  }, 120_000);
+
+  test.if(shares)("a_list_pressed_waits_for_the_answer_and_one_that_does_not_stay_is_said", async () => {
+    await untilAsked();
+    ytmusic.options.consentLost = true;
+    try {
+      await opens();
+      await questionOpens();
+      await answers("yes");
+      await until("it did not go through", async () => (await signIn()) === "failed");
+      expect([await says("homeFailed"), await evaluate("window.__opened")]).toEqual([true, "on its way"]);
+    } finally {
+      ytmusic.options.consentLost = false;
+    }
+    await ctlOk("click", "[data-action=signInRetry]");
+    await questionOpens();
+    await answers("no");
+    await closes();
+    await until("the list", async () => (await evaluate("window.__opened")) === "opened");
+    await until("its first song", async () => (await state()).player?.status.status === "playing");
+  }, 120_000);
+
+  test.if(shares)("who_signs_in_instead_is_not_asked", async () => {
+    await untilAsked();
+    const before = ytmusic.answered().length;
+    await sheetOpens();
+    await ctlOk("player", "sheet", "document.querySelector('form').submit()");
+    await closes();
+    await until("the person's shelves", async () => (await titles()).includes("Ouça de novo"));
+    await Bun.sleep(1_000);
+    expect([await signIn(), ytmusic.answered().length]).toEqual(["closed", before]);
+    ytmusic.options.needsConsent = false;
+    signedInLog();
   }, 120_000);
 
   /** Nothing said of it has the account, its shelves or an address. */

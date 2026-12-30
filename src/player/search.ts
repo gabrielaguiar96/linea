@@ -17,6 +17,8 @@ export interface SearchSession {
   clear(): void;
   /** Searches the current query. Only the last search lands. */
   run(): Promise<void>;
+  /** The search that failed, again: what is in the field, or what it had, if it was cleared meanwhile. */
+  retry(): Promise<void>;
 }
 
 /**
@@ -37,13 +39,14 @@ export function createSearchSession(
   };
   const listeners = new Set<(view: SearchView) => void>();
   let generation = 0;
+  let last = view.query;
 
   const set = (next: Partial<SearchView>) => {
     view = { ...view, ...next };
     for (const listener of listeners) listener(view);
   };
 
-  return {
+  const session: SearchSession = {
     get: () => view,
     subscribe(listener) {
       listeners.add(listener);
@@ -58,6 +61,7 @@ export function createSearchSession(
     async run() {
       const asked = view.query.trim();
       if (asked === "" || search === null) return;
+      last = asked;
       const mine = ++generation;
       set({ searching: true, error: null });
       try {
@@ -67,5 +71,10 @@ export function createSearchSession(
         if (mine === generation) set({ results: null, error: typeof code === "string" ? code : "network", searching: false });
       }
     },
+    retry() {
+      if (view.query.trim() === "") set({ query: last });
+      return session.run();
+    },
   };
+  return session;
 }

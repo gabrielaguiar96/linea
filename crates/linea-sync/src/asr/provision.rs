@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use super::{AsrError, Backend};
+use super::{is_full, AsrError, Backend};
 
 /// The Cohere Transcribe 2 Nano GGUF (q8_0), pinned to a revision of `cstr/cohere-transcribe-2.0-nano-GGUF`.
 pub(crate) const MODEL_FILE: &str = "cohere-transcribe-2-nano-q8_0.gguf";
@@ -18,6 +18,15 @@ const CRISPASR_RELEASE: &str = "https://github.com/CrispStrobe/CrispASR/releases
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// No overall timeout (the model is 504 MB); a stalled download fails after this long without data.
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+const MB: u64 = 1_000_000;
+/// What a download leaves free on the disk, at least: Linea never fills it.
+const SPARE: u64 = 50 * MB;
+/// What the model leaves free, so that what comes after it fits too: both CrispASR builds (390 MB at their most, on Linux), yt-dlp
+/// (40 MB), a song, and [`SPARE`].
+const BESIDE_THE_MODEL: u64 = 600 * MB;
+/// What a CrispASR archive leaves free: it is unpacked beside itself (216 MB at most, Linux's Vulkan build).
+const UNPACKED: u64 = 230 * MB;
 
 /// One provisioning per target path at a time in this process: concurrent callers of the same
 /// model or release wait for the first one, then find it in place. Two never write the same `.part`.
@@ -43,7 +52,7 @@ pub async fn ensure_model(cache: &Path, progress: impl Fn(u8) + Send) -> Result<
         return Ok(model);
     }
     tokio::fs::create_dir_all(&dir).await?;
-    download_verified(MODEL_URL, MODEL_SHA256, &model, progress).await
+    download_leaving(BESIDE_THE_MODEL, linea_proc::free_space, MODEL_URL, MODEL_SHA256, &model, progress).await
 }
 
 /// The CrispASR v0.8.57 binary. Linux and Windows: the release build for `backend`, kept with its
@@ -102,6 +111,19 @@ pub(crate) async fn download_verified(
     dest: &Path,
     progress: impl Fn(u8) + Send,
 ) -> Result<PathBuf, AsrError> {
+    download_leaving(SPARE, linea_proc::free_space, url, sha256, dest, progress).await
+}
+
+/// [`download_verified`], only where `leave` bytes are still `free` once all of it is there: with less, nothing is written
+/// ([`AsrError::NoSpace`]). A disk that fills up meanwhile ends it too. Either way the part goes: it is room the person needs.
+pub(crate) async fn download_leaving(
+    leave: u64,
+    free: fn(&Path) -> std::io::Result<u64>,
+    url: &str,
+    sha256: &str,
+    dest: &Path,
+    progress: impl Fn(u8) + Send,
+) -> Result<PathBuf, AsrError> {
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let part = dest.with_file_name(format!("{name}.part"));
     let lock = lock_target(&part).await;
@@ -119,6 +141,18 @@ pub(crate) async fn download_verified(
     }
     let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     let rest = request_rest(url, &part, have).await?;
+    if let Some((response, from)) = &rest {
+        // A server that does not say how much it sends, or a disk that does not say what it has: only writing tells.
+        if let (Some(rest), Some(free)) = (response.content_length(), dest.parent().and_then(|dir| free(dir).ok())) {
+            let need = rest + leave;
+            // What is there of a part that is written over is room as well.
+            let free = free + (have - from);
+            if free < need {
+                let _ = std::fs::remove_file(&part);
+                return Err(AsrError::NoSpace { name, need, free });
+            }
+        }
+    }
     let (chunks, received) = tokio::sync::mpsc::channel(CHUNKS_IN_FLIGHT);
     let target = Target { part, dest: dest.to_path_buf(), name, sha256: sha256.to_string() };
     let at = rest.as_ref().map(|(_, from)| *from);
@@ -218,27 +252,19 @@ fn range_start(response: &reqwest::Response) -> Option<u64> {
 /// the chunks into the part from byte `at` (`None`: the part is already whole, nothing is written);
 /// once the stream's end (`None`) arrives, syncs the part, hashes it from the disk, and renames it
 /// to `dest`, or deletes it when the hash is wrong. A stream that stops without its end (the call
-/// failed or was dropped) leaves the part as it is, for the next call to continue.
+/// failed or was dropped) leaves the part as it is, for the next call to continue; a disk that is full deletes it.
 fn write_and_verify(
     lock: tokio::sync::OwnedMutexGuard<()>,
     target: &Target,
     at: Option<u64>,
-    mut chunks: tokio::sync::mpsc::Receiver<Option<Vec<u8>>>,
+    chunks: tokio::sync::mpsc::Receiver<Option<Vec<u8>>>,
 ) -> Result<(), AsrError> {
-    use std::io::{Seek, Write};
     if let Some(at) = at {
-        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&target.part)?;
-        // At `at` exactly, never appended: what lies past it is not this download's.
-        file.set_len(at)?;
-        file.seek(std::io::SeekFrom::Start(at))?;
-        loop {
-            match chunks.blocking_recv() {
-                Some(Some(chunk)) => file.write_all(&chunk)?,
-                Some(None) => break,
-                None => return Err(AsrError::Download(format!("{}: the download stopped", target.name))),
-            }
+        let written = write_part(target, at, chunks);
+        if written.as_ref().is_err_and(AsrError::is_disk_full) {
+            let _ = std::fs::remove_file(&target.part);
         }
-        file.sync_all()?;
+        written?;
     }
     let actual = sha256_of(&target.part)?;
     if actual != target.sha256 {
@@ -248,6 +274,23 @@ fn write_and_verify(
     std::fs::rename(&target.part, &target.dest)?;
     drop(lock);
     Ok(())
+}
+
+/// The chunks, from byte `at` of the part to the stream's end, and on the disk.
+fn write_part(target: &Target, at: u64, mut chunks: tokio::sync::mpsc::Receiver<Option<Vec<u8>>>) -> Result<(), AsrError> {
+    use std::io::{Seek, Write};
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&target.part)?;
+    // At `at` exactly, never appended: what lies past it is not this download's.
+    file.set_len(at)?;
+    file.seek(std::io::SeekFrom::Start(at))?;
+    loop {
+        match chunks.blocking_recv() {
+            Some(Some(chunk)) => file.write_all(&chunk)?,
+            Some(None) => break,
+            None => return Err(AsrError::Download(format!("{}: the download stopped", target.name))),
+        }
+    }
+    Ok(file.sync_all()?)
 }
 
 /// The sha256 of what `path` holds, read from the disk.
@@ -288,7 +331,7 @@ pub(crate) async fn install_archive_with(
         return Ok(folder);
     }
     tokio::fs::create_dir_all(bin_dir).await?;
-    let archive = download_verified(url, sha256, &bin_dir.join(asset), |_| {}).await?;
+    let archive = download_leaving(UNPACKED, linea_proc::free_space, url, sha256, &bin_dir.join(asset), |_| {}).await?;
     let staging = bin_dir.join(format!("{stem}.part"));
     let (target, stem) = (folder.clone(), stem.to_string());
     // The lock goes with the unpack: a call dropped meanwhile still unpacks, renames and cleans
@@ -313,19 +356,23 @@ pub(crate) async fn install_archive_with(
 }
 
 /// Unpack `archive` into a fresh `into`. Both formats refuse entries that would land outside it.
-fn unpack(archive: &Path, into: &Path) -> Result<(), AsrError> {
-    let archive_error = |error: &dyn std::fmt::Display| AsrError::Archive(format!("{}: {error}", archive.display()));
+pub(crate) fn unpack(archive: &Path, into: &Path) -> Result<(), AsrError> {
+    // A full disk is no fault of the archive.
+    let archive_error = |error: std::io::Error| match is_full(&error) {
+        true => AsrError::Io(error),
+        false => AsrError::Archive(format!("{}: {error}", archive.display())),
+    };
     if into.exists() {
         std::fs::remove_dir_all(into)?;
     }
     std::fs::create_dir_all(into)?;
     let file = std::fs::File::open(archive)?;
     if archive.extension().is_some_and(|ext| ext == "zip") {
-        let mut zip = zip::ZipArchive::new(file).map_err(|e| archive_error(&e))?;
-        zip.extract(into).map_err(|e| archive_error(&e))
+        let mut zip = zip::ZipArchive::new(file).map_err(|e| archive_error(e.into()))?;
+        zip.extract(into).map_err(|e| archive_error(e.into()))
     } else {
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
         tar.set_preserve_permissions(true);
-        tar.unpack(into).map_err(|e| archive_error(&e))
+        tar.unpack(into).map_err(archive_error)
     }
 }

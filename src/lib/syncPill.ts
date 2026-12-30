@@ -28,27 +28,36 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
  *   found lyrics get a sync (`start_pending_sync`, once the duration is known; without one for
  *   `DURATION_WAIT_MS`, the hub says `unavailable("no-duration")`) and "no timing" would flash
  *   before "Syncing";
+ * - a sync that ended for lack of room on the disk: that, whatever the lyrics, since only the person can mend it;
  * - lyrics without timing whose sync ended and left them so (`unavailable`, or a `corrected` whose
- *   times could not be applied): they have no timing, said plainly. Only an ended sync says it;
- * - timed lyrics whose sync ended: "Synced", or where their timing came from; a cue (`syncPillIsCue`).
+ *   times could not be applied): they are not synced, said plainly. Only an ended sync says it;
+ * - timed lyrics whose sync corrected them: "Synced", a cue (`syncPillIsCue`). One that could not says nothing: the person
+ *   can do nothing about it, and the log has why (the owner, 2026-12-29).
  * App.svelte computes it once (`cuedSyncPill`) and hands the same text to both surfaces.
  */
 export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
   if (!hasLines || sync === null) return null;
   if (syncStep(sync, loc) !== null) return t("syncing", loc);
+  if (lacksSpace(sync)) return t("syncNoSpace", loc);
   if (!synced) return t("unsynced", loc);
-  return t(sync.status === "corrected" ? "syncCorrected" : "syncUnavailable", loc);
+  return sync.status === "corrected" ? t("syncCorrected", loc) : null;
 }
 
 /**
  * The whole sentence the pill's short text stands for, as its `aria-label` and `title`, or `null` where
  * the text already says it all: a running sync's step ("Syncing to the audio · getting ready 42%"),
- * and what a done sync did ("Synced to the audio"). Read with the same inputs as `syncPill`'s text.
+ * what a done sync did ("Synced to the audio"), and what to do about a full disk. Read with the same inputs as `syncPill`'s text.
  */
 export function syncPillLabel(synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
   const step = syncStep(sync, loc);
   if (step !== null) return `${t("syncingFull", loc)} · ${step}`;
+  if (lacksSpace(sync)) return t("syncNoSpaceFull", loc);
   return synced && sync?.status === "corrected" ? t("syncCorrectedFull", loc) : null;
+}
+
+/** The one reason a person is told (`linea_sync::session::SyncStatus`). */
+function lacksSpace(sync: SyncStatus | null): boolean {
+  return sync?.status === "unavailable" && sync.reason === "no-space";
 }
 
 /**
@@ -77,7 +86,7 @@ function syncStep(sync: SyncStatus | null, loc: Locale): string | null {
 
 /**
  * Whether the pill is a cue, shown for `SYNC_CUE_MS` and then gone, as the old "approximate timing"
- * pill was: the word of an ended sync over timed lyrics ("Synced", "Lyrics timing not adjusted"),
+ * pill was: the word of an ended sync over timed lyrics ("Synced", "Your computer is out of space"),
  * which tells something once and then leaves the lyrics alone. A running sync's pill stays while it
  * runs, and lyrics without timing keep saying so (the reason their lines are grey).
  */

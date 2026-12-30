@@ -61,6 +61,7 @@
     player={null}
     fixture
     forms={null}
+    rating={{ at: "liked", locked: false, leaving: false, onPress: noop }}
     expandTo="oneColumn"
     {panels}
     onPlayPause={noop}

@@ -32,7 +32,7 @@ pub use lang::language_of;
 
 use crate::align::{align_unsynced, line_times, word_anchors, HeardAudio, LyricLine, Word};
 use crate::asr::provision::MODEL_SHA256;
-use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
+use crate::asr::{check_windows_runtime, ensure_model, is_full, AsrError, Transcriber};
 use crate::audio::{add_levels, decode, is_silent, wav_bytes, AudioError, Levels, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher, FetchError};
 use crate::page::PageAudio;
@@ -100,8 +100,9 @@ pub enum SyncStatus {
     /// - `robot`: YouTube takes this network for a robot and gives no audio ([`FetchError::Robot`]);
     ///   for 30 minutes the next sessions end with it before any download, unless the page gives audio;
     /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
+    /// - `no-space`: the disk has no room for the model or for what comes with it. The next track looks again;
     /// - the step that failed: `search` (also a request's video id the fetcher refuses), `download`,
-    ///   `decode`, `model` (its download, or the speech server's), `install` (they came, and cannot be kept or run here: the disk, the
+    ///   `decode`, `model` (its download, or the speech server's), `install` (they came, and cannot be kept or run here: the folder, the
     ///   hash, the archive, the machine), `asr` (also when no line could be timed and some chunks were lost
     ///   to the speech server).
     Unavailable { reason: String },
@@ -262,12 +263,19 @@ fn asr_failed(step: &'static str, error: &AsrError) -> String {
     match error {
         AsrError::WindowsRuntimeMissing(_) => failed("windows-runtime", error),
         AsrError::Download(_) => failed("model", error),
+        _ if error.is_disk_full() => failed("no-space", error),
         _ => failed(step, error),
     }
 }
 
 fn download_failed(error: &FetchError) -> Failure {
-    Failure { step: if matches!(error, FetchError::Robot) { "robot" } else { "download" }, error: error.to_string() }
+    let step = match error {
+        FetchError::Robot => "robot",
+        FetchError::Io(error) if is_full(error) => "no-space",
+        FetchError::Provision(error) if error.is_disk_full() => "no-space",
+        _ => "download",
+    };
+    Failure { step, error: error.to_string() }
 }
 
 /// `f` on tokio's blocking pool: file I/O stays off the async threads.
@@ -493,7 +501,7 @@ impl Session {
         Box::pin(async move {
             let started = std::time::Instant::now();
             tracing::info!(at_ms = timeline::at_ms(), video_id, "sync audio download started");
-            let dir = dir.map_err(|e| Failure { step: "download", error: e.to_string() })?;
+            let dir = dir.map_err(|e| download_failed(&e.into()))?;
             let file = fetcher.download(&video_id, dir.path()).await.map_err(|e| download_failed(&e))?;
             let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
             tracing::info!(at_ms = timeline::at_ms(), video_id, ms = started.elapsed().as_millis() as u64, bytes, "sync audio downloaded");

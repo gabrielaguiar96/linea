@@ -92,6 +92,19 @@ impl LyricsProvider for Empty {
     }
 }
 
+/// A source that answers so much later than it would.
+struct Late(NetEaseProvider, std::time::Duration);
+#[async_trait]
+impl LyricsProvider for Late {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+    async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        tokio::time::sleep(self.1).await;
+        self.0.fetch(track).await
+    }
+}
+
 fn playing(title: &str, artist: &str, seconds: u64) -> LyricsTrackRequest {
     NowPlaying { title: title.into(), artist: artist.into(), duration_ms: Some(seconds * 1000), ..now_playing() }.to_request()
 }
@@ -704,8 +717,9 @@ async fn two_channels_are_not_one_artist() {
 /// NetEase's. Of each text only the four lines that tell them apart are here.
 #[tokio::test]
 async fn a_text_misheard_and_sent_five_times_loses_to_the_one_written_right() {
-    let sources = |netease: bool| -> Answer {
-        let records: Vec<serde_json::Value> = serde_json::from_str(include_str!("fixtures/waschesalon-lrclib.json")).unwrap();
+    let sources = |netease: bool, misheard_only: bool| -> Answer {
+        let mut records: Vec<serde_json::Value> = serde_json::from_str(include_str!("fixtures/waschesalon-lrclib.json")).unwrap();
+        records.retain(|record| !misheard_only || record["id"] != 38_557_095);
         let of_netease: serde_json::Value = serde_json::from_str(include_str!("fixtures/waschesalon-netease.json")).unwrap();
         Box::new(move |target| {
             if target.starts_with("/api/search/get") {
@@ -728,11 +742,19 @@ async fn a_text_misheard_and_sent_five_times_loses_to_the_one_written_right() {
     };
     // As YouTube Music's page says it, by the hub's own door; and with NetEase silent, by the title alone.
     let track = NowPlaying { title: "Rebecca Black - Waschesalon (Official Visualizer)".into(), artist: "rebecca\u{2063}\u{2064}\u{2063}".into(), album: Some("Age of the Exhibitionist".into()), duration_ms: Some(192_700), ..now_playing() };
+    let request = track.readable().to_request();
+    // NetEase comes last, as it does: LRCLIB's text is not shown alone, not even where it is the only one LRCLIB has.
+    let resolver = |url: String, dir: &tempfile::TempDir| {
+        let netease = Late(NetEaseProvider::with_base_url(url.clone()), std::time::Duration::from_millis(300));
+        Resolver::new(Arc::new(LrclibProvider::with_base_url(url)), Arc::new(netease), LyricsCache::open(dir.path().to_path_buf()))
+    };
+    let (url, _) = serve(sources(true, true)).await;
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(resolver(url, &dir).resolve(&request).await.origin, ResolutionOrigin::NetEase);
     for netease in [true, false] {
-        let (url, _) = serve(sources(netease)).await;
+        let (url, _) = serve(sources(netease, false)).await;
         let dir = tempfile::tempdir().unwrap();
-        let resolver = Resolver::new(Arc::new(LrclibProvider::with_base_url(url.clone())), Arc::new(NetEaseProvider::with_base_url(url)), LyricsCache::open(dir.path().to_path_buf()));
-        let request = track.clone().readable().to_request();
+        let resolver = resolver(url, &dir);
         assert_eq!(request.artist, "rebecca");
         for origin in [ResolutionOrigin::Lrclib, ResolutionOrigin::Cache] {
             let out = resolver.resolve(&request).await;

@@ -78,6 +78,8 @@ impl From<super::netease::NetEaseError> for ProviderError {
 pub trait LyricsProvider: Send + Sync {
     fn name(&self) -> &'static str;
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError>;
+    /// Whatever the first question would wait for that says nothing to the source.
+    async fn get_ready(&self) {}
 }
 
 /// LRCLIB at `base_url` (production by default; tests point it at a local server).
@@ -122,6 +124,9 @@ impl LyricsProvider for LrclibProvider {
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         Ok(super::lrclib::fetch_lyrics(&self.base_url, track).await?)
     }
+    async fn get_ready(&self) {
+        crate::http::get_ready(&self.base_url, super::lrclib::lrclib_client).await;
+    }
 }
 
 #[async_trait]
@@ -131,6 +136,9 @@ impl LyricsProvider for NetEaseProvider {
     }
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
         Ok(super::netease::fetch_lyrics(&self.base_url, track).await?)
+    }
+    async fn get_ready(&self) {
+        crate::http::get_ready(&self.base_url, super::netease::netease_client).await;
     }
 }
 
@@ -191,6 +199,7 @@ mod tests {
     #[tokio::test]
     async fn netease_no_matching_song_is_a_clean_miss() {
         let provider = NetEaseProvider::with_base_url(serve(|_| r#"{"code":200,"result":{"songs":[]}}"#).await);
+        provider.get_ready().await;
         assert_eq!(provider.fetch(&track()).await, Ok(None));
     }
 

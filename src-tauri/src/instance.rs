@@ -1,4 +1,4 @@
-//! One Linea at a time. A closed window only hides, so whoever opens the app again from the menu wants the window back: a
+//! One Linea at a time. A closed window only hides where there is a tray, so whoever opens the app again from the menu wants the window back: a
 //! second one would share the queue and the settings with the first. On the Mac the system sees to it only for one copy of
 //! the app: one still in its .dmg and another in Applications would both run. Only the installed app answers to this rule: the test builds run many, each on its own port, and an app given a
 //! config of its own (`LINEA_CONFIG_DIR`) is opened to be beside another.

@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import type { QueueItem } from "../lib/state";
 import { BELOW_PANEL_MIN, playerLayout } from "./layout";
-import { QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, queueLead, queueSections, radioNote, shownText, upNextCount } from "./queue";
+import { againKey, PAGE_FAILURES, QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, queueLead, queueSections, radioNote, shownText, upNextCount } from "./queue";
 
 const item = (videoId: string): QueueItem => ({ videoId, title: videoId, from: "innertube" });
 const queue = [item("aaaaaaaaaaa"), item("bbbbbbbbbbb"), item("ccccccccccc")];
@@ -63,7 +63,7 @@ describe("autoplay", () => {
 
   test("with_none_it_says_how_the_search_for_them_goes", () => {
     const said = (radio: "idle" | "loading" | "empty" | "failed", rest = {}) => radioNote({ autoplay: true, automatic: 0, radio, ...rest });
-    expect([said("loading"), said("empty"), said("failed"), said("idle")]).toEqual(["radioLoading", "radioEmpty", "radioFailed", null]);
+    expect([said("loading"), said("empty"), said("failed"), said("idle")]).toEqual(["radioLoading", "radioEmpty", "ytmusicOffline", null]);
     // There are some, or none is wanted.
     expect([said("loading", { automatic: 3 }), said("failed", { autoplay: false })]).toEqual([null, null]);
   });
@@ -95,4 +95,10 @@ describe("the room above the queue", () => {
     expect(mode).toBe("beside");
     expect(queueLead(mode, panel.height)).toBe(0);
   });
+});
+
+test("a song that YouTube's question holds says so, and its button answers it", () => {
+  expect(PAGE_FAILURES["ytmusic-consent"]).toBe("consentAsked");
+  expect(againKey({ status: "failed", reason: "ytmusic-consent" })).toBe("consentAnswer");
+  expect([againKey({ status: "failed", reason: "ytmusic-offline" }), againKey({ status: "loading" }), againKey(undefined)]).toEqual(["retry", "retry", "retry"]);
 });

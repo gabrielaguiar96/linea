@@ -1,5 +1,9 @@
 //! Reading what a server sends without trusting how much of it there is.
+use std::net::ToSocketAddrs;
+
 use serde::de::DeserializeOwned;
+
+use crate::disk::off_thread;
 
 /// Far above any answer of the lyric and cover catalogs (20 songs with their lyrics are under 1 MB).
 const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
@@ -19,6 +23,14 @@ impl From<reqwest::Error> for ReadError {
     fn from(error: reqwest::Error) -> Self {
         ReadError::Http(error.without_url())
     }
+}
+
+/// What the first question to `base_url` would wait for: its client made (180 ms on a Mac, which reads the system's certificates;
+/// 2026-12-29) and its address, which the system then knows for some minutes (NetEase's took 1.7 s). Nothing is asked of the server.
+pub(crate) async fn get_ready(base_url: &str, client: fn() -> &'static reqwest::Client) {
+    let url = reqwest::Url::parse(base_url).ok();
+    let address = move || Some((url.as_ref()?.host_str()?, url.as_ref()?.port_or_known_default()?).to_socket_addrs().ok()?.count());
+    tokio::join!(off_thread(client), off_thread(address));
 }
 
 /// The body, read piece by piece and given up on once past `max`: one with no declared length never lands whole in memory.

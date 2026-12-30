@@ -14,8 +14,8 @@ use super::Engine;
 use crate::app_state::AppContext;
 
 /// The page's first asks with an account may be left with no answer (measured): each is waited for this long, this many times.
-const ONE_ANSWER: Duration = Duration::from_secs(3);
-const ASKS: u32 = 5;
+pub(super) const ONE_ANSWER: Duration = Duration::from_secs(3);
+pub(super) const ASKS: u32 = 5;
 
 /// At every tick of a page with an account; without one nothing is asked.
 pub fn keep(app: &AppHandle, engine: &Engine) {
@@ -49,6 +49,7 @@ pub fn search(app: &AppHandle) {
 
 async fn songs(engine: &Engine, video_ids: &[String]) -> Result<Vec<QueueItem>, ()> {
     let call = format!("pairs({})", Value::from(video_ids));
+    let _turn = engine.describes.lock().await;
     for _ in 0..ASKS {
         let Some(one) = engine.answered(&call, ONE_ANSWER).await else { continue };
         // The session is over: an answer to nobody has no pair, and says nothing of whether there is one.

@@ -28,6 +28,7 @@ mod tests;
 
 #[allow(unused_imports)]
 pub use conversion::*;
+pub(in crate::lyrics) use client::lrclib_client;
 pub(in crate::lyrics) use normalizer::likeliest_name;
 #[cfg(test)]
 pub(in crate::lyrics) use normalizer::names_for_test;

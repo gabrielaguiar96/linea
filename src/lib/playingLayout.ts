@@ -1,6 +1,6 @@
 // Where the playing screen puts its pieces: the lyrics' rectangle between the top bar and the bottom
 // block, and the block itself. One rule, from the look's numbers (`look.ts`).
-import { BOTTOM_BLOCK, LYRICS, STACK_META, TOP_BAR, bottomBlockHeight } from "./look";
+import { BOTTOM_BLOCK, LYRICS, SEARCH, STACK_META, TOP_BAR, bottomBlockHeight } from "./look";
 import { SYNC_PILL_BAND } from "./syncPill";
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -142,8 +142,8 @@ const WIDE = {
 } as const;
 
 /**
- * The least width of a list (the search, the queue) beside the cover: its rows are then 264 px, where a title
- * keeps 140 beside the 56 px picture and the ＋.
+ * The least width of a list (the search, the queue) beside the cover: its rows are then 276 px, where a title
+ * keeps 152 beside the 56 px picture and the ＋.
  */
 export const WIDE_LIST_MIN = 288;
 /** What a list keeps from the window's edge and from the cover when it takes more than the lyrics' room. */
@@ -151,10 +151,12 @@ const WIDE_LIST_EDGE = 14;
 const WIDE_LIST_COVER = 16;
 
 /**
- * Where the search or the queue goes side by side: the lyrics' rectangle, widened to `WIDE_LIST_MIN` in the
- * narrow windows (640 to about 680 px), first toward the window's edge, then toward the cover.
+ * Where the search or the queue goes side by side: the lyrics' rectangle and, at its left, what a list keeps from its own
+ * (`SEARCH.fieldInsetX`), so that a field, a picture and a heading start where a line of the lyrics does; widened to
+ * `WIDE_LIST_MIN` in the narrow windows (640 to about 680 px), first toward the window's edge, then toward the cover.
  */
-export function wideList(cover: { x: number; size: number }, lyrics: Rect, width: number): Rect {
+export function wideList(cover: { x: number; size: number }, words: Rect, width: number): Rect {
+  const lyrics = { ...words, x: words.x - SEARCH.fieldInsetX, width: words.width + SEARCH.fieldInsetX };
   const short = WIDE_LIST_MIN - lyrics.width;
   if (short <= 0) return lyrics;
   const right = Math.min(short, Math.max(0, width - WIDE_LIST_EDGE - (lyrics.x + lyrics.width)));

@@ -294,10 +294,34 @@ describe("its server", () => {
     expect(await songs("PLnot-a-list")).toBeUndefined();
   });
 
+  test("a_rating_is_the_accounts_and_of_one_video_and_a_refused_change_is_not_made", async () => {
+    await open({ cookie });
+    await Bun.sleep(700); // past its first moments
+    const rated = async (videoId: string, headers = { cookie }) => {
+      const answer = await (await post("/youtubei/v1/next", { videoId }, headers)).json();
+      return answer.playerOverlays.playerOverlayRenderer.actions[0].likeButtonRenderer;
+    };
+    const rate = (what: string, headers: Record<string, string> = { cookie }) => post(`/youtubei/v1/like/${what}`, { target: { videoId: "lineasong02" } }, headers).then((r) => r.json());
+    expect(await rated("lineasong02")).toMatchObject({ target: { videoId: "lineasong02" }, likeStatus: "INDIFFERENT", likesAllowed: true });
+    expect((await rate("dislike")).responseContext).toBeDefined();
+    expect((await rated("lineasong02")).likeStatus).toBe("DISLIKE");
+    expect((await rated("lineasong01")).likeStatus).toBe("INDIFFERENT");
+    expect((await rated("lineasong02", {} as { cookie: string })).likeStatus).toBe("INDIFFERENT");
+    expect((await rate("like", {})).error.code).toBe(401);
+    fake.options.rateRefused = true;
+    expect((await rate("like")).error.code).toBe(400);
+    fake.options.rateRefused = false;
+    expect(fake.ratings.get("lineasong02")).toBe("DISLIKE");
+    await rate("removelike");
+    expect(fake.ratings.size).toBe(0);
+  });
+
   test("consent_and_sign_in_are_on_another_origin_and_come_back_with_a_cookie", async () => {
     fake.options.needsConsent = true;
     const asked = await fetch(fake.url, { redirect: "manual" });
+    const inside = await fetch(fake.url, { redirect: "manual", headers: { cookie } });
     fake.options.needsConsent = false;
+    expect(inside.status).toBe(200); // who has an account is not asked
     expect(asked.headers.get("location")).toBe(`${fake.url.replace("127.0.0.1", "localhost")}/consent`);
     for (const [path, name] of [["consent", "fake-consent=1"], ["signin", "fake-account=1"]]) {
       expect(await (await fetch(`${fake.url}/${path}`)).text()).toContain("<form");
@@ -305,8 +329,10 @@ describe("its server", () => {
       const back = await fetch(done.headers.get("location")!, { redirect: "manual" });
       expect(back.headers.get("set-cookie")).toStartWith(name);
       expect(new URL(back.headers.get("location")!, fake.url).href).toBe(`${fake.url}/`);
-      expect(new URL(back.url).origin === fake.url).toBe(path === "consent"); // the account's cookie comes from a site of its own
+      expect(new URL(back.url).origin).not.toBe(fake.url); // the cookie comes from a site of its own
     }
+    for (const answer of ["yes", "no"]) await fetch(`${fake.url}/consent`, { method: "POST", body: new URLSearchParams({ answer }), redirect: "manual" });
+    expect(fake.answered()).toEqual(["nothing", "yes", "no"]);
     fake.expire();
     expect(await open({ cookie })).toContain('"signedIn":false');
     await fetch(`${fake.url}/signin`, { method: "POST" });

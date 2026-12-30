@@ -31,11 +31,12 @@ const LONGEST_MS: u64 = 3_600_000;
 const SHORTEST_MS: u64 = 1_000;
 
 /// How long lyrics that were found wait, at most, for the other answers under the same names: they were all asked at once.
-/// Lyrics that came late wait less, or nothing ([`LATEST`]).
-const OTHER_WAIT: Duration = Duration::from_millis(500);
+/// Lyrics that came late wait less, or nothing ([`LATEST`]). The search comes 300 to 400 ms after the names on a good day (2026-12-29),
+/// and without it NetEase is waited for (`super::super::resolve`), which takes longer than this.
+const OTHER_WAIT: Duration = Duration::from_millis(1_000);
 
 /// Since the first question, the last moment for lyrics that were found to wait for anything: past [`PROVIDER_BUDGET`] they are lost.
-const LATEST: Duration = PROVIDER_BUDGET.saturating_sub(OTHER_WAIT);
+const LATEST: Duration = PROVIDER_BUDGET.saturating_sub(Duration::from_millis(500));
 
 /// Two lines that start this near do so at the same time.
 const SAME_TIME_MS: u64 = 1_000;
@@ -443,7 +444,7 @@ mod tests {
         assert_eq!(told(300, 100, song()).await, (Some(198_000), true, 300));
         assert_eq!(told(300, 600, song()).await, (Some(198_000), true, 600));
         assert_eq!(told(300, 600, Ok(None)).await, (Some(217_000), true, 600));
-        assert_eq!(told(300, 5_000, song()).await, (Some(217_000), false, 800));
+        assert_eq!(told(300, 5_000, song()).await, (Some(217_000), false, 1_300));
         assert_eq!(told(2_200, 5_000, song()).await, (Some(217_000), false, 2_300));
         assert_eq!(told(2_700, 5_000, song()).await, (Some(217_000), false, 2_700));
         let error = serde_json::from_str::<i64>("").unwrap_err();
@@ -488,7 +489,7 @@ mod tests {
     async fn another_script_on_its_way_is_waited_for_a_little() {
         let reads = || LrcLibLyricsResponse { synced_lyrics: None, plain_lyrics: Some("umi made aruita".into()), ..kept(1, 217.0) };
         let sung = || LrcLibLyricsResponse { synced_lyrics: None, plain_lyrics: Some("海まで歩いた道".into()), ..kept(2, 198.0) };
-        for (then, answer, disputed, ms) in [(300, Some(sung()), (true, true), 300), (300, None, (false, true), 300), (300, Some(reads()), (false, true), 300), (5_000, Some(sung()), (false, false), 600)] {
+        for (then, answer, disputed, ms) in [(300, Some(sung()), (true, true), 300), (300, None, (false, true), 300), (300, Some(reads()), (false, true), 300), (5_000, Some(sung()), (false, false), 1_100)] {
             let started = Instant::now();
             let mut round = Round::new(vec![after(100, Ok(Some(reads()))), after(then, Ok(answer))]);
             let found = round.first(&mut None, &mut false).await.unwrap();
