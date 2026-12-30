@@ -173,8 +173,8 @@ fn goes(url: &Url, origin: &str) -> Goes {
 
 /// Whether the sheet lets it go there, and what that says of the sheet. Only where its page goes says anything: a frame in it is
 /// the page's own business, whatever site it is of. `is_page`: whether the page itself goes, `None` where the system does not
-/// say. There the page is let go to another site, and told by its own address as it sets off (`linux::watch_loads`): of one
-/// refused there would be no telling whose it was.
+/// say. There the page is let go to another site, and told by its own address once the system vouches for it
+/// (`linux::watch_loads`): of one refused there would be no telling whose it was.
 fn answer(goes: Goes, is_page: Option<bool>) -> (bool, Option<Happens>) {
     match (goes, is_page) {
         (Goes::There, _) | (Goes::Through | Goes::Elsewhere, Some(false)) | (Goes::Elsewhere, None) => (true, None),
@@ -549,13 +549,18 @@ mod linux {
     }
 
     /// WebKitGTK says a load failed right before it says it is over. One cut short by the next never says it is over, so
-    /// a load that starts forgets it. All of this is of the page itself, never of a frame: `lets` is asked for its own address
-    /// as it sets off, again wherever its server sends it on to, before anything of it is drawn.
+    /// a load that starts forgets it. All of this is of the page itself, never of a frame.
+    ///
+    /// `lets` is asked for the page's own address wherever WebKitGTK vouches for it: where its server sends it on to, where it
+    /// came, and where it failed. Not as it starts: of a load the page began by itself, `uri` is still the address before it
+    /// (`isActiveURIChangeBlocked` in WebKitWebView.cpp).
     pub fn watch_loads(sheet: &Webview, says: impl Fn(Happens) + Clone + Send + 'static, lets: impl Fn(&Url) -> bool + Send + 'static) -> tauri::Result<()> {
         sheet.with_webview(move |webview| {
             let view = webview.inner();
             let failed = Rc::new(Cell::new(false));
             let (fails, came) = (failed.clone(), says.clone());
+            let lets = Rc::new(lets);
+            let lets_fail = lets.clone();
             view.connect_load_changed(move |view, event| {
                 if event == LoadEvent::Finished {
                     if !failed.get() {
@@ -565,6 +570,7 @@ mod linux {
                 }
                 if event == LoadEvent::Started {
                     failed.set(false);
+                    return;
                 }
                 let address = view.uri().and_then(|address| Url::parse(&address).ok());
                 if address.is_some_and(|address| !lets(&address)) {
@@ -572,9 +578,10 @@ mod linux {
                     view.stop_loading();
                 }
             });
-            view.connect_load_failed(move |_, _, _, error| {
+            view.connect_load_failed(move |_, _, address, error| {
                 fails.set(true);
-                if !was_cut(error) {
+                // A company's site that does not answer, as inside its own network alone, is a company's all the same.
+                if !was_cut(error) && Url::parse(address).ok().is_none_or(|address| lets_fail(&address)) {
                     says(Happens::Loaded(false));
                 }
                 // WebKit's own page of the error is not for the person.

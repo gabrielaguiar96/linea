@@ -479,16 +479,20 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test("an_account_that_signs_in_on_its_companys_site_is_told_so_and_another_one_can_be_used", async () => {
     if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
     await sheetOpens();
-    // Straight there, and through a page of its own site that sends it on.
-    await goes(ELSEWHERE);
-    await until("told so", async () => (await signIn()) === "company", 10_000);
-    await ctlOk("click", "[data-action=signInRetry]");
-    await until("Google's page again", async () => (await signIn()) === "open");
+    // Straight there, to a site that answers and to one that does not, and through a page of its own site that sends it on.
+    for (const site of [ytmusic.company, ELSEWHERE]) {
+      await goes(site);
+      await until("told so", async () => (await signIn()) === "company", 10_000);
+      await ctlOk("click", "[data-action=signInRetry]");
+      await until("Google's page again", async () => (await signIn()) === "open");
+    }
+    // Linux alone lets it get there before it is told: without it, that way was not tried.
+    if (process.platform === "linux") expect(ytmusic.companySeen()).toBeGreaterThan(0);
     await goes("/signin/away");
     await until("told so", async () => (await signIn()) === "company", 10_000);
     expect([await says("companyAccount"), await says("companyAccountWhy")]).toEqual([true, true]);
     await until("nothing of Google's over it", noSheet, 5_000);
-    expect(log()).not.toContain("example.invalid"); // it names whose company it is
+    expect(log()).not.toMatch(/example\.invalid|company\.localhost/); // it names whose company it is
     shoot("sheet-company");
     // From the start, with nothing of that account's.
     await ctlOk("click", "[data-action=signInRetry]");
@@ -498,8 +502,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("closed", async () => (await signIn()) === "closed");
   }, 60_000);
 
-  /** A frame of another site in the sheet's page, once it is there. */
-  const framed = () => ctlOk("player", "sheet", `(document.body.append(Object.assign(document.createElement("iframe"), { src: ${JSON.stringify(ELSEWHERE)} })), '')`);
+  /** Frames of other sites in the sheet's page, once it is there: one that answers and one that does not. */
+  const framed = () => ctlOk("player", "sheet", `(document.body.append(...${JSON.stringify([ytmusic.company, ELSEWHERE])}.map((src) => Object.assign(document.createElement("iframe"), { src }))), '')`);
 
   test("a_frame_of_another_site_in_googles_page_is_no_companys_account", async () => {
     if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
