@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME_SIZE } from "../../src/home/home";
+import { type Blurred, type CoverPicture, blurredCover } from "../../src/lib/blurred";
+import { BACKDROP } from "../../src/lib/look";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
@@ -126,20 +128,28 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the song's screen", async () => (await surface()) === "column");
   }, 120_000);
 
-  /** The background's covers, the last on top, and the one at `of`: the size each came at, and its colours at the top and at the foot, which tell one cover from another. */
-  const covers = async (of: string) =>
-    JSON.parse(
+  /** How far each of the background's covers, the last on top, is from the one at `of` as the window draws it, blurred: the
+   *  mean over the picture, in levels of 255. `null` for a layer with none yet. */
+  const covers = async (of: string) => {
+    const { behind, cover } = JSON.parse(
       await evaluate(`JSON.stringify((() => {
-        const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-        const at = (img, y) => { ink.drawImage(img, 0, y, 1, 1, 0, 0, 1, 1); return [...ink.getImageData(0, 0, 1, 1).data].join(); };
-        const told = (img) => img && img.complete && img.naturalWidth > 0 ? { side: img.naturalWidth, looks: at(img, 0) + ' ' + at(img, img.naturalHeight - 1) } : null;
-        return { behind: [...document.querySelectorAll('[data-home-backdrop] img')].map(told), of: told(document.querySelector(${JSON.stringify(of)})) };
+        const read = (canvas) => ({ cols: canvas.width, rows: canvas.height, data: [...canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data] });
+        const whole = (img) => { const ink = document.createElement('canvas'); [ink.width, ink.height] = [48, 48]; ink.getContext('2d').drawImage(img, 0, 0, 48, 48); return { ...read(ink), width: img.naturalWidth, height: img.naturalHeight }; };
+        const img = document.querySelector(${JSON.stringify(of)});
+        const layers = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const art = layer.querySelector('canvas'); return art && { ...read(art), across: art.offsetWidth, down: art.offsetHeight }; });
+        return { behind: layers, cover: img && img.complete && img.naturalWidth > 0 ? whole(img) : null };
       })())`),
-    ) as { behind: ({ side: number; looks: string } | null)[]; of: { side: number; looks: string } | null };
-  /** The background is one cover, and it is the one at `of`: at the size it was asked for, which a card made bigger or smaller since may not have. */
+    ) as { behind: (Blurred & { across: number; down: number } | null)[]; cover: CoverPicture | null };
+    return behind.map((layer) => {
+      if (layer === null || cover === null) return null;
+      const wanted = blurredCover(cover, layer.across, layer.down, BACKDROP).data;
+      return wanted.length !== layer.data.length ? null : wanted.reduce((sum, value, i) => sum + Math.abs(value - layer.data[i]), 0) / wanted.length;
+    });
+  };
+  /** The background is one cover, and it is the one at `of`. */
   const behind = async (of: string) => {
     const seen = await covers(of);
-    return seen.behind.length === 1 && seen.of !== null && seen.behind[0]?.looks === seen.of.looks;
+    return seen.length === 1 && seen[0] !== null && seen[0] < 3;
   };
   const FIRST = "[data-home] section .card__cover img";
 
@@ -159,7 +169,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     console.log(`MEASURE motion ${process.platform}: the machine asks for ${await preferMotion(evaluate, "full")}`);
     // Every frame from here on: how much there is of each background, and which cover it is.
     await evaluate(`(() => { const covers = []; const seen = window.__behind = []; const look = () => {
-      const now = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const src = layer.querySelector('img')?.src; if (src && !covers.includes(src)) covers.push(src); return [src ? covers.indexOf(src) : -1, Number(getComputedStyle(layer).opacity)]; });
+      const now = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const src = layer.querySelector('canvas')?.toDataURL(); if (src && !covers.includes(src)) covers.push(src); return [src ? covers.indexOf(src) : -1, Number(getComputedStyle(layer).opacity)]; });
       if (document.querySelector('[data-home-backdrop]') && JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now); requestAnimationFrame(look); }; look(); return ''; })()`);
     const seen = async () => JSON.parse(await evaluate("JSON.stringify(window.__behind)")) as [cover: number, opacity: number][][];
     // A card under the pointer, or with the keyboard on it, is not the background's.
@@ -762,7 +772,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test("signed_out_the_accounts_cover_is_not_left_behind_the_empty_home", async () => {
     await nobody();
     await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
-    const covers = async () => Number(await evaluate("String(document.querySelectorAll('[data-home-backdrop] img').length)"));
+    const covers = async () => Number(await evaluate("String(document.querySelectorAll('[data-home-backdrop] canvas').length)"));
     await until("a cover behind", async () => (await surface()) === "home" && (await covers()) > 0);
     ytmusic.options.documentMs = 8_000; // the next Home takes a while
     try {
