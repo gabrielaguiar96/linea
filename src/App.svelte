@@ -168,7 +168,7 @@
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
   /** On the way to Home or back: both are drawn, Home under the pieces of the song's screen (`Playing`). */
-  let passing = $state(false);
+  let passes = $state(false);
   /** Home's size as the window left it. */
   let homeLeft = $state.raw<Size | null>(null);
   /** The mark is over the window: the first opening's beginning. `sooner`: a song plays already, and is under it. */
@@ -196,6 +196,8 @@
         : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, clip: twoShown === "clip", home: atHome }),
   );
 
+  /** Only between Home and a form of the song's: one that ends, or has no lyrics, on the way has a screen of its own at once. */
+  const passing = $derived(passes && (surface === "home" || isPlaying(surface)));
   /** The song's screen as drawn: in one of its forms, or on the way to Home. */
   const drawn = $derived(isPlaying(surface) ? surface : surface === "home" && passing ? "home" : null);
   const homeSize = $derived(surface === "home" ? size : (homeLeft ?? size));
@@ -406,7 +408,7 @@
     const landed = await windowNow().catch(() => null);
     if (mine !== turn) return;
     size = landed?.size ?? has;
-    passing = false;
+    passes = false;
     hear();
   }
 
@@ -437,7 +439,7 @@
     if (!opened || hidden || ink !== null || calm()) return straight(to, mutate);
     if (atHome) {
       // The song's screen comes over Home, with its pieces where Home has them.
-      [homeLeft, passing] = [{ ...size }, true];
+      [homeLeft, passes] = [{ ...size }, true];
       flushSync();
     }
     const from = screen;
@@ -458,7 +460,7 @@
     from.depart();
     size = to;
     mutate();
-    if (atHome) passing = true;
+    if (atHome) passes = true;
     flushSync();
     if (screen !== from) return landOn(to, mine);
     await from.arrive({ ...way, framed }, () => inWindow(() => landOn(to, mine)));
@@ -468,7 +470,7 @@
     const mine = ++turn;
     still = false;
     screen?.rest();
-    passing = false;
+    passes = false;
     size = to;
     mutate();
     return landOn(to, mine, true);
@@ -745,7 +747,7 @@
   function stop() {
     turn++;
     screen?.rest();
-    passing = false;
+    passes = false;
     hear();
   }
 

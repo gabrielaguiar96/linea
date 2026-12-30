@@ -157,8 +157,17 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("turned back", async () => (await evaluate("String(window.__turned)")) === "true");
     await until("Home again", atHome);
     await until("whose it is, again", async () => (await account()) === "out", 5_000);
-    await ctlOk("click", "[data-action=backToSong]");
-    await until("the song's screen", leftHome);
+    // The song ends midway: that is a screen of its own from its first frame on, with no Home left in it.
+    await evaluate(`(() => { const seen = window.__ended = { asked: false, own: 0, home: 0 }; document.querySelector("[data-action=backToSong]").click();
+      const step = () => { const now = document.getElementById("linea").dataset.surface;
+        if (now === "idle") seen[document.querySelector("[data-home]") ? "home" : "own"]++;
+        else if (now === "column" && !seen.asked && document.querySelector("[data-form-moving]")) { seen.asked = true; window.__TAURI_INTERNALS__.invoke("player_queue", { op: { op: "clear" } }); }
+        if (seen.own < 20) requestAnimationFrame(step); }; step(); return ""; })()`);
+    await until("nothing playing", async () => (JSON.parse(await evaluate("JSON.stringify(window.__ended)")) as { own: number }).own >= 20, 10_000);
+    expect(JSON.parse(await evaluate("JSON.stringify(window.__ended)"))).toEqual({ asked: true, own: 20, home: 0 });
+    await ctlOk("player", "choose", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000", "--song");
+    await plays("lineaplay01");
+    await until("the song's screen", async () => (await leftHome()) && (await surface()) === "column");
     await preferMotion(evaluate, null);
   }, 120_000);
 
