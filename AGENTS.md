@@ -257,7 +257,12 @@ person wrote for the video, only correct their timing.
     Linea never reads a field, a cookie or a page of it, only where it goes: once Google sends it on to YouTube Music the
     sheet closes and the page opens anew, and the page says whether there is an account. Signing out (Home's menu, the
     tray) stops the music and takes what Google's and YouTube's sites left in that store (`ytmusic/forget.rs`), and the kept
-    Home with it. The log never has the account, a title of Home or an address with its query.
+    Home with it. The log never has the account, a title of Home or an address with its query. An account that signs in on its
+    company's own site (Okta, Azure) is refused there, and the sheet says so.
+  - YouTube's question of consent (the European Union, with no account) is put to the person in that same sheet, never answered
+    for them. It opens by itself only for who asked for what YouTube Music alone gives (`Effect::Consent`: a song wanted playing, a
+    list, Home's button). Elsewhere the screen says there is a question, with "Answer". Answered, yes or no, the page opens anew
+    and the song that waited plays.
   - A song and its clip are one item of the queue (`QueueItem::pair`), and YouTube Music gives them together to accounts
     alone. The player says which songs lack theirs (`take_pairs_request`) and the page asks with its session
     (`ytmusic/pairs.rs`); with no account nothing is asked. A clip that comes late never changes what plays: only the press
@@ -270,6 +275,15 @@ person wrote for the video, only correct their timing.
     two, the song stays alone; a clip finds its song by the same
     rule. It is asked for the current song and the 3 after it, one at a time, once each, never while a song is on its way; no
     answer is not "there is none", and is asked again later.
+  - What the account thinks of the song that plays (`PlayerState::rating`: none, liked, disliked; absent with no account, or not known yet) is of the
+    recording that plays, since YouTube Music keeps it by `videoId` and a song and its clip have each their own. The page asks for it
+    once each time a song comes to play, and makes the change with its session (`ytmusic/rating.rs`). `player_rate` shows a press at
+    once and takes it back if YouTube Music refuses it, and never tries again by itself. The two buttons (`src/lib/Rating.svelte`) are there
+    while `PlayerState::rates` says so, which no change of song makes blink: an account, and a song that takes a rating.
+  - A song disliked as it plays leaves in 2 s for the next one, if there is one (`PlayerState::leaving_to`), which waits paused
+    if this one was. `Inner::leaves_to` alone says whether it still leaves: not once the dislike is taken back, by whoever it is. Its sound goes
+    down by a factor of the page's own (`fade` in `page.js`), never by the volume, which stays what it was in the state, in `queue.json`
+    and in what the page is told: nothing has to be put back, and a page with nobody to end its fade ends it by itself.
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **The volume is of whoever plays, by one fixed table** (`NowPlayingSource::volume`): Linea's own player on the three systems, and
@@ -322,7 +336,7 @@ person wrote for the video, only correct their timing.
   only what is an image), `crates/linea-core/src/artwork/data_url.rs`. A control build logs to stderr (`src-tauri/src/log.rs`: the track's pipeline
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
-  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | sheet | look | crash | audio`,
+  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | rate | page | sheet | look | crash | audio`,
   `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`; `volume N` is what the window's speaker asks for, and
   `fake --volume N [--asks allow|deny]` gives the fake player one (with `--asks`, one the person is yet to be asked about). `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
@@ -358,7 +372,8 @@ person wrote for the video, only correct their timing.
   the screen (`crates/linea-core/src/browser/`). The system's source owns the clock and the buttons, and without the extension
   all goes on as before. A tab is the track's when its page's own `mediaSession` names, raw, are the ones the system shows.
 - **It reaches the app through the bridge** (`src-tauri/src/bridge/`), `http://127.0.0.1:17931`, always on: `POST /v1/report`
-  and `POST /v1/preferences`, no more. Only the extension's own origin is answered (`EXTENSION_ORIGINS`; the manifest's `key`
+  and `POST /v1/preferences`, no more. While another program has the port, that same one is asked for every 3 s (`AGAIN`), never
+  another, and the extension's page says so when what answers is not Linea. Only the extension's own origin is answered (`EXTENSION_ORIGINS`; the manifest's `key`
   gives the id), the `Host` is checked, the body is JSON of 16 KB at most, and an answer never has lyrics, a title or the app's
   state. A web page cannot get past that. A program that runs as the person can forge an origin, and is out of the
   model: it can already read all that Linea keeps, and all it would gain is to say where a video is.
@@ -431,8 +446,9 @@ person wrote for the video, only correct their timing.
   Mac's), `tile.svg` (with no margins: the other systems' and the browsers' small ones) and `menu-bar.svg` (the shape alone).
   `sh scripts/release/make-icons.sh` writes all the others from them, the extension's too.
 - **Updates** (`src-tauri/src/update/`, `app_exit.rs`): found and downloaded by themselves, installed only as the app ends, by
-  the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. The window says it on the Home of
-  Linux alone (`notice.rs`): what is only told, and what waits where no tray can end the app. Every way out of the app goes
+  the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. The window says it on the Home
+  (`notice.rs`): what is only told, on Linux, and what waits wherever the end of the session installs nothing (Windows and Linux).
+  There the package stays on the disk, and the next run takes it by its signature, with no download. Every way out of the app goes
   through `app_exit`, and the ports only one app can have are left before the next one is opened (`port.rs`). A config with no `plugins.updater` looks for nothing. Control builds look only at
   `LINEA_UPDATER_URL`, with `LINEA_UPDATER_POLICY=self|notify`; both are needed. `linea-ctl update [check | restart |
   open]`, `quit [--as-system]` and `wait --update STATUS` drive it. End to end, with two real packages:
@@ -442,6 +458,12 @@ person wrote for the video, only correct their timing.
     sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"
   ```
   On macOS and Windows it installs the app and writes to the session's environment: CI machines only.
+- **With no tray** (`tray_shown`, asked anew each time; GNOME has none by itself) the window's X quits Linea, and Home's "…" menu
+  has the tray's items that are nowhere else (`window.rs`: `close_window`, `app_menu`, and `press`, the one place that says what
+  an item of either menu does). A run under Xvfb has none: `window --hide` hides there, and a click on the X ends the app.
+- **The log a person can send** (`src-tauri/src/log_file.rs`): `logs/linea.log` in the cache, two files of 256 KB at most, in
+  every build. Nothing of what plays nor of who listens goes in: a field that is text is left out unless it is in `WORDS`, and
+  what an error says is cleaned. Never put a title, an id or a name in a log's message itself.
 - **Keys**: the public half of the owner's updater key is in `tauri.conf.json`, and `release-config.test.ts` holds it there
   (`OWNER_KEY`): with another one, no installed Linea could take a new version. The private one and its password are the
   repository's secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which only `release.yml` reads;
@@ -494,11 +516,16 @@ person wrote for the video, only correct their timing.
 One model and one runtime, everywhere (decided 2026-12-07):
 - **Model:** Cohere Transcribe 2 Nano, GGUF Q8 (`cohere-transcribe-2-nano-q8_0.gguf`, 504 MB, Apache-2.0),
   revision and sha256 pinned in `crates/linea-sync/src/asr/provision.rs`. Downloaded on first use to
-  `$LINEA_CACHE_DIR/models`, never shipped in the installer.
+  `$LINEA_CACHE_DIR/models`, never shipped in the installer. No download fills the disk: each looks first at the room there is
+  for it and for what comes after it, and one that meets a full disk leaves nothing behind. The person is told (`no-space`), and the next song looks again.
 - **Runtime:** CrispASR v0.8.57 (MIT), a local server, started by the first session that needs it. It rests after 5 min
   with no session, unless the track that plays is in its last minute (`asr/rest.rs`), and the next session starts it again. Linux and Windows use the pinned release
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
+- **Vulkan is for a card that proved it works**, never one that is only listed: the Vulkan build loads the model and transcribes a
+  second of audio (`crisp::prove`), and by that alone `choose_backend` decides, in `models/backend.json`. The choice stands until the
+  card, its driver or the engine change (`machine`). A card that failed for something that passes, such as another program holding its memory, stays
+  out until then.
 - **The sync tries again by itself** while the track plays, never paused, when what failed may pass (`playback/sync.rs`, `Tries`): the
   search, the download or the model's download after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes, each with its
   own count. Nothing asks the person to.

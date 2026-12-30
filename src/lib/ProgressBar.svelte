@@ -174,8 +174,6 @@
     cursor: default;
   }
   .progress__band.is-seekable:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
     border-radius: 4px;
   }
   .progress__track {

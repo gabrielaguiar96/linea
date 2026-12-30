@@ -69,7 +69,9 @@ const CLOCK = `(() => {
       aux: [...line.querySelectorAll("[data-aux]")].map((e) => ({ seen: seen(e), cut: e.querySelectorAll(".row").length, rows: rows(e) })),
     }));
     const bar = [...document.querySelectorAll(".bar-line")].map((e) => ({ seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
-    return { moving: document.querySelector("[data-form-moving]") !== null, size: [playing.width, playing.height], lines, bar };
+    const hands = [...document.querySelectorAll("[data-rate]")].map((e) => ({ name: e.dataset.rate, seen: seen(e), box: box(e.querySelector("g").getBoundingClientRect()) }));
+    const words = [...document.querySelectorAll(".text")].map((e) => ({ seen: seen(e), box: box(e.getBoundingClientRect()) }));
+    return { hands, words, moving: document.querySelector("[data-form-moving]") !== null, size: [playing.width, playing.height], lines, bar };
   };
 })()`;
 
@@ -89,6 +91,9 @@ interface Frame {
   moving: boolean;
   size: [number, number];
   lines: Line[];
+  /** Like and dislike, and the title and the artist. */
+  hands: { name: string; seen: number; box: Rect }[];
+  words: { seen: number; box: Rect }[];
   bar: { seen: number; rows: Row[]; dots: Rect[] }[];
 }
 
@@ -182,6 +187,7 @@ function faults(frames: Frame[], turned: boolean): string[] {
       line.dots.forEach((dots) => put(`${line.id} dots`, dots, line.seen));
       line.aux.forEach((aux, k) => aux.rows.forEach((row, n) => put(`${line.id} aux ${k} row ${n}`, row, row[4])));
     }
+    for (const hand of frame.hands) put(hand.name, hand.box, hand.seen);
     frame.bar.forEach((line, k) => [...line.rows, ...line.dots].forEach((box) => put(line.dots.length > 0 ? "bar dots" : `bar ${frame.bar.length - k}`, box, line.seen)));
     return all;
   };
@@ -213,6 +219,11 @@ function faults(frames: Frame[], turned: boolean): string[] {
         if (jump > gathers(name)) say(`${name} jumps`, `frame ${n}: ${jump.toFixed(1)}, ${JSON.stringify([two.at, one.at, here.get(name)!.at])}`);
       }
     }
+    // Like and dislike are there all the way, and no text is under them.
+    if (frame.hands.length !== 2 || frame.hands.some((hand) => hand.seen < 0.99)) say("like and dislike go", `frame ${n}: ${JSON.stringify(frame.hands)}`);
+    for (const { name, box: [x, y, width, height] } of frame.hands)
+      for (const word of [...frame.words, ...frame.bar.flatMap((line) => line.rows.map((row) => ({ seen: line.seen, box: row })))])
+        if (word.seen > 0.05 && word.box[0] < x + width && word.box[0] + word.box[2] > x && word.box[1] < y + height && word.box[1] + word.box[3] > y) say(`${name} is over a text`, `frame ${n}: ${JSON.stringify([[x, y, width, height], word])}`);
     // Nothing is there at once, nor gone, whatever it was (the last frame is a while after the one before it).
     if (n > 0 && n < frames.length - 1)
       for (const name of new Set([...here.keys(), ...before[n - 1].keys()])) {

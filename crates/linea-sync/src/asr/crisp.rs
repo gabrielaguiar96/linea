@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use super::system::check_windows_runtime;
 use super::{AsrError, Transcriber};
 use crate::align::Word;
+use crate::audio::{wav_bytes, Pcm16k};
 
 /// How long a start may take until `/health` answers. The model loads in ~3–12 s (Vulkan, CPU, first
 /// Metal run on an M-series Mac); the first Metal run on a small CI VM compiles shaders for longer.
@@ -30,17 +31,22 @@ const TAIL_LINES: usize = 40;
 /// How long the log of a process that exited may take to reach its end.
 const TAIL_SETTLE: Duration = Duration::from_secs(1);
 
-/// The last lines of the server's stderr, and whether it has been read to its end.
-#[derive(Clone, Default)]
+/// The last lines (`keep` at most) of the server's stderr, and whether it has been read to its end.
+#[derive(Clone)]
 struct Tail {
+    keep: usize,
     lines: Arc<Mutex<VecDeque<String>>>,
     ended: Arc<AtomicBool>,
 }
 
 impl Tail {
+    fn keeping(keep: usize) -> Self {
+        Self { keep, lines: Arc::default(), ended: Arc::default() }
+    }
+
     fn push(&self, line: String) {
         let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
-        if lines.len() == TAIL_LINES {
+        if lines.len() == self.keep {
             lines.pop_front();
         }
         lines.push_back(line);
@@ -126,10 +132,10 @@ impl Drop for Running {
 }
 
 impl Running {
-    fn spawn(bin: &Path, model: &Path, room: tokio::sync::OwnedMutexGuard<()>) -> Result<Self, AsrError> {
+    fn spawn(bin: &Path, model: &Path, room: tokio::sync::OwnedMutexGuard<()>, log_lines: usize) -> Result<Self, AsrError> {
         let port = free_port()?;
         let mut process = spawn_guarded(&mut server_command(bin, model, port), Stdio::null(), Stdio::piped())?;
-        let tail = Tail::default();
+        let tail = Tail::keeping(log_lines);
         if let Some(stderr) = process.take_stderr() {
             let (lines, ended) = (tail.clone(), tail.ended.clone());
             drain_lines(stderr, move |line| lines.push(line), move || ended.store(true, Ordering::SeqCst));
@@ -141,10 +147,10 @@ impl Running {
         self.process.as_mut().is_none_or(|(process, _)| !matches!(process.try_wait(), Ok(None)))
     }
 
-    /// Poll `/health` until it answers 200 (the model is loaded), the process exits, or 90 s pass.
-    async fn wait_healthy(&mut self, client: &reqwest::Client) -> Result<(), AsrError> {
+    /// Poll `/health` until it answers 200 (the model is loaded), the process exits, or `wait` passes.
+    async fn wait_healthy(&mut self, client: &reqwest::Client, wait: Duration) -> Result<(), AsrError> {
         let url = format!("http://127.0.0.1:{}/health", self.port);
-        let deadline = Instant::now() + HEALTH_WAIT;
+        let deadline = Instant::now() + wait;
         loop {
             if self.exited() {
                 return Err(AsrError::Start(format!("it exited: {}", self.tail.final_text().await)));
@@ -154,17 +160,22 @@ impl Running {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err(AsrError::Start(format!("not ready after {HEALTH_WAIT:?}: {}", self.tail.text())));
+                return Err(AsrError::Start(format!("not ready after {wait:?}: {}", self.tail.text())));
             }
             tokio::time::sleep(HEALTH_POLL).await;
         }
     }
 }
 
+/// Local only: never through a proxy from the environment.
+fn local_client() -> Result<reqwest::Client, AsrError> {
+    reqwest::Client::builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))
+}
+
 /// Starts a server once the one before it is gone.
 async fn launch(bin: &Path, model: &Path, client: &reqwest::Client, room: &Room) -> Result<Running, AsrError> {
-    let mut running = Running::spawn(bin, model, room.clone().lock_owned().await)?;
-    running.wait_healthy(client).await?;
+    let mut running = Running::spawn(bin, model, room.clone().lock_owned().await, TAIL_LINES)?;
+    running.wait_healthy(client, HEALTH_WAIT).await?;
     Ok(running)
 }
 
@@ -214,8 +225,7 @@ impl CrispServer {
     /// the same check before downloading anything, this one serves the callers that start it directly.
     pub async fn start(bin: PathBuf, model: PathBuf) -> Result<Self, AsrError> {
         check_windows_runtime()?;
-        // Local only: never through a proxy from the environment.
-        let client = reqwest::Client::builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))?;
+        let client = local_client()?;
         let room = Room::default();
         let running = launch(&bin, &model, &client, &room).await?;
         let state = State { running: Some(running), backoff: Backoff::default() };
@@ -370,44 +380,38 @@ async fn request(client: &reqwest::Client, port: u16, wav: Vec<u8>, language: &s
         .collect())
 }
 
-/// The startup log (stderr) of `bin`, read until it listens or exits; then it is stopped, as it is when the caller goes.
-/// A process that starts and then exits still gives its log (a Vulkan build without a loader or a
-/// device ends at once). A program that cannot be started at all is an error, and so is one that has done neither in
-/// `wait`: a log cut short tells nothing of the devices.
-pub(crate) async fn startup_log(bin: &Path, model: &Path, wait: Duration) -> Result<String, AsrError> {
-    check_windows_runtime()?;
-    let process = spawn_guarded(&mut server_command(bin, model, free_port()?), Stdio::null(), Stdio::piped())
-        .map_err(|error| AsrError::Start(format!("cannot start {}: {error}", bin.display())))?;
-    let mut process = Probe(Some(process));
-    let (lines, mut received) = tokio::sync::mpsc::unbounded_channel();
-    if let Some(stderr) = process.0.as_mut().and_then(Guarded::take_stderr) {
-        drain_lines(stderr, move |line| drop(lines.send(line)), || {});
-    }
-    let read = async {
-        let mut log = String::new();
-        while let Some(line) = received.recv().await {
-            log.push_str(&line);
-            log.push('\n');
-            if line.contains("listening on") {
-                break;
-            }
-        }
-        log
-    };
-    let log = tokio::time::timeout(wait, read).await;
-    // Gone before this returns: the server started next loads the same model.
-    let process = process.0.take();
-    let _ = tokio::task::spawn_blocking(move || drop(process)).await;
-    log.map_err(|_| AsrError::Start(format!("the probe is not ready after {wait:?}")))
+/// What the Vulkan build did, started with the model just as the server is.
+pub(crate) struct Proof {
+    /// All it wrote to stderr: its devices are there.
+    pub log: String,
+    /// It loaded the model and answered for a second of audio.
+    pub works: bool,
 }
 
-/// A process started only for its log. Dropped with it, when its caller goes, it is stopped in the background.
-struct Probe(Option<Guarded>);
-
-impl Drop for Probe {
-    fn drop(&mut self) {
-        if let Some(process) = self.0.take() {
-            stop_in_background(process);
+/// Starts `bin` with the model, has it transcribe a second of silence, and stops it, as it is stopped when the caller goes. A device
+/// that is listed proves nothing: its driver may fail to load the model, or to run it. A build that exits, that is not ready in
+/// `wait` (what a start may take, too) or that does not answer does not work. A program that cannot be started at all is an error.
+pub(crate) async fn prove(bin: &Path, model: &Path, wait: Duration) -> Result<Proof, AsrError> {
+    check_windows_runtime()?;
+    let client = local_client()?;
+    let started = Instant::now();
+    let mut running = Running::spawn(bin, model, Room::default().lock_owned().await, usize::MAX)
+        .map_err(|error| AsrError::Start(format!("cannot start {}: {error}", bin.display())))?;
+    let answer = match running.wait_healthy(&client, wait).await {
+        Ok(()) => {
+            let second = wav_bytes(&Pcm16k(vec![0.0; 16_000]), 0, 1_000);
+            request(&client, running.port, second, "en").await.map(drop).map_err(|error| with_causes(&error))
         }
+        Err(error) => Err(error.to_string()),
+    };
+    // Gone before this returns: the server started next loads the same model.
+    let process = running.process.take();
+    let _ = tokio::task::spawn_blocking(move || drop(process)).await;
+    let log = running.tail.final_text().await;
+    let ms = started.elapsed().as_millis() as u64;
+    match &answer {
+        Ok(()) => tracing::info!(at_ms = crate::timeline::at_ms(), ms, "the Vulkan build works here"),
+        Err(why) => tracing::warn!(at_ms = crate::timeline::at_ms(), ms, %why, "the Vulkan build does not work here"),
     }
+    Ok(Proof { log, works: answer.is_ok() })
 }

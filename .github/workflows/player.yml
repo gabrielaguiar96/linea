@@ -199,9 +199,9 @@ jobs:
           sh scripts/headless/run-linux.sh "bun test tests/e2e/ytmusic.e2e.test.ts"
       - name: Linea's Home end-to-end in the background (Xvfb, no audio, fake page and searches)
         if: ${{ matrix.suite == 'home' }}
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: >-
-          LINEA_E2E_HOME=1
+          mkdir -p home-shots && LINEA_E2E_HOME=1 LINEA_HOME_SHOTS="$PWD/home-shots"
           sh scripts/headless/run-linux.sh "bun test tests/e2e/home.e2e.test.ts"
       - name: The opening end-to-end (Xvfb; its own apps)
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'home' }}
@@ -225,6 +225,11 @@ jobs:
         with:
           name: player-linux-shot
           path: player-linux.png
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() && matrix.suite == 'home' }}
+        with:
+          name: home-linux-shots
+          path: home-shots
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
@@ -281,7 +286,7 @@ jobs:
           bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts
       - name: Linea's Home end-to-end (the app's window on the CI machine, fake page and searches)
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'home' }}
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: >-
@@ -353,7 +358,7 @@ jobs:
           bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts
       - name: Linea's Home end-to-end (the app's window on the CI machine, fake page and searches)
         if: ${{ matrix.suite == 'home' }}
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: >-

@@ -18,18 +18,20 @@ type Size = { width: number; height: number };
 
 /**
  * The mini-player's fixed sizes, each its content's (owner, 2026-12-23: 320 × 528 on every screen left the
- * bottom empty): nothing playing, no lyrics, and `open`, the one with room for a panel (the search or the
- * queue) or for the "Try again" pill.
+ * bottom empty): nothing playing, no lyrics, `open`, the one with room for a panel (the search or the
+ * queue), and `stalled`, with room for the "Try again" pill and the drawn air under it (`NO_LYRICS.progressGap`).
  */
 export const COMPACT_SIZES = {
   idle: { width: 320, height: 252 },
   nolyrics: { width: 320, height: 488 },
   open: { width: 320, height: 528 },
+  stalled: { width: 320, height: 539 },
 } as const;
 
-/** The mini-player's size for what it shows: `open` with a panel open, or with lyrics that did not load (`stalled`) on the no-lyrics screen. */
+/** The mini-player's size for what it shows: `stalled` with lyrics that did not load on the no-lyrics screen, whatever is open there; `open` with a panel. */
 export function compactSize(input: { surface: "idle" | "nolyrics"; panelOpen: boolean; stalled: boolean }): Size {
-  if (input.panelOpen || (input.surface === "nolyrics" && input.stalled)) return { ...COMPACT_SIZES.open };
+  if (input.surface === "nolyrics" && input.stalled) return { ...COMPACT_SIZES.stalled };
+  if (input.panelOpen) return { ...COMPACT_SIZES.open };
   return { ...COMPACT_SIZES[input.surface] };
 }
 

@@ -13,11 +13,12 @@ type Update = { current: string; policy: string; status: string; version?: strin
 type State = { positionMs: number | null; browser: { bridge: string }; control: { pid: number; windows: number; openedUrls: string[] } };
 const update = async () => (await ctl("update")) as Update;
 const state = async () => (await ctl("state")) as State;
-/** The pill of the Home (src/home/Invite.svelte), pressed once it says this. On Linux alone: a run there has no tray. */
+/** The pill of the Home (src/home/Invite.svelte), pressed once it says this: a version that waits, on Windows and Linux. */
 const press = async (action: string, text: RegExp) => {
   const said = await until(`the Home's ${action}`, async () => ((await ctl("eval", "document.querySelector('[data-home-invite=update]')?.innerText ?? ''")) as { value: string }).value, 20_000);
   expect(said.replace(/\s+/g, " ")).toMatch(text);
-  await ctl("click", `[data-action=${action}]`);
+  // Once this is answered: on Windows the app is gone as soon as the press is heard, with no answer.
+  await ctl("eval", `setTimeout(() => document.querySelector("[data-action=${action}]").click()), true`);
 };
 const becomes = (status: string) => until(status, async () => { const now = await update(); return now.status === status && now; }, 60_000);
 
@@ -111,12 +112,33 @@ describe.if(process.env.LINEA_E2E_UPDATE === "1")("a new version", () => {
     expect(await state()).toMatchObject({ control: { pid: next }, browser: { bridge: "on" } });
   }, LIMIT);
 
-  test.if(process.platform === "linux")("with_no_tray_the_home_restarts_on_the_new_version", async () => {
+  test.if(process.platform !== "darwin")("the_home_restarts_on_the_new_version", async () => {
     const own = await ready();
     const { pid } = (await state()).control;
     await press("updateRestart", /0\.0\.2/);
     await own.answers(pid);
     expect((await update()).current).toBe("0.0.2");
+  }, LIMIT);
+
+  // A run there has no tray: closing the window ends the app, and the version goes in.
+  test.if(process.platform === "linux")("closing_the_window_with_no_tray_applies_the_update", async () => {
+    const own = await ready();
+    await ctl("click", "[data-action=hideWindow]");
+    await own.gone();
+    await own.launch({ LINEA_UPDATER_POLICY: "self", LINEA_UPDATER_URL: server.url });
+    expect((await update()).current).toBe("0.0.2");
+  }, LIMIT);
+
+  // The browser's extension knows one port (src-tauri/src/bridge/server.rs).
+  test("a_port_that_was_taken_is_the_apps_once_free", async () => {
+    const other = Bun.serve({ port: 17931, hostname: "127.0.0.1", fetch: () => new Response("another program") });
+    try {
+      await installed();
+      expect((await state()).browser.bridge).toBe("port-busy");
+    } finally {
+      await other.stop(true);
+    }
+    await until("the port", async () => (await state()).browser.bridge === "on", 15_000);
   }, LIMIT);
 
   test("a_bad_signature_installs_nothing_and_retries", async () => {
@@ -165,11 +187,19 @@ describe.if(process.env.LINEA_E2E_UPDATE === "1")("a new version", () => {
   }, LIMIT);
 
   // The end of the session, where writing the AppImage could be cut in the middle.
-  test.if(process.platform === "linux")("sigterm_installs_nothing", async () => {
+  test.if(process.platform === "linux")("sigterm_installs_nothing_and_the_next_run_does_not_download_it_again", async () => {
     const own = await ready();
     const before = own.sha256();
     process.kill((await state()).control.pid, "SIGTERM");
     await own.gone();
-    expect([own.exitCode, own.sha256(), own.packages]).toEqual([143, before, []]);
+    expect([own.exitCode, own.sha256(), own.packages.length]).toEqual([143, before, 1]);
+    const asked = server.packages();
+    await own.launch({ LINEA_UPDATER_POLICY: "self", LINEA_UPDATER_URL: server.url });
+    await ctl("update", "check");
+    expect(await becomes("ready")).toMatchObject({ current: "0.0.1", version: "0.0.2" });
+    expect([server.packages(), own.packages.length]).toEqual([asked, 1]);
+    await ctl("quit");
+    await own.gone();
+    expect([own.sha256() === before, own.packages]).toEqual([false, []]);
   }, LIMIT);
 });

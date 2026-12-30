@@ -4,10 +4,12 @@
   import Backdrop from "./Backdrop.svelte";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import type { LyricLine } from "./instrumental";
+  import { whiteInk } from "./joined";
   import { wordMark } from "./look";
+  import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase } from "./lyricsPhase";
   import { t } from "./i18n";
-  import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
+  import { WORD_TONE_ALPHAS, wordPieces } from "./wordHighlight";
 
   /** The whole window while it is on the browser's video: the line sung now over the cover, blurred. No press lands on it, so
    *  it has no button, and there is one line alone (no next one, no auxiliary one), as big as fits whole. */
@@ -16,6 +18,7 @@
     cover = null,
     phase,
     line = null,
+    language = null,
     lineEndsAtMs = null,
     wordIndex = null,
     positionMs = 0,
@@ -24,6 +27,8 @@
     cover?: string | null;
     phase: LyricsPhase;
     line?: LyricLine | null;
+    /** The lyrics' language, when it is known. */
+    language?: string | null;
     lineEndsAtMs?: number | null;
     wordIndex?: number | null;
     /** The lyrics' own clock. */
@@ -66,9 +71,9 @@
       <InstrumentalDots startMs={line?.timestampMs ?? 0} endsAtMs={lineEndsAtMs} {positionMs} size={STRIP.dot * scale} gap={STRIP.dotGap * scale} />
     </div>
   {:else}
-    <div class="text" dir="auto" style:font-weight={STRIP.weight} style:line-height={STRIP.line} style:-webkit-line-clamp={STRIP_ROWS} bind:this={box} data-contrast={words.length > 0 ? undefined : "current"} data-content>
+    <div class="text" dir="auto" lang={shows === "line" ? lineLanguage(language, text) : undefined} style:font-weight={STRIP.weight} style:line-height={STRIP.line} style:-webkit-line-clamp={STRIP_ROWS} bind:this={box} data-contrast={words.length > 0 ? undefined : "current"} data-content>
       {#if words.length > 0}
-        {#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={wordMark("current", piece.tone)}>{piece.text}</span>{/each}
+        {#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style={whiteInk(piece.text, WORD_TONE_ALPHAS[piece.tone])} data-contrast={wordMark("current", piece.tone)}>{piece.text}</span>{/each}
       {:else}{text}{/if}
     </div>
   {/if}
