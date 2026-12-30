@@ -27,7 +27,7 @@
   import { HEIGHT_DOCK } from "./design";
   import { leapsOf } from "./crossing";
   import { DOCK, DOCK_RESIZE_EDGE, dockCenter } from "./dock";
-  import { type FormButtons, clipPicture } from "./forms";
+  import { type FormButtons, type PlayerView, clipPicture } from "./forms";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { isJoined, whiteInk } from "./joined";
@@ -386,6 +386,8 @@
     ...(placed.caption !== null ? { lineY: placed.caption.base - captionH } : surface === "bar" ? {} : captionLeft !== null ? besideHome(captionLeft, placed.at) : { lineY: placed.at.lyricsY + lineIn }),
   });
   const at = $derived(flight === null ? to : during(flight, to, clock));
+  /** A piece stays in the page while it leaps, seen or not: what has the keyboard, or is held, is not lost on the way. */
+  const there = (piece: "progress" | "queue" | "captionButton" | "rate" | "speaker") => at[piece] > 0.001 || placed.at[piece] > 0.001;
   /** An alert is whole white, and the spinner is no text: they come and go with the artist, whose place they have. */
   const noteSeen = $derived(Math.min(1, Math.max(0, at.artist / BOTTOM_BLOCK.artistAlpha)));
   /** The lyrics as laid out: the tall form's, and on the way to the bar still the one before it. */
@@ -618,6 +620,12 @@
   /** The top bar's buttons, which the bar has none of: on the way there, the ones it had. */
   let lastForms: FormButtons | null = null;
   const chromeForms = $derived(surface === "bar" ? untrack(() => lastForms) : (lastForms = forms));
+  /** Music | Video, which Home has not: it goes before Home's own come, and comes back after they went. */
+  const viewAlpha = $derived(chromeAlpha(at.home));
+  let lastView: PlayerView | null = null;
+  const viewLeft = $derived(surface === "home" ? untrack(() => lastView) : (lastView = surface === "bar" ? null : (forms?.view ?? null)));
+  const viewGoes = $derived(viewLeft !== null && surface === "home" && viewAlpha > 0);
+  const chromeButtons = $derived(chromeForms !== null && viewGoes ? { ...chromeForms, view: viewLeft } : chromeForms);
   let wasHome = false;
   const chromeHome = $derived(surface === "bar" ? untrack(() => wasHome) : (wasHome = surface === "home"));
   const canSeekLine = $derived(onSeek !== undefined && durationMs > 0 && (column || shown === "wide"));
@@ -919,7 +927,7 @@
     </span>
   {/if}
 
-  {#if at.progress > 0.001}
+  {#if there("progress")}
     <div class="progress-place" class:is-bar={shown === "bar"} style="left:{at.progressX}px;top:{at.progressY}px;width:{Math.max(0, at.progressW)}px" style:opacity={at.progress < 1 ? at.progress : undefined} data-tauri-drag-region>
       <ProgressBar song={stage.track} {positionMs} {durationMs} onSeek={column || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={(flight === null ? at.timesPx : inSteps(at.timesPx, SIZE_STEP)) / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
     </div>
@@ -1011,22 +1019,22 @@
   {/if}
 
   <!-- At the ends of the transport's row, each at a point of it: the queue, and the speaker, whose pill is over the rest, the bar's line too. -->
-  {#if at.queue > 0.001}
+  {#if there("queue")}
     <div class="row-end" style="left:{at.queueX}px;top:{at.queueY}px" style:opacity={at.queue < 1 ? at.queue : undefined}>
       <QueueButton queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }} size={at.queueSize} covered={covered === "queue"} />
     </div>
   {/if}
-  {#if at.captionButton > 0.001}
+  {#if there("captionButton")}
     <div class="row-end" style="left:{at.captionX}px;top:{at.queueY}px" style:opacity={at.captionButton < 1 ? at.captionButton : undefined}>
       <CaptionButton on={lyricsOnVideo} size={at.queueSize} onPress={onLyricsOnVideo} />
     </div>
   {/if}
-  {#if rating && at.rate > 0.001}
+  {#if rating && there("rate")}
     <div class="row-end" style="left:{at.rateX}px;top:{at.rateY}px" style:opacity={at.rate < 1 ? at.rate : undefined}>
       <Rating {rating} size={at.rateSize} apart={at.rateApart} covered={rateCovered} />
     </div>
   {/if}
-  {#if volume && at.speaker > 0.001}
+  {#if volume && there("speaker")}
     <div class="row-end" style="left:{at.speakerX}px;top:{at.speakerY}px" style:opacity={at.speaker < 1 ? at.speaker : undefined}>
       <Volume {volume} size={at.speakerSize} width={placed.pill.width} flat={clip} solid={isOver(surface)} still={flight === null} bind:open={volumeOpen} />
     </div>
@@ -1035,7 +1043,7 @@
   {#if shown !== "bar" || chromeShown > 0.001}
     <!-- Across the window, above the lyrics, whose rectangle starts under it, and never over the video. -->
     <div class="chrome" class:yt__top={clip} style="width:{at.w}px;height:{TOP_BAR.height}px" style:opacity={chromeShown < 1 ? chromeShown : undefined} style:pointer-events={shown === "bar" ? "none" : undefined} data-regular-chrome={clip ? undefined : ""}>
-      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} onHome={chromeHome ? undefined : onHome} forms={chromeForms} panels={tour === null} searches={!chromeHome} queue={chromeHome} account={chromeHome ? account : undefined} onSkip={tour?.onSkip} />
+      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} onHome={chromeHome ? undefined : onHome} forms={chromeButtons} {viewAlpha} panels={tour === null} searches={!chromeHome} queue={chromeHome} account={chromeHome ? account : undefined} onSkip={tour?.onSkip} />
     </div>
   {/if}
 </div>

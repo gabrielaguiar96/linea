@@ -1107,12 +1107,17 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       for (const [name, action, there] of ways) {
         await evaluate(NOTE_CROSSINGS);
         await go(action, there);
-        const { frames, seen, met } = JSON.parse(await evaluate(CROSSINGS)) as Crossings;
+        const { frames, seen, met, gone, faded } = JSON.parse(await evaluate(CROSSINGS)) as Crossings;
         if (name === "") continue;
         console.log(`MEASURE crossings ${name} ${process.platform}: ${frames} frames, ${JSON.stringify(met)}, seen in ${JSON.stringify(seen)}`);
         // A way that was not looked at proves nothing.
-        const missed = ["previous", "playPause", "next", "speaker", "progress", ...(name.includes("clip") ? ["lyricsOnVideo"] : []), ...(shares ? ["like"] : [])].filter((piece) => !seen[piece]);
+        const missed = ["previous", "playPause", "next", "speaker", "progress", ...(name.includes("clip") ? ["lyricsOnVideo", "musicOrVideo"] : []), ...(shares ? ["like"] : [])].filter((piece) => !seen[piece]);
         expect([name, frames > 10, missed]).toEqual([name, true, []]);
+        // Music | Video, which neither Home nor the bar has, fades out and in, as the rest of its row, and is never cut.
+        if (name.includes("clip") && (name.includes("Home") || name.includes("bar"))) expect([name, faded]).toEqual([name, ["musicOrVideo"]]);
+        // From Home it is another one: Home draws its own bar. And only the clip in one column has the lyrics' button.
+        const stays = action === "backToSong" ? [] : ["speaker", ...(action === "lyricsOnVideo" ? ["lyricsOnVideo"] : [])];
+        expect([name, gone.filter((piece) => stays.includes(piece))]).toEqual([name, []]);
         if (Object.keys(met).length > 0) crossed.push([name, met]);
       }
     };
@@ -1130,7 +1135,12 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       ["the bar to two", "expand", at("wide")],
     ]);
     // The clip in one column, with the lyrics on it and under it, whose row has one button more.
-    await ctlOk("player", "choose", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+    // It has its song too, and so there is Music | Video in the top bar.
+    await ctlOk("player", "clear");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000", "--pair", "lineasong01", "--pair-duration", "20000");
+    await ctlOk("player", "play", "0");
+    await until("Music | Video", async () => (await evaluate("String(document.querySelector('[data-view=video]') !== null)")) === "true");
+    await ctlOk("click", "[data-view=video]");
     await plays("lineaplay01");
     await ctlOk("action", "pause");
     await until("the clip, paused", async () => (await state()).player?.status.status === "paused" && (await still()));
@@ -1500,6 +1510,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await questionOpens();
     await ctlOk("click", "[data-action=signInCancel]");
     await closes();
+    // Signed out there was a silence, or not yet, as the song was chosen: after one it is on its way there by itself (`outOfHome`).
+    await evaluate("(document.querySelector('[data-action=oneColumn]')?.click(), '')");
     await mini("the mini-player");
     await pressesAnswer();
     await questionOpens();

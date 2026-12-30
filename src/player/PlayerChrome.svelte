@@ -38,6 +38,7 @@
     onMinimize,
     onHome,
     forms = null,
+    viewAlpha = 1,
     searches = true,
     account,
     onSkip = undefined,
@@ -52,6 +53,8 @@
     onHome?: () => void;
     /** The window's forms and what the song shows (`FormButtons`); none with nothing playing. */
     forms?: FormButtons | null;
+    /** How much of "Music | Video" is seen, on the way to Home and back. */
+    viewAlpha?: number;
     /** The 🔍: none at Home, which has the search's field in the bar. */
     searches?: boolean;
     /** Whose Home shows, and the way in or out; none elsewhere. */
@@ -112,7 +115,7 @@
     <div class="group">
       {#if onSkip}<button class="skip" type="button" data-action="onboardingSkip" data-contrast="control" onclick={onSkip}>{t("onboardingSkip")}</button>{/if}
       {#if forms?.view}
-        <div class="views" role="group" aria-label={t("playerView")}>
+        <div class="views" role="group" aria-label={t("playerView")} style:opacity={viewAlpha < 1 ? viewAlpha : undefined} inert={viewAlpha < 1}>
           {#each VIEWS as view (view.id)}
             <button class="view" class:lit={forms.view === view.id} type="button" aria-pressed={forms.view === view.id} aria-label={view.label()} title={view.label()} data-view={view.id} onclick={() => forms.onPress(view.id)}>
               <span class="view__word" data-contrast="control">{view.label()}</span>
