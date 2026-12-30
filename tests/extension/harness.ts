@@ -149,7 +149,7 @@ export async function launchWithExtension(dir: string, url: string, { fake, size
     };
   } catch (error) {
     await page.close();
-    throw error;
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\nChrome said: ${page.chromeSaid() || "nothing"}`, { cause: error });
   }
 }
 

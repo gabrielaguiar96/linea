@@ -34,6 +34,8 @@ export interface Browser {
   address: string;
   /** What it shows now, as a PNG. */
   picture: () => Promise<Buffer>;
+  /** The end of what Chrome itself wrote to its stderr, since it started: for a failure to tell. */
+  chromeSaid: () => string;
   close: () => Promise<void>;
 }
 
@@ -114,10 +116,11 @@ export async function launchChrome(url: string, { headless = false, script, size
     for (const signal of ENDS) process.off(signal, ended);
     await gone(profile);
   };
+  const said = { text: "" };
   try {
-    const address = await listening(chrome);
+    const address = await listening(chrome, said);
     if (unpacked) await load(chrome, unpacked);
-    return await driven(address, url, script, quit);
+    return { ...(await driven(address, url, script, quit)), chromeSaid: () => said.text };
   } catch (error) {
     await quit();
     throw error;
@@ -125,8 +128,7 @@ export async function launchChrome(url: string, { headless = false, script, size
 }
 
 /** The address Chrome says it listens on, by its own word; what else it said, when it does not. */
-async function listening(chrome: Bun.Subprocess<"ignore", "ignore", "pipe">): Promise<string> {
-  const said = { text: "" };
+async function listening(chrome: Bun.Subprocess<"ignore", "ignore", "pipe">, said: { text: string }): Promise<string> {
   const told = Promise.withResolvers<string>();
   void (async () => {
     const decoder = new TextDecoder();
@@ -207,7 +209,7 @@ export async function connect(webSocketDebuggerUrl: string): Promise<Session> {
   return { send, evaluate, said, close: () => ws.close() };
 }
 
-async function driven(address: string, url: string, script: string | undefined, quit: () => Promise<void>): Promise<Browser> {
+async function driven(address: string, url: string, script: string | undefined, quit: () => Promise<void>): Promise<Omit<Browser, "chromeSaid">> {
   // The target URL goes encoded: a raw `&` would cut its own query string short.
   const asked = await fetch(`http://${address}/json/new?${encodeURIComponent(script ? "about:blank" : url)}`, { method: "PUT", signal: AbortSignal.timeout(OPENS_MS) });
   const target = (await asked.json()) as { webSocketDebuggerUrl: string };
