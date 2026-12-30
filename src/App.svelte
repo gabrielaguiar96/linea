@@ -943,7 +943,7 @@
   /** Whose Home is on the screen, once it says. */
   let account = $state<Account | null>(fixture?.onboarding?.account ?? null);
   $effect(() => {
-    if (surface !== "home" && !demoing && !fixture) account = null; // it may change meanwhile, from the tray
+    if (surface !== "home" && !passing && !demoing && !fixture) account = null; // it may change meanwhile, from the tray; on the way out Home is still there, and says it once
   });
   // The places to listen say it too, and the Home they lead to is there by then.
   $effect(() => {

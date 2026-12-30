@@ -146,6 +146,18 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     oneWay("the way back", back);
     expect(near(back[0].cover, cover)).toBe(true);
     expect(await lit()).toBe("oneColumn");
+    // Turned back midway it is the same Home, that still knows whose it is.
+    const account = () => evaluate("document.querySelector('[data-account]')?.dataset.account ?? ''");
+    await ctlOk("click", "[data-action=home]");
+    await until("Home, and whose it is", async () => (await atHome()) && (await account()) === "out");
+    await evaluate(`(() => { window.__turned = false; document.querySelector("[data-action=backToSong]").click();
+      const step = () => { const home = document.getElementById("linea").dataset.surface === "column" && document.querySelector("[data-form-moving] [data-action=home]");
+        if (home) { window.__turned = true; home.click(); } else requestAnimationFrame(step); }; step(); return ""; })()`);
+    await until("turned back", async () => (await evaluate("String(window.__turned)")) === "true");
+    await until("Home again", atHome);
+    await until("whose it is, again", async () => (await account()) === "out", 5_000);
+    await ctlOk("click", "[data-action=backToSong]");
+    await until("the song's screen", leftHome);
     await preferMotion(evaluate, null);
   }, 120_000);
 
