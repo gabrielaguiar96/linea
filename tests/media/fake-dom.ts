@@ -194,6 +194,8 @@ export class FakeDom {
       clearInterval: clear,
       Date: { now: () => this.now },
       CustomEvent: FakeEvent,
+      HTMLElement: class {},
+      customElements: { define() {} }, // what an element of the page's own makes is seen in the real browser
       MutationObserver: class {
         constructor(private run: () => void) {}
         observe() {
