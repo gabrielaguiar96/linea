@@ -59,7 +59,7 @@
     height: number;
     /** Linea's player says an ad plays. */
     ad?: boolean;
-    /** Google's sheet is over it: the page would be over that. */
+    /** Google's sheet, or the account's menu, is over it: the page would be over that. */
     covered?: boolean;
     /** The gallery's, which asks for nothing. */
     given?: (HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice }) | null;

@@ -153,6 +153,8 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "home-short": HOME,
   "home-short-440": HOME,
   "home-still-in": HOME,
+  "home-menu": HOME,
+  "home-menu-out-360": HOME,
   "home-update": HOME,
   "home-update-360": HOME,
   "home-update-ready": HOME,

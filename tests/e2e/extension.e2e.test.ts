@@ -405,7 +405,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
   // --- The lyrics on the video ---
   /** Asked until the app answers, as the extension's page does (options.js): a machine that stands still for a second loses one. */
   const prefers = async (attachToVideo: boolean) => {
-    const ask = () => browser!.worker.evaluate(`ask("preferences", { attachToVideo: ${attachToVideo} })`);
+    const ask = () => browser!.worker.evaluate(`preferences({ attachToVideo: ${attachToVideo} })`);
     let answer = await ask();
     for (const deadline = Date.now() + 10_000; answer === null && Date.now() < deadline; answer = await ask()) await Bun.sleep(200);
     expect(answer).toEqual({ attachToVideo });

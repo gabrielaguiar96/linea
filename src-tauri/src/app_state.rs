@@ -813,7 +813,7 @@ mod tests {
     }
 
     /// The tray's and the close button's paths (`show_main`, `hide_main`, `toggle_main`, and the
-    /// tray's "YouTube" through the player's `Show`) write the ticker's reading and tell the player.
+    /// tray's "Open Linea" through the player's `Show`) write the ticker's reading and tell the player.
     #[test]
     fn the_show_and_hide_paths_tell_the_watch_and_the_player() {
         use crate::player::window::{note_hidden, note_reopened};

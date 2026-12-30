@@ -133,7 +133,7 @@ mod tests {
         // `window --at`: moves it, and never resizes; a negative corner is a screen at the left of the main one.
         assert_eq!(route("POST", "/__linea_control/window", r#"{"at":{"x":-40,"y":500}}"#), Ok(ControlRequest::WindowMove { x: -40, y: 500 }));
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"at":{"x":1}}"#), Err(RouteError::BadRequest(_))));
-        // `window --hide`: the close button's path; `--show`: the tray's.
+        // `window --hide` and `--show`: the tray's paths.
         assert_eq!(route("POST", "/__linea_control/window", r#"{"hide":true}"#), Ok(ControlRequest::WindowHide));
         assert_eq!(route("POST", "/__linea_control/window", r#"{"hide":false}"#), Ok(ControlRequest::WindowShow));
         // `window --minimize`: what the person's minimize does; the ticker sees it, as any OS change.

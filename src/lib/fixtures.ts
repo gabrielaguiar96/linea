@@ -6,7 +6,7 @@
  * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
 
-import type { Account, HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
+import type { Account, AppMenu, HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
 import { demoView, type Offer, songFrom, songLines } from "../onboarding/onboarding";
 import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
@@ -238,6 +238,8 @@ export type PfbFixture = {
   home?: HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice };
   /** A primeira abertura: a marca, parada no instante `ink`, ou "Seus players" no lugar da letra. */
   onboarding?: { ink?: number; places?: boolean; offer?: Offer; account?: Account };
+  /** O menu do Início, aberto, num desktop sem bandeja. */
+  menu?: AppMenu;
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -761,7 +763,10 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-short": { ...HOME_BASE, name: "home-short", home: HOME_SHORT },
   "home-short-list-failed": { ...HOME_BASE, name: "home-short-list-failed", home: { ...HOME_SHORT, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
   "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
-  /** A versão nova (só no Linux): a do `.deb`, e a do AppImage num desktop sem bandeja. */
+  /** O menu num desktop sem bandeja: com conta e sem, e com uma música embaixo. */
+  "home-menu": { ...HOME_BASE, name: "home-menu", menu: { romanize: true, checkUpdates: true }, home: { ...HOME_SHELVES, signedIn: true } },
+  "home-menu-out": { ...HOME_BASE, name: "home-menu-out", menu: { romanize: false, checkUpdates: true }, title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: HOME_SHELVES },
+  /** A versão nova: a do `.deb`, e a que espera o Linea sair (Windows e AppImage). */
   "home-update": { ...HOME_BASE, name: "home-update", home: { ...HOME_SHELVES, signedIn: true, update: { kind: "available", version: "0.2.0" } } },
   "home-update-ready": { ...HOME_BASE, name: "home-update-ready", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true, update: { kind: "ready", version: "0.2.0" } } },
   /** Uma lista que não abriu. */

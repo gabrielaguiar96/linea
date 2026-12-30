@@ -75,7 +75,7 @@ pub enum ControlRequest {
     WindowDrag { width: u32, height: u32 },
     /// Puts the window's top left corner there, in logical pixels, as the person moving it does.
     WindowMove { x: i32, y: i32 },
-    /// Hides the window through `hide_main`, the close button's path.
+    /// Hides the window through `hide_main`, the tray's path, and the close button's where there is a tray.
     WindowHide,
     /// Shows it through `show_main`, the tray's path.
     WindowShow,
