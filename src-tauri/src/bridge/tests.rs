@@ -2,7 +2,8 @@
 //! most of these.
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 use linea_core::browser::{extension_id_from_key, BridgeStatus, BrowserCell};
 use serde_json::{json, Value};
@@ -10,13 +11,14 @@ use serde_json::{json, Value};
 use super::invite::{offer, Offer};
 use super::preference::PreferenceStore;
 use super::security::{EXTENSION_ORIGINS, MAX_BODY_BYTES};
-use super::server::{start, Served};
+use super::server::{start, Served, AGAIN};
 use crate::port::Serving;
 
 struct Bridge {
     server: Serving,
     cell: BrowserCell,
     dir: tempfile::TempDir,
+    served: Arc<Served>,
 }
 
 fn served(cell: &BrowserCell, dir: &tempfile::TempDir) -> Arc<Served> {
@@ -25,8 +27,10 @@ fn served(cell: &BrowserCell, dir: &tempfile::TempDir) -> Arc<Served> {
 
 fn bridge() -> Bridge {
     let (cell, dir) = (BrowserCell::default(), tempfile::tempdir().unwrap());
-    let server = start(0, served(&cell, &dir)).unwrap();
-    Bridge { server, cell, dir }
+    let served = served(&cell, &dir);
+    let (opened, open) = mpsc::channel();
+    start(0, AGAIN, served.clone(), move |serving| opened.send(serving).unwrap());
+    Bridge { server: open.try_recv().unwrap(), cell, dir, served }
 }
 
 struct Answer {
@@ -196,6 +200,7 @@ fn the_preference_is_the_apps() {
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": true }), "nobody chose yet");
     assert_eq!(ask(r#"{"attachToVideo":false}"#).json(), json!({ "attachToVideo": false }));
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": false }));
+    bridge.served.preferences.settle();
     assert!(!PreferenceStore::open(bridge.dir.path()).get().attach_to_video, "the next run has it");
     assert_eq!(ask(r#"{"attachToVideo":"yes"}"#).status, 422);
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": false }));
@@ -205,7 +210,10 @@ fn the_preference_is_the_apps() {
 #[test]
 fn only_who_never_had_the_extension_is_invited_to_its_page() {
     let bridge = bridge();
-    let met = || PreferenceStore::open(bridge.dir.path()).met();
+    let met = || {
+        bridge.served.preferences.settle();
+        PreferenceStore::open(bridge.dir.path()).met()
+    };
     assert!(!met());
     assert_eq!(bridge.post("/v1/report", "{}").status, 422);
     assert!(!met(), "that was not the extension's word");
@@ -233,11 +241,19 @@ fn unknown_routes_are_404() {
 }
 
 #[test]
-fn a_busy_port_leaves_the_app_running() {
+fn a_busy_port_leaves_the_app_running_and_is_its_own_once_free() {
     let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = taken.local_addr().unwrap().port();
     let (cell, dir) = (BrowserCell::default(), tempfile::tempdir().unwrap());
-    assert!(start(taken.local_addr().unwrap().port(), served(&cell, &dir)).is_none());
+    let served = served(&cell, &dir);
+    let (opened, open) = mpsc::channel();
+    start(port, Duration::from_millis(20), served.clone(), move |serving| opened.send(serving).unwrap());
     assert_eq!(cell.state(0).bridge, BridgeStatus::PortBusy);
+    assert!(open.recv_timeout(Duration::from_millis(200)).is_err(), "it is still another's");
+    drop(taken);
+    let server = open.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!((server.host(), cell.state(0).bridge), (format!("127.0.0.1:{port}"), BridgeStatus::On));
+    assert_eq!(Bridge { server, cell, dir, served }.post("/v1/preferences", "{}").status, 200);
 }
 
 #[test]

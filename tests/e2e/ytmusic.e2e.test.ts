@@ -67,6 +67,9 @@ const page = async <T>(expression: string) => {
   return output as { value: T; at: Box; kept: Kept };
 };
 
+/** Past the page's reading (250 ms) and the state's: a key that did something shows by then. */
+const QUIET_KEY_MS = 1_000;
+
 async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -881,6 +884,60 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("playing")).toBe(true);
     expect(await until(async () => ((await state()).positionMs ?? 0) > 13_000)).toBe(true);
     expect((await state()).positionMs!).toBeLessThan(16_000);
+  }, TEST_LIMIT);
+
+  // Pressed in the clip, a webview of its own, or in Linea's: the same three keys do the same, in every form.
+  test("the_windows_keys_work_with_the_focus_in_the_page_and_in_every_form_but_an_ad_has_its_own", async () => {
+    const F = process.platform === "darwin" ? "{ key: 'f', code: 'KeyF', metaKey: true }" : "{ key: 'f', code: 'KeyF', ctrlKey: true }";
+    const pressed = (init: string, on: string) => `(${on}.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...${init} })), '')`;
+    const inPage = (init: string) => page(pressed(init, "document.body"));
+    const inLinea = (init: string) => evaluate(pressed(init, "(document.activeElement ?? document.body)"));
+    const typing = async () => (await evaluate("String(document.activeElement?.matches('[data-search-input]') ?? false)")) === "true";
+    const search = async () => (await evaluate("String(!!document.querySelector('[data-search-input]'))")) === "true";
+    await reset();
+    await play("lineaplong1");
+    await showTheClip();
+    expect(await playerIs("playing")).toBe(true);
+    for (const press of [inPage, inLinea]) {
+      await press("{ key: ' ' }");
+      expect(await playerIs("paused")).toBe(true);
+      await press("{ key: ' ' }");
+      expect(await playerIs("playing")).toBe(true);
+      await press(F);
+      expect(await until(typing)).toBe(true);
+      await press("{ key: 'Escape' }");
+      expect(await until(async () => !(await search()))).toBe(true);
+    }
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
+    await inLinea(F);
+    expect(await until(typing)).toBe(true);
+    await inLinea("{ key: ' ' }"); // a letter there
+    await Bun.sleep(QUIET_KEY_MS);
+    expect((await state()).player?.status.status).toBe("playing");
+    await inLinea("{ key: 'Escape' }");
+    expect(await until(async () => !(await search()))).toBe(true);
+    // The bar has no room for a search: it opens to the form that has.
+    await ctlOk("click", "[data-action=dock]");
+    expect(await until(async () => (await surface()) === "bar" && (await settled()))).toBe(true);
+    await evaluate("(document.activeElement?.blur(), '')");
+    await inLinea("{ key: ' ' }");
+    expect(await playerIs("paused")).toBe(true);
+    await inLinea(F);
+    expect(await until(async () => (await surface()) === "column" && (await typing()))).toBe(true);
+    await inLinea("{ key: 'Escape' }");
+    expect(await until(async () => !(await search()))).toBe(true);
+
+    await reset();
+    await play("lineaadlong");
+    await showTheClip();
+    expect(await until(async () => sounds().some((sound) => sound.ad && sound.toMs === null))).toBe(true);
+    expect(await until(inPlace)).toBe(true);
+    const left = "(() => { const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }); document.body.dispatchEvent(event); return event.defaultPrevented; })()";
+    expect((await page<boolean>(left)).value).toBe(false);
+    await inPage(F);
+    await Bun.sleep(QUIET_KEY_MS);
+    expect([await search(), sounds().some((sound) => sound.ad && sound.toMs === null)]).toEqual([false, true]);
   }, TEST_LIMIT);
 
   test("a_screen_that_comes_after_the_video_knows_it_is_there", async () => {

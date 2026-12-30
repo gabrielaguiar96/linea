@@ -1,5 +1,5 @@
-//! The app's log: tracing events on stderr, in every build, with no file and nothing sent anywhere. What it says is the
-//! kind of build's:
+//! The app's log: tracing events on stderr, in every build, and the few of them a person can send in a short file of its own
+//! (`crate::log_file`). Nothing is sent anywhere. What stderr says is the kind of build's:
 //! - control, which every test runner keeps as the app's `app.log` (run-linux.sh, run-app.ts). At info, the track's
 //!   pipeline from its detection: the hub (`linea_core::playback`: the track, its lyrics, its cover, the session's start),
 //!   the sync (`linea_sync`: each step's time, each chunk's, why a session ended, and the sync's search,
@@ -12,7 +12,8 @@
 //!   and the captions, whose warnings repeat yt-dlp's and the speech server's own words, at error.
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Layer, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::Registry;
 
 fn filter(control: bool) -> Targets {
@@ -24,16 +25,26 @@ fn filter(control: bool) -> Targets {
     }
 }
 
-fn subscriber<W>(control: bool, writer: W) -> impl tracing::Subscriber + Send + Sync
+fn layer<S, W>(control: bool, writer: W) -> impl Layer<S>
 where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    Registry::default().with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer)).with(filter(control))
+    tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer).with_filter(filter(control))
 }
 
 /// Once, at start. A subscriber already set (none is, in the app) is left alone.
 pub fn init() {
-    let _ = tracing::subscriber::set_global_default(subscriber(cfg!(feature = "control"), std::io::stderr));
+    let _ = tracing::subscriber::set_global_default(Registry::default().with(layer(cfg!(feature = "control"), std::io::stderr)).with(crate::log_file::layer()));
+    tracing::info!(os = std::env::consts::OS, "Linea {} starts", env!("CARGO_PKG_VERSION"));
+    let told = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        // Where, and not what it says: that may have a line of the lyrics.
+        if let Some(at) = panic.location() {
+            tracing::error!("a thread panicked at {}:{}", at.file(), at.line());
+        }
+        told(panic);
+    }));
 }
 
 /// Why the app could not start. Tauri's own panic message follows it.
@@ -44,6 +55,8 @@ pub fn startup_failed(error: &std::io::Error) {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
+
+    use super::{Registry, SubscriberExt};
 
     struct Buffer(Arc<Mutex<Vec<u8>>>);
 
@@ -62,7 +75,7 @@ mod tests {
     fn said(control: bool, events: impl FnOnce()) -> String {
         let text = Arc::new(Mutex::new(Vec::new()));
         let writer = text.clone();
-        tracing::subscriber::with_default(super::subscriber(control, move || Buffer(writer.clone())), events);
+        tracing::subscriber::with_default(Registry::default().with(super::layer(control, move || Buffer(writer.clone()))), events);
         let text = String::from_utf8(text.lock().unwrap().clone()).unwrap();
         assert!(!text.contains('\u{1b}'), "no colour codes in a file: {text}");
         text

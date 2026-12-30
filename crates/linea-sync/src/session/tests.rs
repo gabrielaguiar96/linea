@@ -1310,11 +1310,32 @@ async fn a_speech_failure_ends_the_session_without_waiting_for_the_audio() {
     assert_eq!(rig.asr.warms.load(Ordering::SeqCst), 0, "no server without its model");
 }
 
+/// A full disk has a word of its own, wherever it is met: before the model, as the engine is unpacked, or as the song comes.
+#[tokio::test(start_paused = true)]
+async fn a_disk_with_no_room_says_so() {
+    let full = || AsrError::Io(std::io::ErrorKind::StorageFull.into());
+    let known: fn() -> AsrError = || AsrError::NoSpace { name: "model.gguf".into(), need: 1_104_000_000, free: 200_000_000 };
+    for error in [known, full] {
+        let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
+        rig.fail_install = Some(error);
+        let all = collect(rig.start(synced_lines())).await;
+        assert_eq!(statuses(&all).last(), Some(&unavailable("no-space")), "{}", error());
+    }
+    let rig = Rig::new(FakeFetcher::with_id("vid-a"));
+    *rig.asr.warm_error.lock().unwrap() = Some(full());
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&all).last(), Some(&unavailable("no-space")));
+    for error in [FetchError::Io(std::io::ErrorKind::StorageFull.into()), FetchError::Provision(known())] {
+        assert_eq!(download_failed(&error).step, "no-space", "{error}");
+    }
+    assert_eq!(download_failed(&FetchError::Provision(AsrError::Download("offline".into()))).step, "download");
+}
+
 /// Its download is worth trying again. What is wrong once it came would be again, after another 504 MB.
 #[tokio::test(start_paused = true)]
 async fn a_model_that_came_and_is_not_kept_is_no_failed_download() {
     let errors: [fn() -> AsrError; 5] = [
-        || AsrError::Io(std::io::Error::other("the disk is full")),
+        || AsrError::Io(std::io::Error::other("the folder is read-only")),
         || AsrError::Checksum { name: "model.gguf".into(), expected: "a".into(), actual: "b".into() },
         || AsrError::Archive("crispasr.tar.gz".into()),
         || AsrError::NoMacBinary(None),

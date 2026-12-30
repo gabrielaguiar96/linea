@@ -3,15 +3,16 @@
   import { onMount } from "svelte";
   import { t } from "../lib/i18n";
   import type { Size } from "../player/fit";
-  import { SHEET, sheetBox, type SignIn } from "./home";
+  import { SHEET, type SheetOf, sheetBox, type SignIn } from "./home";
 
   /**
-   * The sheet of Google's sign-in (`ytmusic/account.rs`), over the whole window. Its head and its foot are Linea's; what
+   * The sheet of Google's sign-in, or of YouTube's question of consent (`ytmusic/account.rs`), over the whole window. Its head and its foot are Linea's; what
    * is between them is Google's own page, a webview over this one, which Rust puts there once it has loaded (`open`).
    * Until then, and after it, there is a skeleton. Cancel, Esc and a press outside close it.
    */
-  let { at, windowSize, offline, onCancel, onRetry }: { at: Exclude<SignIn, "closed">; windowSize: Size; offline: boolean; onCancel: () => void; onRetry: () => void } = $props();
+  let { at, of, windowSize, offline, onCancel, onRetry }: { at: Exclude<SignIn, "closed">; of: SheetOf; windowSize: Size; offline: boolean; onCancel: () => void; onRetry: () => void } = $props();
 
+  const title = $derived(t(of === "consent" ? "consentTitle" : "signInTitle"));
   const box = $derived(sheetBox(windowSize));
   $effect(() => {
     const rect = box.page;
@@ -33,8 +34,9 @@
   class="sheet"
   role="dialog"
   aria-modal="true"
-  aria-label={t("signInTitle")}
+  aria-label={title}
   data-sign-in={at}
+  data-sheet-of={of}
   style:left="{box.x}px"
   style:top="{box.y}px"
   style:width="{box.width}px"
@@ -43,12 +45,13 @@
 >
   <header style:height="{SHEET.head}px" data-tauri-drag-region>
     <button bind:this={cancel} type="button" data-action="signInCancel" data-contrast="meta" onclick={onCancel}>{t("cancel")}</button>
-    <b data-contrast="meta" data-tauri-drag-region>{t("signInTitle")}</b>
+    <b data-contrast="meta" data-tauri-drag-region>{title}</b>
   </header>
-  {#if at === "failed"}
+  {#if at === "failed" || at === "company"}
     <div class="failed" role="alert">
-      <b data-contrast="meta">{t("signInFailed")}</b>
-      <button type="button" data-action="signInRetry" data-contrast="meta" onclick={onRetry}>{t("retry")}</button>
+      <b data-contrast="meta">{t(at === "company" ? "companyAccount" : of === "consent" ? "homeFailed" : "signInFailed")}</b>
+      {#if at === "company"}<span data-contrast="meta">{t("companyAccountWhy")}</span>{/if}
+      <button type="button" data-action="signInRetry" data-contrast="meta" onclick={onRetry}>{t(at === "company" ? "otherAccount" : "retry")}</button>
     </div>
   {:else}
     <div class="ghosts" role="status" aria-label={t("signInLoading")}>
@@ -68,6 +71,8 @@
   .sheet {
     --paper: #fff;
     --ink: #1c1c1f;
+    /* The one ring of the app (`tokens.css`), in this paper's ink. */
+    --focus: color-mix(in srgb, var(--ink) 72%, transparent);
     --quiet: #5b5b62;
     --ghost: #e9e9ee;
     position: absolute;
@@ -122,7 +127,6 @@
     cursor: pointer;
   }
   button:focus-visible {
-    outline: 2px solid currentColor;
     outline-offset: -2px;
   }
   .ghosts {
@@ -162,6 +166,11 @@
     font-size: 15px;
     text-align: center;
   }
+  .failed span {
+    margin-top: -10px;
+    color: var(--quiet);
+    font-size: 13.5px;
+  }
   .failed button {
     height: 36px;
     padding: 0 20px;
@@ -176,7 +185,6 @@
   }
   .failed button:focus-visible {
     outline-offset: 2px;
-    outline-color: var(--ink);
   }
   @media (prefers-reduced-motion: reduce) {
     .dim,

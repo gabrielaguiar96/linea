@@ -106,6 +106,36 @@ falte a resposta de uma fonte ou que ganhe a letra do NetEase sem disputa, que n
 - **O que o áudio ouviu não serve de desempate**: das faixas com letra e palavras ouvidas guardadas só duas eram comuns, e em "Waschesalon" o
   reconhecimento ouviu mais palavras do texto errado do que do certo (8 a 4 no peso da regra). Ele erra onde as pessoas erram.
 
+## Quem espera o NetEase (2026-12-29)
+
+O NetEase fica a 0,3 s de ida e volta: com a conexão aberta responde às suas duas perguntas em 0,9 s, com ela por abrir em 1,7 s, e com
+o endereço por achar em até 3,4 s. Ele fecha uma conexão parada, às vezes em 5 s, então música após música a conexão está por abrir. A
+letra esperava por ele sempre. Agora só enquanto ele ainda pode mudá-la (`ToTell`, em `resolve.rs`):
+
+| a letra do LRCLIB | o NetEase ainda pode dar | a tela |
+|---|---|---|
+| tem os nomes pedidos, um texto só, canta o título, está numa língua conhecida, e os tempos são da gravação que toca | nada | aparece, e é a final |
+| o mesmo, e os tempos são de outra gravação, ou não há | os tempos | o texto aparece sem verso aceso; só o texto quase igual com os tempos desta gravação toma o lugar |
+| qualquer outro caso | o texto | espera, como antes |
+
+Com o vídeo conhecido, o texto do YouTube Music também não pode dizer outra coisa.
+
+- **A escolha não mudou**: nas 285 faixas das quatro amostras, com as mesmas respostas guardadas, o mesmo registro, texto, tempos e desfecho
+  antes e depois. Sem o NetEase seriam 12 diferentes, três delas sem letra.
+- **Até a letra**, simulado com 0,26 s por pergunta ao LRCLIB e ao YouTube Music e 0,85 s por pergunta ao NetEase (a conexão por
+  abrir), 262 faixas com letra: mediana de 1804 ms antes e de 576 a 789 ms depois, em três rodadas; em menos de 1 s, 29
+  antes e de 153 a 158 depois. `textMs` é quando o texto aparece, `elapsedMs` quando a busca acaba.
+- **A busca do LRCLIB** traz os outros textos, em geral 300 a 400 ms depois da letra. Sem ela não se sabe se o texto é um só, e a letra
+  espera o NetEase: por isso é esperada por até 1 s (`OTHER_WAIT`), e não mais 0,5. Com a busca chegando 590 ms depois, a mediana
+  simulada é de 1720 ms com o limite de 0,5 s e 1084 com o de 1 s.
+- **A troca na tela**: 36 faixas mostram o texto antes dos tempos, e em 4 delas o do NetEase toma o lugar (239, 326, 465 e 466). Lidas: as
+  mesmas palavras, com outras quebras de linha e grafias ("because" e "cause"). Um texto com mais de uma palavra diferente em cada
+  cinco não entra (`UNSEEN`). Nessas 4 a sincronia recomeça com o texto novo.
+- **O que cada condição segura**: "Blue Jeans", de HANA, cujos registros com os nomes pedidos estão como se leem (as 33 letras assim entre as
+  respostas guardadas não são de língua nenhuma para `language_of`), e "Waschesalon", se o LRCLIB só tivesse o texto errado. O preço: quem
+  não canta o título ("Bohemian Rhapsody") espera.
+- **O que sobra**: um texto que passa em todas as condições e é a tradução de outro que só o NetEase tem. Nenhum nas quatro amostras.
+
 ## O que derrubava o número
 
 1. **"Música - Remastered 2011" era lido como "Artista - Música".** A música virava "Remastered 2011": sem letra, ou com a de outra,

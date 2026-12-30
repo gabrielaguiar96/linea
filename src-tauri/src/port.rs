@@ -56,20 +56,32 @@ impl Drop for Serving {
     }
 }
 
-/// The app's, for as long as it runs.
-#[derive(Default)]
-pub struct Open(Mutex<Vec<Serving>>);
+/// The app's, for as long as it runs; `None` from then on.
+pub struct Open(Mutex<Option<Vec<Serving>>>);
+
+impl Default for Open {
+    fn default() -> Self {
+        Self(Mutex::new(Some(Vec::new())))
+    }
+}
 
 impl Open {
+    /// One that comes as the app ends leaves its port at once: the next app may be waiting for it.
     pub fn keep(&self, serving: Serving) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).push(serving);
+        if let Some(open) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            open.push(serving);
+        }
+    }
+
+    fn leave(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
 /// The app is ending: nobody answers from here on.
 pub fn leave_all(app: &AppHandle) {
     if let Some(open) = app.try_state::<Open>() {
-        open.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        open.leave();
     }
 }
 
@@ -95,6 +107,21 @@ mod tests {
         assert!(TcpListener::bind(address).is_err(), "it is still there");
         drop(serving);
         assert!(TcpListener::bind(address).is_ok());
+    }
+
+    #[test]
+    fn a_server_that_comes_as_the_app_ends_keeps_no_port() {
+        let open = Open::default();
+        let serving = || Serving::new(Server::http("127.0.0.1:0").unwrap(), |_request| ());
+        let (first, late) = (serving(), serving());
+        let addresses: Vec<SocketAddr> = [&first, &late].map(|serving| serving.host().parse().unwrap()).into();
+        open.keep(first);
+        assert!(TcpListener::bind(addresses[0]).is_err());
+        open.leave();
+        open.keep(late);
+        for address in addresses {
+            assert!(TcpListener::bind(address).is_ok());
+        }
     }
 
     /// The main thread is in the package that goes in, for seconds, and then in the end of the app.

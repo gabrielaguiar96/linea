@@ -13,8 +13,10 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { lineRole } from "./design";
+  import { lineLanguage, readingLanguage } from "./lyricLanguage";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
+  import { isJoined } from "./joined";
   import { type Fade, LINE_STEP, NO_STAGE, type Stage, type Straight, fadeAlong, straight } from "./lineStep";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
   import { type BackdropLookName, LYRICS, EVEN, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, openEnd, openHead, wordMark } from "./look";
@@ -36,7 +38,7 @@
    * line): `--dim` is the line's alpha, its words' and its aux lines' colours are white at it times their
    * own (`--tone`, `--aux`), and it moves (`@property --dim`, tokens.css), so
    * a karaoke line fades in and out with its words. The instrumental row, dots with no text, keeps
-   * `opacity`. From one line to the next the list slides and the light passes in one step (`lineStep.ts`). The current line's middle (or its top, `anchorEdge`) rests at `anchor` of the
+   * `opacity`, and so do letters that touch (`isJoined`), whose shadow is made as much stronger (`LYRICS.joinedShadow`). From one line to the next the list slides and the light passes in one step (`lineStep.ts`). The current line's middle (or its top, `anchorEdge`) rests at `anchor` of the
    * scroller's height. The blank before the first line puts it where the line above the current one rests,
    * and the second line at the anchor (`leadBlank`); the blank after the last lets it reach the anchor.
    * Lyrics without timing start near the top (`LYRICS.unsyncedLead` under the band), all at one look and at
@@ -74,6 +76,7 @@
     bare = false,
     end = 0,
     aux = null,
+    language = null,
     stage = NO_STAGE,
     onSeekLine = undefined,
     drag = true,
@@ -113,6 +116,8 @@
     /** How far above this parent's bottom the scroller ends, in px (the column's, `columnLyricsEnd`); 0, at it. */
     end?: number;
     aux?: Record<string, string[]> | null;
+    /** The lyrics' language, when it is known. */
+    language?: string | null;
     /** What a change of line depends on that only the App knows (`straight`). */
     stage?: Stage;
     /** A tap on a timed line seeks to it; absent, the lines are only shown (and drag the window). */
@@ -632,7 +637,7 @@
     const stops = [focused, currentLineId].map((id) => lines.find((line) => line.id === id && seeks(line)));
     return (stops[0] ?? stops[1] ?? lines.find(seeks))?.id ?? null;
   });
-  const SCROLL_KEYS = ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "];
+  const SCROLL_KEYS = ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"];
   /** The arrows go from line to line, each where the current one rests, and are a scroll by hand as the wheel is. */
   async function onLineKey(event: KeyboardEvent, line: LyricLine) {
     if (event.key === "Enter" || event.key === " ") {
@@ -712,6 +717,9 @@
         {@const auxShown = auxLook(look)}
         {@const words = line.words ?? []}
         {@const seekable = seeks(line)}
+        {@const joined = !line.isInstrumental && isJoined(line.text)}
+        {@const lang = line.isInstrumental ? undefined : lineLanguage(language, line.text)}
+        {@const shade = joined && shadow !== null ? LYRICS.joinedShadow : undefined}
         {@const auxLines = aux?.[line.id] ?? []}
         {@const own = line.isInstrumental && look.role === "current" && dots !== null ? dots : { ...INSTRUMENTAL_LYRIC_DOTS, down: 0 }}
         {@const kind = line.isInstrumental ? "instrumental" : words.length > 0 ? "words" : "text"}
@@ -721,14 +729,17 @@
         <div
           class="line"
           class:is-seekable={seekable}
+          class:is-joined={joined}
           dir="auto"
+          {lang}
           data-line={line.id}
           data-active={look.role === "current" ? "true" : "false"}
           data-cut={cut.has(line.id) ? "true" : undefined}
           data-contrast={lineMark(look.role, kind)}
           data-content
           style:--dim={line.isInstrumental ? 1 : look.opacity}
-          style:opacity={line.isInstrumental ? look.opacity : undefined}
+          style:opacity={line.isInstrumental || joined ? look.opacity : undefined}
+          style:text-shadow={shade}
           style:--down={line.isInstrumental ? `${own.down}px` : undefined}
           style:--under={line.isInstrumental ? `${INSTRUMENTAL_LYRIC_DOTS.size - own.size - own.down}px` : undefined}
           data-from-right={rows !== null && fromRight.has(line.id) ? "" : undefined}
@@ -762,6 +773,7 @@
             {#snippet word(piece: (typeof pieces)[number], text: string)}<span
                 class="line__word"
                 style:--tone={WORD_TONE_ALPHAS[piece.tone]}
+                style:text-shadow={shade}
                 data-contrast={wordMark(look.role, piece.tone)}
                 data-tauri-drag-region={dragRegion(seekable)}>{text}</span
               >{/snippet}
@@ -776,12 +788,14 @@
                  line's side, and read in its own direction (`bdi`): a translation may be in the other one. -->
             <span
               class="line__aux"
+              lang={readingLanguage(lang ?? "")}
               data-aux
               data-contrast={auxShown.role}
               data-content
               style:font-size="{auxShown.sizeRatio}em"
               style:font-weight={auxShown.weight}
               style:--aux={auxShown.opacity / look.opacity}
+              style:text-shadow={shade}
               data-tauri-drag-region={dragRegion(seekable)}><bdi data-tauri-drag-region={dragRegion(seekable)}>{@render inRows(text, breaksIn(`${line.id}/${auxIndex}`, text), seekable)}</bdi></span
             >
           {/each}
@@ -859,6 +873,18 @@
   .line__word {
     color: rgba(255, 255, 255, calc(var(--dim) * var(--tone)));
   }
+  /* Letters that touch: opaque, and what they are in fades whole, so that nothing is laid twice where two of them meet. */
+  .is-joined,
+  .is-joined .line__word,
+  .is-joined .line__aux {
+    color: #fff;
+  }
+  .is-joined .line__word {
+    opacity: var(--tone);
+  }
+  .is-joined .line__aux {
+    opacity: var(--aux);
+  }
   /* Across an edge where the fade cannot melt it (`cutLines`):
      hidden whole, never cut hard. */
   .line[data-cut] {
@@ -883,11 +909,9 @@
   }
   .line:focus-visible {
     border-radius: 6px;
-    outline: 2px solid rgba(255, 255, 255, 0.85);
     outline-offset: 4px;
   }
   .ll__scroller:focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.85);
     outline-offset: -2px;
   }
   /* A row between two forms, laid out at its start: the room beside it that is on its left (`rowShare`, from `Playing`), less

@@ -1,5 +1,6 @@
 // The Home's rules: what Rust sends (`ytmusic/home.rs`), how many shelves and covers fit, and where the arrows go.
 import { TOP_BAR, TRANSPORT } from "../lib/look";
+import type { StringKey } from "../lib/i18n";
 import type { SearchView } from "../player/search";
 import { type ResultKind, transportPlaying, type ViewState } from "../lib/state";
 
@@ -24,7 +25,7 @@ export interface HomeState {
   signedIn: boolean;
   fresh: boolean;
   more: boolean;
-  error: "network" | "changed" | null;
+  error: "network" | "changed" | "consent" | null;
   /** The person signed out, and the account did not go. */
   stillIn: boolean;
   /** What shows is half a day old, and there is a newer one, which takes its place now if nobody did anything to it. */
@@ -101,12 +102,28 @@ export const accountOf = (home: HomeState): Account => (home.signedIn ? "in" : h
 /** That button: nothing in its place until the Home says whose it is. */
 export interface AccountButton {
   account: Account | null;
+  /** The gallery's, which asks the app for nothing, with the menu open. */
+  given?: { menu: AppMenu | null };
+  /** The menu is open, or no longer. */
+  onOpen?: (open: boolean) => void;
   onSignIn: () => void;
   onSignOut: () => void;
 }
 
-/** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
-export type SignIn = "closed" | "opening" | "open" | "failed";
+/** Rust `AppMenu` (`window.rs`): what only the tray has, on a desktop that shows none. `null`: the tray has it. */
+export type AppMenu = { romanize: boolean; checkUpdates: boolean | null };
+/** An item of it, by the name Rust's `press` knows. `on`: a switch, and whether it is on. */
+export type AppItem = { item: "romanize" | "check-updates" | "logs" | "quit"; text: StringKey; on?: boolean };
+/** Its items, in the tray's order: the settings over the account's own, and the app itself under it. */
+export const appItems = ({ romanize, checkUpdates }: AppMenu): { settings: AppItem[]; app: AppItem[] } => ({
+  settings: [{ item: "romanize", text: "romanization", on: romanize }, ...(checkUpdates === null ? [] : [{ item: "check-updates", text: "checkUpdates", on: checkUpdates } as const])],
+  app: [{ item: "logs", text: "openLogs" }, { item: "quit", text: "quit" }],
+});
+
+/** Rust `SIGN_IN_EVENT`: where the sheet of Google's pages is, `company` when the account signs in on a site of its own, and
+ *  what it is for: signing in, or YouTube's question of consent. */
+export type SignIn = "closed" | "opening" | "open" | "failed" | "company";
+export type SheetOf = "account" | "consent";
 
 /** The sheet: Google's page has at least 420 px of height, for its button to be there without scrolling, and ends before the
  *  sheet does, whose corners are round. `window`: the least the window may be while the sheet is there. */

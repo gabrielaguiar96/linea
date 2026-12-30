@@ -12,7 +12,7 @@
   import Transport from "../lib/Transport.svelte";
   import Volume, { type VolumeFace } from "../lib/Volume.svelte";
   import type { SearchResult, WirePlayer } from "../lib/state";
-  import { createSearchSession, type SearchView } from "../player/search";
+  import { createSearchSession, type SearchSession, type SearchView } from "../player/search";
   import { VIDEO_RADIUS } from "../player/layout";
   import { PagePlace } from "../player/pagePlace.svelte";
   import { pictureAt } from "../player/thumb";
@@ -21,7 +21,7 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { type Account, accountOf, adBox, arrowTo, footOf, type Grid, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, rowsOver, SHELF, SONG, songBar, spanOf, type UpdateNotice } from "./home";
+  import { type Account, accountOf, adBox, arrowTo, footOf, type Grid, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, rowsOver, SHELF, SONG, songBar, spanOf, type UpdateNotice, WORDS } from "./home";
   import { measureIn } from "./measure.svelte";
   import { firstFor, rests } from "./rest";
   import SongWords from "./SongWords.svelte";
@@ -49,6 +49,7 @@
     volume = null,
     onPlayed,
     onSong,
+    onSearch,
     onAccount,
     onSignOut,
     onPlayPause,
@@ -60,7 +61,7 @@
     height: number;
     /** Linea's player says an ad plays. */
     ad?: boolean;
-    /** Google's sheet is over it: the page would be over that. */
+    /** Google's sheet, or the account's menu, is over it: the page would be over that. */
     covered?: boolean;
     /** The window is on its way here, or back to the song's screen: the song's bar is drawn by what goes there (`Playing`). */
     passing?: boolean;
@@ -76,6 +77,8 @@
     onPlayed: (videoId: string | null) => void;
     /** Back to the song's own screen. */
     onSong: () => void;
+    /** The search of its field, which Esc clears from anywhere in the window. */
+    onSearch: (session: SearchSession) => void;
     /** Whose Home it is, whenever that changes: the way in or out is in the window's bar. */
     onAccount: (account: Account) => void;
     onSignOut: () => void;
@@ -100,6 +103,7 @@
   /** The list that did not open. */
   let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
   const session = untrack(() => createSearchSession(offline ? null : (query) => invoke<SearchResult[]>("player_search", { query }), given?.search));
+  untrack(() => onSearch(session));
   let search = $state<SearchView>(session.get());
   $effect(() => session.subscribe((view) => (search = view)));
   const searched = $derived(isSearch(search));
@@ -164,9 +168,9 @@
 
   /** The person asked again: it is being looked for, until there is an answer. */
   let again = $state(false);
-  /** `opens`: with the newest there is, whatever showed. */
-  async function ask(opens = false) {
-    if (!offline) home = await invoke<HomeState>("music_home", { opens }).catch(() => home);
+  /** `opens`: with the newest there is, whatever showed. `pressed`: by the person, who is then asked YouTube's question. */
+  async function ask(opens = false, pressed = false) {
+    if (!offline) home = await invoke<HomeState>("music_home", { opens, pressed }).catch(() => home);
   }
   const askAgain = () => void ask();
 
@@ -204,7 +208,8 @@
     const heard = listen<HomeState>("linea://music-home", ({ payload }) => {
       home = payload;
       again = false;
-      failures = payload.error ? failures + 1 : 0;
+      // YouTube's question waits for the person, not for another try.
+      failures = payload.error && payload.error !== "consent" ? failures + 1 : 0;
     });
     let gone = false;
     void heard.then(() => (gone ? undefined : ask(true)));
@@ -294,7 +299,7 @@
 {#if panel}
   <div class="panel" style:top="{TOP_BAR.height}px" style:bottom="{listBottom}px" data-regular-panel>{@render panel()}</div>
 {:else if searched}
-  <div class="found" style:top="{TOP_BAR.height}px" style:bottom="{listBottom}px" data-home-found><SearchResults view={search} onPlay={(result) => void choose(result)} onAdd={add} /></div>
+  <div class="found" style:top="{TOP_BAR.height}px" style:bottom="{listBottom}px" data-home-found><SearchResults view={search} onRetry={() => void session.retry()} onPlay={(result) => void choose(result)} onAdd={add} /></div>
 {/if}
 <!-- Under a list, the shelves stay where they were. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -323,16 +328,28 @@
   data-tauri-drag-region
 >
   {#if shows === "failed"}
-    <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
+    {@const asked = home?.error === "consent"}
+    <div class="failed"><StateMessage title={t(asked ? "consentAsked" : home?.error === "network" ? "ytmusicOffline" : "homeFailed")} action={{ label: t(asked ? "consentAnswer" : "retry"), onClick: () => ((again = true), void ask(false, true)), name: "retryHome" }} size="lyric" /></div>
   {:else if shows === "loading"}
+    <!-- The shelves' own boxes, with nothing in them yet: what comes takes their place and moves nothing. -->
     <div class="wait" role="status" aria-label={t("homeLoading")}>
       {#each Array(grid.shelves) as _, shelf (shelf)}
-        <section class="row">
-          <header><b class="ghost" style:width="140px"></b></header>
-          <div class="shelf">
-            {#each Array(grid.covers) as _, at (at)}<div><i class="ghost ghost--cover"></i><b class="ghost" style:width="80%"></b><b class="ghost" style:width="55%"></b></div>{/each}
-          </div>
-        </section>
+        <div class="row">
+          <section style:width="100%">
+            <header><b class="ghost" style:width="140px"></b></header>
+            <div class="shelf">
+              {#each Array(grid.covers) as _, at (at)}
+                <div>
+                  <i class="ghost ghost--cover" style:border-radius="{HOME.coverRadius}px"></i>
+                  {#if grid.words !== "none"}
+                    <span class="ghost__line" style:height="{WORDS[grid.words].title.line}px" style:margin-top="{SHELF.under}px"><b class="ghost" style:width="80%"></b></span>
+                    <span class="ghost__line" style:height="{WORDS[grid.words].detail.line}px"><b class="ghost" style:width="55%"></b></span>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          </section>
+        </div>
       {/each}
     </div>
   {:else if home}
@@ -542,10 +559,17 @@
   .shelf > div {
     min-width: 0;
   }
+  /* Nothing to scroll, so nothing for the Tab key to stop at. */
+  .wait .shelf {
+    overflow: hidden;
+  }
+  .ghost__line {
+    display: flex;
+    align-items: center;
+  }
   .ghost {
     display: block;
     height: 11px;
-    margin-top: 9px;
     border-radius: 6px;
     background: rgba(255, 255, 255, 0.1);
     animation: breathe 1.6s ease-in-out infinite alternate;
@@ -554,11 +578,6 @@
     width: 100%;
     height: auto;
     aspect-ratio: 1;
-    margin-top: 0;
-    border-radius: 9px;
-  }
-  header .ghost {
-    margin-top: 0;
   }
   @keyframes breathe {
     to {
@@ -656,10 +675,6 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-  }
-  button:focus-visible {
-    outline: 2px solid #fff;
-    outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
     .home {

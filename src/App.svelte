@@ -11,6 +11,8 @@
   import IdleScreen from "./lib/IdleScreen.svelte";
   import { forgetReading } from "./lib/LyricLines.svelte";
   import type { VolumeFace } from "./lib/Volume.svelte";
+  import type { RatingFace } from "./lib/Rating.svelte";
+  import { KEY_EVENT, type WindowKey, onMac, windowKey } from "./lib/shortcuts";
   import { VolumeControl, volumeShortcut } from "./lib/volume";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
@@ -46,11 +48,11 @@
   import { currentWordIndex } from "./lib/wordHighlight";
   import { near } from "./player/fit";
   import { playerMinSize } from "./player/layout";
-  import { PAGE_FAILURES, shownText, UNPLAYABLE_REASONS } from "./player/queue";
+  import { againKey, PAGE_FAILURES, shownText, UNPLAYABLE_REASONS } from "./player/queue";
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import { Panels } from "./player/panels.svelte";
   import Home from "./home/Home.svelte";
-  import { type Account, accountOf, begins, HOME_MIN, HOME_SIZE, type HomeState, SHEET, type SignIn } from "./home/home";
+  import { type Account, accountOf, begins, HOME_MIN, HOME_SIZE, type HomeState, SHEET, type SheetOf, type SignIn } from "./home/home";
   import SignInSheet from "./home/SignInSheet.svelte";
   import demoCover from "./onboarding/cover.jpg?inline";
   import Ink from "./onboarding/Ink.svelte";
@@ -73,6 +75,24 @@
 
   /** `&volume=open`: the rig sees the pill, which opens under the pointer or with the focus alone. */
   const volumeHeld = fixture !== null && new URLSearchParams(location.search).get("volume") === "open";
+
+  /** `&rating=`: the rig's song can be liked and disliked, and was, or is on its way out, or has an ad over it. */
+  const ratingHeld = ((): Partial<WirePlayer> => {
+    const held = fixture === null ? null : new URLSearchParams(location.search).get("rating");
+    const after = ((fixture?.youtube ?? fixture?.regular?.queue)?.current ?? 0) + 1;
+    switch (held) {
+      case "none":
+      case "liked":
+      case "disliked":
+        return { rates: true, rating: held };
+      case "leaving":
+        return { rates: true, rating: "disliked", leavingTo: after };
+      case "ad":
+        return { rates: true, rating: "liked", ad: true };
+      default:
+        return {};
+    }
+  })();
 
   /** What the players say. */
   let heard = $state(initialView);
@@ -109,16 +129,23 @@
   // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
   // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
   const lyricsPhase = $derived(lyrics.phase);
+  /** What there is to tell of the lyrics to who does not see them: that they are looked for, and that there are none. */
+  const lyricsSaid = $derived.by(() => {
+    if (!hasTrack || surface === "home") return "";
+    if (lyricsPhase === "resolving") return t("loadingLyrics");
+    return lyricsPhase === "none" ? t(lyrics.cause === "stalled" ? "stalledTitle" : "noLyrics") : "";
+  });
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const RIG_PLAYER: WirePlayer = { queue: [], current: null, status: { status: "idle" }, shown: true, visible: true, frameReady: true, session: 0, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false };
   const rigQueue = fixture?.regular?.queue;
   const player = $derived<WirePlayer | null>(
     rigQueue
-      ? { ...RIG_PLAYER, ...rigQueue.radio, queue: rigQueue.items, current: rigQueue.current }
+      ? { ...RIG_PLAYER, ...rigQueue.radio, ...ratingHeld, queue: rigQueue.items, current: rigQueue.current }
       : fixture?.youtube
       ? {
           ...RIG_PLAYER,
           ...fixture.youtube.radio,
+          ...ratingHeld,
           queue: fixture.youtube.queue,
           current: fixture.youtube.current,
           status: fixture.youtube.status,
@@ -148,8 +175,9 @@
   let ink = $state.raw<{ sooner: boolean } | null>(fixture?.onboarding?.ink === undefined ? null : { sooner: false });
   /** The places to listen are there. */
   const placesShown = $derived(demo?.places ?? fixture?.onboarding?.places ?? false);
-  /** The sheet of Google's sign-in, over Home and over the places to listen. */
+  /** The sheet of Google's sign-in, over Home and over the places to listen; or of YouTube's question, over any screen. */
   let signIn = $state<SignIn>(fixture?.signIn ?? "closed");
+  let sheetOf = $state<SheetOf>(fixture?.sheetOf ?? "account");
   /** The window is on the browser's video, or on its way there or back (`strip`): Rust has it, and nothing here sizes it. */
   let lent = $state(false);
   /** The strip is what the window shows. */
@@ -234,6 +262,7 @@
   });
   /** The lines' auxiliary lines (the romanization, and the translation of plan 6). */
   const aux = $derived(fixture ? (fixture.aux ?? null) : view.aux);
+  const language = $derived(fixture ? (fixture.language ?? null) : view.language);
 
   /** The person's own jumps in this window: the lyrics go straight to where one lands. */
   let seeks = $state(0);
@@ -750,7 +779,7 @@
   /** The gallery's buttons: drawn, nothing resizes. */
   const noop = () => {};
   const hideWindow = () => {
-    if (!fixture) void invoke("hide_main");
+    if (!fixture) void invoke("close_window");
   };
   /** The music goes on minimized (only closing stops it). */
   const minimizeWindow = () => {
@@ -777,6 +806,29 @@
   // The search gives its place back to the lyrics once the song chosen is on.
   $effect(() => {
     if (panels.chosen !== null && view.videoId === panels.chosen) [panels.chosen, panels.panel] = [null, "lyrics"];
+  });
+  /** Space, Ctrl+F or Esc, on any screen of the window's (`windowKey`). Under a sheet and over the first opening's own screens
+   *  they are nobody's; its song only plays and pauses. */
+  function keyPressed(key: WindowKey) {
+    if (sheetShown || ink !== null || placesShown || surface === "attached") return;
+    if (key === "play") {
+      if (hasTrack) act({ kind: "playPause" });
+    } else if (demo !== null) {
+      return;
+    } else if (key === "close") {
+      // The bar shows neither: what was open is there again with the form that has it.
+      if (surface !== "bar") void panels.close(surface === "home");
+    } else if (surface === "bar") {
+      // No room for it there: in the form the bar opens to, as the bar's own button.
+      typesNext = true;
+      pressed("expand");
+    } else void panels.goSearch(surface === "home");
+  }
+  let typesNext = $state(false);
+  $effect(() => {
+    if (!typesNext || surface === "bar" || !still) return;
+    typesNext = false;
+    void untrack(() => panels.goSearch(surface === "home"));
   });
   /** A result chosen in the search plays at once (`player_choose`: Rust pauses the system player and plays it), in the
    *  form the window is in. */
@@ -848,7 +900,7 @@
   }
 
   $effect(() => {
-    if (fixture || !opened || lent) return;
+    if (fixture || !opened || lent || sheetShown) return;
     void compactHeight;
     const compact = compactNow();
     if (compact === null) return;
@@ -951,16 +1003,35 @@
   $effect(() => {
     if (!demoing || fixture) return;
     const told = listen<HomeState>("linea://music-home", ({ payload }) => (account = accountOf(payload)));
-    void told.then(() => invoke<HomeState>("music_home", { opens: false })).then((home) => (account = accountOf(home)), () => {});
+    void told.then(() => invoke<HomeState>("music_home", { opens: false, pressed: false })).then((home) => (account = accountOf(home)), () => {});
     return () => void told.then((unlisten) => unlisten());
   });
+  /** The account's menu is open: an ad would be over it. */
+  let menuOpen = $state(false);
   const onSignIn = () => void (fixture || invoke("music_sign_in"));
   const signOut = () => void (fixture || invoke("music_sign_out"));
-  const sheetShown = $derived(signIn !== "closed" && (surface === "home" || (placesShown && surface !== "bar")));
+  /** YouTube's question comes to where the person asked for a song. */
+  const asksHere = $derived(signIn !== "closed" && sheetOf === "consent" && surface !== "attached");
+  /** Neither the bar nor the mini-player has room for the sheet. */
+  const noRoom = $derived(surface === "bar" || compactForm !== null);
+  const sheetShown = $derived(signIn !== "closed" && (surface === "home" || (placesShown && surface !== "bar") || (asksHere && !noRoom)));
   /** Nothing under Google's sheet, or under the first opening's mark, is there for the keyboard. */
   const covered = $derived(sheetShown || (ink !== null && !fixture));
   $effect(() => {
-    if (!fixture && signIn !== "closed" && !sheetShown) void invoke("music_sign_in_cancel");
+    if (!fixture && signIn !== "closed" && !sheetShown && !asksHere) void invoke("music_sign_in_cancel");
+  });
+  /** From those the window goes Home for it, and back to the song once it is closed, answered or not. */
+  let wentForSheet = false;
+  $effect(() => {
+    const [goes, over] = [asksHere && noRoom && !atHome, signIn === "closed" && atHome];
+    if (fixture || !opened) return;
+    if (goes) {
+      wentForSheet = true;
+      goHome();
+    } else if (over && wentForSheet) {
+      wentForSheet = false;
+      goOn(null);
+    }
   });
   $effect(() => {
     void sheetShown;
@@ -1108,7 +1179,26 @@
     return invoke<WirePlayer>("player_add", { result, next: play, play });
   }
 
-  /** What Linea's player has to say of its song, where the artist goes: an ad plays, it failed, or this one cannot play. */
+  /** Like and dislike, for a song of Linea's own player: none for another player's, nor with no account. */
+  const rating = $derived.by((): RatingFace | null => {
+    if (playerItem === null || !player?.rates) return null;
+    const { videoId } = playerItem;
+    return {
+      at: player.rating ?? "none",
+      locked: player.shown && player.ad,
+      leaving: player.leavingTo !== undefined,
+      // The state says at once what the press did, and takes it back if YouTube Music does not take it.
+      onPress: (button) => void (fixture || invoke("player_rate", { videoId, button }).catch(() => {})),
+    };
+  });
+  /** The song that comes in the place of the one just disliked. */
+  const skipsTo = $derived.by(() => {
+    const next = playerItem === null || player?.leavingTo === undefined ? null : (player.queue[player.leavingTo] ?? null);
+    return next === null ? null : t("skippingTo").replace("{title}", () => shownText(next, next.title) ?? t("youtubeVideo"));
+  });
+
+  /** What Linea's player has to say of its song, where the artist goes: an ad plays, it failed, another comes in its place,
+   *  or this one cannot play. */
   const playerNote = $derived.by(() => {
     if (playerItem === null) return null;
     if (player?.shown && player.ad) return t("playerAd");
@@ -1117,6 +1207,7 @@
       // The page's own failures are said in the clip's place where there is one, empty then.
       if (page === undefined || surface !== "youtube") return t(page ?? "playerFailed");
     }
+    if (skipsTo !== null) return skipsTo;
     return playerItem.unplayable ? t(UNPLAYABLE_REASONS[playerItem.unplayable]) : null;
   });
 
@@ -1124,7 +1215,7 @@
 
   /** The song's bar at Home. */
   const homeSong = $derived(hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null);
-  const accountButton = $derived({ account, onSignIn, onSignOut: signOut });
+  const accountButton = $derived({ account, given: fixture?.menu ? { menu: fixture.menu } : undefined, onOpen: (open: boolean) => (menuOpen = open), onSignIn, onSignOut: signOut });
 
   /** The forms' buttons in the top bar: none with nothing playing, and without lyrics only the screens there are. */
   const forms = $derived.by((): FormButtons | null => {
@@ -1203,8 +1294,14 @@
       // During a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && !atHome) inWindow(look);
     };
-    const onVolumeKey = (event: KeyboardEvent) => {
-      const by = volume === null ? 0 : volumeShortcut(event, /Mac/.test(navigator.platform));
+    const onKey = (event: KeyboardEvent) => {
+      const key = windowKey(event, onMac());
+      if (key !== null) {
+        event.preventDefault(); // nor does the browser's own search open
+        if (!event.repeat) keyPressed(key);
+        return;
+      }
+      const by = volume === null ? 0 : volumeShortcut(event, onMac());
       if (by === 0) return;
       event.preventDefault();
       volume?.step(by);
@@ -1217,25 +1314,29 @@
       }
       hidden = document.hidden;
     };
-    const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<SignIn>("linea://music-sign-in", (event) => (signIn = event.payload));
+    const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<{ at: SignIn; of: SheetOf }>("linea://music-sign-in", ({ payload }) => ([signIn, sheetOf] = [payload.at, payload.of]));
     const stopStrip = fixture ? Promise.resolve(() => {}) : listen<boolean>("linea://strip", (event) => onStrip(event.payload));
+    const stopKeys = fixture ? Promise.resolve(() => {}) : listen<WindowKey>(KEY_EVENT, (event) => keyPressed(event.payload));
     if (!fixture) void stopStrip.then(() => (hears = true));
     window.addEventListener("resize", onResize);
-    window.addEventListener("keydown", onVolumeKey);
+    window.addEventListener("keydown", onKey);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(lookAgain);
       ticker.setActive(false);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
-      window.removeEventListener("keydown", onVolumeKey);
+      window.removeEventListener("keydown", onKey);
       void stop.then((unlisten) => unlisten());
       void stopSignIn.then((unlisten) => unlisten());
       void stopStrip.then((unlisten) => unlisten());
+      void stopKeys.then((unlisten) => unlisten());
     };
   });
 </script>
 
+<!-- Who does not see the artist's line hears it, and can still keep the song. -->
+<p class="told" role="status">{skipsTo ?? ""}</p>
 <main
   id="linea"
   class:veiled
@@ -1253,6 +1354,7 @@
       cover={shown.cover}
       phase={lyrics.phase}
       line={displayLines[currentIndex] ?? null}
+      {language}
       lineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
       wordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
       positionMs={positionMs - offsetMs}
@@ -1294,13 +1396,14 @@
               height={homeSize.height}
               {passing}
               ad={player?.shown === true && player.ad}
-              covered={sheetShown}
+              covered={sheetShown || menuOpen}
               given={fixture?.home ?? null}
               {panel}
               {volume}
               song={homeSong}
               onPlayed={goOn}
               onSong={() => goOn(null)}
+              onSearch={(session) => (panels.home = session)}
               onAccount={(is) => (account = fixture?.onboarding?.account ?? is)}
               onSignOut={signOut}
               onPlayPause={() => act({ kind: "playPause" })}
@@ -1324,11 +1427,13 @@
               onRetry={fixture ? noop : retryNow}
               {retrying}
               onTryAgain={tryAgain}
+              againText={t(againKey(player?.status))}
               ad={player?.shown === true && player.ad}
               offline={fixture !== null}
               {panel}
               queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }}
               {volume}
+              {rating}
             />
           {/if}
         {/snippet}
@@ -1362,6 +1467,7 @@
       wordIndex={surface === "bar" ? currentWordIndex(displayLines, currentLineId, positionMs - offsetMs) : null}
       pill={pillShown}
       {aux}
+      {language}
       phase={lyrics.phase}
       cause={lyrics.cause}
       onRetry={fixture ? noop : retryNow}
@@ -1370,6 +1476,7 @@
       player={queued}
       fixture={fixture !== null}
       {volume}
+      {rating}
       {forms}
       expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
       {panels}
@@ -1395,6 +1502,8 @@
     </div>
     {/if}
   {/if}
+  <!-- Always here, and only its words change: a screen reader tells what comes into it, whichever screen shows it. -->
+  <p class="unseen" role="status" data-lyrics-said>{lyricsSaid}</p>
   {#if ink !== null}
     <Ink
       windowSize={size}
@@ -1410,20 +1519,30 @@
     <div class="over window-shape">
       <SignInSheet
         at={signIn}
+        of={sheetOf}
         windowSize={size}
         offline={fixture !== null}
         onCancel={() => void (fixture || invoke("music_sign_in_cancel"))}
-        onRetry={() => void (fixture || invoke("music_sign_in"))}
+        onRetry={() => void (fixture || invoke("music_sign_in_again"))}
       />
     </div>
   {/if}
 </main>
 
 {#snippet places()}
-  <Places {account} {signIn} {offer} column={surface === "column"} still={fixture !== null} {onSignIn} onExtension={openExtension} onHome={demoGoesHome} />
+  <Places {account} signIn={sheetOf === "account" ? signIn : "closed"} {offer} column={surface === "column"} still={fixture !== null} {onSignIn} onExtension={openExtension} onHome={demoGoesHome} />
 {/snippet}
 
 <style>
+  .told {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   #linea {
     position: fixed;
     inset: 0;

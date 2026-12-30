@@ -170,10 +170,10 @@ impl AppContext {
     ) -> Self {
         let queue_path = store::queue_path(config);
         store::drop_legacy_key(&store::legacy_key_path(config));
-        let queue = store::load_queue(&queue_path);
-        let queue_file = Arc::new(store::QueueFile::new(queue_path));
+        let (queue, queue_file) = store::open_queue(queue_path);
+        let queue_file = Arc::new(queue_file);
         let file = queue_file.clone();
-        let persist = Arc::new(move |queue: &Queue| file.keep(queue));
+        let persist = Arc::new(move |queue: &Queue| file.keep(queue.clone()));
         let player = Arc::new(YouTubePlayer::new(queue, sink, persist).whose_wait_is_told_to(waits));
         let locale = sys_locale::get_locale();
         #[cfg(feature = "control")]
@@ -194,12 +194,14 @@ impl AppContext {
         let ytm = ytm_lyrics(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), &search, &youtube_music);
         #[cfg(not(feature = "control"))]
         let ytm: Option<Arc<dyn LyricsProvider>> = Some(Arc::new(YtmLyrics::new(youtube_music.clone())));
-        let resolver = Resolver::with_ytm(
+        let resolver = Arc::new(Resolver::with_ytm(
             Arc::new(lrclib),
             Arc::new(netease),
             LyricsCache::open(LyricsCache::default_dir()),
             ytm,
-        );
+        ));
+        let ready = resolver.clone();
+        tauri::async_runtime::spawn(async move { ready.get_ready().await });
         let own: Arc<dyn NowPlayingSource> = player.clone();
         #[cfg(feature = "control")]
         let fake = Arc::new(FakeSource::default());
@@ -238,7 +240,7 @@ impl AppContext {
         let options = HubOptions { artwork: Some(artwork), pictures: Some(pictures.clone()), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), player: Some(player.clone()), browser: Some(browser.clone()) };
         // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
         let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
-        let (hub, aux) = (PlaybackHub::with_options(followed, Arc::new(resolver), options), AuxStore::open(config));
+        let (hub, aux) = (PlaybackHub::with_options(followed, resolver, options), AuxStore::open(config));
         hub.set_aux_prefs(aux.get());
         Self {
             hub,
@@ -813,7 +815,7 @@ mod tests {
     }
 
     /// The tray's and the close button's paths (`show_main`, `hide_main`, `toggle_main`, and the
-    /// tray's "YouTube" through the player's `Show`) write the ticker's reading and tell the player.
+    /// tray's "Open Linea" through the player's `Show`) write the ticker's reading and tell the player.
     #[test]
     fn the_show_and_hide_paths_tell_the_watch_and_the_player() {
         use crate::player::window::{note_hidden, note_reopened};
@@ -932,7 +934,7 @@ mod tests {
         context.player.report(report(59_750));
         context.player.report(report(60_000));
         save_on_exit(&context);
-        let saved = store::load_queue(&dir.path().join("queue.json"));
+        let saved = store::tests::load_queue(&dir.path().join("queue.json"));
         assert_eq!(saved.current, Some(0));
         assert!((60_000..61_000).contains(&saved.position_ms), "saved at {} ms", saved.position_ms);
         // The next start cues the video there.

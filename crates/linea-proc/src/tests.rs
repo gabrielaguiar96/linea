@@ -254,3 +254,21 @@ fn a_child_that_exits_on_its_own_leaves_no_zombie() {
     assert!(gone(pid), "child {pid} not reaped");
     assert!(gone(watchdog), "watchdog {watchdog} not reaped");
 }
+
+#[test]
+fn the_room_on_a_disk_is_told_and_a_folder_that_is_not_there_has_none() {
+    let here = std::env::temp_dir();
+    let free = free_space(&here).unwrap();
+    assert!(free > 0 && free < 1 << 60, "{free}");
+    assert!(free_space(&here.join("linea-no-such-folder")).is_err());
+}
+
+#[test]
+fn windows_names_its_graphics_cards_with_their_drivers() {
+    let adapters = display_adapters();
+    println!("{adapters:?}");
+    assert_eq!(adapters, display_adapters(), "the same machine, the same answer");
+    assert_eq!(adapters.is_empty(), !cfg!(windows), "{adapters:?}");
+    // `<device> <version>`: a card with no driver would end in a space.
+    assert!(adapters.iter().all(|adapter| adapter.ends_with(|last: char| last.is_ascii_digit())), "{adapters:?}");
+}

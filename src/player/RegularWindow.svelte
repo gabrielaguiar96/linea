@@ -90,7 +90,7 @@
 {#snippet body()}
   {#if panel === "queue"}
     <div class="queue-room" style:padding-bottom="{SEARCH_FIELD.bar.bottom}px">
-      <QueuePanel {queue} {current} kept={panels} {radio} {onAutoplay} onOp={onQueue} />
+      <QueuePanel {queue} {current} kept={panels} {radio} {onAutoplay} onSearch={() => void panels.goSearch(!searches)} onOp={onQueue} />
     </div>
   {:else}
     <SearchPanel session={panels.search} onPlay={onChoose} onAdd={onAddResult} />

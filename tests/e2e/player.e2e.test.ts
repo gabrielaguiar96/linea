@@ -44,7 +44,7 @@ type State = {
   nowPlaying: { source: string; title: string; videoId?: string | null; playing?: boolean } | null;
   positionMs: number | null;
   activeLine: number | null;
-  lyrics: { status: string };
+  lyrics: { status: string; sync?: { status: string } | null };
   volume: number | null;
   player: { queue: { videoId: string; unplayable?: string | null }[]; current: number | null; status: { status: string; reason?: string }; shown: boolean; visible: boolean; ad: boolean } | null;
   control: { openedUrls: string[]; windows: number };
@@ -597,21 +597,20 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await reset();
     await openPlaying("lineaplay02");
     await inForm("two");
-    // Timed lyrics: the page's audio is of no use, so their sync ends `unavailable`, and the pill says so as a 4 s cue.
-    // Watched from the play on.
+    // Timed lyrics: the page's audio is of no use, so their sync ends `unavailable`, and nothing is said of it. Watched from
+    // the play on: until then the pill says "Syncing".
     await add("lineasings4");
     await ctlOk("player", "play", "1");
     const read = async () => JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
-    const unavailable: string[] = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
     const pills: Pill[] = [];
     expect(await until(async () => {
       const now = await read();
       if (now !== null && now.text !== null) pills.push(now);
-      return now?.text !== null && unavailable.includes(now?.text ?? "");
+      const { nowPlaying, lyrics } = await state();
+      return nowPlaying?.videoId === "lineasings4" && lyrics.sync?.status === "unavailable";
     }, 15_000)).toBe(true);
     expect(pills.filter((pill) => !clear(pill))).toEqual([]);
-    expect(pills.at(-1)!.scrollerTop).toBe(SYNC_PILL_BAND);
-    // The cue goes, and the lyrics are drawn up to the top, over the band it left.
+    // It goes, and the lyrics are drawn up to the top, over the band it left.
     expect(await until(async () => ((now) => now !== null && now.text === null && now.scrollerTop === 0)(await read()), 15_000)).toBe(true);
     // Lyrics without timing: the pill stays, beside the clip and below it, and no line is ever under it.
     await add("lineasings5");
@@ -624,6 +623,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       console.log(`MEASURE pill ${process.platform} ${layout}: ${JSON.stringify(pill)}`);
       expect(await evaluate("document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? ''")).toBe(layout);
       expect(clear(pill)).toBe(true);
+      expect(pill.scrollerTop).toBe(SYNC_PILL_BAND);
     }
   }, TEST_LIMIT);
 

@@ -94,13 +94,13 @@ impl Intent {
     }
 
     /// A command, at `now_ms`. A `Load` that reaches the player starts from nothing, and no report of it is older
-    /// than it: there is nothing to wait for. A `Seek`, as `Show`, says nothing of what the person wants.
+    /// than it: there is nothing to wait for. A `Seek`, as `Show` and the sound, says nothing of what the person wants.
     pub(super) fn command(&mut self, command: &PlayerCommand, now_ms: u64) {
         self.plays = match command {
             PlayerCommand::Play => true,
             PlayerCommand::Pause | PlayerCommand::Stop => false,
             PlayerCommand::Load { play, .. } => return *self = Intent { plays: *play, ..Intent::default() },
-            PlayerCommand::Seek { .. } | PlayerCommand::Show | PlayerCommand::Volume { .. } => return,
+            PlayerCommand::Seek { .. } | PlayerCommand::Show | PlayerCommand::Volume { .. } | PlayerCommand::Fade { .. } => return,
         };
         self.settling = Some(Wait::from(now_ms));
         self.just_paused = None;
