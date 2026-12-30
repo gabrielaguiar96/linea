@@ -749,8 +749,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   const detail = () => evaluate("document.getElementById('linea').innerText");
   const hands = async () => JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-rate]')].map((b) => [b.dataset.rate, b.getAttribute('aria-pressed') === 'true', b.disabled]))")) as unknown[];
   const press = (button: "like" | "dislike") => ctlOk("click", `[data-rate=${button}]`);
-  /** `lineasong02` heard at 40 in one column, rated by nobody, with `lineasong01` after it and nothing else. */
+  /** `lineasong02` heard at 40 in one column, with `lineasong01` after it and nothing else, both rated by nobody. */
   const heardAt40 = async () => {
+    ytmusic.ratings.delete("lineasong01"); // read as it comes to play
     await ctlOk("player", "clear");
     await chooses("lineasong02", "Linea song two");
     if ((await surface()) === "home") await ctlOk("click", "[data-action=backToSong]");
