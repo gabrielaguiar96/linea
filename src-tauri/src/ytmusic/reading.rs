@@ -25,6 +25,17 @@ pub struct Snapshot {
     pub again: Option<Again>,
     /// It did not hold, and it was asked for again as many times as it is going to be.
     pub gave_up: Option<Again>,
+    /// Linea's own keys, pressed with the focus in the page since the snapshot before.
+    pub keys: Vec<Key>,
+}
+
+/// One of the window's keys (`WindowKey` in src/lib/shortcuts.ts): Space, Ctrl+F or ⌘F, and Esc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Key {
+    Play,
+    Search,
+    Close,
 }
 
 /// How loud the page plays, 0 (mute) to 100: the last it was `told`, and what its player says `now`.

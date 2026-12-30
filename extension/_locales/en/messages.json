@@ -9,7 +9,10 @@
     "message": "Connected to Linea"
   },
   "notFound": {
-    "message": "Open the Linea app"
+    "message": "Open the Linea app. Already open? Another program may be using port 17931: close it, and Linea connects by itself."
+  },
+  "portTaken": {
+    "message": "Another program is using port 17931, which Linea needs. Close it, and Linea connects by itself."
   },
   "attach": {
     "message": "Lyrics on the video"

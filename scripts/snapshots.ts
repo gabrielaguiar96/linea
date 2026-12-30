@@ -138,7 +138,7 @@ for (const shot of shots) {
   await page.send("Emulation.setDeviceMetricsOverride", { width: shot.width, height: shot.height, deviceScaleFactor: DPR, mobile: false });
   for (const tone of shot.tones) {
     const name = `${shot.name ?? shot.fixture}-${tone}`;
-    await page.send("Page.navigate", { url: `http://127.0.0.1:${server.port}/?fixture=${shot.fixture}&tone=${tone}${shot.volume ? `&volume=${shot.volume}` : ""}` });
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${server.port}/?fixture=${shot.fixture}&tone=${tone}${shot.volume ? `&volume=${shot.volume}` : ""}${shot.rating ? `&rating=${shot.rating}` : ""}` });
     await Bun.sleep(1_500); // fonts, the cover image and its tint
     if (shot.group === "home") {
       // A screen of many covers may still have some to decode, which a capture draws as nothing; behind the decoder's

@@ -48,6 +48,8 @@
 //   linea-ctl player sheet EXPRESSION    (the same in the sheet of Google's sign-in)
 //   linea-ctl player crash                 (ends the YouTube Music page's process)
 //   linea-ctl player autoplay on|off       (whether the queue goes on with similar songs)
+//   linea-ctl player rate VIDEO_ID like|dislike   (as the person's press with that song in front of them, the same one
+//     again taking it back; answers once YouTube Music did: the player's state, or an error)
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
 //   linea-ctl aux --romanize on|off        (what goes under the lyrics, as the tray's items)
 //   linea-ctl captions VIDEO_ID LANG FILE   (the captions somebody wrote for that video, in YouTube's json3, likewise)
@@ -152,6 +154,11 @@ function playerRequest(args: string[]): ControlRequest {
     case "autoplay": {
       if (rest[0] !== "on" && rest[0] !== "off") throw new Error("player autoplay takes on or off");
       return post("autoplay", { on: rest[0] === "on" });
+    }
+    case "rate": {
+      const [videoId, button] = rest;
+      if (!videoId || (button !== "like" && button !== "dislike")) throw new Error("player rate needs a video id, and like or dislike");
+      return post("rate", { videoId, button });
     }
     case "audio": {
       const [videoId, file] = rest;

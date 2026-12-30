@@ -38,6 +38,7 @@
     kept,
     radio = null,
     onAutoplay,
+    onSearch,
     onOp,
   }: {
     queue: QueueItem[];
@@ -47,6 +48,8 @@
     kept?: Kept;
     radio?: Radio | null;
     onAutoplay?: (on: boolean) => void;
+    /** With nothing in it, the way to the songs: the search. */
+    onSearch?: () => void;
     onOp: (op: QueueOp) => void;
   } = $props();
 
@@ -101,7 +104,7 @@
 {/snippet}
 
 {#if queue.length === 0}
-  <StateMessage size="panel" title={t("queueEmpty")} />
+  <StateMessage size="panel" title={t("queueEmpty")} action={onSearch ? { label: t("searchSongs"), onClick: onSearch, name: "queueSearch" } : null} />
 {:else}
   <div class="queue" style:margin-top="{lead}px" use:queueFollow={kept} use:listFade>
     {#if intro !== null}
@@ -153,7 +156,7 @@
     box-sizing: border-box;
     height: 100%;
     min-height: 0;
-    padding: 0 12px;
+    padding: 0 var(--list-side, 12px);
     overflow-y: auto;
     scrollbar-width: none;
   }
@@ -217,7 +220,6 @@
     transform: translateX(14px);
   }
   .switch:focus-visible {
-    outline: 2px solid #fff;
     outline-offset: 1px;
     border-radius: 12px;
   }

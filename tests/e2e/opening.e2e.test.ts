@@ -113,7 +113,7 @@ function start(options: { config?: string; playing?: FakeLyrics; paused?: boolea
     app.kill("SIGKILL");
     await app.exited;
   };
-  const opened = { ctl, look, answers, watch, stop, quit, from, port, config, said, process: app };
+  const opened = { ctl, look, answers, watch, stop, quit, from, port, config, cache, said, process: app };
   apps.push(opened);
   return opened;
 }
@@ -227,6 +227,28 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(drawn.filter((words) => !words.includes("Linea player one"))).toEqual([]);
     expect(drawn.some((words) => words.includes(THE_CURE.title))).toBe(false);
   }, 2 * HANG);
+
+  test("youtubes_question_of_consent_never_opens_by_itself", async () => {
+    page.options.needsConsent = true;
+    try {
+      const sheet = async (app: ReturnType<typeof start>) => ((await app.ctl("eval", "String(document.querySelector('[data-sign-in]') !== null)")).output as { value: string } | null)?.value;
+      // Who follows another player has nothing to do with YouTube Music: its page is not even opened.
+      const openings = page.openings();
+      const follows = start({ playing: THE_CURE });
+      await opensAt(follows, "another player's song, in the European Union", TALL);
+      await Bun.sleep(3_000);
+      expect([await sheet(follows), page.openings()]).toEqual(["false", openings]);
+      // At Home it is said, with the way to it, and the window is as it was.
+      const app = start();
+      await opensAt(app, "nothing playing, in the European Union", HOME_SIZE);
+      const says = async () => ((await app.ctl("eval", "document.querySelector('[data-home=failed]')?.innerText ?? ''")).output as { value: string } | null)?.value ?? "";
+      expect(await until(async () => ((words) => [STRINGS.en, STRINGS["pt-BR"]].some((strings) => words.includes(strings.consentAsked) && words.includes(strings.consentAnswer)))(await says()))).toBe(true);
+      await Bun.sleep(1_500);
+      expect([await sheet(app), await sizeIs(app, HOME_SIZE), page.answered()]).toEqual(["false", true, []]);
+    } finally {
+      page.options.needsConsent = false;
+    }
+  }, 3 * HANG);
 
   /** A Home of the last run that came `ago` ms ago: nothing of it is in the fake's but one shelf's name and one video. */
   const lastHome = (ago: number) => {
@@ -450,6 +472,8 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
     expect(await sizeIs(app, { width: 820, height: 520 })).toBe(true);
     expect(await surface(app)).toBe("wide");
+    // The app writes them on a thread of its own, a moment after the screen has them.
+    expect(await until(async () => settingsOf(app).onboarded, 5_000)).toBe(true);
     expect(settingsOf(app)).toMatchObject({ onboarded: true, twoColumns: true, lastWideSize: [820, 520] });
   }, 2 * HANG);
 
@@ -740,6 +764,57 @@ describe.skipIf(!chosen)("the opening", () => {
     expect((await app.ctl("hold", "--end")).code).toBe(0);
     await Bun.sleep(WATCHED_MS);
     expect((await app.look())?.visible).toBe(false);
+  }, 2 * HANG);
+
+  // A run on Linux has no tray: hidden, the app would be there with no way back nor out.
+  const LINUX = process.platform === "linux";
+  test("closed_the_window_only_hides_where_a_tray_brings_it_back", async () => {
+    const app = start();
+    await opensAt(app, "then closed", HOME_SIZE);
+    expect((await app.ctl("click", "[data-action=hideWindow]")).code).toBe(0);
+    if (LINUX) return expect(await Promise.race([app.process.exited, Bun.sleep(10_000).then(() => "still running")])).toBe(0);
+    expect(await until(async () => (await app.look())?.visible === false, 5_000)).toBe(true);
+    await Bun.sleep(1_000);
+    expect(app.process.exitCode).toBeNull();
+  }, 2 * HANG);
+
+  test("with_no_tray_the_menu_at_home_has_what_the_tray_would", async () => {
+    const app = start();
+    await opensAt(app, "its menu", HOME_SIZE);
+    const read = async (expression: string) => JSON.parse(((await app.ctl("eval", `JSON.stringify(${expression})`)).output as { value: string }).value);
+    const items = () => read("[...document.querySelectorAll('[data-menu-item]')].map((item) => [item.dataset.menuItem, item.ariaChecked])");
+    const opens = async () => expect((await app.ctl("click", "[data-action=account]")).code).toBe(0);
+    const press = async (item: string) => expect((await app.ctl("click", `[data-menu-item=${item}]`)).code).toBe(0);
+    // The button comes once the Home says whose it is.
+    expect(await until(async () => read("getComputedStyle(document.querySelector('[data-account]')).visibility === 'visible'"), 20_000)).toBe(true);
+    await opens();
+    if (!LINUX) {
+      await Bun.sleep(1_000);
+      return expect(await items()).toEqual([]);
+    }
+    const shows = (romanize: string) => until(async () => JSON.stringify(await items()) === JSON.stringify([["romanize", romanize], ["logs", null], ["quit", null]]), 5_000);
+    expect(await shows("true")).toBe(true); // (No version is looked for here.)
+    await press("romanize");
+    expect(await until(async () => existsSync(join(app.config, "aux-lines.json")) && readFileSync(join(app.config, "aux-lines.json"), "utf8").includes("false"), 5_000)).toBe(true);
+    await opens();
+    expect(await shows("false")).toBe(true);
+    await press("logs");
+    const opened = async () => ((await app.ctl("state")).output as { control: { openedUrls: string[] } }).control.openedUrls;
+    expect(await until(async () => (await opened()).length > 0, 5_000)).toBe(true);
+    expect(await opened()).toEqual([join(app.cache, "logs")]);
+    await opens();
+    await press("quit");
+    expect(await Promise.race([app.process.exited, Bun.sleep(10_000).then(() => "still running")])).toBe(0);
+  }, 2 * HANG);
+
+  test("the_log_a_person_can_send_never_says_what_plays", async () => {
+    const app = start({ playing: THE_CURE });
+    expect(await until(async () => (await app.look())?.visible === true)).toBe(true);
+    await app.quit();
+    const log = readFileSync(join(app.cache, "logs", "linea.log"), "utf8");
+    expect(log).toMatch(/ INFO linea_lib::log: Linea \d+\.\d+\.\d+ starts os=\w+\n/);
+    expect(log).toContain("first screen decided");
+    for (const theirs of [THE_CURE.title, THE_CURE.artist, app.config, tmpdir()]) expect(log.toLowerCase()).not.toContain(theirs.toLowerCase());
   }, 2 * HANG);
 
   // A control build that cannot take its control port ends at once and says why: alive, no one could drive it, and its

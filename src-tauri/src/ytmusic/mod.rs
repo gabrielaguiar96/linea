@@ -14,6 +14,7 @@ mod pairs;
 mod place;
 pub mod process;
 mod radio;
+pub mod rating;
 mod reading;
 pub mod storage;
 
@@ -33,6 +34,7 @@ use crate::player::window::Links;
 use audio::{Audio, Heard, Say};
 use driver::{Driver, Effect, Event, Now, LOOK_MS, READ_MS};
 use place::Bounds;
+use reading::Key;
 pub use place::{Kept, Rect};
 pub use storage::Storage;
 
@@ -45,6 +47,8 @@ const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.j
 const LABEL: &str = "youtube-music-";
 /// Whether the page is over Linea's screen, showing the video: a `bool`, only to `main`, at every change.
 pub const SEEN_EVENT: &str = "linea://video-seen";
+/// One of Linea's own keys was pressed with the focus in the page: which (`KEY_EVENT` of src/lib/shortcuts.ts), only to `main`.
+const KEY_EVENT: &str = "linea://page-key";
 /// The video's corners: `VIDEO_RADIUS` of `src/player/layout.ts`.
 const RADIUS: u32 = 10;
 /// The first size of the window with the clip (`PLAYER_DEFAULT_SIZE` in src/player/layout.ts), in its page's pixels.
@@ -88,6 +92,12 @@ pub struct Engine {
     video_seen: Arc<AtomicBool>,
     /// The document that is there gave its Home: another ask for it is for a newer one, and what comes after it can be asked for.
     gave_home: Arc<AtomicBool>,
+    /// Held while the page asks what a song is to the account, its other recording or its rating: one ask at a time. The first
+    /// ones of a page may never be answered, and nothing calls them off. (Over HTTP/1.1, as the fake page is, each keeps one of
+    /// the six connections WebView2 has for a site.)
+    describes: Arc<tokio::sync::Mutex<()>>,
+    /// Held while the page makes a change of a rating: one at a time, in the order they were asked for (`rating::change`).
+    rates: Arc<tokio::sync::Mutex<()>>,
 }
 
 enum Order {
@@ -97,8 +107,8 @@ enum Order {
     /// The account's things go, with the page closed and nothing else done meanwhile (`account::music_sign_out`).
     SignOut,
     Event(Event),
-    /// Somebody waits for the page itself (`Engine::up`): whether somebody is signed in to it. Dropped, the page closed.
-    Wait(oneshot::Sender<bool>),
+    /// Somebody waits for the page itself (`Engine::up`).
+    Wait(Waits),
     /// Of the page's webview `n`: of one that is gone it says nothing.
     Of(u64, Event),
     Ask(String, oneshot::Sender<String>),
@@ -108,11 +118,19 @@ enum Order {
     Heard(u64, Option<Heard>),
 }
 
+/// Who waits for the page itself, told whether somebody is signed in to it, or `"consent"`: YouTube asks for that first.
+/// Dropped, the page closed.
+struct Waits {
+    /// The person pressed something that waits for it.
+    pressed: bool,
+    tells: oneshot::Sender<Result<bool, &'static str>>,
+}
+
 impl Engine {
     /// Nothing opens yet: the page comes when the player waits for it (`Wants::awaits`).
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
-        let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
+        let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default(), describes: Arc::default(), rates: Arc::default() };
         let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }, first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
@@ -241,7 +259,7 @@ struct Worker {
     audio: Audio,
     sheet: account::Sheet,
     /// Who waits for the page itself ([`Order::Wait`]).
-    waiting: Vec<oneshot::Sender<bool>>,
+    waiting: Vec<Waits>,
     #[cfg(target_os = "linux")]
     output: output::Output,
 }
@@ -337,7 +355,7 @@ impl Worker {
             if self.page.is_none() || matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
-            let now = Now { ms: ms(), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), scale: self.scale };
+            let now = Now { ms: ms(), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), waited: !self.waiting.is_empty(), pressed: self.waiting.iter().any(|who| who.pressed), scale: self.scale };
             self.times.event(&event);
             if event == Event::Tick {
                 // One asked of a page on its way would fail, and wait for the next time it may be asked.
@@ -347,8 +365,10 @@ impl Worker {
                 #[cfg(target_os = "macos")]
                 self.asks_whether_anything_comes();
                 if self.driver.has_account() {
+                    context.player.signed_in();
                     pairs::keep(&app, &self.engine);
                     pairs::search(&app);
+                    rating::keep(&app, &self.engine);
                 }
             }
             match &event {
@@ -418,6 +438,7 @@ impl Worker {
             Effect::Close => {
                 tracing::info!("the YouTube Music page closes");
                 self.waiting.clear();
+                context.player.forget_ratings();
                 self.close();
             }
             Effect::Read(turn) => {
@@ -450,7 +471,7 @@ impl Worker {
             Effect::Ready(session) => context.player.frame_ready(session),
             Effect::Up(signed_in) => {
                 for who in self.waiting.drain(..) {
-                    let _ = who.send(signed_in); // who no longer waits is not told
+                    let _ = who.tells.send(Ok(signed_in)); // who no longer waits is not told
                 }
             }
             Effect::Report(report) => context.player.report(report),
@@ -459,11 +480,21 @@ impl Worker {
                 context.player.reload(load_id);
             }
             Effect::GoOn => context.player.go_on(),
+            Effect::Consent { page, opens } => self.consent(page, opens),
             Effect::SoundsAt(percent) => context.player.sounds_at(percent),
             // Whoever listens goes on: the song may be tried again, and nobody would listen to it anew.
             Effect::Fail(load_id, reason) => {
                 tracing::warn!(reason, "the YouTube Music page failed");
                 context.player.fail(load_id, reason);
+            }
+            Effect::Key(key) => {
+                // The search's field, or whoever opened what closes, is in Linea's page: the focus of the window goes there first.
+                if key != Key::Play {
+                    if let Some(Err(error)) = self.app.get_webview("main").map(|main| main.set_focus()) {
+                        tracing::warn!(%error, "Linea's page did not take the focus");
+                    }
+                }
+                let _ = self.app.emit_to("main", KEY_EVENT, key);
             }
         }
     }

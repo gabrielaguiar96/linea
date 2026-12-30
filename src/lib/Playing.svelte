@@ -11,7 +11,7 @@
   import QueuePanel from "../player/QueuePanel.svelte";
   import SearchPanel from "../player/SearchPanel.svelte";
   import { PagePlace } from "../player/pagePlace.svelte";
-  import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead, shownText } from "../player/queue";
+  import { PAGE_FAILURES, UNPLAYABLE_REASONS, againKey, queueLead, shownText } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
   import { artworkFor } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
@@ -20,11 +20,13 @@
   import { type FormButtons, clipPicture } from "./forms";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
+  import { isJoined, whiteInk } from "./joined";
   import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
-  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PROGRESS, SEARCH, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
+  import { BOTTOM_BLOCK, COLUMN_BLOCK, LIST, LYRICS, META_LINE, PROGRESS, SEARCH, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
+  import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
   import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, listAlpha, placesOf } from "./places";
@@ -37,8 +39,9 @@
   import Transport from "./Transport.svelte";
   import { lyricSeekFraction } from "./transport";
   import QueueButton from "./QueueButton.svelte";
+  import Rating, { type RatingFace } from "./Rating.svelte";
   import Volume, { type VolumeFace } from "./Volume.svelte";
-  import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
+  import { WORD_TONE_ALPHAS, wordPieces } from "./wordHighlight";
 
   /**
    * The window while something plays, in all its forms: one column and two, with the cover (Music) or the clip (Video),
@@ -81,6 +84,7 @@
     wordIndex,
     pill,
     aux = null,
+    language = null,
     phase,
     cause,
     retrying = false,
@@ -107,6 +111,7 @@
     onMinimize,
     onHome,
     volume = null,
+    rating = null,
     tour = null,
   }: {
     surface: PlayingSurface;
@@ -139,6 +144,8 @@
     /** The pill over the lyrics (`cuedSyncPill`, App's, drawn by `syncPillKind`), or `null`. */
     pill: { text: string; kind: "working" | "done" | "plain"; label?: string | null; percent?: number | null } | null;
     aux?: Record<string, string[]> | null;
+    /** The lyrics' language, when it is known. */
+    language?: string | null;
     phase: LyricsPhase;
     cause: NoLyricsCause;
     /** The lyrics' "Try again" is running. */
@@ -177,6 +184,8 @@
     onHome?: () => void;
     /** Whoever plays has a volume to change; without one there is no speaker, and all the rest stays where it is. */
     volume?: VolumeFace | null;
+    /** Like and dislike, for a song of Linea's own player with an account; with none, the text has their room. */
+    rating?: RatingFace | null;
     /** The first opening (`onboarding/`): its way past the song, and what it has in the lyrics' place after that. */
     tour?: { onSkip?: () => void; instead?: Snippet } | null;
   } = $props();
@@ -199,7 +208,7 @@
     return null;
   });
   const shownTitle = $derived(clip ? ((!fixture && title) || (item ? (shownText(item, item.title) ?? t("youtubeVideo")) : t("nothingPlaying"))) : title);
-  const shownDetail = $derived(note?.text ?? (clip && fixture && item ? (shownText(item, item.channel) ?? "") : detail));
+  const shownDetail = $derived(note?.text ?? (clip && fixture && item && !rating?.leaving && !rating?.locked ? (shownText(item, item.channel) ?? "") : detail));
 
   const adTold = $derived(player?.shown === true && player.ad);
   // svelte-ignore state_referenced_locally
@@ -211,7 +220,7 @@
   /** The bar's middle: the current line, the title with none, or that nothing plays. What the player has to say goes there too,
    *  and stays as the bar leaves for another form. */
   let barSaid: string | null = null;
-  const barNote = $derived(surface === "bar" ? (barSaid = item !== null && (item.unplayable || status.status === "failed" || adTold) ? detail : null) : flight === null ? null : barSaid);
+  const barNote = $derived(surface === "bar" ? (barSaid = item !== null && (item.unplayable || status.status === "failed" || adTold || rating?.leaving) ? detail : null) : flight === null ? null : barSaid);
   const center = $derived(dockCenter({ hasTrack, title, currentLine: barNote ?? currentLine?.text ?? null }));
   const barLine = $derived(barNote === null && center === "line" ? currentLine : null);
   const barNext = $derived(barNote === null ? nextLine : null);
@@ -222,7 +231,7 @@
   // the frame is painted. It goes by the text and that room alone, so it stays the same for as long as the line is sung,
   // and on the way to another form, whose room is not the bar's.
   let barRoom = 0;
-  const barWidth = $derived(surface === "bar" ? (barRoom = barTextWidth(size.width, hasTrack, volume !== null)) : barRoom);
+  const barWidth = $derived(surface === "bar" ? (barRoom = barTextWidth(size.width, hasTrack, volume !== null, rating !== null)) : barRoom);
   const barKey = $derived(`${barWidth} ${barText}`);
   let barMeasure = $state<HTMLElement | null>(null);
   let fontsLoaded = $state(0);
@@ -257,6 +266,7 @@
       panel: panels.panel !== "lyrics",
       ad: page.ad,
       volume: volume !== null,
+      rate: rating !== null,
       queue: tour === null,
     }),
   );
@@ -274,6 +284,8 @@
   /** Only where the speaker is: a bar that got too narrow for it, or a player with no volume, leaves `volumeOpen` as it was. */
   const over = $derived(flight === null && volume !== null && placed.at.speaker > 0.001 && (volumeOpen || volume.held) ? placed.pill : null);
   const covered = $derived(over?.covers ?? null);
+  /** The pill opens over like and dislike where they are in the speaker's row. */
+  const rateCovered = $derived(over !== null && (shown === "bar" || placed.player?.stripShape === "row"));
   const textLeaves = $derived(over?.text ?? false);
 
   // --- The way between two forms ---
@@ -576,7 +588,7 @@
       <div class="yt__strip" style={boxOf(placed.player.strip.x, placed.player.strip.y, placed.player.strip.width, placed.player.strip.height)} data-strip-shape={placed.player.stripShape} data-tauri-drag-region></div>
     {/if}
     <div class="clip" style:opacity={flight === null ? undefined : Math.min(1, Math.max(0, at.clip))}>
-      <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} still={still && flight === null} placeholder={fixture} thumbnail={clipStill ?? thumbnail} fills={clipStill !== null} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
+      <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} still={still && flight === null} placeholder={fixture} thumbnail={clipStill ?? thumbnail} fills={clipStill !== null} failure={pageFailure && { text: t(pageFailure), retry: t(againKey(status)), onRetry: onPlay }} />
     </div>
   {/if}
 
@@ -593,6 +605,7 @@
       class:yt__panel={clip}
       class:is-beside={placed.player?.mode === "beside"}
       style={boxOf(room.x, room.y, room.width, room.height)}
+      style:--list-side="{shown === "wide" || placed.player?.mode === "beside" ? LIST.sideBesideX : LIST.sideX}px"
       style:opacity={listOpacity}
       style:visibility={listOpacity === 0 ? "hidden" : undefined}
       style:mask-image={melted}
@@ -606,7 +619,7 @@
         <div class="lyrics__panel ptc__panel" style:padding-inline="{listInset}px">
           {#if panels.panel === "queue"}
             <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
-              <QueuePanel {queue} {current} kept={panels} radio={player} {onAutoplay} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
+              <QueuePanel {queue} {current} kept={panels} radio={player} {onAutoplay} onSearch={() => void panels.goSearch(false)} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
             </div>
           {:else}
             <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={clip && placed.player?.mode !== "beside" ? "strip" : "bar"} />
@@ -637,6 +650,7 @@
             bare={flight !== null}
             end={lay.end}
             {aux}
+            {language}
             {stage}
             onSeekLine={canSeekLine ? seekLine : undefined}
             drag={!clip || column}
@@ -686,7 +700,7 @@
     >
       <!-- Decorative: the text beside it says the player is loading. -->
       {#if note?.spinner}<span class="text__spinner" aria-hidden="true"></span>{/if}<span class="text__in" dir="auto" data-tauri-drag-region>{shownDetail}</span>
-      {#if retries}<button class="text__retry" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t("retry")}</span></button>{/if}
+      {#if retries}<button class="text__retry" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t(againKey(status))}</span></button>{/if}
     </span>
   {/if}
 
@@ -707,7 +721,7 @@
     <div class="bar-measure" dir="auto" style="width:{Math.max(0, barWidth - 1)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight}" aria-hidden="true" bind:this={barMeasure}>{barText}</div>
   {/if}
   {#snippet sung(row: number)}
-    {#each barRows.pieces[row] ?? [] as { index, piece, text } (index)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={textLeaves ? undefined : wordMark("current", piece.tone)} data-tauri-drag-region>{text}</span>{/each}
+    {#each barRows.pieces[row] ?? [] as { index, piece, text } (index)}<span style={whiteInk(text, WORD_TONE_ALPHAS[piece.tone])} data-contrast={textLeaves ? undefined : wordMark("current", piece.tone)} data-tauri-drag-region>{text}</span>{/each}
   {/snippet}
   {#if at.bar > 0}
     <!-- The bar's own: its line, that line's end or the one after it, and the button that expands it. -->
@@ -718,6 +732,7 @@
         class:leaves={textLeaves}
         class:rests={flight === null}
         dir={cut?.dir ?? "auto"}
+        lang={barLine === null ? undefined : lineLanguage(language, barLine.text)}
         style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
         style:opacity={flight === null ? undefined : barLineAlpha(at.bar)}
         data-contrast={textLeaves || pieces.length > 0 ? undefined : "current"}
@@ -737,6 +752,8 @@
     {#if barHasNext && (barBreaks.length > 0 || barNext !== null)}
       {@const scale = at.textPx / DOCK.linePx}
       {@const ends = barBreaks.length > 0}
+      <!-- Letters that touch recede whole, by the row's own opacity (`isJoined`). -->
+      {@const whole = !ends && isJoined(barNext ?? "")}
       <!-- The current line's end, in its own ink; or the next lyric line, which recedes as every line off the current one
            does (`inactive`). Both in the same row, so that nothing moves from one lyric line to the next. -->
       <div
@@ -744,8 +761,9 @@
         class:leaves={textLeaves}
         class:rests={flight === null}
         dir={ends ? cut?.dir : "auto"}
-        style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};{ends ? `font-weight:${DOCK.endWeight}` : `color:rgba(255,255,255,${DOCK.nextAlpha})`}"
-        style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
+        lang={ends ? (barLine === null ? undefined : lineLanguage(language, barLine.text)) : lineLanguage(language, barNext ?? "")}
+        style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};{ends ? `font-weight:${DOCK.endWeight}` : whole ? '' : `color:rgba(255,255,255,${DOCK.nextAlpha})`}"
+        style:opacity={whole ? (textLeaves ? 0 : DOCK.nextAlpha) * (flight === null ? 1 : barOnlyAlpha(at.bar)) : flight === null ? undefined : barOnlyAlpha(at.bar)}
         data-contrast={textLeaves ? undefined : !ends ? "inactive" : pieces.length > 0 ? undefined : "current"}
         data-bar-row={ends ? "end" : "next"}
         data-content
@@ -781,6 +799,11 @@
   {#if at.queue > 0.001}
     <div class="row-end" style="left:{at.queueX}px;top:{at.transportY}px" style:opacity={at.queue < 1 ? at.queue : undefined}>
       <QueueButton queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }} size={at.queueSize} covered={covered === "queue"} />
+    </div>
+  {/if}
+  {#if rating && at.rate > 0.001}
+    <div class="row-end" style="left:{at.rateX}px;top:{at.rateY}px" style:opacity={at.rate < 1 ? at.rate : undefined}>
+      <Rating {rating} size={at.rateSize} apart={at.rateApart} covered={rateCovered} />
     </div>
   {/if}
   {#if volume && at.speaker > 0.001}
@@ -918,7 +941,6 @@
     cursor: pointer;
   }
   .text__retry:focus-visible {
-    outline: 2px solid #fff;
     outline-offset: -2px;
   }
   .text__spinner {
@@ -981,8 +1003,6 @@
     cursor: pointer;
   }
   .expand:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
     border-radius: 6px;
   }
   .bar-edge {

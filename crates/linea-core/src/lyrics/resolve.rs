@@ -5,7 +5,12 @@
 //! song ([`super::wording`]). When neither has any and the
 //! track's video is known, YouTube Music's own for that video, asked at the same time. Only what LRCLIB gave, or what was chosen
 //! among its texts, is cached.
+//!
+//! NetEase is waited for only while it may still change what LRCLIB gave ([`ToTell`]): it is a second away at best, and three
+//! when its address is not known yet (2026-12-29).
 use serde::Serialize;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::{timeout, timeout_at, Instant};
@@ -15,6 +20,7 @@ use super::guards::*;
 use super::provider::{LyricsProvider, ProviderHit};
 use super::wording::{self, Sources, SAME_TEXT};
 use crate::disk;
+use crate::lang::language_of;
 use crate::track_normalization::{clean_youtube_title, same_title, says_instrumental, split_artist_title_parts};
 use crate::types::{doc_relevance_score, sings_its_title, song_title_recall, LyricDocument, LyricsTrackRequest};
 
@@ -23,6 +29,10 @@ pub const PROVIDER_BUDGET: Duration = Duration::from_millis(2800);
 
 /// How long before the end of the budget the lyrics that were found stop waiting for one more source to say how they are written.
 const TO_BE_SHOWN: Duration = Duration::from_millis(500);
+
+/// A text on the screen gives its place only to one that shares this much of its words: a line broken elsewhere and "cause" for
+/// "because" are not seen as a mistake, and other words are.
+const UNSEEN: f64 = 0.8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -41,8 +51,39 @@ pub struct Resolution {
     pub origin: ResolutionOrigin,
     pub elapsed_ms: u64,
     /// Neither LRCLIB nor NetEase gave lyrics, and one of them failed or ran out of budget: the miss may be the
-    /// network's, so trying again can still find lyrics, better ones where YouTube Music's (`Ytm`) are the document.
+    /// network's, so trying again can still find lyrics, better ones where YouTube Music's (`Ytm`) are the document. So may
+    /// it be with the text that is shown while its times are asked for ([`Resolver::resolve_foreseen`]).
     pub provider_failed: bool,
+}
+
+/// What NetEase may still say of a track, once LRCLIB answered: the one rule of who waits for it. Lyrics that need it have the
+/// whole budget for it, on any network. Where YouTube Music has yet to say whether it agrees and NetEase answers first, NetEase is
+/// judged as for [`Self::Text`], with nothing left to wait for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToTell {
+    /// LRCLIB's text is the one, and its times are of the recording that plays: NetEase is not waited for nor heard.
+    Nothing,
+    /// The text is the one, and its times are not: it is shown at once with no line lit, and only NetEase's times of the
+    /// recording that plays, with a text as near as [`UNSEEN`], take its place.
+    Times,
+    /// What is sung: nothing is shown before NetEase answers, for one text in the place of another is seen as a mistake.
+    Text,
+}
+
+impl ToTell {
+    /// LRCLIB's text is the one when it is under the very title and artist, every other text LRCLIB has of the song says the
+    /// same, it sings its title, where that can be told, and it is in a language Linea knows: how a song reads in Latin letters
+    /// is in none ("Nanika ga tarite nai"). Where the video is known, its own text may not say otherwise either.
+    fn of(track: &LyricsTrackRequest, document: &LyricDocument, sure: u8, others: &[(LyricDocument, u8)]) -> Self {
+        let lines: Vec<&str> = document.lines.iter().map(|line| line.text.as_str()).collect();
+        let agreed = others.iter().all(|(other, _)| wording::agree(document, other)) && !wording::title_is_against(track, document);
+        let is_the_text = sure == 2 && agreed && language_of(&lines).is_some();
+        match is_the_text {
+            true if document.times_are_of(track.duration_ms) => Self::Nothing,
+            true => Self::Times,
+            false => Self::Text,
+        }
+    }
 }
 
 pub struct Resolver {
@@ -63,13 +104,25 @@ impl Resolver {
         Self { lrclib, netease, ytm, cache, budget: PROVIDER_BUDGET }
     }
 
+    /// Makes the first lookup as quick as the others: for the app, as it opens.
+    pub async fn get_ready(&self) {
+        tokio::join!(self.lrclib.get_ready(), self.netease.get_ready());
+    }
+
     pub async fn resolve(&self, track: &LyricsTrackRequest) -> Resolution {
-        self.resolve_foreseen(track, || {}).await
+        self.resolve_foreseen(track, || {}, |_| Box::pin(async {})).await
     }
 
     /// [`Self::resolve`], which calls `foreseen` as soon as LRCLIB or YouTube Music has lyrics that
     /// stand: they, or another's in their place, are the result, so that there are lyrics is known before all answers are.
-    pub async fn resolve_foreseen(&self, track: &LyricsTrackRequest, foreseen: impl Fn() + Send + Sync) -> Resolution {
+    /// `text` is given the lyrics to show meanwhile when only their times are still asked for ([`ToTell::Times`]): the result is
+    /// the same ones, or that text with times.
+    pub async fn resolve_foreseen<'a>(
+        &self,
+        track: &LyricsTrackRequest,
+        foreseen: impl Fn() + Send + Sync,
+        text: impl FnOnce(Resolution) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> + Send,
+    ) -> Resolution {
         let start = Instant::now();
         let done = |document: Option<LyricDocument>, origin| Resolution {
             document,
@@ -154,7 +207,12 @@ impl Resolver {
                 foreseen();
             }
             says.send_replace(Some(instrumental));
-            (standing, failed, unanswered, instrumental)
+            // With a question unanswered there may be another text, or whose times they are is not told.
+            let to_tell = match &standing {
+                Some(((document, sure), others)) if !failed && !unanswered => ToTell::of(track, document, *sure, others),
+                _ => ToTell::Text,
+            };
+            (standing, failed, unanswered, instrumental, to_tell)
         };
         // By the video's own id, so there is no wrong song to guard against. Asked from the start, within the same budget, but
         // waited for by lyrics the others have only where their texts dispute what is sung.
@@ -171,15 +229,46 @@ impl Resolver {
             }
             (hit.map(|hit| hit.document), failed)
         };
-        let others = async { tokio::join!(lrclib, fetch(&self.netease)) };
-        tokio::pin!(ytm, others);
+        // On its own, and to its end though nobody waits for it: a question given up on closes its connection, and the next song would
+        // open another.
+        let mut netease = tokio::spawn(fetch(&self.netease));
+        tokio::pin!(ytm, lrclib);
         let mut last = None;
-        let ((lrclib_doc, lrclib_failed, lrclib_unanswered, instrumental), (netease_hit, netease_failed)) = tokio::select! {
-            answers = &mut others => answers,
-            document = &mut ytm => {
-                last = Some(document);
-                others.await
+        let (lrclib_doc, lrclib_failed, lrclib_unanswered, instrumental, mut to_tell) = loop {
+            tokio::select! {
+                answer = &mut lrclib => break answer,
+                document = &mut ytm, if last.is_none() => last = Some(document),
             }
+        };
+        let mut answer = None;
+        if let (Some(((document, _), _)), true) = (&lrclib_doc, to_tell != ToTell::Text) {
+            // The text of the very video may be against LRCLIB's, and for NetEase's: heard first, NetEase is judged as ever.
+            if last.is_none() {
+                tokio::select! {
+                    biased;
+                    netease = &mut netease => answer = Some(netease),
+                    document = &mut ytm => last = Some(document),
+                }
+            }
+            match &last {
+                Some((Some(ytm), _)) if wording::agree(document, ytm) => {}
+                Some((None, false)) => {}
+                _ => to_tell = ToTell::Text,
+            }
+            // What was kept is on nobody's screen yet, and may be what is shown.
+            if to_tell == ToTell::Times && before.is_none() {
+                text(Resolution { provider_failed: true, ..done(Some(document.clone()), ResolutionOrigin::Lrclib) }).await;
+            }
+        }
+        let (netease_hit, netease_failed) = match answer {
+            Some(answer) => answer.unwrap_or((None, true)),
+            None if to_tell == ToTell::Nothing => (None, false),
+            None => loop {
+                tokio::select! {
+                    answer = &mut netease => break answer.unwrap_or((None, true)),
+                    document = &mut ytm, if last.is_none() => last = Some(document),
+                }
+            },
         };
 
         // People mark sung songs as instrumental in LRCLIB too. NetEase says otherwise only with the very song: its names, its
@@ -192,7 +281,15 @@ impl Resolver {
             let same_length = document.length_ms.is_some() && track.duration_ms.is_some() && document.times_are_of(track.duration_ms);
             is_the_song(document, *sure) && same_length && sings_its_title(&track.title, &track.artist, document)
         };
+        let timed = |document: &LyricDocument| document.times_are_of(track.duration_ms);
+        // One text, as sure: the one with the times of the recording that plays. The length chooses between two clocks,
+        // never between two songs, and only when NetEase says its own. Otherwise LRCLIB's times are the better ones.
+        let has_better_times = |(netease, sure): &(LyricDocument, u8), (lrclib, lrclib_sure): &(LyricDocument, u8)| {
+            sure >= lrclib_sure && netease.length_ms.is_some() && timed(netease) && !timed(lrclib) && lyrics_text_overlap_score(netease, lrclib) >= SAME_TEXT
+        };
         let netease = netease_hit.and_then(stands).filter(|standing| !instrumental || sings(standing));
+        let gives_times = |netease: &(LyricDocument, u8)| lrclib_doc.as_ref().is_some_and(|(lrclib, _)| has_better_times(netease, lrclib) && lyrics_text_overlap_score(&netease.0, &lrclib.0) >= UNSEEN);
+        let netease = netease.filter(|netease| to_tell != ToTell::Times || gives_times(netease));
         // Whether the text was chosen among several, and whether who was yet to speak of them did.
         let (mut among, mut open) = (false, false);
         let selected = match (netease, lrclib_doc) {
@@ -202,13 +299,9 @@ impl Resolver {
             {
                 Some(netease)
             }
-            (netease, Some(((lrclib, lrclib_sure), others))) => {
-                let timed = |document: &LyricDocument| document.times_are_of(track.duration_ms);
-                // One text, as sure: the one with the times of the recording that plays. The length chooses between two clocks,
-                // never between two songs, and only when NetEase says its own. Otherwise LRCLIB's times are the better ones.
-                let better_times = netease.as_ref().is_some_and(|(netease, sure)| {
-                    *sure >= lrclib_sure && netease.length_ms.is_some() && timed(netease) && !timed(&lrclib) && lyrics_text_overlap_score(netease, &lrclib) >= SAME_TEXT
-                });
+            (netease, Some((standing, others))) => {
+                let better_times = netease.as_ref().is_some_and(|netease| has_better_times(netease, &standing));
+                let (lrclib, lrclib_sure) = standing;
                 let witness = netease.as_ref().map(|(document, _)| document.clone());
                 let sure = others.into_iter().filter(|(_, sure)| *sure >= lrclib_sure).map(|(document, _)| document);
                 let mut others: Vec<LyricDocument> = sure.collect();

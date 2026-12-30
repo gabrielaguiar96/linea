@@ -88,6 +88,15 @@ describe("the way to the app", () => {
     expect(requests[0]).toMatchObject({ url: "http://127.0.0.1:17931/v1/preferences", body: { attachToVideo: false } });
   });
 
+  test("another_program_in_the_apps_place_is_no_closed_app", async () => {
+    const ask = (answer) => worker({ answer }).send({ type: "LINEA_PREFERENCES", preferences: {} }, PAGE);
+    for (const other of [() => new Response("not found", { status: 404 }), () => new Response("<html>"), () => Response.json({ hello: 1 }), () => Response.json(null)]) {
+      expect(await ask(async () => other())).toEqual({ taken: true });
+    }
+    // Nobody there, or something that is no web server: the two look the same from here.
+    expect(await ask(async () => Promise.reject(new TypeError("Failed to fetch")))).toBeNull();
+  });
+
   test("no_control_listener_exists", async () => {
     const { requests, send } = worker();
     for (const type of ["LYRIC_OVERLAY_MEDIA_CONTROL", "media-control", undefined]) {
@@ -272,6 +281,12 @@ describe("the extension's page", () => {
     app = null;
     await page.time.pass(2_000);
     expect([page.attach.disabled, page.status.textContent]).toEqual([true, messages.notFound.message]);
+    app = { taken: true };
+    await page.time.pass(2_000);
+    expect([page.attach.disabled, page.status.textContent]).toEqual([true, messages.portTaken.message]);
+    app = { attachToVideo: true };
+    await page.time.pass(2_000);
+    expect([page.attach.disabled, page.status.textContent]).toEqual([false, "Connected to Linea"]);
   });
 
   test("an_answer_older_than_the_press_is_not_shown", async () => {

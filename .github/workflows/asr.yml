@@ -67,17 +67,14 @@ jobs:
           $voice.SetOutputToWaveFile("$env:GITHUB_WORKSPACE\speech.wav", $format)
           $voice.Speak($env:SENTENCE)
           $voice.Dispose()
-      - name: Pin the CPU build (the runner has no GPU)
-        shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force "$env:LINEA_CACHE_DIR\models" | Out-Null
-          [IO.File]::WriteAllText("$env:LINEA_CACHE_DIR\models\backend.json", '{"backend":"cpu"}')
-      - name: Transcribe with the CPU release build
+      - name: Transcribe with the build the capability rule chooses (the CPU one, the runner has no GPU)
         shell: bash
         run: |
           set -euo pipefail
           cargo run -p linea-sync --example transcribe -- speech.wav en | tee words.txt
           test "$(sed -n 's/^words: //p' words.txt)" -ge 5
+          cat linea-cache/models/backend.json
+          grep -q '"backend":"cpu"' linea-cache/models/backend.json
 
   # Not on a pull request: GitHub has few Macs, and one that waited for them was stuck. Before the merge it runs on a Mac of
   # ours (scripts/macos/here.sh), and here on what was merged.

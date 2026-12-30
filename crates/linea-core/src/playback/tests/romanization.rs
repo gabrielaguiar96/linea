@@ -149,6 +149,16 @@ async fn romanization_lands_with_the_lyrics() {
     assert_eq!(read_of(&state), READ);
     let wire = serde_json::to_value(&state).unwrap();
     assert_eq!(wire["lyrics"]["romanization"]["l0"], READ[0]);
+    assert_eq!(wire["lyrics"]["language"], "ja");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_language_comes_with_the_lyrics_whatever_the_person_reads_under_them_and_only_when_it_is_known() {
+    let known = stage(JA, Lrclib::Answers);
+    known.hub.set_aux_prefs(AuxPrefs { romanize: false });
+    assert_eq!(found(&known.hub).await.lyrics.language, Some("ja"));
+    let unknown = stage(["Szeretlek téged, mint a nap a földet", "és az éjszaka csendes", "la la la"], Lrclib::Answers);
+    assert_eq!(found(&unknown.hub).await.lyrics.language, None);
 }
 
 #[tokio::test(start_paused = true)]

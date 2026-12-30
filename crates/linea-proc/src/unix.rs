@@ -1,6 +1,7 @@
 // Origem: linea ff4859c:crates/linea-media/src/mediaremote/stream.rs
 //! Unix: the child runs behind a `sh` watchdog tied to its stdin.
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -63,4 +64,21 @@ pub(crate) fn spawn(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Resu
 /// Unix has no system DLL directory.
 pub(crate) fn system_dir() -> Option<PathBuf> {
     None
+}
+
+/// What `statvfs` says is left to who is not root.
+#[allow(clippy::unnecessary_cast)] // The two numbers have a type of their own on each system.
+pub(crate) fn free_space(dir: &Path) -> io::Result<u64> {
+    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: an all-zero `statvfs` is valid, and the call only fills it; `dir` ends in NUL and lives across the call.
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(dir.as_ptr(), &mut stats) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(stats.f_bavail as u64 * stats.f_frsize as u64)
+}
+
+/// Read from files there (`linea-sync`).
+pub(crate) fn display_adapters() -> Vec<String> {
+    Vec::new()
 }

@@ -1,7 +1,7 @@
 // Origem: lyric-overlay-plus 88cc64d6:src/lib/queue.ts (de `upcomingItems` fica só a conta do "a seguir"; a lista mostra a fila inteira)
 import type { StringKey } from "../lib/i18n";
 import { LIST } from "../lib/look";
-import type { QueueItem, Unplayable, WirePlayer } from "../lib/state";
+import type { PlayerStatus, QueueItem, Unplayable, WirePlayer } from "../lib/state";
 import { THUMB } from "./thumb";
 
 /** Why an item cannot play, as said under it in the queue and, for the current item, in the strip under the video. */
@@ -20,9 +20,13 @@ export const PAGE_FAILURES: Partial<Record<string, StringKey>> = {
   "ytmusic-changed": "ytmusicChanged",
   "ytmusic-refused": "ytmusicRefused",
   "ytmusic-crashed": "ytmusicCrashed",
+  "ytmusic-consent": "consentAsked",
   "unplayable-run": "ytmusicRefusedRun",
   "sound-gone": "soundGone",
 };
+
+/** What the button beside a failure says: playing again leads to YouTube's question, when that is what holds the song. */
+export const againKey = (status: PlayerStatus | undefined): StringKey => (status?.status === "failed" && status.reason === "ytmusic-consent" ? "consentAnswer" : "retry");
 
 /** An item's title and channel to show: `null` where there is none, or only the video's id stands for it, which says
  *  nothing to a person. */
@@ -60,7 +64,7 @@ export type Radio = Pick<WirePlayer, "autoplay" | "automatic" | "radio">;
 /** What the "Autoplay" section says while it has no song; `null`: it is off, or not looking for any yet. */
 export function radioNote({ autoplay, automatic, radio }: Radio): StringKey | null {
   if (!autoplay || automatic > 0 || radio === "idle") return null;
-  return { loading: "radioLoading", empty: "radioEmpty", failed: "radioFailed" }[radio] as StringKey;
+  return { loading: "radioLoading", empty: "radioEmpty", failed: "ytmusicOffline" }[radio] as StringKey;
 }
 
 /** A queue section's heading (`QueuePanel`): its line and the padding above and below it, 31 px. */
