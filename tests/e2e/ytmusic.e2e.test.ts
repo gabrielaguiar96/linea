@@ -1222,7 +1222,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await play("lineaplong1", "lineaadlong", "lineaplay01");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     if ((await surface()) !== "immersive") await ctlOk("click", "[data-action=oneColumn]");
-    const plain = await immersiveIs();
+    // At a size the person dragged it to: the drag that is over holds nothing.
+    await immersiveIs();
+    const chosen = { width: 720, height: 0 };
+    await ctlOk("window", "--drag", "720x405");
+    const plain = await immersiveIs(null, chosen);
     expect(await until(inPlace)).toBe(true);
     /** The video's top left corner on the desktop, and the window's. */
     const onDesk = async () => {
@@ -1234,6 +1238,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     /** What is drawn where the video is, of the pieces that leave it. */
     const over = () =>
       evaluate(`JSON.stringify((() => { const place = document.querySelector('[data-yt-place], [data-ad-place]').getBoundingClientRect(); return ["[data-optic=top-bar]", ".text", ".progress-place", ".transport-place", "[data-caption]", "[data-clip-shade]"].filter((at) => [...document.querySelectorAll(at)].some((e) => { const r = e.getBoundingClientRect(); const shows = getComputedStyle(e); return r.width > 0 && Number(shows.opacity) > 0 && shows.visibility === "visible" && r.bottom > place.top + 1 && r.top < place.bottom - 1 && r.right > place.left + 1 && r.left < place.right - 1; })); })())`);
+    // How often the page was put away, by its own word to the app: as a song goes, and never for the window's way.
+    await evaluate(`(() => { const t = window.__TAURI_INTERNALS__; window.__away = 0; void t.invoke("plugin:event|listen", { event: "linea://video-seen", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => { if (!payload) window.__away += 1; }) }); return ''; })()`);
+    const away = async () => Number(await evaluate("(() => { const n = window.__away; window.__away = 0; return String(n); })()"));
     // With room over the window it goes up for the top bar; at the top of the screen, only down.
     for (const [name, gapTop] of [["with room over it", 60], ["at the top of the screen", 0]] as const) {
       const { window, area } = await placedOnScreen(evaluate);
@@ -1241,8 +1248,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await ctlOk("window", "--at", `${Math.round(area.x / by) + 10},${Math.round(area.y / by) + gapTop}`);
       await Bun.sleep(300);
       const before = await onDesk();
+      await away();
       await ctlOk("player", "play", "1");
-      const grown = await immersiveIs({ panel: false });
+      const grown = await immersiveIs({ panel: false }, chosen);
       expect(await until(async () => (await inPlace()) && sounds().some((sound) => sound.ad && sound.toMs === null))).toBe(true);
       const during = await onDesk();
       const fits = (await screenRoom(evaluate)).height >= before.top + grown.height - 48;
@@ -1252,11 +1260,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         expect(before.top - during.top).toBe(48);
       } else if (gapTop === 0) expect(during.top).toBe(before.top);
       expect(await over()).toBe("[]");
+      expect(await away()).toBeLessThanOrEqual(1);
       await ctlOk("player", "play", gapTop > 0 ? "2" : "0");
       expect(await playerIs("playing", gapTop > 0 ? "lineaplay01" : "lineaplong1")).toBe(true);
-      await immersiveIs();
+      await immersiveIs(null, chosen);
       expect(await until(inPlace)).toBe(true);
       expect(await onDesk()).toEqual(before);
+      expect(await away()).toBeLessThanOrEqual(1);
     }
   }, TEST_LIMIT);
 

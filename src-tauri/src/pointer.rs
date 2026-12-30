@@ -19,6 +19,13 @@ pub struct Drag {
     over: bool,
 }
 
+impl Drag {
+    /// The border is in the person's hand.
+    pub fn goes_on(self) -> bool {
+        !self.over
+    }
+}
+
 /// How long with no other size, the border let go, before a drag is over: its last size may come after the release.
 const SETTLED: Duration = Duration::from_millis(150);
 

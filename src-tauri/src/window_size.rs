@@ -330,7 +330,7 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
     };
     let main = window.clone();
     crate::ytmusic::on_main(window, move || {
-        if drag(&main).is_some() {
+        if drag(&main).is_some_and(Drag::goes_on) {
             return Err(std::io::Error::other("the border is in the person's hand").into());
         }
         crate::pointer::program_asks(inner_now(&main)?, to);

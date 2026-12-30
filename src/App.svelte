@@ -765,7 +765,7 @@
     const { to, before } = windowForAd({ at, hugs, asked, had: adRoom, ad, before: beforeAd });
     beforeAd = before;
     const aside = screen !== null && still && opened && !hidden && !framed && !calm() && ad?.panel !== true && adRoom?.panel !== true;
-    if (aside) await adMoves(ad, to);
+    if (aside) await adMoves(ad, to, now.drag);
     else await change(to, () => {}, { ad });
   }
   $effect(() => {
@@ -778,10 +778,10 @@
    * grows up and down in one step with the page that plays kept where it is (`ad_room`), and only then what was over the
    * video leaves from behind it; back, it goes under the video first. Every other change of the window waits for all of it.
    */
-  async function adMoves(ad: AdRoom | null, to: Size) {
+  async function adMoves(ad: AdRoom | null, to: Size, had: WindowNow["drag"]) {
     const from = screen!;
     const mine = ++turn;
-    from.asideFor({ by: ad === null ? lifted : 0, up: TOP_BAR.height });
+    from.asideFor({ by: ad === null ? lifted : 0, up: TOP_BAR.height, grown: ad === null });
     still = false;
     flushSync();
     if (ad !== null) {
@@ -791,19 +791,24 @@
         return straight(to, () => (adRoom = ad));
       }
       lifted = by;
-      from.asideFor({ by, up: TOP_BAR.height });
+      from.asideFor({ by, up: TOP_BAR.height, grown: true });
     }
     stretched = ad === null ? { ...size } : to;
     from.depart();
     [size, adRoom] = [to, ad];
     flushSync();
     if (screen === from) await new Promise<void>((resolve) => void from.arrive({ from: [0, 0], by: [0, 0], framed: false }, resolve));
-    // The border taken on the way: the size is the person's (`landOn`).
-    const theirs = ad === null && (await windowNow().then((now) => now.drag !== null, () => false));
+    // The border taken on the way: the size is the person's (`landOn`). One let go before it, which the window tells of until
+    // it has another size, is not that.
+    const theirs = ad === null && (await windowNow().then(({ drag }) => drag !== null && !(had?.over && drag.over && near(had.from, drag.from, 0)), () => false));
     if (ad === null && !theirs) await invoke("ad_room", { to, up: -lifted }).catch(() => {});
-    if (ad === null) lifted = 0;
-    from.asideFor(null);
+    if (ad === null) {
+      lifted = 0;
+      from.asideFor({ by: 0, up: TOP_BAR.height, grown: false });
+    }
+    // Until the window is at rest: before it, the page would be put away for a moment, and its still seen in the video's place.
     await landOn(to, mine, ad === null && !theirs);
+    from.asideFor(null);
   }
 
   /** The lyrics on the clip, or under it. */

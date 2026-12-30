@@ -479,7 +479,7 @@
   }
 
   /** The room for an ad comes or goes (`aside`), or is there: the page that plays stays in sight for all of it. */
-  export function asideFor(way: { by: number; up: number } | null) {
+  export function asideFor(way: Aside | null) {
     aside = way;
     flushSync();
   }
@@ -507,23 +507,26 @@
   // --- The clip, and the ad wherever it goes ---
   /** The window makes room for an ad in one column, or takes it back: the page is seen all the way, still on the screen
    *  (`App.adMoves`), and what the window shows slides from behind it. `by`: how far up the window's own top went for it, and
-   *  so how far down in it the content begins. */
-  let aside = $state.raw<{ by: number; up: number } | null>(null);
+   *  so how far down in it the content begins; `grown`, that the window has the room now. */
+  type Aside = { by: number; up: number; grown: boolean };
+  let aside = $state.raw<Aside | null>(null);
   /** How far down the window what it shows is drawn. */
   const lowered = $derived(aside === null ? 0 : aside.by * (1 - at.up / Math.max(1, aside.up)));
   /** The clip is over all the rest: while an ad is on, until the window has taken its room back. */
   const front = $derived(isOver(surface) && (page.ad || adRoom !== null || aside !== null));
   $effect(() => {
     const rect = aside !== null ? { x: at.coverX, y: at.coverY + lowered, width: at.coverW, height: at.coverH } : still && flight === null && !(clip && leaving) ? placed.ad : null;
-    page.keep(rect && { rect, clip, corners: cornersAt(rect, aside === null ? size : { width: Infinity, height: Infinity }, placed.at.adR, panelRadius) });
+    page.keep(rect && { rect, clip, corners: cornersAt(rect, { width: size.width, height: aside?.grown ? Infinity : size.height }, placed.at.adR, panelRadius) });
   });
-  /** What was put away for the ad comes back over the clip in a moment, and not at once. */
+  /** The clip hides them: beside it, in the room the window made for the ad, they are there all along. */
+  const hides = $derived(isOver(surface) && (aside !== null || (page.ad && adRoom === null)));
+  /** What the ad hid comes back over the clip in a moment, and not at once. */
   let returns = $state(false);
-  let wasFront = false;
+  let wasHidden = false;
   $effect.pre(() => {
-    const now = front;
-    const back = wasFront && !now && isOver(surface);
-    wasFront = now;
+    const now = hides;
+    const back = wasHidden && !now && !front && isOver(surface);
+    wasHidden = now;
     if (!back) return;
     returns = true;
     const timer = setTimeout(() => (returns = false), RETURNS_MS);
@@ -629,6 +632,7 @@
   class:yt={clip}
   class:dock={shown === "bar"}
   class:returns
+  class:under={surface === "clipColumn"}
   style:transform={lowered > 0.01 ? `translateY(${lowered}px)` : undefined}
   style:width={flight === null ? undefined : px(at.w)}
   style:height={flight === null ? undefined : px(at.h)}
@@ -1150,7 +1154,9 @@
     left: 0;
     z-index: 20;
   }
-  .returns > :is(.text, .lyrics, .lyrics__pill, .progress-place, .transport-place, .row-end, .chrome, .shade) {
+  /* With the lyrics under the clip only the top bar was behind it. */
+  .returns > :is(.chrome, .shade),
+  .returns:not(.under) > :is(.text, .lyrics, .lyrics__pill, .progress-place, .transport-place, .row-end) {
     animation: returns 0.2s ease;
   }
   @keyframes returns {
