@@ -914,6 +914,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           const captions = document.querySelectorAll("[data-caption=current]");
           const clip = seen(captions[captions.length - 1], document.querySelector(".caption-place"));
           const place = document.querySelector(".cover").getBoundingClientRect();
+          if (document.querySelector("[data-form-moving]") && captions.length > 1 && clip && (list || bar)) twice.push(["the line before", captions[0].textContent.trim(), line()]);
           if (document.querySelector("[data-form-moving]")) lines.add(line());
           // Beside the clip: faint first letters are all that may be over its edge.
           if (document.querySelector("[data-form-moving]") && ${[from, to].includes("youtube")} && list) {

@@ -79,7 +79,8 @@
         `transform:translateY(${u * (NEXT_ROW + CAPTION.gap)}px) scale(${from + (1 - from) * t});opacity:${one ? CAPTION.nextAlpha + (1 - CAPTION.nextAlpha) * t : Math.min(1, 0.2 + 1.6 * t)}`,
     };
   }
-  const leaves = (_: Element) => ({ duration: 100, css: (t: number, u: number) => `opacity:${t};transform:translateY(${calm.matches ? 0 : -8 * u}px)` });
+  /** On the way the other form's own list or line goes on under it: one that ends is gone at once, or it would be over the next. */
+  const leaves = (_: Element) => ({ duration: onTheWay ? 0 : 100, css: (t: number, u: number) => `opacity:${t};transform:translateY(${calm.matches ? 0 : -8 * u}px)` });
   const comes = (_: Element) => ({ duration: 240, delay: 110, css: (t: number) => `opacity:${t}` });
 
   type Room = { text: string; width: number; ready: boolean };

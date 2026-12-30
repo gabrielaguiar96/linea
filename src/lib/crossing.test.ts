@@ -249,7 +249,7 @@ describe("no piece goes over another between two forms", () => {
       steps.push(listAside(at, beside) - listAside(last, beside));
       const [was, is] = steps.slice(-2);
       // As the window's own side: the spring gathers speed by a small part of its way in each frame.
-      if (steps.length > 1 && listSeen(at, beside) > SEEN && Math.abs(is - was) > 1.5 + 0.03 * Math.abs(beside.w - SIZES.immersive[name.includes("640,360") ? 0 : name.includes("1200,675") ? 2 : 1][0])) wrong.push(`${name}: ${was.toFixed(1)}, then ${is.toFixed(1)}`);
+      if (steps.length > 1 && listSeen(at, beside) > SEEN && Math.abs(is - was) > 1 + 0.02 * Math.abs(beside.w - SIZES.immersive[name.includes("640,360") ? 0 : name.includes("1200,675") ? 2 : 1][0])) wrong.push(`${name}: ${was.toFixed(1)}, then ${is.toFixed(1)}`);
     }
     expect(wrong).toEqual([]);
   });
