@@ -2833,10 +2833,15 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       for (let i = 0; i < count; i++) await elsewhere(`Linea many lines ${(i % 3) + 1}`, 960);
       return rested();
     };
-    const [warm, after] = [await songs(12), await songs(48)];
-    console.log(`MEASURE memory songs ${process.platform}: ${Math.round(warm)} -> ${Math.round(after)} MB, warm and after 48 songs of 480 lines`);
-    // GitHub's Ubuntu 24.04, two runs: 142 and 164 MB when each song left its list behind, 32 and 38 when none does.
-    expect(after - warm).toBeLessThan(80);
+    // GitHub's Ubuntu 24.04: 142 and 164 MB more when each song left its list behind; from -32 to 64 in eleven runs when none
+    // does. One reading alone is anything from 200 to 314 MB, by what the engine has given back by then, and one that starts low
+    // reads as growth (83). What is left behind goes on growing, as much again: a first growth past the limit is asked for twice.
+    const LEAST_MB = 80;
+    const read = [await songs(12), await songs(48)];
+    const grew = () => read.at(-1)! - read.at(-2)!;
+    if (grew() >= LEAST_MB) read.push(await songs(48));
+    console.log(`MEASURE memory songs ${process.platform}: ${read.map(Math.round).join(" -> ")} MB, warm and after each 48 songs of 480 lines`);
+    expect(grew()).toBeLessThan(LEAST_MB);
   }, TEST_LIMIT);
 
   test.if(process.platform === "linux")("form_after_form_the_memory_of_the_window_stays", async () => {
