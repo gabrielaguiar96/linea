@@ -1,5 +1,5 @@
 // What the window's page would keep in memory for good, read in the page itself (ytmusic.e2e). WebKit keeps every animation
-// that script made or was given, with its element, until its `effect` goes; and a font, and the style of all that inherits a
+// that script made or was given, with its element and what its `onfinish` reaches, until both go; and a font, and the style of all that inherits a
 // custom property, for every value it is given. None of it shows on the screen: only the memory grows.
 import { readFileSync, readdirSync } from "node:fs";
 
@@ -16,7 +16,7 @@ export const NOTE_ANIMATIONS = `(() => {
 /** Of those: how many are of an element that has left the page, and which of these still hold it. */
 export const LEFT_BEHIND = `JSON.stringify((() => {
   const gone = window.__noted.filter(([, element]) => element && !element.isConnected);
-  return { gone: gone.length, holding: gone.filter(([animation]) => animation.effect !== null).map(([, element]) => element.className) };
+  return { gone: gone.length, holding: gone.filter(([animation]) => animation.effect !== null || animation.onfinish !== null).map(([, element]) => element.className) };
 })())`;
 
 /** Notes, from here on, the values each piece is given inline: its font's weight and size, and the custom properties of what

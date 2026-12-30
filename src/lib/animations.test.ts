@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { letGo, letGoOnLeaving } from "./animations";
 
-type Made = { effect: object | null; cancelled: boolean };
+type Made = { effect: object | null; onfinish: (() => void) | null; cancelled: boolean };
 const animation = () => {
-  const made = { effect: {} as object | null, cancelled: false, cancel: () => void (made.cancelled = true) };
+  const made = { effect: {} as object | null, onfinish: (() => {}) as (() => void) | null, cancelled: false, cancel: () => void (made.cancelled = true) };
   return made;
 };
 const real = globalThis.Element;
 afterEach(() => void (globalThis.Element = real));
 
 describe("an animation let go", () => {
-  test("ends_and_keeps_no_element", () => {
+  test("ends_and_keeps_neither_an_element_nor_who_waited", () => {
     const one = animation();
     letGo(one as unknown as Animation);
-    expect([one.cancelled, one.effect]).toEqual([true, null]);
+    expect([one.cancelled, one.effect, one.onfinish]).toEqual([true, null, null]);
   });
 
   test("all_that_were_made_on_an_element_go_with_it_and_not_before", () => {
@@ -34,7 +34,7 @@ describe("an animation let go", () => {
     ]);
     expect(made.map((one) => one.effect === null)).toEqual([false, false]);
     leave();
-    expect(made.map((one) => [one.cancelled, one.effect])).toEqual([[true, null], [true, null]]);
+    expect(made.map((one) => [one.cancelled, one.effect, one.onfinish])).toEqual([[true, null, null], [true, null, null]]);
   });
 });
 

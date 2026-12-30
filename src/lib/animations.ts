@@ -1,11 +1,13 @@
 // An animation that script made, or was given by `getAnimations`, is let go by hand. WebKit keeps each one for as long as the
-// page is there, cancelled or ended, and its element with it: a list of lyrics for every song (measured; and `KeyframeEffect`
-// holds its target, `WebAnimation` its timeline, in WebKit's source). With no effect it holds nothing.
+// page is there, cancelled or ended, and with it its element and whatever its `onfinish` reaches: a list of lyrics for every
+// song, and for every way to the bar (measured; in WebKit's source, `WebAnimation::virtualHasPendingActivity` and
+// `KeyframeEffect::m_target`). With no effect and nobody to tell, it holds nothing.
 
-/** Ends the animation, and it keeps no element. */
+/** Ends the animation, and it keeps neither an element nor who waited for its end. */
 export function letGo(animation: Animation): void {
   animation.cancel();
   animation.effect = null;
+  animation.onfinish = null;
 }
 
 /** For the element of an `out:` transition (`{@attach letGoOnLeaving}`): as it goes, so do the animations made on it. Svelte makes

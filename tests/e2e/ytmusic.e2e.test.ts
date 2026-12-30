@@ -2034,6 +2034,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         const line = await evaluate("document.querySelector('[data-line][data-active=true]')?.dataset.line ?? ''");
         expect(await until(async () => (await evaluate("document.querySelector('[data-line][data-active=true]')?.dataset.line ?? ''")) !== line)).toBe(true);
       }
+      // The bar takes the whole list away, in the middle of a line's step or not.
+      await tallForm();
+      await lapOfForms();
       await ctlOk("fake", "--clear");
       expect(await until(async () => (await evaluate("String(!document.querySelector('.song'))")) === "true")).toBe(true);
       const { gone, holding } = JSON.parse(await evaluate(LEFT_BEHIND)) as { gone: number; holding: string[] };
