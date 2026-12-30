@@ -93,22 +93,22 @@ describe("the window's rounded edge", () => {
 });
 
 describe("the YouTube video's rounded corners", () => {
-  const frame = () => styleOf(readFileSync(join(SRC, "player/PlayerFrame.svelte"), "utf8"));
+  const markup = readFileSync(join(SRC, "player/PlayerFrame.svelte"), "utf8");
+  const frame = () => styleOf(markup);
+  const inside = markup.indexOf('<div class="frame__clip"');
 
   test("are a clip on the video's ancestor, applied when the layers are composited", () => {
     // As `.window-shape` rounds the window: `overflow` with a radius alone does not reliably round a layer in WebKit.
-    const clip = declarationsOf(frame(), ".frame__clip");
-    expect(clip.get("clip-path")).toBe("inset(0 round var(--video-radius))");
-    expect(clip.get("overflow")).toBe("hidden");
+    expect(markup.slice(inside, markup.indexOf(">", inside))).toContain('style:clip-path="inset(0 round {radius}px)"');
+    expect(declarationsOf(frame(), ".frame__clip").get("overflow")).toBe("hidden");
   });
 
   test("cast the shadow from the box outside the clip, which would cut it", () => {
     const box = declarationsOf(frame(), ".frame");
     // The place's own (`places.ts`): on the box, in its style, and nowhere inside it.
-    const markup = readFileSync(join(SRC, "player/PlayerFrame.svelte"), "utf8");
     expect(markup.match(/style:box-shadow=\{shadow\}/g)).toHaveLength(1);
-    expect(markup.indexOf("style:box-shadow")).toBeLessThan(markup.indexOf('<div class="frame__clip">'));
+    expect(markup.indexOf("style:box-shadow")).toBeLessThan(inside);
     expect(box.has("clip-path")).toBe(false);
-    expect(box.get("border-radius")).toBe("var(--video-radius)");
+    expect(markup.slice(0, inside)).toContain('style:border-radius="{radius}px"');
   });
 });

@@ -77,10 +77,11 @@
   style:top="{rect.y}px"
   style:width="{rect.width}px"
   style:height="{rect.height}px"
-  style:--video-radius="{radius}px"
+  style:border-radius="{radius}px"
   style:box-shadow={shadow}
 >
-  <div class="frame__clip">
+  <!-- Its own, and not one the two inherit: on the way it is another at each frame. -->
+  <div class="frame__clip" style:border-radius="{radius}px" style:clip-path="inset(0 round {radius}px)">
     <!-- Black only where the video is: a cover of any shape is whole, on the window's own background. -->
     <div class="frame__video" class:frame__cover={!filled} data-yt-place data-filled={filled ? "" : undefined} data-tauri-drag-region>
       {#if failure}
@@ -97,14 +98,11 @@
      below it, faint on its sides. Outside the box only: nothing of it is over the video. */
   .frame {
     position: absolute;
-    border-radius: var(--video-radius);
   }
   .frame__clip {
     width: 100%;
     height: 100%;
     overflow: hidden;
-    border-radius: var(--video-radius);
-    clip-path: inset(0 round var(--video-radius));
   }
   .frame__video {
     display: block;

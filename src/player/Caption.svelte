@@ -31,6 +31,7 @@
     stretch,
     shift,
     nextAlpha,
+    onTheWay,
     height = $bindable(0),
     wide = $bindable(0),
   }: {
@@ -52,6 +53,8 @@
     /** How far the whole of it is from the middle of its room. */
     shift: number;
     nextAlpha: number;
+    /** To or from another form, whose own line is drawn in the same place: one that begins then is there at once. */
+    onTheWay: boolean;
     /** The current line's own size, as laid out: 0 with none. */
     height?: number;
     wide?: number;
@@ -65,7 +68,7 @@
 
   /** The next line becomes the current one. */
   function rises(node: Element) {
-    if (calm.matches) return { duration: 160, css: (t: number) => `opacity:${t}` };
+    if (calm.matches || onTheWay) return { duration: 160, css: (t: number) => `opacity:${t}` };
     const from = CAPTION.nextPx / CAPTION.sizes[0];
     // On two rows it is not the same drawing: it comes out of less.
     const one = (node as HTMLElement).offsetHeight < 1.5 * ROW;
