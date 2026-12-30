@@ -68,7 +68,8 @@
 
   /** The next line becomes the current one. */
   function rises(node: Element) {
-    if (calm.matches || onTheWay) return { duration: 160, css: (t: number) => `opacity:${t}` };
+    if (onTheWay) return { duration: 0 };
+    if (calm.matches) return { duration: 160, css: (t: number) => `opacity:${t}` };
     const from = CAPTION.nextPx / CAPTION.sizes[0];
     // On two rows it is not the same drawing: it comes out of less.
     const one = (node as HTMLElement).offsetHeight < 1.5 * ROW;
@@ -81,7 +82,8 @@
   }
   /** On the way the other form's own list or line goes on under it: one that ends is gone at once, or it would be over the next. */
   const leaves = (_: Element) => ({ duration: onTheWay ? 0 : 100, css: (t: number, u: number) => `opacity:${t};transform:translateY(${calm.matches ? 0 : -8 * u}px)` });
-  const comes = (_: Element) => ({ duration: 240, delay: 110, css: (t: number) => `opacity:${t}` });
+  /** Nor does one come then: it would come whole, whatever is to be seen of it (`nextAlpha`). */
+  const comes = (_: Element) => (onTheWay ? { duration: 0 } : { duration: 240, delay: 110, css: (t: number) => `opacity:${t}` });
 
   type Room = { text: string; width: number; ready: boolean };
   const room = $derived<Room>({ text: line?.text ?? "", width, ready: fontsReady });

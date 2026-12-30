@@ -914,6 +914,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           const captions = document.querySelectorAll("[data-caption=current]");
           const clip = seen(captions[captions.length - 1], document.querySelector(".caption-place"));
           const place = document.querySelector(".cover").getBoundingClientRect();
+          const nexts = document.querySelectorAll("[data-caption=next]");
+          if (document.querySelector("[data-form-moving]") && clip && list && [...nexts].some((one) => Number(getComputedStyle(one).opacity) > 0.1)) twice.push(["the next line", nexts[0].textContent.trim(), line()]);
           if (document.querySelector("[data-form-moving]") && captions.length > 1 && clip && (list || bar)) twice.push(["the line before", captions[0].textContent.trim(), line()]);
           if (document.querySelector("[data-form-moving]")) lines.add(line());
           // Beside the clip: faint first letters are all that may be over its edge.
@@ -1669,7 +1671,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       }
       for (const [width, height] of [[600, 560], [480, 420], [400, 360], [360, 300]] as const) {
         await ctlOk("window", "--size", `${width}x${height}`);
-        const shown = await until(() => there(width, height, ad ? 48 : 0), 10_000);
+        // The first of these in an ad is where the window makes room for it, which is the size it ends at: a size asked for
+        // before the room is there would be lost to it.
+        const roomy = async () => !ad || height < 560 || ((await settled()) && (await page("1")).at.y + (await page("1")).at.height <= height - 149);
+        const shown = await until(async () => (await there(width, height, ad ? 48 : 0)) && (await roomy()), 10_000);
         console.log(`MEASURE clip at ${width}x${height} ${process.platform}${ad ? ", an ad" : ""}: ${JSON.stringify([(await page("1")).at, (await place())?.box])}`);
         expect([ad, width, height, shown]).toEqual([ad, width, height, true]);
         expect(await surface()).toBe("immersive");
