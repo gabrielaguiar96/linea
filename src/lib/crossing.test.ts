@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { inksOf, leapersOf, leapsOf, met } from "./crossing";
-import { FLIGHT_S, type Flight, type Measures, during, speeds } from "./morph";
-import { type Asked, type PlayingSurface, placesOf } from "./places";
+import { SEEN, inksOf, leapersOf, leapsOf, met } from "./crossing";
+import { META_LINE } from "./look";
+import { FLIGHT_S, type Flight, type Measures, away, during, speeds } from "./morph";
+import { type Asked, type PlayingSurface, linesByClip, placesOf, shadesOf } from "./places";
 
 /** Each form as small as it goes, at its own size and big. */
 const SIZES: Record<PlayingSurface, [number, number][]> = {
@@ -16,7 +17,7 @@ const SIZES: Record<PlayingSurface, [number, number][]> = {
 const FORMS = Object.keys(SIZES) as PlayingSurface[];
 const ALL = FORMS.flatMap((surface) => SIZES[surface].map((size) => ({ surface, size })));
 const placed = ({ surface, size: [width, height] }: (typeof ALL)[number], more: Partial<Asked> = {}): Measures =>
-  placesOf({ surface, width, height, hasTrack: true, hasDetail: true, alert: false, band: true, line: true, next: true, panel: false, ad: false, adRoom: null, ratio: 16 / 9, volume: true, rate: true, queue: true, ...more }).at;
+  placesOf({ surface, width, height, hasTrack: true, hasDetail: true, alert: false, band: true, line: true, next: true, panel: false, ad: false, adRoom: null, ratio: 16 / 9, volume: true, rate: true, queue: true, homeSong: true, ...more }).at;
 const flown = (from: Measures, to: Measures, speed: Measures = {}): Flight => {
   const flight = { from, speed, startedAtMs: 0 };
   return { ...flight, leaps: leapsOf(flight, to) };
@@ -74,6 +75,90 @@ describe("no piece goes over another between two forms", () => {
             for (const pair of over(flown(from, own(c), speeds(first, own(b), turn)), own(c))) crossed.push(`${a}, ${b} for ${turn} ms, ${c}: ${pair}`);
           }
     expect(crossed).toEqual([]);
+  });
+
+  /** How far, in px, the cover goes under what is beside it: the title and the artist, at Home, and the line, in the bar. */
+  const under = (at: Measures, x: number, y: number, height: number) => Math.min(at.coverX + at.coverW - x, at.coverY + at.coverH - y, y + height - at.coverY);
+
+  test("the_songs_title_and_artist_at_home_are_never_over_the_cover", () => {
+    const over: string[] = [];
+    let seen = 0;
+    for (const { from, to, name } of WAYS) {
+      if (from.surface !== "home" && to.surface !== "home") continue;
+      const there = placed(to);
+      const flight = flown(placed(from), there);
+      for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 1000 / 60) {
+        // Home's own half of the way: in the other the text is the other form's, and one column has it over the cover.
+        if (away(flight, ms) < 0.5 !== (to.surface === "home")) continue;
+        const at = during(flight, there, ms);
+        for (const text of ["title", "artist"]) {
+          if (at[text] <= SEEN) continue;
+          seen += 1;
+          const deep = under(at, at[`${text}X`], at[`${text}Y`], at[`${text}Px`] * META_LINE);
+          if (deep > 0) over.push(`${name}: ${text} by ${deep.toFixed(1)} px at ${ms.toFixed(0)} ms`);
+        }
+      }
+    }
+    expect(over).toEqual([]);
+    expect(seen).toBeGreaterThan(100);
+  });
+
+  test("the_line_is_beside_the_cover_while_the_window_is_about_as_low_as_the_bar", () => {
+    const over: string[] = [];
+    let seen = 0;
+    for (const { from, to, name } of WAYS) {
+      if (from.surface !== "bar" && to.surface !== "bar") continue;
+      const there = placed(to);
+      const flight = flown(placed(from), there);
+      const low = 1.5 * (from.surface === "bar" ? from : to).size[1];
+      for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 1000 / 60) {
+        const at = during(flight, there, ms);
+        if (at.h > low) continue;
+        seen += 1;
+        const deep = at.coverX + at.coverW - at.textX;
+        if (deep > 0) over.push(`${name}: by ${deep.toFixed(1)} px at ${ms.toFixed(0)} ms`);
+      }
+    }
+    expect(over).toEqual([]);
+    expect(seen).toBeGreaterThan(100);
+  });
+
+  test("and_the_cover_stays_in_the_window", () => {
+    const out: string[] = [];
+    for (const { from, to, name } of WAYS) {
+      const there = placed(to);
+      const flight = flown(placed(from), there);
+      for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 1000 / 60) {
+        const at = during(flight, there, ms);
+        if (at.coverX < -1 || at.coverX + at.coverW > at.w + 1 || at.coverY + at.coverH > at.h + 1) out.push(`${name} at ${ms.toFixed(0)} ms`);
+      }
+    }
+    expect(out).toEqual([]);
+  });
+
+  test("the_clips_shades_go_with_it_and_its_lines_are_gone_while_it_is_small", () => {
+    const wrong: string[] = [];
+    for (const { from, to, name } of WAYS) {
+      const clips = [from, to].filter(({ surface }) => surface === "immersive" || surface === "clipColumn");
+      const there = placed(to);
+      const flight = flown(placed(from), there);
+      const whole = Math.min(...clips.map((clip) => placed(clip).coverW));
+      for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 1000 / 60) {
+        const at = during(flight, there, ms);
+        const { x, y, width, height } = shadesOf(at);
+        if (at.topShade > 0.001 && [x - at.coverX, y - at.coverY, width - at.coverW, height - at.coverH].some((past) => Math.abs(past) > 0.5)) wrong.push(`${name}: the shades at ${ms.toFixed(0)} ms`);
+        if (clips.length === 1 && [from, to].some(({ surface }) => surface === "home") && at.coverW < 0.7 * whole && linesByClip(at.home) > 0) wrong.push(`${name}: its lines at ${ms.toFixed(0)} ms`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("at_rest_the_shades_are_from_edge_to_edge_whatever_the_clips_shape", () => {
+    for (const ratio of [16 / 9, 4 / 3, 21 / 9, 9 / 16]) {
+      const { x, y, width, height, scale } = shadesOf(placed({ surface: "immersive", size: [800, 450] }, { ratio }));
+      expect([x, y, Math.round(width), Math.round(height), scale]).toEqual([0, 0, 800, 450, 1]);
+    }
+    expect(shadesOf(placed({ surface: "clipColumn", size: [600, 716] }))).toEqual({ x: 0, y: 0, width: 600, height: 338, scale: 1 });
   });
 
   test("the_rule_is_what_keeps_them_apart", () => {

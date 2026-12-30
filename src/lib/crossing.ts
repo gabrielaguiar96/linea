@@ -12,7 +12,7 @@ const PIECES = {
   speaker: { place: ["speakerX", "speakerY", "speakerSize"], alpha: ["speaker"] },
   /** With the clip's own button, which is beside it. */
   queue: { place: ["queueX", "queueY", "queueSize", "captionX"], alpha: ["queue", "captionButton"] },
-  text: { place: ["titleX", "titleY", "titleW", "titlePx", "titleWeight", "artistX", "artistY", "artistW", "artistPx"], alpha: ["title", "artist"] },
+  text: { place: ["titleX", "titleY", "titleW", "titlePx", "titleWeight", "artistX", "artistY", "artistW", "artistPx"], alpha: ["title", "artist"], stays: true },
   progress: { place: ["progressX", "progressY", "progressW", "progressH", "timesPx", "times"], alpha: ["progress"] },
   rate: { place: ["rateX", "rateY", "rateSize", "rateApart"], alpha: ["rate"] },
 } as const satisfies Record<string, Leap>;

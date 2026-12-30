@@ -1,5 +1,6 @@
 // What goes over what while the window goes from a form to another, read in the page itself at every frame of the way
-// (home.e2e): the controls, the title, the artist and the progress, each where its ink is and only while it is seen.
+// (home.e2e): the controls, the title, the artist and the progress, each where its ink is and only while it is seen. And the title, the artist and the bar's line over the cover, while it
+// is as small as beside them: in one column they are over it.
 
 /** Notes it from here on. */
 export const NOTE_CROSSINGS = `(() => {
@@ -22,6 +23,7 @@ export const NOTE_CROSSINGS = `(() => {
     const [text, room] = [range.getBoundingClientRect(), element.getBoundingClientRect()];
     return { left: Math.max(text.left, room.left), right: Math.min(text.right, room.right), top: Math.max(text.top, room.top), bottom: Math.min(text.bottom, room.bottom) };
   };
+  const meets = (pair, deep) => { if (deep > 1) noted.met[pair] = Math.max(noted.met[pair] ?? 0, Math.round(deep * 10) / 10); };
   const step = () => {
     if (window.__crossings !== noted) return;
     const playing = document.querySelector(".playing");
@@ -34,8 +36,20 @@ export const NOTE_CROSSINGS = `(() => {
       for (const [name] of seen) noted.seen[name] = (noted.seen[name] ?? 0) + 1;
       seen.forEach(([a, one], i) => { for (const [b, other] of seen.slice(i + 1)) {
         const deep = Math.min(Math.min(one.right, other.right) - Math.max(one.left, other.left), Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top));
-        if (deep > 1) noted.met[a + " over " + b] = Math.max(noted.met[a + " over " + b] ?? 0, Math.round(deep * 10) / 10);
+        meets(a + " over " + b, deep);
       } });
+      const cover = playing.querySelector(".cover")?.getBoundingClientRect();
+      if (cover && cover.width < 160) for (const [name, one] of seen) {
+        if (name === "title" || name === "artist") meets(name + " over the cover", Math.min(cover.right - one.left, one.right - cover.left, cover.bottom - one.top, one.bottom - cover.top));
+      }
+      // The clip's shades are over the clip alone.
+      for (const shade of cover ? playing.querySelectorAll(".shades") : []) {
+        const box = shade.getBoundingClientRect();
+        meets("the shades past the clip", Math.max(cover.left - box.left, box.right - cover.right, cover.top - box.top, box.bottom - cover.bottom));
+      }
+      // Its own ways off it and onto it are with the window taller.
+      const line = playing.querySelector(".bar-line");
+      if (cover && line && playing.getBoundingClientRect().height < 105) { noted.seen.line = (noted.seen.line ?? 0) + 1; meets("line over the cover", cover.right - line.getBoundingClientRect().left); }
     }
     requestAnimationFrame(step);
   };

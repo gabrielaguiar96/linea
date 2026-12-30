@@ -39,7 +39,7 @@
   import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds } from "./morph";
-  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, expandAlpha, homeAlpha, listAlpha, lyricsBesideHome, placesOf } from "./places";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, expandAlpha, homeAlpha, linesByClip, listAlpha, lyricsBesideHome, placesOf, shadesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
   import { type RowsWay, breaksOf, cutAt, piecesAt, rowShare } from "./rows";
   import { pictureAt } from "../player/thumb";
@@ -637,7 +637,7 @@
 
   /** The lines on the clip, as drawn: none where the page says that it failed, with its "Try again"; of the size the way gives them, coming as the list's own goes. */
   const captionScale = $derived(at.textPx / CAPTION.sizes[0]);
-  const captionAlpha = $derived(Math.min(1, Math.max(0, 2 * at.caption)) * chromeAlpha(at.home));
+  const captionAlpha = $derived(Math.min(1, Math.max(0, 2 * at.caption)) * linesByClip(at.home));
   const captionShown = $derived(at.caption > 0.001 && !page.ad && !panelOpen && pageFailure === null && lines.length > 0 && synced);
 
   /** How far from its place the current line is drawn on the way: as far as it is in the list (`slide`), and the less of the
@@ -686,7 +686,8 @@
   const looksSharp = $derived(shown === "column" && flight === null);
   const sheet = $derived(Math.min(1, Math.max(0, at.sheet)));
   const coverFilter = $derived(sheet > 0.001 ? `blur(${SHARP_BACKDROP.blurPx * sheet}px) brightness(${1 - (1 - SHARP_BACKDROP.brightness) * sheet})` : undefined);
-  const listOpacity = $derived(panelOver ? (placed.caption !== null ? undefined : listAlpha(at.bar ?? 0) * lyricsBesideHome(at.bar ?? 0, at.home)) : at.bar > 0 || at.lyrics < 1 || at.caption > 0 || at.home > 0 ? listAlpha(at.bar ?? 0) * Math.max(0, at.lyrics) * listAlpha(at.caption) * lyricsBesideHome(at.bar ?? 0, at.home) : undefined);
+  const listOpacity = $derived(panelOver ? (placed.caption !== null ? undefined : listAlpha(at.bar ?? 0) * lyricsBesideHome(at.bar ?? 0, at.home)) : at.bar > 0 || at.lyrics < 1 || at.caption > 0 || at.home > 0 ? listAlpha(at.bar ?? 0) * Math.max(0, at.lyrics) * listAlpha(at.caption) * lyricsBesideHome(at.bar ?? 0, at.home) * (at.topShade > 0 ? linesByClip(at.home) : 1) : undefined);
+  const shades = $derived(shadesOf(at));
   /** How much of Home's shelves is seen, under all this. */
   const homeSeen = $derived(homeAlpha(at.home));
   /** Between the bar and one column the cover is on its way to be the whole window: its far edges melt, or they would cross
@@ -787,8 +788,13 @@
       <Backdrop src={behind} aspect={cover !== null ? "square" : "16:9"} look="blurred" />
     </div>
   {/if}
-  {#if at.topShade > 0.001}<div class="shade" style="top:0;height:{IMMERSIVE.top.end}px;background:{TOP_SHADE}" style:opacity={Math.min(1, at.topShade) * (1 - homeSeen)} data-clip-shade="top"></div>{/if}
-  {#if at.footShade > 0.001}<div class="shade" style="bottom:0;height:{IMMERSIVE.foot.end}px;background:{FOOT_SHADE}" style:opacity={Math.min(1, at.footShade) * (1 - homeSeen)} data-clip-shade="foot"></div>{/if}
+  {#if at.topShade > 0.001 || at.footShade > 0.001}
+    {@const lower = shades.scale < 1 ? `transform:scaleY(${shades.scale})` : ""}
+    <div class="shades" style={boxOf(shades.x, shades.y, shades.width, shades.height)}>
+      {#if at.topShade > 0.001}<div class="shade" style="top:0;height:{IMMERSIVE.top.end}px;background:{TOP_SHADE};transform-origin:top;{lower}" style:opacity={Math.min(1, at.topShade) * (1 - homeSeen)} data-clip-shade="top"></div>{/if}
+      {#if at.footShade > 0.001}<div class="shade" style="bottom:0;height:{IMMERSIVE.foot.end}px;background:{FOOT_SHADE};transform-origin:bottom;{lower}" style:opacity={Math.min(1, at.footShade) * (1 - homeSeen)} data-clip-shade="foot"></div>{/if}
+    </div>
+  {/if}
   {#if panelOver && placed.caption !== null && !page.ad && adRoom === null}<div class="shade" style="top:0;bottom:0;background:rgba(0,0,0,{IMMERSIVE.panel})" transition:fade={{ duration: 200 }} {@attach letGoOnLeaving} data-clip-shade="panel"></div>{/if}
   {#if captionShown}
     <div class="caption-place" style:opacity={captionAlpha} in:fade={{ duration: flight === null ? 200 : 0 }} out:fade={{ duration: 140 }} {@attach letGoOnLeaving}>
@@ -814,7 +820,8 @@
   {/if}
 
   {#if adShown}
-    <div class="ad" style={boxOf(at.adX, at.adY, at.adW, at.adH)} style:border-radius={px(Math.max(0, at.adR))} style:opacity={at.bar > 0 ? chromeShown : undefined} data-ad-place data-tauri-drag-region></div>
+    <!-- A clip's is the clip's own, also on its way. -->
+    <div class="ad" style={clip && flight !== null ? boxOf(at.coverX, at.coverY, at.coverW, at.coverH) : boxOf(at.adX, at.adY, at.adW, at.adH)} style:border-radius={px(Math.max(0, at.adR))} style:opacity={at.bar > 0 ? chromeShown : undefined} data-ad-place data-tauri-drag-region></div>
   {/if}
 
   <!-- The lyrics, their states, the queue or the search, in the form's own rectangle. -->
@@ -1096,6 +1103,11 @@
     height: 100%;
     object-fit: cover;
   }
+  .shades {
+    position: absolute;
+    overflow: hidden;
+    pointer-events: none;
+  }
   .shade,
   .caption-place {
     position: absolute;
@@ -1265,7 +1277,7 @@
     z-index: 20;
   }
   /* With the lyrics under the clip only the top bar was behind it. */
-  .returns > :is(.chrome, .shade),
+  .returns > :is(.chrome, .shade, .shades),
   .returns:not(.under) > :is(.text, .lyrics, .lyrics__pill, .progress-place, .transport-place, .row-end) {
     animation: returns 0.2s ease;
   }

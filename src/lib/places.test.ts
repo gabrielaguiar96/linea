@@ -131,7 +131,7 @@ describe("where the pieces are", () => {
     const [cover, clip] = [placesOf(FORMS.column), placesOf(FORMS.clipColumn)];
     const lower = 716 - 600;
     for (const [name, value] of Object.entries(cover.at)) {
-      if (/^(cover|shadow|sheet|clip$|ad|lyrics|text|line|pill|h$|topShade|melt|captionButton)/.test(name)) continue;
+      if (/^(cover|shadow|sheet|clip$|ad|lyrics|text|line|pill|h$|topShade|shade|melt|captionButton)/.test(name)) continue;
       expect([name, clip.at[name]]).toEqual([name, value + (/Y$/.test(name) ? lower : 0)]);
     }
     expect(clip.pill).toEqual(cover.pill);
@@ -147,7 +147,7 @@ describe("where the pieces are", () => {
   test("with the lyrics on it the clip is the window, and each piece is where the cover's column has it", () => {
     const [cover, clip] = [placesOf({ ...FORMS.column, width: 800, height: 450 }), placesOf(FORMS.immersive)];
     for (const [name, value] of Object.entries(cover.at)) {
-      if (/^(cover|shadow|sheet|clip$|ad|text|artist$|times$|topShade|footShade|caption)/.test(name)) continue;
+      if (/^(cover|shadow|sheet|clip$|ad|text|artist$|times$|topShade|footShade|shade|caption)/.test(name)) continue;
       expect([name, clip.at[name]]).toEqual([name, value]);
     }
     expect([clip.at.coverX, clip.at.coverY, clip.at.coverW, clip.at.coverH]).toEqual([0, 0, 800, 450]);

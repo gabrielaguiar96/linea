@@ -20,6 +20,8 @@ export interface Flight {
 export interface Leap {
   place: readonly string[];
   alpha: readonly string[];
+  /** It keeps its place, and the row only takes of its width: what is beside it at its start is not to be gone over. */
+  stays?: true;
 }
 
 const W = (2 * Math.PI) / FORM_SPRING.response;
@@ -60,17 +62,39 @@ function along(now: Measures, here: Measures, leaps: readonly Leap[]): { X: numb
   return { X: Math.min(now.transportX - here.transportX, now.w - Math.min(here.w, Math.max(...ends, 0))), Y: now.transportY - here.transportY };
 }
 
+/** The cover's own measures: its height is around a line that goes with the rest (`held`). */
+const COVER: ReadonlySet<string> = new Set(["coverX", "coverW", "coverH", "coverR"]);
+const inBar = (at: Measures) => Math.max(at.bar ?? 0, at.home ?? 0);
+/**
+ * The cover's share of the way. In the bar, and in the song's at Home, it is small and the text is beside it: there it is that
+ * small before the text comes and until the text has gone, so that none is over its edge. The way back is the way there reversed.
+ */
+function coverWay(flight: Flight, to: Measures, r: ReturnType<typeof response>) {
+  const ahead = inBar(to) - inBar(flight.from);
+  const much = Math.abs(ahead);
+  // Of what is left of the way there, or of what was gone of the way back: flat by the bar's side, and as the rest by the other.
+  const part = ahead > 0 ? r.away : 1 - r.away;
+  const small = part + much * (part ** 3 * (3 - 2 * part) - part);
+  return { away: ahead > 0 ? small : 1 - small, awayRate: r.awayRate * (1 + much * (part ** 2 * (9 - 8 * part) - 1)) };
+}
+/** What of the cover goes with the rest whatever its size, from its top: its foot, at Home, whose bar is the window's; its middle, elsewhere. */
+const held = (flight: Flight, to: Measures) => (Math.max(flight.from.home ?? 0, to.home ?? 0) > 0.5 ? 1 : 0.5);
+
 /** Every measure of `to`, on its way there. One the flight did not start with is already where it goes. */
 export function during(flight: Flight, to: Measures, atMs: number): Measures {
   const r = response(Math.max(0, atMs - flight.startedAtMs) / 1000);
   const now: Measures = {};
-  for (const name in to) now[name] = name in flight.from ? to[name] + (flight.from[name] - to[name]) * r.away + (flight.speed[name] ?? 0) * r.push : to[name];
+  const cover = coverWay(flight, to, r);
+  const at = (name: string, { away }: { away: number }) => (name in flight.from ? to[name] + (flight.from[name] - to[name]) * away + (flight.speed[name] ?? 0) * r.push : to[name]);
+  for (const name in to) now[name] = at(name, COVER.has(name) ? cover : r);
+  if ("coverY" in to) now.coverY += held(flight, to) * (at("coverH", r) - now.coverH);
   const passed = 1 - r.away;
   const [here, seen] = passed < 0.5 ? [flight.from, share(1 - passed / LEAVES)] : [to, share((passed - RETURNS.from) / (RETURNS.to - RETURNS.from))];
   const leaps = flight.leaps ?? [];
   const gone = along(now, here, leaps);
-  for (const { place, alpha } of leaps) {
-    for (const name of place) now[name] = here[name] + (gone[name.slice(-1) as "X" | "Y"] ?? 0);
+  for (const { place, alpha, stays } of leaps) {
+    const moved: Record<string, number> = stays ? { W: Math.min(0, gone.X), Y: gone.Y } : gone;
+    for (const name of place) now[name] = here[name] + (moved[name.slice(-1)] ?? 0);
     for (const name of alpha) now[name] = here[name] * seen;
   }
   return now;
@@ -80,7 +104,10 @@ export function during(flight: Flight, to: Measures, atMs: number): Measures {
 export function speeds(flight: Flight, to: Measures, atMs: number): Measures {
   const r = response(Math.max(0, atMs - flight.startedAtMs) / 1000);
   const now: Measures = {};
-  for (const name in to) now[name] = name in flight.from ? (flight.from[name] - to[name]) * r.awayRate + (flight.speed[name] ?? 0) * r.pushRate : 0;
+  const cover = coverWay(flight, to, r);
+  const at = (name: string, { awayRate }: { awayRate: number }) => (name in flight.from ? (flight.from[name] - to[name]) * awayRate + (flight.speed[name] ?? 0) * r.pushRate : 0);
+  for (const name in to) now[name] = at(name, COVER.has(name) ? cover : r);
+  if ("coverY" in to) now.coverY += held(flight, to) * (at("coverH", r) - now.coverH);
   for (const { place, alpha } of flight.leaps ?? []) for (const name of [...place, ...alpha]) now[name] = name.endsWith("X") ? now.transportX : name.endsWith("Y") ? now.transportY : 0;
   return now;
 }

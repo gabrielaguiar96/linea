@@ -7,7 +7,7 @@ import { HOME, SONG, WORDS, adBox, songBar } from "../home/home";
 import { CAPTION } from "../player/caption";
 import { columnClip } from "../player/columnClip";
 import { type AdRoom, IMMERSIVE, immersiveClip } from "../player/immersive";
-import { type PlayerLayout, type Rect, VIDEO_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
+import { type PlayerLayout, type Rect, VIDEO_MIN, VIDEO_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
 import { DOCK, dockBarHeight, dockProgressRect } from "./dock";
 import { BOTTOM_BLOCK, COLUMN_BLOCK, ENDS, LYRICS, META_LINE, PILL, PROGRESS, RATE, STRIP_ALERT, TRANSPORT, VOLUME_PILL, WIDE_COVER, bottomBlockHeight, lyricFontPx, rateInk } from "./look";
 import type { Measures } from "./morph";
@@ -236,9 +236,9 @@ export function columnAd(room: Rect, marginX: number, panel: boolean): { ad: Rec
   return { ad, room: { ...room, y: room.y + top, height: Math.max(0, room.height - top) } };
 }
 
-/** What only the clip in one column has: the shades over it and its foot that melts, the two lines of the lyrics on it, their
- *  button, and how far down an ad puts the video. */
-const PLAIN: Measures = { topShade: 0, footShade: 0, melt: 0, caption: 0, captionButton: 0, up: 0 };
+/** What only the clip in one column has: the shades over it, with how far past its picture they go at each side, and its foot that
+ *  melts, the two lines of the lyrics on it, their button, and how far down an ad puts the video. */
+const PLAIN: Measures = { topShade: 0, footShade: 0, shadeL: 0, shadeT: 0, shadeR: 0, shadeB: 0, melt: 0, caption: 0, captionButton: 0, up: 0 };
 /** Whole measures a tall form shares: the bar's line is nowhere, and everything of the window is there. */
 const TALL: Measures = { ...PLAIN, bar: 0, home: 0, title: 1, progress: 1, times: 1, transport: 1 };
 
@@ -460,6 +460,8 @@ function columnClipPlaces(asked: Asked): Placed {
       sheet: 0,
       clip: 1,
       topShade: over,
+      shadeL: video.x * over,
+      shadeR: (asked.width - video.x - video.width) * over,
       melt: over,
       captionButton: captionButton(column.at),
       up: video.y,
@@ -492,6 +494,10 @@ function immersivePlaces(asked: Asked): Placed {
       clip: 1,
       topShade: over,
       footShade: over,
+      shadeL: clip.x * over,
+      shadeT: clip.y * over,
+      shadeR: (width - clip.x - clip.width) * over,
+      shadeB: (height - clip.y - clip.height) * over,
       caption: over,
       captionButton: captionButton(column.at),
       up,
@@ -699,6 +705,15 @@ export const barLineAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar));
 /** The lyrics leave before Home's shelves come, as the top bar does before the bar, and never one through the other; between
  *  Home and the bar there are none. */
 export const lyricsBesideHome = (bar: number, home: number) => (home > 0 ? chromeAlpha(bar + home) : 1);
+/** The clip's own lines, on it or under it, leave for Home before it does, which goes down through where they are, and come back
+ *  once it is almost as big as it was: they are never over its edge. */
+export const linesByClip = (home: number) => Math.min(1, Math.max(0, 1 - home / 0.18));
+/** The clip's shades are of the clip, and go with it: the window, at rest, and what the clip has of it on the way; and lower, with
+ *  their whole fall, over a clip that is lower than any at rest. */
+export function shadesOf(at: Measures): Rect & { scale: number } {
+  const height = Math.max(0, at.coverH + at.shadeT + at.shadeB);
+  return { x: at.coverX - at.shadeL, y: at.coverY - at.shadeT, width: Math.max(0, at.coverW + at.shadeL + at.shadeR), height, scale: Math.min(1, height / VIDEO_MIN.height) };
+}
 export const homeAlpha = (home: number) => Math.min(1, Math.max(0, 2 * home - 1));
 export const barOnlyAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar - 1));
 /** The bar's own button is there only as the bar is about to be, so that no other goes by over it. */
