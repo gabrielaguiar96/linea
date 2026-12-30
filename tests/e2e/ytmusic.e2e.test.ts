@@ -20,6 +20,7 @@ import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { PAGE_CATALOG, type Sound, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
+import { capture } from "../extension/screen";
 import { okWith } from "./ctl-ok";
 import { type Kept, keptApart } from "./kept-apart";
 import { preferMotion } from "./line-step";
@@ -1268,6 +1269,87 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(await onDesk()).toEqual(before);
       expect(await away()).toBeLessThanOrEqual(1);
     }
+  }, TEST_LIMIT);
+
+  test("lineas_page_is_over_the_clip_where_it_has_controls_and_the_videos_everywhere_else_and_in_an_ad", async () => {
+    await reset();
+    await play("lineaplong1", "lineaadlong", "lineaplay01");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    if ((await surface()) !== "immersive") await ctlOk("click", "[data-action=oneColumn]");
+    /** Whose the point is, by the system, and the keyboard. */
+    const asked = async (x: number, y: number) => (await ctl("window", "--under", `${Math.round(x)},${Math.round(y)}`)).output as { under: string; keyboard: string };
+    const middleOf = async (selector: string) =>
+      JSON.parse(await evaluate(`JSON.stringify((() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); const [x, y] = [r.x + r.width / 2, r.y + r.height / 2]; return { x, y, own: !!document.elementFromPoint(x, y)?.closest(${JSON.stringify(selector)}) }; })())`)) as { x: number; y: number; own: boolean };
+    const isOpen = () => evaluate("String('clipThrough' in document.querySelector('.playing').dataset)");
+    /** The clip's own green on the screen, at these shares of its place, whatever the screen's profile makes of it: what is there is
+     *  the video, and neither its still nor the desktop. A background run is transparent. */
+    const isVideo = async (...shares: [number, number][]) => {
+      if (process.env.LINEA_BACKGROUND === "1") return true;
+      const [{ window }, { at }] = [await placedOnScreen(evaluate), await page("1")];
+      return until(async () => {
+        const screen = capture();
+        const colors = shares.map(([x, y]) => screen.at(Math.round(window.x + (at.x + at.width * x) * window.scale), Math.round(window.y + (at.y + at.height * y) * window.scale)));
+        return colors.every(([r, g, b]) => g > 100 && g > r + 60 && g > b + 25);
+      }, 10_000);
+    };
+    /** Every control over the clip is where the presses go, and the clip shows under them. */
+    const lineaIsOver = async (what: string, controls: string[]) => {
+      expect([what, await until(async () => (await inPlace()) && (await isOpen()) === "true")]).toEqual([what, true]);
+      const { at } = await page("1");
+      for (const selector of controls) {
+        const { x, y, own } = await middleOf(selector);
+        expect([what, selector, own, (await asked(x, y)).under]).toEqual([what, selector, true, "linea"]);
+      }
+      const middle = await asked(at.x + at.width / 2, at.y + at.height / 3);
+      expect([what, middle.under]).toEqual([what, "linea"]);
+      expect([what, await isVideo([0.5, 0.33], [0.2, 0.4])]).toEqual([what, true]);
+      return middle.keyboard;
+    };
+    const ON_CLIP = ["[data-player-tab=search]", "[data-action=twoColumns]", "[data-action=playPause]", "[data-action=lyricsOnVideo]"];
+    await immersiveIs();
+    const keyboard = await lineaIsOver("the lyrics on the clip", ON_CLIP);
+    expect(keyboard).not.toBe("page");
+    // The search goes on having the keyboard through all of an ad.
+    await ctlOk("click", "[data-player-tab=search]");
+    const typing = () => evaluate("document.activeElement?.tagName ?? ''");
+    expect(await until(async () => (await typing()) === "INPUT")).toBe(true);
+    const thePageIsOver = async (what: string) => {
+      expect([what, await until(async () => (await inPlace()) && (await isOpen()) === "false")]).toEqual([what, true]);
+      const { at, value } = await page<string>("document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName ?? ''");
+      expect([what, value]).toEqual([what, "VIDEO"]);
+      for (const [x, y] of [[0.5, 0.05], [0.5, 0.5], [0.1, 0.5], [0.5, 0.95]]) expect([what, x, y, (await asked(at.x + at.width * x, at.y + at.height * y)).under]).toEqual([what, x, y, "page"]);
+      expect([what, await isVideo([0.5, 0.05], [0.5, 0.5], [0.05, 0.5], [0.5, 0.95])]).toEqual([what, true]);
+    };
+    await ctlOk("player", "play", "1");
+    await immersiveIs({ panel: true });
+    await thePageIsOver("an ad beside the search");
+    expect([await typing(), (await asked(5, 5)).keyboard]).toEqual(["INPUT", keyboard]);
+    await ctlOk("click", "[data-player-tab=search]");
+    await immersiveIs({ panel: false });
+    await thePageIsOver("an ad");
+    await ctlOk("player", "play", "2");
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    await immersiveIs();
+    expect(await lineaIsOver("after the ad", ON_CLIP)).toBe(keyboard);
+    // With the lyrics under it the top bar is over it; and in two columns nothing is.
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await lyricsGo("under");
+    await clipColumnIs();
+    await lineaIsOver("the lyrics under the clip", ["[data-player-tab=search]", "[data-action=twoColumns]"]);
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+    await thePageIsOver("two columns");
+    await ctlOk("click", "[data-action=oneColumn]");
+    await clipColumnIs();
+    await lyricsGo("on");
+    await immersiveIs();
+    await lineaIsOver("back on the clip", ON_CLIP);
+    // The page that dies under Linea's leaves nothing to see through, and the one that comes in its place is under it again.
+    await ctlOk("player", "crash");
+    expect(await until(async () => (await isOpen()) === "false")).toBe(true);
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await lineaIsOver("another page", ON_CLIP);
   }, TEST_LIMIT);
 
   test("the_lyrics_go_onto_the_clip_or_under_it_and_each_way_keeps_its_size", async () => {

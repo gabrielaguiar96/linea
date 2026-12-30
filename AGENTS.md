@@ -224,6 +224,15 @@ person wrote for the video, only correct their timing.
   - **Under it** (`clipColumn`), the clip is at the window's top, from side to side, and melts into the lyrics: 600 × 716 at first, never
     under 480 wide; on a screen that does not hold it, narrower, and then the type gives way (`src/player/columnClip.ts`).
   - Each has its size (`lastImmersiveSize`, `lastColumnClipSize`), apart from the cover's, so "Music" gives that one back.
+- **Who is over whom, by one rule** (`is_under` in `src-tauri/src/ytmusic/place.rs`; `Driver::goes_to` has the order of each step): Linea's
+  page and the one that plays are two webviews side by side, and over is whoever takes the presses there. Linea's, transparent in the clip's
+  place, where it has controls over the clip (one column, on it or under it); the video's in all the rest, before every `load`, and in an ad
+  always. `docs/spikes/video-imersivo.md` has why, and `ytmusic/order.rs` how, by system; GTK draws by it because of `draws_in_order`.
+  - Linea's background opens in the clip's place alone, only once it is over (`linea://video-through`, `src/player/through.svelte.ts`),
+    and the page never leaves or moves from under it before the background is painted back (`Effect::Cover`, 250 ms at most): between the
+    two the desktop would show. For an ad the page goes over first, at the size it has.
+  - `backdrop-filter` does not reach another webview: over the clip, glass is a dark translucent color (`solid` in `Volume.svelte`).
+  - `linea-ctl window --under X,Y` says whose a point is, and the keyboard, as the system has it.
 - **During an ad nothing is over the video**: no control, caption, shade, panel nor drag area, at any frame, and it takes the clicks.
   With the clip in one column the window makes room for them and the video stays still on the screen: 48 px over it and what the
   title's block needs under it (800 × 647; 600 × 764 with the lyrics under it), all of it down where the screen has no room above
