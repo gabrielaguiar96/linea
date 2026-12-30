@@ -26,6 +26,19 @@ export function rowShare(centre: number, bar: number, fromRight: boolean): numbe
   return fromRight ? (1 - bar) * (1 - centre / 2) : centre / 2;
 }
 
+/**
+ * Where the rows are on the way between two forms: the share of the room beside a row that is on its left, for one that starts
+ * at the left and for one that starts at the right (`rowShare`), how wide the text is (px), and how much is seen of the rows
+ * that the bar has no place for. Each row wears it by itself: a custom property over the lyrics would be worked out again, and
+ * kept by WebKit, for everything in them at every frame.
+ */
+export type RowsWay = { readonly left: number; readonly right: number; readonly measure: number; readonly rest: number };
+
+/** A row's `transform` there: it is laid out at its start, so what its start already leaves on its left is taken off. */
+export function rowShift(way: RowsWay, fromRight: boolean): string {
+  return `translateX(calc(${fromRight ? way.right - 1 : way.left} * (${way.measure}px - 100%)))`;
+}
+
 /** Nothing to see of it: spaces, and the marks that only say how to read (right to left, as Arabic and Hebrew lyrics have), which have no box. */
 const UNSEEN = /^[\s\p{Cf}]*$/u;
 const LETTERS = new Intl.Segmenter(undefined, { granularity: "grapheme" });

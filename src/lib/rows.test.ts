@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { breaksOf, cutAt, piecesAt, rowShare } from "./rows";
+import { breaksOf, cutAt, piecesAt, rowShare, rowShift } from "./rows";
 
 describe("a line cut where it wraps", () => {
   test("every_row_keeps_its_text_and_together_they_are_the_line", () => {
@@ -62,5 +62,13 @@ describe("where a row is between two forms", () => {
     // Two columns, one column, and the bar from each of them.
     expect([rowShare(0, 0, true), rowShare(1, 0, true), rowShare(0, 1, true), rowShare(1, 1, true)]).toEqual([1, 0.5, 0, 0]);
     for (let bar = 0.1; bar < 1; bar += 0.1) expect(rowShare(0, bar, true)).toBeLessThan(rowShare(0, bar - 0.1, true));
+  });
+  test("a_row_is_moved_from_the_start_it_is_laid_out_at", () => {
+    // In one column, in the middle of 400 px: half the room is on its left, whichever its start is.
+    const middle = { left: 0.5, right: 0.5, measure: 400, rest: 1 };
+    expect([rowShift(middle, false), rowShift(middle, true)]).toEqual(["translateX(calc(0.5 * (400px - 100%)))", "translateX(calc(-0.5 * (400px - 100%)))"]);
+    // In two columns it is where it was laid out.
+    const start = { left: 0, right: 1, measure: 400, rest: 1 };
+    expect([rowShift(start, false), rowShift(start, true)]).toEqual(["translateX(calc(0 * (400px - 100%)))", "translateX(calc(0 * (400px - 100%)))"]);
   });
 });
