@@ -765,14 +765,30 @@
     const hugs = near(sizeOf("one", "clip", sizes, now.room, adRoom), at, 1);
     const { to, before } = windowForAd({ at, hugs, asked, had: adRoom, ad, before: beforeAd });
     beforeAd = before;
-    const aside = screen !== null && still && opened && !hidden && ad?.panel !== true && adRoom?.panel !== true;
-    if (aside) await adMoves(ad, to, now.drag);
+    const seen = screen !== null && still && opened && !hidden;
+    if (seen && ad?.panel !== true && adRoom?.panel !== true) await adMoves(ad, to, now.drag);
+    else if (seen && ad !== null) await adSteps(ad, at, to);
     else await change(to, () => {}, { ad });
   }
   $effect(() => {
     void [adOn, panelOpen, surface];
     if (!fixture && opened) inWindow(settleAd);
   });
+
+  /**
+   * The ad goes beside the queue or the search, or back from there, in one step and never out of sight: on a way as the other
+   * forms have (`change`) its place would have the clip's still meanwhile. A window that grows does it first, so that the ad is whole.
+   */
+  async function adSteps(ad: AdRoom, at: Size, to: Size) {
+    const mine = ++turn;
+    screen!.asideFor({ by: 0, up: TOP_BAR.height, grown: false });
+    still = false;
+    if (to.height > at.height) await pageIs(await resize(to).catch(() => at));
+    [size, adRoom] = [to, ad];
+    await screen?.placedPage();
+    await landOn(to, mine, true);
+    screen?.asideFor(null);
+  }
 
   /**
    * The window makes room for an ad, `ad`, or takes it back, and the video stays still on the screen all the way: the window

@@ -507,8 +507,8 @@
   });
 
   // --- The clip, and the ad wherever it goes ---
-  /** The window makes room for an ad in one column, or takes it back: the page is seen all the way, still on the screen
-   *  (`App.adMoves`), and what the window shows slides from behind it. `by`: how far up the window's own top went for it, and
+  /** The window makes room for an ad in one column, or takes it back: the page is seen all the way (`App.adMoves`, `App.adSteps`), and in the first
+   *  still on the screen, and what the window shows slides from behind it. `by`: how far up the window's own top went for it, and
    *  so how far down in it the content begins; `grown`, that the window has the room now. */
   type Aside = { by: number; up: number; grown: boolean };
   let aside = $state.raw<Aside | null>(null);

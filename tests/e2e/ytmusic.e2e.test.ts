@@ -1331,9 +1331,18 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await immersiveIs({ panel: true });
     await thePageIsOver("an ad beside the search");
     expect([await typing(), (await asked(5, 5)).keyboard]).toEqual(["INPUT", keyboard]);
+    // The ad is in sight all the way as the search or the queue closes and opens: the app never says that the page went.
+    await evaluate(`(() => { const t = window.__TAURI_INTERNALS__; window.__adAway = 0; void t.invoke("plugin:event|listen", { event: "linea://video-seen", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => { if (!payload) window.__adAway += 1; }) }); return ''; })()`);
     await ctlOk("click", "[data-player-tab=search]");
     await immersiveIs({ panel: false });
     await thePageIsOver("an ad");
+    await ctlOk("click", "[data-player-tab=queue]");
+    await immersiveIs({ panel: true });
+    await thePageIsOver("an ad beside the queue");
+    await ctlOk("click", "[data-player-tab=queue]");
+    await immersiveIs({ panel: false });
+    await thePageIsOver("an ad again");
+    expect(await evaluate("String(window.__adAway)")).toBe("0");
     await ctlOk("player", "play", "2");
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
     await immersiveIs();
