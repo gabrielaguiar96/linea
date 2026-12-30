@@ -1318,6 +1318,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await closes();
     await until("the list", async () => (await evaluate("window.__opened")) === "opened");
     await until("its first song", async () => (await state()).player?.status.status === "playing");
+    await until("the song's screen", async () => (await surface()) !== "home"); // it plays before the window is there
   }, 120_000);
 
   test.if(shares)("who_signs_in_instead_is_not_asked", async () => {
