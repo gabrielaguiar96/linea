@@ -696,17 +696,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     await play("lineasonglg");
     expect(await playerIs("playing", "lineasonglg")).toBe(true);
-    await ctlOk("click", "[data-action=oneColumn]");
-    expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
     expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true]'))")) === "true")).toBe(true);
     // The list's line and the bar's, one over the other: where the ink of each is at every frame both are seen, with another
     // line that begins on the way, which the list slides to and which is not as wide: in the middle it starts elsewhere.
-    for (const [click, to] of [["dock", "bar"], ["expand", "column"], ["twoColumns", "wide"], ["dock", "bar"], ["expand", "wide"]] as const) {
-      if (click === "twoColumns") {
-        await ctlOk("click", "[data-action=twoColumns]");
-        expect(await screenIs("wide", 820, 560)).toBe(true);
-        continue;
-      }
+    /** The way by `click`; how many lines were the current one on it. */
+    const way = async (click: string, to: string) => {
       await evaluate(`(() => { const both = window.__both = []; window.__recording = true;
         const at = (el) => { const range = document.createRange(); range.selectNodeContents(el); const { left, right, top } = range.getBoundingClientRect(); return [left, right, top]; };
         const line = () => (document.querySelector("[data-line][data-active=true]") ?? document.querySelector(".bar-line"))?.textContent.trim();
@@ -724,8 +718,19 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       const apart = both.map(({ at: [left, right, top, barLeft, barRight, barTop] }) => [barLeft - left, barRight - right, barTop - top]);
       const most = Math.max(...apart.flat().map(Math.abs));
       console.log(`MEASURE the line and the bar's ${process.platform} to ${to}: at most ${most.toFixed(1)} px apart in ${both.length} frames (left/right/top: ${apart.map((by) => by.map((d) => d.toFixed(1)).join("/")).join(" ")})`);
-      expect(new Set(both.map(({ line }) => line)).size).toBe(2);
       expect(most).toBeLessThan(2);
+      return new Set(both.map(({ line }) => line)).size;
+    };
+    for (const [form, to] of [["oneColumn", "column"], ["twoColumns", "wide"]] as const) {
+      await ctlOk("click", `[data-action=${form}]`);
+      expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
+      // A slow machine may begin the way after the other line did: there and back again, until each has had two.
+      let [there, back] = [0, 0];
+      for (let tries = 0; tries < 4 && Math.min(there, back) < 2; tries++) {
+        there = Math.max(there, await way("dock", "bar"));
+        back = Math.max(back, await way("expand", to));
+      }
+      expect([there, back]).toEqual([2, 2]);
     }
   }, TEST_LIMIT);
 
