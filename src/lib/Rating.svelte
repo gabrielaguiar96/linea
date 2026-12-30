@@ -87,7 +87,6 @@
     opacity: var(--locked);
   }
   button:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
     outline-offset: -2px;
     border-radius: 7px;
   }
