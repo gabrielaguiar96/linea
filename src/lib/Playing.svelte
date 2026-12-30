@@ -518,7 +518,7 @@
 >
   <!-- The window's one background, behind everything, laid out for the size it goes to and stretched on the way. -->
   <div class="playing__behind" style="width:{size.width}px;height:{size.height}px;{flight === null ? '' : `transform:scale(${at.w / Math.max(1, size.width)}, ${at.h / Math.max(1, size.height)})`}">
-    <Backdrop src={behind} aspect={cover !== null ? "square" : "16:9"} look={looksSharp ? "sharp" : "blurred"} bind:cellsRead={behindRead} />
+    <Backdrop src={behind} aspect={cover !== null ? "square" : "16:9"} look={looksSharp ? "sharp" : "blurred"} covered={looksSharp && cover !== null} bind:cellsRead={behindRead} />
   </div>
 
   <!-- The cover: the column's whole background, the square of two columns, the bar's. Under the video, its picture. -->

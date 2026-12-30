@@ -468,6 +468,14 @@ person wrote for the video, only correct their timing.
   to who replaces it: that is waited for, 300 ms at most, and never answered by writing in the file itself. `tempfile`'s `persist` is
   not for this: there, any program reading the file makes it fail.
 
+## Drawing the window
+
+- **The window is drawn again only when something seen changes.** `nextChange` (`src/lib/nextChange.ts`) says when that is while a song
+  plays (a pixel of the bar, a second, a line, a word, the interlude's dots), and the page sleeps until then: no loop of frames for the
+  clock. What newly moves with the song goes in there; what moves by itself for a while has a loop of its own, that ends.
+- **The blurred cover is a picture**, made once for a cover and a size (`src/lib/blurred.ts`), never a live `filter`: without a graphics
+  card, the page works a filter out again at each drawing of anything over it. The two tests are in `tests/e2e/ui.e2e.test.ts`.
+
 ## Under each line of the lyrics
 
 - **How a line in Japanese, Chinese or Korean reads** (`crates/linea-core/src/lang/romanize/`): rules and dictionaries in the

@@ -23,6 +23,7 @@ import {
   transportScale,
   volumeAccessibilityValue,
   volumeFractionToPercent,
+  wholePixels,
 } from "./transport";
 
 /**
@@ -313,5 +314,18 @@ describe("a barra de progresso", () => {
     expect(seekable.role).toBe("slider");
     expect(seekable.tabindex).toBe(0);
     expect(seekable["aria-valuenow"]).toBe(28);
+  });
+});
+
+describe("wholePixels", () => {
+  test("the bar only stops at whole pixels, and at its two ends", () => {
+    expect(wholePixels(0.5, 820)).toBe(0.5);
+    expect(wholePixels(0.5004, 820)).toBe(0.5);
+    expect(wholePixels(0.5007, 820)).toBe(411 / 820);
+    expect(wholePixels(0, 820)).toBe(0);
+    expect(wholePixels(1, 820)).toBe(1);
+  });
+  test("with no width yet the share is as it came", () => {
+    expect(wholePixels(0.1234, 0)).toBe(0.1234);
   });
 });

@@ -4,10 +4,10 @@
   import {
     INSTRUMENTAL_DOT_GAP,
     INSTRUMENTAL_DOT_SIZE,
-    INSTRUMENTAL_SMOOTHING_MS,
     instrumentalFillProgress,
     instrumentalRowWidth,
   } from "./instrumental";
+  import { wholePixels } from "./transport";
 
   /**
    * As bolinhas do instrumental, estilo Apple Music.
@@ -106,7 +106,8 @@
    */
   const still = $derived((reduceMotion ?? systemReduceMotion) || endsAtMs === null);
 
-  const progress = $derived(instrumentalFillProgress(positionMs, startMs, endsAtMs));
+  /** Em pixels inteiros da tela: a máscara é cortada num deles de qualquer jeito, e assim a página só muda quando a varredura anda. */
+  const progress = $derived(wholePixels(instrumentalFillProgress(positionMs, startMs, endsAtMs), rowWidth * devicePixelRatio));
 </script>
 
 <!-- O arrasto da janela: a fileira não rola, não arrasta e não clica — e as
@@ -143,14 +144,11 @@
     <!-- A máscara cobre a FILEIRA INTEIRA (40pt na barra), não uma bolinha por vez: em
          50% ela para no meio da segunda bolinha, e é isso que faz a varredura
          ler como um fluxo só.
-         A transição linear de 0.5s é a ponte entre os tiques do relógio (o
-         nativo publica a ≤10 Hz; aqui o piso é o intervalo de 500ms da janela
-         oculta, onde rAF não roda). Sem ela a varredura anda aos degraus. -->
+         Sem transição: o relógio acorda a página a cada pixel que ela anda (`nextChange`). -->
     <div
       class="instr__sweep"
       aria-hidden="true"
       style:width="{rowWidth * progress}px"
-      style:transition="width {INSTRUMENTAL_SMOOTHING_MS}ms linear"
     >
       <div class="instr__row instr__row--solid">
         <span class="instr__dot"></span><span class="instr__dot"></span><span

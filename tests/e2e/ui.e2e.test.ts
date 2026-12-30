@@ -209,6 +209,72 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(twoMovements(step)).toEqual([]);
   }, TEST_LIMIT);
 
+  test("a_song_that_plays_draws_the_window_again_only_as_something_seen_changes", async () => {
+    // The clock moves the bar a few pixels a second, the time once and the lyrics every 4 s: a frame for each, and the
+    // step of the lyrics between two lines, which is some half a second of them. A loop would draw at every one.
+    await preferMotion(evaluate, "full");
+    for (const [size, surface] of [[COLUMN, "column"], [{ width: 820, height: 480 }, "wide"], [{ width: 600, height: 90 }, "bar"]] as const) {
+      await play("the cure", 60_000);
+      expect(await windowAt(size)).toBe(true);
+      expect(await surfaceIs(surface)).toBe(true);
+      expect(await quiet()).toBe(true);
+      await evaluate(`(() => {
+        window.__drawn?.watch.disconnect();
+        const seen = (window.__drawn = { from: performance.now(), frames: new Set(), bar: new Set(), said: new Set() });
+        const look = () => {
+          seen.frames.add(document.timeline.currentTime);
+          seen.bar.add(document.querySelector(".progress__track span")?.getBoundingClientRect().width);
+          seen.said.add(document.querySelector("[aria-valuetext]")?.getAttribute("aria-valuetext"));
+        };
+        seen.watch = new MutationObserver(look);
+        seen.watch.observe(document.getElementById("app"), { subtree: true, childList: true, characterData: true, attributes: true });
+        return "on";
+      })()`);
+      const line = await activeLine();
+      await Bun.sleep(8_000);
+      const drawn = JSON.parse(await evaluate("(window.__drawn.watch.disconnect(), JSON.stringify({ s: (performance.now() - window.__drawn.from) / 1000, frames: window.__drawn.frames.size, bar: window.__drawn.bar.size, said: window.__drawn.said.size }))")) as { s: number; frames: number; bar: number; said: number };
+      const perSecond = drawn.frames / drawn.s;
+      console.log(`MEASURE redraws ${surface}: ${perSecond.toFixed(1)} a second in ${drawn.s.toFixed(1)} s, ${drawn.bar} places of the bar, ${drawn.said} times said`);
+      expect(perSecond).toBeLessThan(25);
+      // And it did go on.
+      expect(drawn.bar).toBeGreaterThan(5);
+      expect(drawn.said).toBeGreaterThan(5);
+      if (line !== null) expect(await activeLine()).not.toBe(line);
+    }
+  }, TEST_LIMIT);
+
+  test("the_blurred_cover_is_a_picture_drawn_once_for_a_song_and_a_form", async () => {
+    await play("the cure", 60_000);
+    const wide = { width: 820, height: 480 };
+    expect(await windowAt(wide)).toBe(true);
+    expect(await surfaceIs("wide")).toBe(true);
+    const art = () => evaluate("(() => { const e = document.querySelector('.backdrop__art'); return e === null ? 'none' : e.tagName + ' ' + getComputedStyle(e).filter; })()");
+    expect(await until(async () => (await art()) === "CANVAS none", 10_000)).toBe(true);
+    expect(await quiet()).toBe(true);
+    await evaluate(`(() => {
+      if (window.__puts === undefined) {
+        const put = CanvasRenderingContext2D.prototype.putImageData;
+        CanvasRenderingContext2D.prototype.putImageData = function (...given) {
+          if (this.canvas.classList.contains("backdrop__art")) window.__puts++;
+          return put.apply(this, given);
+        };
+      }
+      window.__puts = 0;
+      return "on";
+    })()`);
+    const puts = async () => Number(await evaluate("String(window.__puts)"));
+    // The song that plays draws none, whatever its clock, its lines and its buttons do.
+    await Bun.sleep(3 * QUIET_MS);
+    expect(await puts()).toBe(0);
+    await play("interlude song", 5_000);
+    expect(await until(async () => (await puts()) > 0, 10_000)).toBe(true);
+    await ctlOk("action", "pause");
+    await ctlOk("action", "play");
+    await Bun.sleep(3 * QUIET_MS);
+    expect(await puts()).toBe(1);
+    expect(await art()).toBe("CANVAS none");
+  }, TEST_LIMIT);
+
   test("the_top_melts_at_every_frame_and_no_edge_cuts_a_letter", async () => {
     await preferMotion(evaluate, "full");
     const still = () => Bun.sleep(LINE_STEP.durationS * 1_000 + 100);
