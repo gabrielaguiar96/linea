@@ -1272,7 +1272,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
         return (await surface()) === "nolyrics" && `${width}x${height}` === "320x488";
       }, 15_000);
     await untilAsked();
-    await ctlOk("player", "choose", "--id", "lineasyncfx", "--title", "zzqx linea sem letra", "--channel", "Linea E2E", "--duration", "44000", "--song");
+    // With a song's square picture: by a clip's it would be one, which has a screen without lyrics too.
+    const picture = `${process.env.LINEA_INNERTUBE_URL}/yt3/lineasong01=w544-h544-l90-rj`;
+    await ctlOk("player", "choose", "--id", "lineasyncfx", "--title", "zzqx linea sem letra", "--channel", "Linea E2E", "--duration", "44000", "--song", "--thumbnail", picture);
     await questionOpens();
     await ctlOk("click", "[data-action=signInCancel]");
     await closes();
