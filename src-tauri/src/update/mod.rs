@@ -106,16 +106,7 @@ pub fn update_state(app: AppHandle) -> Option<UpdateState> {
 /// What the page's Home says of a new version, asked again at each [`EVENT`].
 #[tauri::command]
 pub async fn update_notice(app: AppHandle) -> Option<Notice> {
-    let status = updates(&app)?.state().status;
-    // (The desktop is asked, and may take its time.)
-    tauri::async_runtime::spawn_blocking(move || notice::notice(Os::current(), status, tray_shown)).await.ok().flatten()
-}
-
-#[cfg(target_os = "linux")]
-use linea_media::tray_shown;
-#[cfg(not(target_os = "linux"))]
-fn tray_shown() -> bool {
-    true
+    notice::notice(Os::current(), updates(&app)?.state().status)
 }
 
 /// The notice's "Restart now", as the tray's.

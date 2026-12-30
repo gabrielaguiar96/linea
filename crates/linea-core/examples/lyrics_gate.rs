@@ -5,6 +5,7 @@
 //! answers outside the repo.
 use std::error::Error;
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolution, Resolver, YtmLyrics};
@@ -128,7 +129,11 @@ async fn measured(sources: Arc<Sources>, track: Track) -> Result<Value, Box<dyn 
     // A cache of its own: nothing here comes from another track.
     let cache = tempfile::tempdir()?;
     let resolver = Resolver::with_ytm(sources.lrclib.clone(), sources.netease.clone(), LyricsCache::open(cache.path().into()), Some(sources.ytm.clone()));
-    let Resolution { document, origin, elapsed_ms, provider_failed } = resolver.resolve(&request).await;
+    // The text may be on the screen before the lookup ends, while its times are asked for.
+    let text_ms = AtomicU64::new(u64::MAX);
+    let text_ms_of = &text_ms;
+    let shown = |shown: Resolution| Box::pin(async move { text_ms_of.store(shown.elapsed_ms, Relaxed) }) as _;
+    let Resolution { document, origin, elapsed_ms, provider_failed } = resolver.resolve_foreseen(&request, || {}, shown).await;
     let like = match (&document, track.reference) {
         (Some(document), Some(id)) => Some(text::overlap(&document.text(), &reference(&sources.url, id).await?)),
         (found, _) => found.as_ref().map(|_| 0.0),
@@ -144,6 +149,6 @@ async fn measured(sources: Arc<Sources>, track: Track) -> Result<Value, Box<dyn 
         "synced": document.as_ref().map(|d| d.synced), "lines": document.as_ref().map(|d| d.lines.len()), "timing": document.as_ref().map(|d| d.timing_quality),
         "catalogId": document.as_ref().and_then(|d| d.catalog_id), "text": document.as_ref().map(|d| fingerprint(&d.text())),
         "lengthMs": track.duration_ms, "catalogMs": catalog_ms, "sameLength": same_length, "lit": lit,
-        "identity": NowPlaying { video_id: None, ..playing }.track_key(), "failed": provider_failed, "elapsedMs": elapsed_ms,
+        "identity": NowPlaying { video_id: None, ..playing }.track_key(), "failed": provider_failed, "elapsedMs": elapsed_ms, "textMs": elapsed_ms.min(text_ms.load(Relaxed)),
     }))
 }

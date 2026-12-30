@@ -33,6 +33,9 @@ sed -n '/"depends"/,/]/p' "$ROOT/src-tauri/tauri.linux.conf.json" | sed -n 's/^ 
 while IFS= read -r wanted; do
   printf '%s\n' "$depends" | grep -qxF -e "$wanted" || fail "the .deb does not depend on $wanted"
 done < "$OUT/wanted"
+recommends="$(dpkg-deb -f "$DEB" Recommends)"
+[ "$recommends" = "fonts-noto-cjk" ] || fail "the .deb recommends '$recommends', and not the font of the Asian scripts"
+echo "the .deb recommends: $recommends"
 
 (cd "$OUT" && "$APPIMAGE" --appimage-extract >/dev/null) || fail "the AppImage does not unpack"
 look "$OUT/squashfs-root" "the AppImage"

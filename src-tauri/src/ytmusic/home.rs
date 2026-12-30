@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{oneshot, watch};
 use tokio::time::MissedTickBehavior;
 
-use super::{Engine, Order};
+use super::{Engine, Order, Waits};
 use crate::app_state::AppContext;
 
 /// A [`HomeState`], only to `main`, at every change.
@@ -53,7 +53,8 @@ pub struct HomeState {
     pub fresh: bool,
     /// There are more to ask for ([`more`]).
     pub more: bool,
-    /// The last ask failed: `"network" | "changed"`. What was there stays.
+    /// The last ask failed: `"network" | "changed" | "consent"` (YouTube asks for the person's consent first). What was
+    /// there stays.
     pub error: Option<&'static str>,
     /// The person signed out, and what the sites keep did not go: the account is still there.
     pub still_in: bool,
@@ -248,8 +249,8 @@ impl Home {
     }
 
     /// New shelves are asked for in this `turn`. `told` at every change.
-    async fn asked(&self, engine: &Engine, turn: u64, told: impl Fn()) {
-        let asks = engine.home(|signed_in| {
+    async fn asked(&self, engine: &Engine, turn: u64, pressed: bool, told: impl Fn()) {
+        let asks = engine.home(pressed, |signed_in| {
             if self.is_of(turn, signed_in) {
                 told();
             }
@@ -336,20 +337,21 @@ impl Home {
 }
 
 /// The Home as it is now. New shelves are on their way when they are due: [`HOME_EVENT`] says when they came. `opens`: the
-/// screen shows it from nothing, or may change all of it: with the newest there is.
+/// screen shows it from nothing, or may change all of it: with the newest there is. `pressed`: the person asks for it, and
+/// did not only open the screen.
 #[tauri::command]
-pub fn music_home(app: AppHandle, opens: bool) -> HomeState {
+pub fn music_home(app: AppHandle, opens: bool, pressed: bool) -> HomeState {
     if opens {
         app.state::<AppContext>().home.shows_next();
     }
-    asks(&app);
+    asks(&app, pressed);
     app.state::<AppContext>().home.state()
 }
 
 /// The account may be another now: the Home is asked for again.
 pub fn renew(app: &AppHandle) {
     app.state::<AppContext>().home.renew();
-    asks(app);
+    asks(app, false);
 }
 
 /// The person signs out: their Home goes at once.
@@ -365,14 +367,14 @@ pub(super) fn stays(app: &AppHandle) {
 }
 
 /// Asks for new shelves, when they are due.
-pub(super) fn asks(app: &AppHandle) {
+pub(super) fn asks(app: &AppHandle, pressed: bool) {
     let context = app.state::<AppContext>();
     let Some(engine) = context.engine.clone() else { return };
     let Some(turn) = context.home.opens(linea_core::playback::now_ms()) else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let home = &app.state::<AppContext>().home;
-        home.asked(&engine, turn, || told(&app)).await;
+        home.asked(&engine, turn, pressed, || told(&app)).await;
     });
 }
 
@@ -386,10 +388,10 @@ pub fn music_home_more(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let home = &app.state::<AppContext>().home;
         let asks = async {
-            match engine.up().await {
-                Some(account) if account != signed_in => None,
-                Some(_) => Some(engine.more(signed_in).await),
-                None => Some(Err("network")),
+            match engine.up(false).await {
+                Ok(account) if account != signed_in => None,
+                Ok(_) => Some(engine.more(signed_in).await),
+                Err(error) => Some(Err(error)),
             }
         };
         let came = match home.while_of(turn, asks).await {
@@ -414,7 +416,7 @@ fn told(app: &AppHandle) {
 
 /// The songs of an album, a playlist or a mix, by [`linea_core::youtube::home::Opens::Collection`]'s id.
 pub async fn songs_of(engine: &Engine, collection_id: &str) -> Result<Vec<QueueItem>, &'static str> {
-    engine.up().await.ok_or("network")?;
+    engine.up(true).await?;
     let answer = engine.answer(&format!("open({})", Value::from(collection_id))).await.ok_or("network")?;
     let songs = radio::songs(&answer, None).map_err(|error| error.code())?;
     if songs.is_empty() {
@@ -424,18 +426,19 @@ pub async fn songs_of(engine: &Engine, collection_id: &str) -> Result<Vec<QueueI
 }
 
 impl Engine {
-    /// The page, opened if it is not there: whether somebody is signed in to it. `None`: it did not come up. It is asked for
-    /// once: how long it may take, and whether another opens in its place, is the driver's to say, and only the next ask
-    /// tries again.
-    pub(super) async fn up(&self) -> Option<bool> {
-        let (waits, up) = oneshot::channel();
-        self.orders.send(Order::Wait(waits)).ok()?;
-        up.await.ok()
+    /// The page, opened if it is not there: whether somebody is signed in to it. `"network"`: it did not come up. It is asked
+    /// for once: how long it may take, and whether another opens in its place, is the driver's to say, and only the next ask
+    /// tries again. `pressed`: by the person, to whom the question of consent is put then; it is waited for with them, and
+    /// `"consent"` is that they left it with no answer, or that nobody pressed anything.
+    pub(super) async fn up(&self, pressed: bool) -> Result<bool, &'static str> {
+        let (tells, up) = oneshot::channel();
+        self.orders.send(Order::Wait(Waits { pressed, tells })).map_err(|_| "network")?;
+        up.await.unwrap_or(Err("network"))
     }
 
     /// The first shelves. `is_of` is told whose page it is before anything is asked of it.
-    async fn home(&self, is_of: impl Fn(bool)) -> Result<Came, &'static str> {
-        let account = self.up().await.ok_or("network")?;
+    async fn home(&self, pressed: bool, is_of: impl Fn(bool)) -> Result<Came, &'static str> {
+        let account = self.up(pressed).await?;
         is_of(account);
         self.first(account).await
     }
@@ -489,7 +492,7 @@ mod tests {
     /// whom, with how many shelves; `None`: never. As the real one, it knows only of the last ask. With it, what was asked for.
     fn page_that(answers: Vec<Option<(u64, bool, usize)>>) -> (Engine, std::sync::Arc<Mutex<Vec<String>>>) {
         let (orders, mut inbox) = tokio::sync::mpsc::unbounded_channel();
-        let engine = Engine { orders, video_seen: Default::default(), covered: Default::default(), gave_home: Default::default() };
+        let engine = Engine { orders, video_seen: Default::default(), covered: Default::default(), gave_home: Default::default(), describes: Default::default(), rates: Default::default() };
         let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
         let asks = asked.clone();
         tokio::spawn(async move {
@@ -499,7 +502,7 @@ mod tests {
                 let (what, tells) = match order {
                     Order::Ask(what, tells) => (what, tells),
                     Order::Wait(waits) => {
-                        let _ = waits.send(true);
+                        let _ = waits.tells.send(Ok(true));
                         continue;
                     }
                     _ => continue,
@@ -563,13 +566,13 @@ mod tests {
         let ended = std::cell::Cell::new(None);
         let from = tokio::time::Instant::now();
         let old = async {
-            home.asked(&engine, old, || {}).await;
+            home.asked(&engine, old, false, || {}).await;
             ended.set(Some(from.elapsed()));
         };
         let new = async {
             tokio::time::sleep(Duration::from_secs(1)).await;
             home.renew();
-            home.asked(&engine, home.opens(1).unwrap(), || {}).await;
+            home.asked(&engine, home.opens(1).unwrap(), false, || {}).await;
         };
         tokio::join!(old, new);
         assert_eq!((home.state().shelves.len(), home.state().error), (2, None));

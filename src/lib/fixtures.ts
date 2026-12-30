@@ -6,7 +6,7 @@
  * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
 
-import type { Account, HomeItem, HomeState, SignIn, UpdateNotice } from "../home/home";
+import type { Account, AppMenu, HomeItem, HomeState, SheetOf, SignIn, UpdateNotice } from "../home/home";
 import { demoView, type Offer, songFrom, songLines } from "../onboarding/onboarding";
 import type { Radio } from "../player/queue";
 import type { SearchView } from "../player/search";
@@ -215,6 +215,26 @@ const RTL_LINES: FixtureLine[] = [
   { id: "l5", text: "חסד, אף אחד מאיתנו לא האשים אותך", timestampMs: 12000 },
 ];
 
+/** Letras ligadas: onde uma encosta na outra, os dois traços se sobrepõem. A atual tem o tempo de cada palavra. */
+const ARABIC_LINES: FixtureLine[] = [
+  { id: "l1", text: "الليل طويل والنجوم بعيدة", timestampMs: 0 },
+  { id: "l2", text: "أمشي وحيدا نحو البحر", timestampMs: 3000 },
+  {
+    id: "l3",
+    text: "كل شيء يعود إلى مكانه",
+    timestampMs: 6000,
+    words: [
+      { text: "كل", startMs: 6_000, endMs: 6_600 },
+      { text: "شيء", startMs: 6_600, endMs: 7_200 },
+      { text: "يعود", startMs: 7_200, endMs: 7_800 },
+      { text: "إلى", startMs: 7_800, endMs: 8_400 },
+      { text: "مكانه", startMs: 8_400, endMs: 9_000 },
+    ],
+  },
+  { id: "l4", text: "نحن شهود على الضوء", timestampMs: 9000 },
+  { id: "l5", text: "يا قلبي لا تخف من الريح", timestampMs: 12000 },
+];
+
 export type PfbFixture = {
   name: string;
   /** `null`: a faixa sem capa (a `playing-nocover`). */
@@ -238,8 +258,12 @@ export type PfbFixture = {
   home?: HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice };
   /** A primeira abertura: a marca, parada no instante `ink`, ou "Seus players" no lugar da letra. */
   onboarding?: { ink?: number; places?: boolean; offer?: Offer; account?: Account };
+  /** O menu do Início, aberto, num desktop sem bandeja. */
+  menu?: AppMenu;
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
+  /** Para que ela é: entrar (o padrão), ou a pergunta de consentimento do YouTube. */
+  sheetOf?: SheetOf;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
   /** A sincronia pelo áudio em curso (o selo "Sincronizando", com o passo no rótulo); sem ela, nenhuma. */
@@ -261,6 +285,8 @@ export type PfbFixture = {
   coverIsImage?: boolean;
   /** As linhas auxiliares (romanização e tradução, plano 6) por id de linha. */
   aux?: Record<string, string[]>;
+  /** O idioma da letra, quando se sabe. */
+  language?: string;
   /** The line that leads to the browser's extension. */
   invited?: boolean;
   /** A casa na barra de cima, como no app: sem ela a barra tem um botão a menos. */
@@ -384,6 +410,7 @@ const AUTOMATIC_QUEUE: QueueItem[] = [
 const automaticQueue = (radio: Partial<Radio>) => ({ panel: "queue" as const, queue: { items: AUTOMATIC_QUEUE.slice(0, 3 + (radio.automatic ?? 0)), current: 1, radio } });
 /** A música que toca, com o clipe dela: a barra tem "Música | Vídeo". */
 const WITH_CLIP = { panel: "lyrics" as const, queue: { items: [YT_ITEM("lineasong01", "Gravity", 20_000, { thumbnailUrl: songArt(COVERS.dark), pair: { videoId: "lineaplay01", kind: "video" } })], current: 0 } };
+const WITH_NEXT = { ...WITH_CLIP, queue: { ...WITH_CLIP.queue, items: [...WITH_CLIP.queue.items, YT_ITEM("lineaadvid1", "Space Camp", 252_000, { thumbnailUrl: COVERS.perAspera })] } };
 
 /** Sem letra no modo YouTube (lote3-outras-telas.png): a atual e as três a seguir. */
 const YT_NO_LYRICS: YouTubeFixture = {
@@ -598,7 +625,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-column": { ...BASE, name: "playing-column", cover: COVERS.dark },
   /** Procurando a letra, dentro da coluna (tela 7): o anel e "Procurando a letra…", com o bloco de baixo. */
   "playing-resolving": { ...BASE, name: "playing-resolving", cover: COVERS.dark, lines: [], lyricsPhase: "resolving" },
-  /** Letra sem tempo (tela 7): o selo "Esta letra não tem tempo" e todas as linhas em 85%, nenhuma atual. */
+  /** Letra sem tempo (tela 7): o selo "Letra sem sincronia" e todas as linhas em 85%, nenhuma atual. */
   "playing-unsynced": {
     ...BASE,
     name: "playing-unsynced",
@@ -659,6 +686,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-square": { ...BASE, name: "playing-square", cover: COVERS.dark, lines: SQUARE_LINES },
   /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
   "playing-rtl": { ...BASE, name: "playing-rtl", cover: COVERS.dark, lines: RTL_LINES },
+  "playing-arabic": { ...BASE, name: "playing-arabic", cover: COVERS.dark, lines: ARABIC_LINES, language: "ar" },
+  "playing-wide-arabic": { ...BASE, name: "playing-wide-arabic", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn", lines: ARABIC_LINES, language: "ar" },
   /** Tocando, lado a lado (tela 2, 820×560): a capa nítida à esquerda e a letra grande à direita. */
   "playing-wide": { ...BASE, name: "playing-wide", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn", lines: SONG_LINES },
   /** O lado a lado com a sincronia pelo áudio em curso: o selo na faixa reservada da letra. */
@@ -704,6 +733,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "dock-short": { ...BASE, name: "dock-short", cover: COVERS.dark, surface: "dock", currentLineId: "l2" },
   /** Da direita para a esquerda, cortado: o começo do verso fica, e o fim dele vai para baixo. */
   "dock-rtl": { ...BASE, name: "dock-rtl", cover: COVERS.dark, surface: "dock", lines: RTL_LINES, currentLineId: "l5", positionMs: 12_500 },
+  "dock-arabic": { ...BASE, name: "dock-arabic", cover: COVERS.dark, surface: "dock", lines: ARABIC_LINES, language: "ar", currentLineId: "l1" },
   /** A barra larga (820×70): a linha atual cabe inteira. */
   "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
   /** A barra no instrumental: as bolinhas no lugar da linha, com a próxima embaixo. */
@@ -760,7 +790,10 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-short": { ...HOME_BASE, name: "home-short", home: HOME_SHORT },
   "home-short-list-failed": { ...HOME_BASE, name: "home-short-list-failed", home: { ...HOME_SHORT, failed: HOME_ITEM("PLa", "2026", COVERS.light, "") } },
   "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
-  /** A versão nova (só no Linux): a do `.deb`, e a do AppImage num desktop sem bandeja. */
+  /** O menu num desktop sem bandeja: com conta e sem, e com uma música embaixo. */
+  "home-menu": { ...HOME_BASE, name: "home-menu", menu: { romanize: true, checkUpdates: true }, home: { ...HOME_SHELVES, signedIn: true } },
+  "home-menu-out": { ...HOME_BASE, name: "home-menu-out", menu: { romanize: false, checkUpdates: true }, title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: HOME_SHELVES },
+  /** A versão nova: a do `.deb`, e a que espera o Linea sair (Windows e AppImage). */
   "home-update": { ...HOME_BASE, name: "home-update", home: { ...HOME_SHELVES, signedIn: true, update: { kind: "available", version: "0.2.0" } } },
   "home-update-ready": { ...HOME_BASE, name: "home-update-ready", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, signedIn: true, update: { kind: "ready", version: "0.2.0" } } },
   /** Uma lista que não abriu. */
@@ -770,6 +803,10 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
   "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },
+  "home-sheet-company": { ...HOME_BASE, name: "home-sheet-company", signIn: "company" },
+  /** A pergunta de consentimento do YouTube: o Início que espera por ela, a folha, e a música que ela segura. */
+  "home-consent": { ...HOME_BASE, name: "home-consent", home: { ...HOME_SHELVES, shelves: [], error: "consent" } },
+  "home-consent-sheet": { ...HOME_BASE, name: "home-consent-sheet", signIn: "opening", sheetOf: "consent", home: { ...HOME_SHELVES, shelves: [], error: "consent" } },
   "home-loading": { ...HOME_BASE, name: "home-loading", home: { ...HOME_SHELVES, shelves: [] } },
   /** A primeira abertura: a marca, a linha que ela vira e se abre, a música do Linea em cada forma e "Seus players". */
   "onboarding-mark": { ...DEMO_BASE, name: "onboarding-mark", surface: "twoColumn", onboarding: { ink: 2_000 } },
@@ -874,7 +911,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A fila em seções (tela 9), ao lado do vídeo e embaixo dele, e a fila vazia. */
   "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
   "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
-  /** Letra sem tempo (como a `playing-unsynced`): o selo "Esta letra não tem tempo" e todas as linhas, nenhuma destacada. */
+  /** Letra sem tempo (como a `playing-unsynced`): o selo "Letra sem sincronia" e todas as linhas, nenhuma destacada. */
   "youtube-lyrics-unsynced": {
     ...BASE,
     name: "youtube-lyrics-unsynced",
@@ -909,6 +946,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** Os estados do player (tela 11), na linha de informação sob o vídeo, com o retângulo do vídeo intacto. */
   /** Carregando porque se pediu para tocar: o transporte mostra a intenção (⏸), como no desenho e no YouTube. */
   "youtube-loading": { ...BASE, name: "youtube-loading", cover: COVERS.dark, surface: "youtube", isPlaying: true, youtube: YT_LOADING },
+  "youtube-consent": { ...BASE, name: "youtube-consent", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: { ...YT_PLAYING, status: { status: "failed", reason: "ytmusic-consent" } } },
   "youtube-failed": { ...BASE, name: "youtube-failed", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_FAILED },
   "youtube-blocked": { ...BASE, name: "youtube-blocked", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_BLOCKED },
   /** Os estados vazios do painel da letra ao lado do vídeo: buscando, sem letra, não carregou e tentando de novo. */
@@ -992,6 +1030,10 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-muted": { ...VOLUME_BASE, name: "playing-muted", ...volumeAt(3), volume: 0 },
   "playing-volume-unasked": { ...VOLUME_BASE, name: "playing-volume-unasked", ...volumeAt(3), volume: "unasked" },
   "playing-no-volume": { ...VOLUME_BASE, name: "playing-no-volume", ...volumeAt(3), volume: null },
+  /** Com uma música depois dela, para a que não agradou ter para onde ir. */
+  "playing-rated": { ...VOLUME_BASE, name: "playing-rated", ...volumeAt(3), regular: WITH_NEXT },
+  "playing-wide-rated": { ...VOLUME_BASE, name: "playing-wide-rated", surface: "twoColumn", ...volumeAt(5), regular: WITH_NEXT },
+  "dock-rated": { ...VOLUME_BASE, name: "dock-rated", surface: "dock", ...volumeAt(5), regular: WITH_NEXT },
   /** A mesma escolha com a casa ao lado, como o app a tem: a barra com todos os botões. */
   "playing-all-buttons": { ...BASE, name: "playing-all-buttons", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP, withHome: true },
   "playing-no-choice": { ...BASE, name: "playing-no-choice", cover: COVERS.dark, coverIsImage: true, withHome: true },

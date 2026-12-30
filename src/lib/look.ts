@@ -140,6 +140,11 @@ export const TRANSPORT = {
  * `queueInk` how far in the queue's is from each side.
  */
 export const ENDS = { tall: 24, row: 22, bar: 20, apart: 16, ink: 20.6 / 24, body: 2.5 / 24, queueInk: 2 / 24 } as const;
+/** Like and dislike: each icon's box (a share of the row's queue and speaker's), the gap between the two, the icon's ink inside
+ *  its box, and the least gap to the text on their left. */
+export const RATE = { share: 22 / 24, bar: 20, apart: 14, ink: 3 / 24, text: 16 } as const;
+/** How wide the ink of the two is. */
+export const rateInk = (size: number, apart: number) => 2 * size + apart - 2 * RATE.ink * size;
 /** The volume's pill: from the speaker to the left, `past` its ink on the right, as wide as its row leaves it, `apart`
  *  from the pause and `most` wide; under a cover that leaves it less than `least`, over the pause too.
  *  A text it leaves less than `tells` of, at its start, goes whole meanwhile. */
@@ -168,6 +173,8 @@ export const LYRICS = {
    * would fade the shadow with it (`LyricLines`).
    */
   columnShadow: "0 1px 10px rgba(0,0,0,0.45)",
+  /** The same over a line that fades whole (`isJoined`): stronger by what its own opacities take from it. */
+  joinedShadow: "0 1px 10px rgb(0 0 0 / calc(0.45 / (var(--dim) * var(--tone, 1) * var(--aux, 1))))",
   /** Lyrics without timing, at this share of the size (lote 2, frame 8: "Everything falls into place" on one row). */
   unsyncedScale: 0.85,
   /**
@@ -300,8 +307,12 @@ export const LIST = {
   rowPadY: 6,
   /** A thumbnail's corners, in both lists (lote 2, frames 6 and 7: 3 drawing px). */
   thumbRadius: 4,
-  /** The side of a queue row's ↑ ↓ ✕ button. */
-  controlBox: 24,
+  /** How wide a queue row's ↑ ↓ ✕ button is; it is as tall as the picture. */
+  controlBox: 28,
+  /** A list's own sides, outside its rows' 10 px: as drawn (lote 2, frames 6 and 7), and beside a cover or a clip, where
+   *  the pictures and the headings start at the lyrics' own edge, as the search's field does (`SEARCH.fieldInsetX`). */
+  sideX: 12,
+  sideBesideX: 6,
 } as const;
 
 /**
@@ -499,7 +510,7 @@ export const NO_LYRICS = {
   progressGap: 17.5,
   /** The same with the artist and "No lyrics" on one line (`lote3-outras-telas.png`, 320 × 488). */
   lineProgressGap: 12,
-  /** The least that room gives way to: the retry pill's case fills 320 × 528 with it. */
+  /** The least that room gives way to: in a panel's window, or in one lower than its own. */
   progressGapMin: 7,
   /** The pill's ink while its retry runs (`BUSY_ACTION_ALPHA`). */
   retryBusyAlpha: BUSY_ACTION_ALPHA,

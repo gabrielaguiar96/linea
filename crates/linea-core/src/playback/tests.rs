@@ -2109,6 +2109,48 @@ async fn youtube_musics_lyrics_timed_by_the_audio_are_never_replaced() {
     assert_eq!((shown_times(&state), calls(), sync.sessions().len()), (vec![Some(1_000), Some(2_000)], 1, 1));
 }
 
+// LRCLIB's lyrics with the times of another recording: the text is on the screen while NetEase is asked for its times.
+
+/// One song's lyrics, as long as `.1`, after `.2` ms.
+struct SongAfter(&'static str, u64, u64);
+
+const SONG: [&str; 3] = ["walking down the long road at night with nobody near", "to hear me call your name again and again", "this is the cure for all that I was"];
+
+#[async_trait]
+impl LyricsProvider for SongAfter {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+    async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        tokio::time::sleep(Duration::from_millis(self.2)).await;
+        let mut document = LyricDocument { source: self.0.into(), track_title: track.title.clone(), artist: track.artist.clone(), length_ms: Some(self.1), ..synced_doc(&LRC) };
+        document.lines.iter_mut().zip(SONG).for_each(|(line, text)| line.text = if self.0 == "netease" { text.to_uppercase() } else { text.into() });
+        Ok(Some(ProviderHit { document, exact: true, ..Default::default() }))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_text_is_shown_while_its_times_are_asked_for() {
+    let playing_ms = now_playing("the cure", 0, 0, true).duration_ms.unwrap();
+    let text = (LyricsStatus::Found, Some(ResolutionOrigin::Lrclib), false);
+    for (netease_ms, expected) in [(playing_ms, vec![text, (LyricsStatus::Found, Some(ResolutionOrigin::NetEase), true)]), (playing_ms + 40_000, vec![text])] {
+        let dir = tempfile::tempdir().unwrap();
+        let (lrclib, netease) = (SongAfter("lrclib", playing_ms - 30_000, 300), SongAfter("netease", netease_ms, 2_000));
+        let resolver = Resolver::new(Arc::new(lrclib), Arc::new(netease), LyricsCache::open(dir.path().to_path_buf()));
+        let (fake, sync) = (Arc::new(FakeSource::default()), Arc::new(FakeSync::default()));
+        let hub = PlaybackHub::with_options(fake.clone(), Arc::new(resolver), HubOptions { sync: Some(sync.clone()), ..HubOptions::default() });
+        fake.set(Some(now_playing("the cure", 60_000, 0, false)));
+        let seen = ticked(&hub, 4_000).await;
+        assert_eq!(seen.iter().position(|state| state.lyrics.status == LyricsStatus::Found), Some(7), "after 300 ms, at the next tick");
+        let mut shown: Vec<_> = seen.iter().map(origin).filter(|shown| shown.0 != LyricsStatus::Loading).collect();
+        shown.dedup();
+        assert_eq!(shown, expected, "and nothing in between");
+        // One session for each text, and none again for the one that was there already.
+        assert_eq!(sync.sessions().len(), expected.len());
+        assert!(hub.may_look_ahead(), "nothing more is waited for");
+    }
+}
+
 // The captions somebody wrote for the video: times for the found lyrics, until the audio's.
 
 /// The captions of the video `id`, read in 500 ms: a line every 6 s from `from`. And what was asked: each video, with when
@@ -2408,7 +2450,7 @@ fn a_failure_that_passes_is_tried_again_a_few_times() {
         assert_eq!(waits(&[reason; 5]), [Some(15), Some(60), Some(180), None, None], "{reason}");
     }
     assert_eq!(waits(&["robot"; 3]), [Some(1805), None, None], "after the pause of the downloads");
-    for reason in ["language", "too-long", "no-equivalent", "no-match", "windows-runtime", "install", "decode", "asr", "no-duration"] {
+    for reason in ["language", "too-long", "no-equivalent", "no-match", "windows-runtime", "no-space", "install", "decode", "asr", "no-duration"] {
         assert_eq!(waits(&[reason; 2]), [None, None], "{reason}");
     }
     // Each has its own count, and one never gives the other more.

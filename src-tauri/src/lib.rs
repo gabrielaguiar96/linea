@@ -9,6 +9,7 @@ mod desktop;
 mod helpers;
 mod instance;
 mod log;
+mod log_file;
 mod media_commands;
 mod opening;
 #[cfg(target_os = "linux")]
@@ -30,12 +31,13 @@ use attached::{strip_enter, strip_home, strip_leave};
 use media_commands::{artwork_data_url, ask_volume, control_media, retry_lyrics, set_volume};
 use bridge::invite::{extension_offer, open_extension_page};
 use opening::{first_state, window_ready};
-use player::commands::{hide_main, music_open, player_add, player_autoplay, player_choose, player_covered, player_mode, player_place, player_placed, player_prepare, player_queue, player_recording, player_search, player_video_seen};
+use player::commands::{music_open, player_add, player_autoplay, player_choose, player_covered, player_mode, player_place, player_placed, player_prepare, player_queue, player_rate, player_recording, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use update::{update_notice, update_open_release, update_restart};
+use window::{app_menu, app_menu_press, close_window};
 use window_size::{ad_lift, ad_room, outline_window, place_window, resize_window, stretch_window, window_now};
-use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place, music_sign_out};
+use ytmusic::account::{music_sign_in, music_sign_in_again, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -74,7 +76,7 @@ pub fn run() {
         get_settings,
         set_settings,
         player_mode,
-        hide_main,
+        close_window,
         resize_window,
         stretch_window,
         place_window,
@@ -94,11 +96,13 @@ pub fn run() {
         player_autoplay,
         player_choose,
         player_recording,
+        player_rate,
         player_place,
         music_home,
         music_home_more,
         music_open,
         music_sign_in,
+        music_sign_in_again,
         music_sign_in_cancel,
         music_sign_in_place,
         music_sign_out,
@@ -108,6 +112,8 @@ pub fn run() {
         update_notice,
         update_restart,
         update_open_release,
+        app_menu,
+        app_menu_press,
         #[cfg(feature = "control")]
         control::server::control_dom_reply
     ]);
@@ -126,11 +132,11 @@ pub fn run() {
             // on `main` (created here, not from the config, to have its `on_new_window`).
             let context = AppContext::new(app.handle()).inspect_err(log::startup_failed)?;
             settings::told_to_player(&context.player);
-            let open = port::Open::default();
-            if let Some(serving) = bridge::server::start(bridge::security::BRIDGE_PORT, context.bridge.clone()) {
-                open.keep(serving);
-            }
-            app.manage(open);
+            app.manage(port::Open::default());
+            let handle = app.handle().clone();
+            bridge::server::start(bridge::security::BRIDGE_PORT, bridge::server::AGAIN, context.bridge.clone(), move |serving| {
+                handle.state::<port::Open>().keep(serving);
+            });
             app.manage(context);
             #[cfg(feature = "control")]
             control::server::start_playing(&app.state::<AppContext>());

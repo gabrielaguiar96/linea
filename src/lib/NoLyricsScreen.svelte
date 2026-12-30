@@ -5,9 +5,10 @@
   import Backdrop from "./Backdrop.svelte";
   import { fittedRow } from "./places";
   import QueueButton, { type QueueFace } from "./QueueButton.svelte";
+  import Rating, { type RatingFace } from "./Rating.svelte";
   import Volume, { type VolumeFace } from "./Volume.svelte";
   import { t } from "./i18n";
-  import { BOTTOM_BLOCK, EMPTY_COVER, ENDS, NO_LYRICS, SWITCH_MS, TOP_BAR, TOP_SCRIM } from "./look";
+  import { BOTTOM_BLOCK, EMPTY_COVER, ENDS, NO_LYRICS, RATE, SWITCH_MS, TOP_BAR, TOP_SCRIM, rateInk } from "./look";
   import type { NoLyricsCause } from "./lyricsPhase";
   import ProgressBar from "./ProgressBar.svelte";
   import { type Stamp, stamped } from "./stamp";
@@ -16,7 +17,7 @@
   import { coverTopScrim, topScrimFor } from "./veil";
 
   /**
-   * No lyrics (spec 5.2, item 6, and 10.2), the mini-player of 320 × 488 (528 with a panel open or with
+   * No lyrics (spec 5.2, item 6, and 10.2), the mini-player of 320 × 488 (528 with a panel open, 539 with
    * the "Try again" pill, `compactSize`): the sharp cover edge to edge in the top
    * 320 × 320, the top bar's icons over it on a black that fades out by 96 px (`topScrimFor`), then the
    * title, the artist, the progress and the transport, over the cover's backdrop.
@@ -29,9 +30,8 @@
    *
    * The text hangs under the cover, and the progress and the transport follow it, `NO_LYRICS.progressGap`
    * under the state line, as drawn (lote 1, frame 4), or `lineProgressGap` under the artist's; the window's spare height goes under the transport,
-   * where the drawing leaves it, inside the block's 20/20/18 (`data-optic="bottom-block"`). With the retry
-   * pill the room above the progress gives way first, down to `progressGapMin`, so the pill's case fits
-   * 320 × 528, retrying or not.
+   * where the drawing leaves it, inside the block's 20/20/18 (`data-optic="bottom-block"`). In a window some system
+   * made lower, the room above the progress gives way first, down to `progressGapMin`.
    * An ad takes the cover's place under the bar, or the search's top; the artist's line says there is one.
    * With `panel` (the bar's search), the search takes the cover's place and the spare height, from under
    * the bar down to the title: the text, the progress and the transport keep their order and their 20/20/18,
@@ -53,11 +53,13 @@
     onRetry = undefined,
     retrying = false,
     onTryAgain = undefined,
+    againText = t("retry"),
     ad = false,
     offline = false,
     panel = undefined,
     queue = null,
     volume = null,
+    rating = null,
   }: {
     title: string;
     artist: string;
@@ -78,6 +80,8 @@
     retrying?: boolean;
     /** Linea's player failed, which the artist's line says: plays the song again. */
     onTryAgain?: () => void;
+    /** What its button says. */
+    againText?: string;
     /** Linea's player says an ad plays. */
     ad?: boolean;
     /** The snapshot rig: nothing is invoked. */
@@ -86,6 +90,8 @@
     /** The queue's button and the volume, at the ends of the transport's row; no volume, no speaker. */
     queue?: QueueFace | null;
     volume?: VolumeFace | null;
+    /** Like and dislike, at the end of the title's row; with none, the text goes to that end. */
+    rating?: RatingFace | null;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -93,6 +99,8 @@
   /** As wide as the window is: it is this form's own a moment after the song, and a tiling desktop keeps its own. */
   let width = $state<number>(NO_LYRICS.cover);
   const row = $derived(fittedRow(width - 2 * BOTTOM_BLOCK.marginX));
+  const rateSize = $derived(row.size * RATE.share);
+  const rateRoom = $derived(rating ? rateInk(rateSize, RATE.apart) + RATE.text : 0);
   let volumeOpen = $state(false);
   const adPlace = $derived({ x: 0, y: TOP_BAR.height, width, height: panel ? (NO_LYRICS.cover * 9) / 16 : NO_LYRICS.cover - TOP_BAR.height });
   $effect(() => page.keep(onlyAd(adPlace)));
@@ -183,8 +191,10 @@
 
 <!-- The text, the state line, the pill, the progress and the transport: one block, placed by the branch above. -->
 {#snippet block()}
+  {#if rating}<div class="nls__rate" style:top="{(n.titleRow + n.artistGap + n.artistRow) / 2}px"><Rating {rating} size={rateSize} apart={RATE.apart} /></div>{/if}
   <span
     class="nls__line"
+    style:margin-right="{rateRoom}px"
     style:font-size="{n.titlePx}px"
     style:line-height="{n.titleRow}px"
     style:font-weight={BOTTOM_BLOCK.titleWeight}
@@ -196,6 +206,7 @@
   {#if status === null}
     <p
       class="nls__artist"
+      style:margin-right="{rateRoom}px"
       style:margin-top="{n.artistGap}px"
       style:font-size="{n.artistPx}px"
       style:line-height="{n.artistRow}px"
@@ -205,7 +216,7 @@
     >
       {#if artist}<span class="nls__line" title={onTryAgain ? artist : undefined} data-contrast="meta" data-content dir="auto" data-tauri-drag-region>{artist}</span>{/if}
       {#if onTryAgain}
-        <button class="nls__again" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t("retry")}</span></button>
+        <button class="nls__again" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{againText}</span></button>
       {:else}
         <span class="nls__short" data-contrast="meta" data-tauri-drag-region>{artist ? "\u00a0· " : ""}{t("noLyricsShort")}</span>
       {/if}
@@ -213,6 +224,7 @@
   {:else if artist}
     <span
       class="nls__line"
+      style:margin-right="{rateRoom}px"
       style:margin-top="{n.artistGap}px"
       style:font-size="{n.artistPx}px"
       style:line-height="{n.artistRow}px"
@@ -292,6 +304,7 @@
     flex-direction: column;
   }
   .nls__stack > .nls__block {
+    position: relative;
     flex: none;
   }
   .nls__ad {
@@ -331,6 +344,11 @@
     flex: 1;
     min-height: 0;
   }
+  .nls__rate {
+    position: absolute;
+    right: 0;
+    width: 0;
+  }
   .nls__block {
     display: flex;
     flex-direction: column;
@@ -347,7 +365,6 @@
   }
   .nls__artist {
     display: flex;
-    margin-right: 0;
     margin-bottom: 0;
     margin-left: 0;
   }
@@ -368,7 +385,6 @@
     cursor: pointer;
   }
   .nls__again:focus-visible {
-    outline: 2px solid #fff;
     outline-offset: -2px;
   }
   /* "No lyrics" is never what a long artist cuts. */
@@ -406,10 +422,6 @@
   }
   .nls__retry:disabled {
     cursor: default;
-  }
-  .nls__retry:focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
   }
   /* The room above the progress gives way first, down to its least (its shrink outweighs every other
      item's); only a block taller still would squeeze the rest. The spare height is under the transport. */

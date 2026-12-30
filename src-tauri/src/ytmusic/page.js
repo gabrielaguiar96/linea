@@ -11,12 +11,15 @@
 //   renew()                          the song is loaded again, from where it is, playing or paused: what it had is gone
 //   volume(percent)                  how loud whatever it plays is, 0 (mute) to 100, from now on; `snapshot().volume` says
 //                                    `{ told, now }`: another `now` is of somebody who changed it here
+//   fade(ms)                         what plays fades out in that long, and `volume` stays what it was, for `snapshot` too; 0:
+//                                    it is heard in full again. A `load` is always heard in full
 //   prepare(id)                      the song that comes next: its `load` then finds it ready. Nothing is heard nor seen of it
 //   only(on, corners, clip)          nothing but the video, with its four corners' radii in px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the first the page has, or only one newer than Linea's), and its next shelves
 //   radio(id) open(id) pairs(ids)    a song's radio; the songs of an album, playlist or mix; songs with their clips
-//   answers(n)                       what came of one of these five, by the number it returned: `{ state: "waiting" |
+//   rating(id) rate(id, rating)      what the account thinks of a song, "none", "liked" or "disliked"; and the change of it
+//   answers(n)                       what came of one of these seven, by the number it returned: `{ state: "waiting" |
 //                                    "failed" }`, or `{ state: "done", signedIn, answer }`, once; failed after 10 s with
 //                                    none, as of a list that YouTube Music does not have. Of `home` and `more` also
 //                                    `more`: whether there are shelves still to ask for
@@ -93,10 +96,23 @@ const see = () => {
  *  is of somebody who changed it. Until then it is the player's own, which a song, an ad and a new player may each bring. */
 const loud = { told: null, heard: false, of: null };
 const volumeNow = () => (ask("isMuted") ? 0 : Math.round(number(ask("getVolume"))));
+/** What plays on its way out, since `at` and in `ms`: under the volume it was told, which nobody is told of. Never down to
+ *  silence, which is a mute. */
+let fading = null;
+const FADE_STEP_MS = 40;
+/** One that nobody ended by then is over: the song is still there, and is heard. */
+const FADED_FOR_MS = 1500;
+const loudNow = () => (fading && loud.told > 0 ? Math.max(1, Math.round(loud.told * (1 - (Date.now() - fading.at) / fading.ms))) : loud.told);
 const sound = () => {
   loud.heard = false;
-  if (loud.told > 0) ask("setVolume", loud.told), ask("unMute");
+  if (loud.told > 0) ask("setVolume", loudNow()), ask("unMute");
   else ask("mute");
+};
+const fade = (one) => {
+  if (fading !== one) return;
+  if (Date.now() - one.at >= one.ms + FADED_FOR_MS) fading = null;
+  else setTimeout(() => fade(one), FADE_STEP_MS);
+  keepLoud();
 };
 const keepLoud = () => {
   if (loud.told === null || !listened) return;
@@ -106,8 +122,9 @@ const keepLoud = () => {
   const of = [listened, song && song.loadId, ad, there];
   if (loud.of?.some((one, i) => one !== of[i]) ?? true) loud.heard = false;
   loud.of = of;
+  if (fading) loud.heard = false;
   if (loud.heard) return;
-  if (volumeNow() === loud.told) loud.heard = there;
+  if (volumeNow() === loudNow()) loud.heard = there && !fading;
   else sound();
 };
 
@@ -206,6 +223,32 @@ const answerThere = () => {
  *  answered. Nobody is to see one, and the song goes on in the document that comes: heard first, it goes no further. */
 window.addEventListener("beforeunload", (event) => event.stopImmediatePropagation());
 
+// ---- Linea's keys ----
+
+/** Space, Ctrl+F (⌘F on a Mac) and Esc pressed here since they were last read: Linea does with them what it does with its own
+ *  window's (`windowKey` in src/lib/shortcuts.ts, the same three by the same rule), and the page has none of them. While an
+ *  ad is there the keys are the ad's, every one. */
+let keys = [];
+const MAC = /Mac/.test(navigator.platform);
+const keyOf = ({ key, code, ctrlKey, metaKey, altKey, shiftKey, isComposing }) => {
+  if (isComposing || altKey || shiftKey) return null;
+  const letter = String(key).toLowerCase();
+  const isF = letter === "f" || (code === "KeyF" && !/^[a-z]$/.test(letter));
+  if (ctrlKey || metaKey) return isF && ctrlKey !== metaKey && metaKey === MAC ? "search" : null;
+  return { " ": "play", Escape: "close" }[key] ?? null;
+};
+window.addEventListener(
+  "keydown",
+  (event) => {
+    const key = keyOf(event);
+    if (key === null || !isolated() || player()?.classList.contains("ad-showing")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) keys.push(key);
+  },
+  true,
+);
+
 // ---- what the system shows as playing ----
 
 /** The one of linea-media's own.rs, whose readers of the system know the page's session by it, in an ad too. It ends
@@ -237,8 +280,7 @@ const SCREENS = "ytmusic-browse-response, ytmusic-search-page, ytmusic-nav-bar, 
 const CSS = `
   html.linea-video, html.linea-video body { background: transparent !important; overflow: hidden !important; }
   html.linea-video body * { visibility: hidden !important; }
-  /* The page's own screens are not even laid out: unseen, it does not build their cards, thousands of elements that each
-     change of its goes through (measured: 9,158 with a whole Home, 2,162 so). The queue's is beside the player, in its page. */
+  /* The page's own screens are not even laid out (their cards: CARDS). The queue's is beside the player, in its page. */
   html.linea-video :is(${SCREENS}):not(:has(.linea-player)) { display: none !important; }
   html.linea-video :has(.linea-player) { display: block !important; content-visibility: visible !important; }
   html.linea-video .linea-player { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; border: 0 !important; padding: 0 !important; background: transparent !important; }
@@ -286,11 +328,34 @@ const keepOnly = () => {
 // processor's work, just as Linea opens.
 if (root()) dress(), root().classList.add("linea-video");
 
+/**
+ * The page's own cards: of its Home, of its queue, of its guide. Signed in, it builds all of them as it opens, unseen or
+ * not (`SCREENS` only spares their layout): 9,000 elements of the Home in 4 s, then 11,000 of the queue at once, and the
+ * song asked for meanwhile waited for them all (measured: 3 to 3.8 s; with none of them, 0.8 to 1 s). Each is an element
+ * of the page's own making; here it makes empty ones, which take what they are given (`data`) and draw nothing. The lists
+ * they are in, the page's store and its player stay as they are.
+ */
+const CARDS = new Set([
+  "ytmusic-carousel-shelf-renderer",
+  "ytmusic-immersive-carousel-shelf-renderer",
+  "ytmusic-grid-carousel-shelf",
+  "ytmusic-two-row-item-renderer",
+  "ytmusic-responsive-list-item-renderer",
+  "ytmusic-multi-row-list-item-renderer",
+  "ytmusic-player-queue-item",
+  "ytmusic-playlist-panel-video-wrapper-renderer",
+  "ytmusic-guide-entry-renderer",
+]);
+const { define } = customElements;
+customElements.define = function (name, its, options) {
+  return define.call(this, name, CARDS.has(name) ? class extends HTMLElement {} : its, options);
+};
+
 // ---- what only the page can ask for ----
 
 /** The last ask of each kind: `{ n, kind, id, askedAt, state, take, signedIn, answer, more }`. `take(one)` settles it, if
  *  it can, from what the page already has. */
-const asks = { home: null, more: null, radio: null, open: null, pairs: null };
+const asks = { home: null, more: null, radio: null, open: null, pairs: null, rating: null, rate: null };
 let numbers = 0;
 const begin = (kind, rest) => (asks[kind] = { n: ++numbers, kind, askedAt: Date.now(), state: "waiting", ...rest });
 const isWaiting = (one) => Boolean(one && one.state === "waiting");
@@ -456,11 +521,14 @@ const takeMore = (one) => {
   if (home.given < home.parts.length || home.next === null) return give(one, home.given);
   if (one.asked) return;
   one.asked = true;
-  // As the page asks when its mark comes into sight, which it never does here (`SCREENS`). `listenTo` hears the answer.
+  // As the page asks when its mark comes into sight, which it never does here (`SCREENS`). The answer is taken from its
+  // client and not from `listenTo`: one that the client already has goes through no `fetch` of the window's.
   const network = document.querySelector("ytmusic-app")?.networkManager;
   if (!network) return settle(one, null);
-  const token = encodeURIComponent(home.next);
-  Promise.resolve(network.fetch(`/browse?ctoken=${token}&continuation=${token}&type=next`, {})).catch(() => {});
+  const [of, token] = [home, encodeURIComponent(home.next)];
+  Promise.resolve(network.fetch(`/browse?ctoken=${token}&continuation=${token}&type=next`, {}))
+    .then(hearMore.bind(null, of, of.next))
+    .catch(() => settle(one, null));
 };
 
 // What the page is answered. Whose an answer is, it says itself (measured: a list's, its id; the Home's, its own), and the
@@ -514,6 +582,27 @@ window.fetch = function (...args) {
   return answer;
 };
 
+/** `one` is asked of YouTube Music through the page's own client, which has its session: with no account nothing is. `take`
+ *  makes the answer that leaves the page of the one that came; `null`: it is not what it should be. */
+const askSigned = (one, path, body, take) => {
+  const network = document.querySelector("ytmusic-app")?.networkManager;
+  if (!signedIn() || !network) return settle(one, null), one.n;
+  Promise.resolve(network.fetch(path, body))
+    .then((answer) => settle(one, take(answer), loggedIn(answer)))
+    .catch(() => settle(one, null));
+  return one.n;
+};
+const RATINGS = { INDIFFERENT: "none", LIKE: "liked", DISLIKE: "disliked" };
+const RATES = { none: "/like/removelike", liked: "/like/like", disliked: "/like/dislike" };
+/** What `next` says of the video it was asked of, in the button of the page's own player. (A queue's rows, `get_queue`'s too,
+ *  do not tell a song disliked from one with no rating.) `null` in it: this one takes no rating. */
+const ratingIn = (id, body) => {
+  const button = listOf(body?.playerOverlays?.playerOverlayRenderer?.actions).find((action) => action?.likeButtonRenderer?.target?.videoId === id)?.likeButtonRenderer;
+  if (button?.likesAllowed === false) return { videoId: id, rating: null };
+  const rating = RATINGS[button?.likeStatus];
+  return rating ? { videoId: id, rating } : null;
+};
+
 /** The page goes somewhere by its own navigation, as a click on one of its links does: it asks with its session. */
 const visit = (endpoint) => {
   const app = document.querySelector("ytmusic-app");
@@ -531,6 +620,8 @@ window.__linea = {
     isolate();
     tick();
     seePicture();
+    const pressed = keys;
+    keys = [];
     return {
       atMs: Date.now(),
       ready: Boolean(player() && typeof player().loadVideoById === "function"),
@@ -539,11 +630,13 @@ window.__linea = {
       only: isolated(),
       volume: loud.told === null ? null : { told: loud.told, now: loud.heard ? volumeNow() : loud.told },
       ...tell(now.song, Date.now()),
+      keys: pressed,
     };
   },
 
   load(id, play, startMs, loadId) {
     if (asks.open) asks.open.loaded = true;
+    fading = null;
     tick({ load: { id, play, atS: startMs / 1000, loadId } });
     seePicture();
     if (play) answerThere();
@@ -567,6 +660,12 @@ window.__linea = {
     loud.told = percent;
     sound();
     keepLoud();
+  },
+  fade(ms) {
+    if (loud.told === null) return;
+    fading = ms > 0 ? { at: Date.now(), ms } : null;
+    if (fading) fade(fading);
+    else keepLoud();
   },
   /** As the page itself does for who subscribes. With the id alone, as `load` asks for it: the player knows by all it was
    *  given which one it has ready. */
@@ -612,15 +711,12 @@ window.__linea = {
   },
   // Only the page's own requests have its session, and this one only describes the videos: nothing plays, and the page's
   // queue stays as it is.
-  pairs(ids) {
-    const one = begin("pairs");
-    const network = document.querySelector("ytmusic-app")?.networkManager;
-    if (!signedIn() || !network) return settle(one, null), one.n;
-    Promise.resolve(network.fetch("/music/get_queue", { videoIds: ids }))
-      .then((answer) => settle(one, Array.isArray(answer?.queueDatas) ? { queueDatas: keep(answer.queueDatas, "queueDatas") } : null, loggedIn(answer)))
-      .catch(() => settle(one, null));
-    return one.n;
-  },
+  pairs: (ids) => askSigned(begin("pairs"), "/music/get_queue", { videoIds: ids }, (answer) => (Array.isArray(answer?.queueDatas) ? { queueDatas: keep(answer.queueDatas, "queueDatas") } : null)),
+  // Linea's loads go straight to the player, and the page's own button stays with its queue: so it is asked of each song.
+  // It too only describes the video.
+  rating: (id) => askSigned(begin("rating"), "/next", { videoId: id }, (answer) => ratingIn(id, answer)),
+  // The page's client may give a refusal as any other answer: what says it is one is its `error`.
+  rate: (id, rating) => askSigned(begin("rate"), RATES[rating], { target: { videoId: id } }, (answer) => (answer?.responseContext && !answer.error ? { videoId: id, rating } : null)),
   open(id) {
     const one = begin("open", { id });
     if (!visit({ watchPlaylistEndpoint: { playlistId: id } })) settle(one, null);

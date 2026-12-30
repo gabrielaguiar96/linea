@@ -3,12 +3,18 @@ name = "linea-proc"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Linea: child processes that die with the app, even when the app crashes."
+description = "Linea: child processes that die with the app, even when the app crashes, and what else only the system says."
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",

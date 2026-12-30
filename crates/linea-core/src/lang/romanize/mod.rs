@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use unicode_normalization::UnicodeNormalization;
 
-use super::language_of;
+use super::language_of_lyrics;
 use crate::text::{is_han, is_hangul, is_kana};
 use crate::types::LyricLine;
 
@@ -28,7 +28,7 @@ enum Reader {
 pub type Romanization = BTreeMap<String, String>;
 
 /// The lines somebody sings: what is said of the music has no reading, and says nothing of the language.
-fn sung(lines: &[LyricLine]) -> impl Iterator<Item = &LyricLine> {
+pub(super) fn sung(lines: &[LyricLine]) -> impl Iterator<Item = &LyricLine> {
     lines.iter().filter(|line| !line.is_instrumental)
 }
 
@@ -38,7 +38,7 @@ pub fn applies(lines: &[LyricLine]) -> bool {
 }
 
 pub fn romanize_lines(lines: &[LyricLine]) -> Romanization {
-    let language = language_of(&sung(lines).map(|line| line.text.as_str()).collect::<Vec<_>>());
+    let language = language_of_lyrics(lines);
     sung(lines).filter_map(|line| Some((line.id.clone(), romanize_line(language, &line.text)?))).collect()
 }
 

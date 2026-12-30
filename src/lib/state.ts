@@ -100,6 +100,11 @@ export type PlayerStatus =
 /** Rust `RadioStatus`: the search for songs similar to the one the queue ends with. */
 export type RadioStatus = "idle" | "loading" | "empty" | "failed";
 
+/** Rust `Rating`. */
+export type Rating = "none" | "liked" | "disliked";
+/** Rust `RatingButton`: the same one again takes it back. */
+export type RatingButton = "like" | "dislike";
+
 /** Rust `PlayerState`: Linea's YouTube player. */
 export interface WirePlayer {
   queue: QueueItem[];
@@ -124,6 +129,12 @@ export interface WirePlayer {
   clip?: boolean;
   /** The width and the height of its picture; absent until the page has it. */
   picture?: [number, number];
+  /** What the account thinks of the recording that plays, changed by `player_rate`; absent with no account, or not known yet. */
+  rating?: Rating;
+  /** It can be liked and disliked, from before `rating` is known (absent: an app from before there was any). */
+  rates?: boolean;
+  /** It was just disliked, and in a moment this item of `queue` takes its place, unless the person takes that back. */
+  leavingTo?: number;
 }
 
 /** 0 (mute) to 100, or "unasked": it can be changed, and the system tells it once the person, using it, lets it. */
@@ -133,8 +144,8 @@ export interface WireState {
   nowPlaying: WireNowPlaying | null;
   positionMs: number | null;
   /** `sync` is absent or null while no sync session runs for this track; `romanization`, how each line reads by its id,
-   *  when no line needs it or the person has it off. */
-  lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null; sync?: SyncStatus | null; romanization?: Record<string, string> | null };
+   *  when no line needs it or the person has it off; `language`, when nothing says it. */
+  lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null; sync?: SyncStatus | null; romanization?: Record<string, string> | null; language?: string | null };
   activeLine: number | null;
   artwork?: { status: ArtworkStatus; url: string | null };
   /** Absent or null when the app has no player of its own. */
@@ -161,6 +172,8 @@ export interface ViewState {
   lines: LyricLine[];
   /** What goes under each line, by its id. */
   aux: AuxLines | null;
+  /** The lyrics' language (`ja`), when it is known. */
+  language: string | null;
   activeIndex: number | null;
   synced: boolean;
   calibrationOffsetMs: number;
@@ -180,6 +193,7 @@ export const initialView: ViewState = {
   album: null,
   lines: [],
   aux: null,
+  language: null,
   activeIndex: null,
   synced: false,
   calibrationOffsetMs: 0,
@@ -222,6 +236,7 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     album: next.nowPlaying?.album ?? null,
     lines,
     aux: auxLines(prev.aux, found ? next.lyrics.romanization : null),
+    language: (found && next.lyrics.language) || null,
     // Unsynced lyrics never have an active line, whatever the core sent.
     activeIndex: (document?.synced ?? false) && active !== null && active >= 0 && active < lines.length ? active : null,
     synced: document?.synced ?? false,

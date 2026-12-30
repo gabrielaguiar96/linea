@@ -118,8 +118,6 @@
     cursor: pointer;
   }
   .pill__retry:focus-visible {
-    outline: 2px solid #fff;
-    outline-offset: 2px;
     border-radius: 3px;
   }
   .pill__ring {

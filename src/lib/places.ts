@@ -7,7 +7,7 @@ import { columnClip } from "../player/columnClip";
 import { type AdRoom, IMMERSIVE, immersiveClip } from "../player/immersive";
 import { type PlayerLayout, type Rect, VIDEO_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
 import { DOCK, dockBarHeight, dockProgressRect } from "./dock";
-import { BOTTOM_BLOCK, COLUMN_BLOCK, ENDS, LYRICS, META_LINE, PILL, PROGRESS, STRIP_ALERT, TRANSPORT, VOLUME_PILL, WIDE_COVER, bottomBlockHeight, lyricFontPx } from "./look";
+import { BOTTOM_BLOCK, COLUMN_BLOCK, ENDS, LYRICS, META_LINE, PILL, PROGRESS, RATE, STRIP_ALERT, TRANSPORT, VOLUME_PILL, WIDE_COVER, bottomBlockHeight, lyricFontPx, rateInk } from "./look";
 import type { Measures } from "./morph";
 import { type AnchorEdge, COLUMN_ANCHOR, columnLayout, columnLyricsEnd, wideLayout, wideList } from "./playingLayout";
 import type { Surface } from "./surface";
@@ -100,6 +100,8 @@ export interface Asked {
   ratio: number;
   /** Whoever plays has a volume to change. */
   volume: boolean;
+  /** The song can be liked and disliked: it is Linea's own, and there is an account. */
+  rate: boolean;
   /** The queue's button is there: not in the first opening. */
   queue: boolean;
 }
@@ -140,6 +142,16 @@ const ends = (asked: Pick<Asked, "volume" | "queue">, queueX: number, speakerX: 
   speakerSize: size,
   speaker: asked.volume ? 1 : 0,
 });
+/** Like and dislike: the ink of the last one ends at `right`, and the middle of both is at `middle`. */
+const rateAt = (asked: Pick<Asked, "rate">, right: number, middle: number, size: number, apart: number): Measures => ({
+  rateX: right,
+  rateY: middle,
+  rateSize: size,
+  rateApart: apart,
+  rate: asked.rate ? 1 : 0,
+});
+/** What they take of the text beside them: nothing where there are none, and it goes to the end. */
+const rateRoom = (asked: Pick<Asked, "rate">, size: number, apart: number) => (asked.rate ? rateInk(size, apart) + RATE.text : 0);
 /** From this width the row has the regular transport, and down to the other it goes to the `small` one. */
 const ROW_WIDTH = { regular: 236, small: 150 } as const;
 /** The least between the transport and a button at an end of its row: a cover smaller still has them past its own sides. */
@@ -171,18 +183,25 @@ function stacked(asked: Asked, x: number, y: number, width: number, scale: numbe
   const w = WIDE_COVER;
   const b = BOTTOM_BLOCK;
   const artistY = y + (w.titlePx * META_LINE + w.artistGap) * scale;
+  const textEnd = artistY + w.artistPx * META_LINE * scale;
   const progressY = artistY + (w.artistPx * META_LINE + w.progressGap) * scale;
+  const row = fittedRow(width, scale).size;
+  const size = row * RATE.share;
+  // Under a small cover, whose transport is closer too, the gap gives way to the title.
+  const apart = (RATE.apart - 6 * ((ENDS.tall - row / scale) / (ENDS.tall - ENDS.bar))) * scale;
+  const textW = width - rateRoom(asked, size, apart);
   return {
     titleX: x,
     titleY: y,
-    titleW: width,
+    titleW: textW,
     titlePx: w.titlePx * scale,
     titleWeight: b.titleWeight,
     artistX: x,
     artistY,
-    artistW: width,
+    artistW: textW,
     artistPx: w.artistPx * scale,
     artist: w.artistAlpha,
+    ...rateAt(asked, x + width, (y + textEnd) / 2, size, apart),
     progressX: x,
     progressY,
     progressW: width,
@@ -254,6 +273,8 @@ function columnPlaces(asked: Asked): Placed {
   const inset = (line - c.titlePx * META_LINE) / 2;
   const first = top + (b.row - (asked.hasDetail ? 2 : 1) * line) / 2 + inset;
   const progressY = top + b.row + b.rowGap;
+  const rateSize = fittedRow(block.width).size * RATE.share;
+  const textW = block.width - rateRoom(asked, rateSize, RATE.apart);
   const band = asked.band ? SYNC_PILL_BAND : 0;
   const ad = columnAd(room, b.marginX, asked.ad && asked.panel);
   // A window as low as 300 px has room for one row and a half of the widest type: there the type gives way, so a current
@@ -278,14 +299,15 @@ function columnPlaces(asked: Asked): Placed {
       clip: 0,
       titleX: block.x,
       titleY: first,
-      titleW: block.width,
+      titleW: textW,
       titlePx: c.titlePx,
       titleWeight: c.titleWeight,
       artistX: block.x,
       artistY: first + line,
-      artistW: block.width,
+      artistW: textW,
       artistPx: c.artistPx,
       artist: c.artistAlpha,
+      ...rateAt(asked, block.x + block.width, top + b.row / 2, rateSize, RATE.apart),
       progressX: block.x,
       progressY,
       progressW: block.width,
@@ -354,7 +376,10 @@ function clipPlaces(asked: Asked): Placed {
   const from = text.right - controls + HIT / 2;
   const speakerX = from - apart;
   const queueX = (asked.volume ? speakerX - (ENDS.ink - ENDS.body) * size - apart : speakerX) - (1 - ENDS.queueInk) * size;
-  const metaW = Math.max(0, (asked.queue ? queueX : from) - 16 - text.left);
+  // Before the queue come like and dislike, and before them the text.
+  const rateSize = ENDS.row * RATE.share;
+  const rateRight = (asked.queue ? queueX + ENDS.queueInk * size : from) - apart;
+  const metaW = Math.max(0, (asked.rate ? rateRight - rateInk(rateSize, RATE.apart) : asked.queue ? queueX : from) - 16 - text.left);
   const under: Measures =
     player.stripShape === "stack"
       ? stacked(asked, text.left, top, width, player.scale)
@@ -369,6 +394,7 @@ function clipPlaces(asked: Asked): Placed {
           artistW: metaW,
           artistPx: detailPx,
           artist: b.artistAlpha,
+          ...rateAt(asked, rateRight, top + line / 2, rateSize, RATE.apart),
           progressX: text.left,
           progressY: top + line + 3,
           progressW: width,
@@ -487,25 +513,34 @@ const EXPAND = TRANSPORT.bar.skip + HIT;
  *  what the narrowest window leaves it: a bar with no room for both has no speaker. */
 const BAR_SPEAKER = { after: 16, before: 20, text: 104 } as const;
 
-/** What the bar has on its right, before its padding: the speaker and the transport, with a track, and the button that expands it. */
-const barControls = (hasTrack: boolean, volume: boolean) =>
-  EXPAND + (hasTrack ? transportWidth(TRANSPORT.bar.play, TRANSPORT.bar.skip, TRANSPORT.bar.gap) + TRANSPORT.bar.gap - HIT + (volume ? BAR_SPEAKER.after + BAR_SPEAKER.before : 0) : 0);
+/** Like and dislike in the bar, between the text and the speaker: `before` its ink. A window narrower than `from` has none. */
+const BAR_RATE = { apart: 11, before: 28, from: 430 } as const;
+const barRates = (width: number, rate: boolean) => rate && width >= BAR_RATE.from;
+
+/** What the bar has on its right, before its padding: like and dislike, the speaker and the transport, with a track, and the
+ *  button that expands it. */
+const barControls = (hasTrack: boolean, volume: boolean, rate: boolean) =>
+  EXPAND +
+  (hasTrack
+    ? transportWidth(TRANSPORT.bar.play, TRANSPORT.bar.skip, TRANSPORT.bar.gap) + TRANSPORT.bar.gap - HIT + (volume ? BAR_SPEAKER.after + BAR_SPEAKER.before : 0) + (rate ? rateInk(RATE.bar, BAR_RATE.apart) + BAR_RATE.before : 0)
+    : 0);
 const BAR_TEXT_X = DOCK.padX + DOCK.cover + DOCK.gap;
 
 /** The room the bar's text has in a window `width` wide: what the current line is cut by (`Playing.svelte`). */
-export const barTextWidth = (width: number, hasTrack: boolean, volume: boolean): number =>
-  Math.max(0, width - DOCK.padX - barControls(hasTrack, volume && barSpeaks(width)) - DOCK.gap - BAR_TEXT_X);
-const barSpeaks = (width: number) => width - DOCK.padX - barControls(true, true) - DOCK.gap - BAR_TEXT_X >= BAR_SPEAKER.text;
+export const barTextWidth = (width: number, hasTrack: boolean, volume: boolean, rate: boolean): number =>
+  Math.max(0, width - DOCK.padX - barControls(hasTrack, volume && barSpeaks(width), barRates(width, rate)) - DOCK.gap - BAR_TEXT_X);
+const barSpeaks = (width: number) => width - DOCK.padX - barControls(true, true, false) - DOCK.gap - BAR_TEXT_X >= BAR_SPEAKER.text;
 
 function barPlaces(asked: Asked): Placed {
   const { width, height } = asked;
   const volume = asked.volume && asked.hasTrack && barSpeaks(width);
+  const rate = asked.hasTrack && barRates(width, asked.rate);
   const strip = dockBarHeight(height);
   const top = (height - strip) / 2;
   const { play, skip, gap } = TRANSPORT.bar;
-  const progress = dockProgressRect(width, strip, width - DOCK.padX - barControls(asked.hasTrack, volume));
+  const progress = dockProgressRect(width, strip, width - DOCK.padX - barControls(asked.hasTrack, volume, rate));
   const x = BAR_TEXT_X;
-  const text = barTextWidth(width, asked.hasTrack, asked.volume);
+  const text = barTextWidth(width, asked.hasTrack, asked.volume, asked.rate);
   const lineH = DOCK.linePx * BAR_LINE.line;
   const nextLine = BAR_LINE.gap + DOCK.nextPx * BAR_LINE.next;
   const next = asked.next && (strip + lineH + nextLine) / 2 <= progress.y;
@@ -513,6 +548,7 @@ function barPlaces(asked: Asked): Placed {
   const lineY = top + (strip - lineH - nextH) / 2;
   const transportX = width - DOCK.padX - EXPAND - (gap - HIT) - transportWidth(play, skip, gap) / 2;
   const speakerX = transportX - play / 2 - gap - skip - BAR_SPEAKER.after;
+  const rateX = (volume ? speakerX - (ENDS.ink - ENDS.body) * ENDS.bar : speakerX + BAR_SPEAKER.after) - BAR_RATE.before;
   return {
     shown: "bar",
     at: {
@@ -535,6 +571,7 @@ function barPlaces(asked: Asked): Placed {
       artistW: text,
       artistPx: DOCK.nextPx,
       artist: 0,
+      ...rateAt({ rate }, rateX, top + strip / 2, RATE.bar, BAR_RATE.apart),
       progress: asked.hasTrack ? 1 : 0,
       progressX: progress.x,
       progressY: top + progress.y,

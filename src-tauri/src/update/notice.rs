@@ -1,8 +1,8 @@
-//! What the window says of a new version, on its Home. Only on Linux, and only what nothing else does: elsewhere a version
-//! goes in as the person quits, and the tray says the rest.
+//! What the window says of a new version, on its Home: only what may otherwise never go in. The tray says it too, but on
+//! Windows and Linux a tray is easily never opened, and there the end of the session installs nothing (`rules`).
 use serde::Serialize;
 
-use super::rules::Os;
+use super::rules::{may_wait_forever, Os};
 use super::Status;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -10,16 +10,14 @@ use super::Status;
 pub enum Notice {
     /// The package manager's to put in: the button opens its page.
     Available { version: String },
-    /// It waits for the app to end, and with no tray nothing ends it (closing the window hides it): the button does.
+    /// It waits for the app to be quit, which closing the window may not do: the button does.
     Ready { version: String },
 }
 
-/// `tray`: whether the desktop shows one, asked only when it matters.
-pub fn notice(os: Os, status: Status, tray: impl FnOnce() -> bool) -> Option<Notice> {
+pub fn notice(os: Os, status: Status) -> Option<Notice> {
     match status {
-        _ if os != Os::Linux => None,
-        Status::Available { version, .. } => Some(Notice::Available { version }),
-        Status::Ready { version } if !tray() => Some(Notice::Ready { version }),
+        Status::Available { version, .. } if os == Os::Linux => Some(Notice::Available { version }),
+        Status::Ready { version } if may_wait_forever(os) => Some(Notice::Ready { version }),
         _ => None,
     }
 }
@@ -37,25 +35,25 @@ mod tests {
     }
 
     #[test]
-    fn a_version_only_told_is_said_with_a_tray_or_not() {
-        for tray in [true, false] {
-            assert_eq!(notice(Os::Linux, available(), || tray), Some(Notice::Available { version: "0.2.0".into() }));
+    fn one_that_waits_is_said_where_the_end_of_the_session_does_not_put_it_in() {
+        for os in [Os::Linux, Os::Windows] {
+            assert_eq!(notice(os, ready()), Some(Notice::Ready { version: "0.2.0".into() }), "{os:?}");
         }
+        assert_eq!(notice(Os::Mac, ready()), None);
     }
 
     #[test]
-    fn one_that_waits_is_said_only_where_no_tray_can_end_the_app() {
-        assert_eq!(notice(Os::Linux, ready(), || false), Some(Notice::Ready { version: "0.2.0".into() }));
-        assert_eq!(notice(Os::Linux, ready(), || true), None);
+    fn a_version_only_told_is_said_on_linux() {
+        assert_eq!(notice(Os::Linux, available()), Some(Notice::Available { version: "0.2.0".into() }));
+        assert_eq!((notice(Os::Mac, available()), notice(Os::Windows, available())), (None, None));
     }
 
     #[test]
-    fn nothing_is_said_on_the_other_systems_nor_before_there_is_a_version() {
-        for os in [Os::Mac, Os::Windows] {
-            assert_eq!((notice(os, available(), || false), notice(os, ready(), || false)), (None, None));
-        }
-        for status in [Status::Idle, Status::Checking, Status::UpToDate, Status::Downloading { version: "0.2.0".into(), percent: Some(3) }] {
-            assert_eq!(notice(Os::Linux, status, || panic!("asked of the tray")), None);
+    fn nothing_is_said_before_there_is_a_version() {
+        for os in [Os::Mac, Os::Linux, Os::Windows] {
+            for status in [Status::Idle, Status::Checking, Status::UpToDate, Status::Downloading { version: "0.2.0".into(), percent: Some(3) }] {
+                assert_eq!(notice(os, status), None);
+            }
         }
     }
 

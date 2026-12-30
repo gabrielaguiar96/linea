@@ -2,6 +2,9 @@
 //! over the same store and with nothing of ours in it: Linea never reads a field, a page or a cookie of it. All it knows
 //! is where the sheet goes. As Google sends it on to YouTube Music it is over, and never gets there: the page opens
 //! anew, and it says whether there is an account now.
+//!
+//! The same sheet has YouTube's question of consent, which who has no account is asked in the European Union before any page
+//! is given (`driver.rs` finds it). The person answers it, one way or the other, and nobody for them.
 use std::time::Duration;
 
 use tauri::webview::{Webview, WebviewBuilder};
@@ -9,13 +12,13 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalP
 
 use super::forget::{forget, Theirs};
 use super::place::{bounds, Bounds, Rect};
-use super::{home, Order, Worker, AWAY_X};
+use super::{home, Order, Waits, Worker, AWAY_X};
 use crate::app_state::AppContext;
 use crate::player::window::Links;
 
 /// Google's sign-in for YouTube, and from there on to YouTube Music, as it was measured in the sheet.
 const SIGN_IN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
-/// `"closed" | "opening" | "open" | "failed"`, only to `main`, at every change.
+/// `{ at: "closed" | "opening" | "open" | "failed" | "company", of: "account" | "consent" }`, only to `main`, at every change.
 pub const SIGN_IN_EVENT: &str = "linea://music-sign-in";
 /// The label of the webview that signs out, which shows nothing.
 const LEAVING: &str = "music-sign-out";
@@ -41,6 +44,26 @@ enum At {
     Checking,
     /// There is no page of Google's, or no account after it.
     Failed,
+    /// The account signs in on a page of its company's or school's, which the sheet does not open.
+    Company,
+}
+
+/// What the sheet is for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum Of {
+    #[default]
+    Account,
+    /// YouTube's question, on this page.
+    Consent(Url),
+}
+
+impl Of {
+    fn name(&self) -> &'static str {
+        match self {
+            Of::Account => "account",
+            Of::Consent(_) => "consent",
+        }
+    }
 }
 
 impl At {
@@ -50,13 +73,19 @@ impl At {
             At::Opening | At::Checking => "opening",
             At::Open => "open",
             At::Failed => "failed",
+            At::Company => "company",
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Happens {
+    /// The person wants to sign in.
     Asked,
+    /// YouTube's question is to be put to the person.
+    Consent,
+    /// The same once more, after it did not go through.
+    Again,
     Cancelled,
     /// A page of the sheet came, or did not.
     Loaded(bool),
@@ -64,7 +93,10 @@ pub enum Happens {
     Late,
     /// Google sent the sheet on to YouTube Music.
     Through,
-    /// Whether the page has an account now.
+    /// It went to a site that is neither Google's nor YouTube's, and was refused. From YouTube's question too, which has a
+    /// way to sign in.
+    Elsewhere,
+    /// Whether the page is as the sheet was to leave it: with an account, or only there at all, after the question.
     Checked(bool),
 }
 
@@ -82,14 +114,17 @@ enum Do {
 
 fn next(at: At, happens: Happens) -> (At, Do) {
     match (happens, at) {
-        (Happens::Asked, At::Closed | At::Failed) => (At::Opening, Do::Open),
+        (Happens::Asked, At::Closed | At::Failed | At::Company) | (Happens::Again, At::Failed | At::Company) => (At::Opening, Do::Open),
+        // Also of who was let in just now. A sheet that shows something else stays: they are at it.
+        (Happens::Consent, At::Closed | At::Failed | At::Checking) => (At::Opening, Do::Open),
         (Happens::Cancelled, _) => (At::Closed, Do::Close),
         (Happens::Loaded(true), At::Opening) => (At::Open, Do::Show),
         (Happens::Loaded(false), At::Opening | At::Open) | (Happens::Late, At::Opening) => (At::Failed, Do::Close),
         (Happens::Through, At::Opening | At::Open) => (At::Checking, Do::Check),
+        (Happens::Elsewhere, At::Open) => (At::Company, Do::Close),
         (Happens::Checked(true), At::Checking) => (At::Closed, Do::Nothing),
         (Happens::Checked(false), At::Checking) => (At::Failed, Do::Nothing),
-        (Happens::Asked | Happens::Loaded(_) | Happens::Late | Happens::Through | Happens::Checked(_), _) => (at, Do::Nothing),
+        (Happens::Asked | Happens::Consent | Happens::Again | Happens::Loaded(_) | Happens::Late | Happens::Through | Happens::Elsewhere | Happens::Checked(_), _) => (at, Do::Nothing),
     }
 }
 
@@ -110,21 +145,36 @@ enum Goes {
     There,
     /// To YouTube Music, the page of `origin`: it is through.
     Through,
+    /// To the page of another site: where a company's or a school's account signs in (Okta, Azure).
+    Elsewhere,
     Nowhere,
 }
+
+/// Where Google keeps what its own pages are made of. macOS and Linux ask for a frame as for the page itself, with nothing but
+/// the address, and one of these is no way out.
+const GOOGLES_OWN: [&str; 5] = ["gstatic.com", "googleapis.com", "googleusercontent.com", "ggpht.com", "recaptcha.net"];
 
 fn goes(url: &Url, origin: &str) -> Goes {
     if url.origin().ascii_serialization() == origin {
         return Goes::Through;
     }
+    let is_fake = cfg!(feature = "control") && origin.starts_with("http:");
     let there = match url.scheme() {
         "https" => url.host_str().is_some_and(is_google_or_youtube),
         // The fake's pages.
-        "http" => cfg!(feature = "control") && origin.starts_with("http:") && matches!(url.host_str(), Some("127.0.0.1" | "localhost")),
+        "http" => is_fake && matches!(url.host_str(), Some("127.0.0.1" | "localhost")),
         "about" => matches!(url.path(), "blank" | "srcdoc"),
         _ => false,
     };
-    if there { Goes::There } else { Goes::Nowhere }
+    let site = url.host_str().unwrap_or_default();
+    let is_site = url.scheme() == "https" || is_fake && url.scheme() == "http";
+    if there {
+        Goes::There
+    } else if is_site && !GOOGLES_OWN.iter().any(|own| site.strip_suffix(own).is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))) {
+        Goes::Elsewhere
+    } else {
+        Goes::Nowhere
+    }
 }
 
 /// YouTube's sites (`youtube.com`, `youtube-nocookie.com`) and Google's (`google.com` and every `google.<country>`,
@@ -152,6 +202,12 @@ pub fn is_google_or_youtube(site: &str) -> bool {
 #[tauri::command]
 pub fn music_sign_in(app: AppHandle) {
     told(&app, Happens::Asked);
+}
+
+/// What the sheet was for, from its first page: it did not go through.
+#[tauri::command]
+pub fn music_sign_in_again(app: AppHandle) {
+    told(&app, Happens::Again);
 }
 
 #[tauri::command]
@@ -198,6 +254,9 @@ fn told(app: &AppHandle, happens: Happens) {
 #[derive(Default)]
 pub struct Sheet {
     at: At,
+    of: Of,
+    /// Who waits for the page itself by what the person pressed, while its question is theirs to answer.
+    waiting: Vec<Waits>,
     /// How many there were: what one before this says is not heard.
     number: u64,
     webview: Option<Webview>,
@@ -215,7 +274,7 @@ impl Sheet {
         match self.at {
             At::Open => Some((at, std::mem::take(&mut self.owes_focus))),
             At::Opening => Some((Bounds { x: (AWAY_X * scale) as i32, ..at }, false)),
-            At::Closed | At::Checking | At::Failed => None,
+            At::Closed | At::Checking | At::Failed | At::Company => None,
         }
     }
 }
@@ -229,6 +288,9 @@ impl Worker {
         let was = self.sheet.at;
         let (at, act) = next(was, happens);
         self.sheet.at = at;
+        if (happens, act) == (Happens::Asked, Do::Open) {
+            self.sheet.of = Of::Account;
+        }
         match act {
             Do::Nothing => {}
             Do::Open => {
@@ -246,13 +308,41 @@ impl Worker {
             Do::Close => self.sheet_closes(),
             Do::Check => {
                 self.sheet_closes();
+                self.waiting.append(&mut self.sheet.waiting);
                 self.checks();
             }
         }
-        if at != was {
-            tracing::info!(at = at.name(), "the sign-in");
-            let _ = self.app.emit_to("main", SIGN_IN_EVENT, at.name());
+        if at == At::Closed {
+            unanswered(self.sheet.waiting.drain(..));
         }
+        if at != was {
+            let (at, of) = (at.name(), self.sheet.of.name());
+            tracing::info!(at, of, "the sheet of Google's pages");
+            let _ = self.app.emit_to("main", SIGN_IN_EVENT, serde_json::json!({ "at": at, "of": of }));
+        }
+    }
+
+    /// YouTube asks for the person's consent first, on `page` ([`super::driver::Effect::Consent`]). The sheet puts it to them
+    /// when they asked for what only YouTube Music gives (`opens`), and never because a screen of Linea's opened: a song, or a
+    /// press on Home, leads to it again. Whoever waits by that press waits for the answer too.
+    pub(super) fn consent(&mut self, page: Url, opens: bool) {
+        tracing::info!(opens, "YouTube asks for the person's consent first");
+        let happens = match (self.sheet.at, &self.sheet.of) {
+            // Answered just now: the answer did not stay, and asking on and on would lead nowhere.
+            (At::Checking, Of::Consent(_)) => Some(Happens::Checked(false)),
+            (At::Checking, Of::Account) => Some(Happens::Consent),
+            _ => opens.then_some(Happens::Consent),
+        };
+        if let Some(happens) = happens {
+            if happens == Happens::Consent && next(self.sheet.at, happens).1 == Do::Open {
+                self.sheet.of = Of::Consent(page);
+            }
+            self.sheet_happens(None, happens);
+        }
+        let is_there = self.sheet.at != At::Closed && self.sheet.of != Of::Account;
+        let (stay, go): (Vec<_>, Vec<_>) = self.waiting.drain(..).partition(|who| is_there && who.pressed);
+        self.sheet.waiting.extend(stay);
+        unanswered(go);
     }
 
     pub(super) fn sheet_place(&mut self, rect: Rect) {
@@ -286,12 +376,15 @@ impl Worker {
         self.sheet_closes();
         let number = self.sheet.number;
         let window = self.app.get_window("main").ok_or(tauri::Error::WindowNotFound)?;
-        let start = Url::parse(&starts(&self.site.origin)).map_err(tauri::Error::InvalidUrl)?;
+        let start = match &self.sheet.of {
+            Of::Account => Url::parse(&starts(&self.site.origin)).map_err(tauri::Error::InvalidUrl)?,
+            Of::Consent(page) => page.clone(),
+        };
         let says = {
             let orders = self.engine.orders.clone();
             move |happens| drop(orders.send(Order::Sheet(Some(number), happens)))
         };
-        let (through, origin) = (says.clone(), self.site.origin.clone());
+        let (went, origin) = (says.clone(), self.site.origin.clone());
         let builder = WebviewBuilder::new(format!("{LABEL}{number}"), WebviewUrl::External(start))
             .focused(false)
             .on_new_window(Links::hook(&self.app))
@@ -299,11 +392,16 @@ impl Worker {
             .on_navigation(move |url| match goes(url, &origin) {
                 Goes::There => true,
                 Goes::Through => {
-                    through(Happens::Through);
+                    went(Happens::Through);
+                    false
+                }
+                Goes::Elsewhere => {
+                    tracing::warn!("the sign-in went to a page that is not Google's: refused");
+                    went(Happens::Elsewhere);
                     false
                 }
                 Goes::Nowhere => {
-                    tracing::warn!(scheme = url.scheme(), "the sign-in went to a page that is not Google's: refused");
+                    tracing::warn!(scheme = url.scheme(), "the sheet was sent to what is no page: refused");
                     false
                 }
             });
@@ -353,14 +451,18 @@ impl Worker {
         Ok(())
     }
 
-    /// The page opens anew, with what the sheet left in their store, and the Home with it.
+    /// The page opens anew, with what the sheet left in their store, and the Home with it. A song that waited for it plays.
     fn checks(&self) {
-        let (app, engine, number) = (self.app.clone(), self.engine.clone(), self.sheet.number);
+        let (app, engine, number, signs_in) = (self.app.clone(), self.engine.clone(), self.sheet.number, self.sheet.of == Of::Account);
         engine.event(super::Event::Renewed);
+        app.state::<AppContext>().player.go_on();
         tauri::async_runtime::spawn(async move {
-            let signed_in = engine.up().await == Some(true);
-            tracing::info!(signed_in, "after Google's sign-in");
-            let _ = engine.orders.send(Order::Sheet(Some(number), Happens::Checked(signed_in)));
+            let came = engine.up(false).await;
+            tracing::info!(?came, "after Google's page");
+            if came == Err("consent") {
+                return; // the sheet knows ([`Worker::consent`])
+            }
+            let _ = engine.orders.send(Order::Sheet(Some(number), Happens::Checked(if signs_in { came == Ok(true) } else { came.is_ok() })));
             home::renew(&app);
         });
     }
@@ -384,11 +486,18 @@ impl Worker {
                 home::stays(&self.app);
             }
         }
-        home::asks(&self.app);
+        home::asks(&self.app, false);
     }
 
     fn window_scale(&self) -> f64 {
         self.app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale)
+    }
+}
+
+/// They are told that YouTube's question has no answer.
+fn unanswered(who: impl IntoIterator<Item = Waits>) {
+    for who in who {
+        let _ = who.tells.send(Err("consent")); // who no longer waits is not told
     }
 }
 
@@ -506,19 +615,25 @@ mod tests {
 
     #[test]
     fn the_whole_table() {
-        use At::{Checking, Closed, Failed, Open, Opening};
+        use At::{Checking, Closed, Company, Failed, Open, Opening};
+        const NO: Do = Do::Nothing;
+        let states = [Closed, Opening, Open, Checking, Failed, Company];
+        let opens = (Opening, Do::Open);
         let table = [
-            (Happens::Asked, [(Opening, Do::Open), (Opening, Do::Nothing), (Open, Do::Nothing), (Checking, Do::Nothing), (Opening, Do::Open)]),
-            (Happens::Cancelled, [(Closed, Do::Close); 5]),
-            (Happens::Loaded(true), [(Closed, Do::Nothing), (Open, Do::Show), (Open, Do::Nothing), (Checking, Do::Nothing), (Failed, Do::Nothing)]),
-            (Happens::Loaded(false), [(Closed, Do::Nothing), (Failed, Do::Close), (Failed, Do::Close), (Checking, Do::Nothing), (Failed, Do::Nothing)]),
-            (Happens::Late, [(Closed, Do::Nothing), (Failed, Do::Close), (Open, Do::Nothing), (Checking, Do::Nothing), (Failed, Do::Nothing)]),
-            (Happens::Through, [(Closed, Do::Nothing), (Checking, Do::Check), (Checking, Do::Check), (Checking, Do::Nothing), (Failed, Do::Nothing)]),
-            (Happens::Checked(true), [(Closed, Do::Nothing), (Opening, Do::Nothing), (Open, Do::Nothing), (Closed, Do::Nothing), (Failed, Do::Nothing)]),
-            (Happens::Checked(false), [(Closed, Do::Nothing), (Opening, Do::Nothing), (Open, Do::Nothing), (Failed, Do::Nothing), (Failed, Do::Nothing)]),
+            (Happens::Asked, [opens, (Opening, NO), (Open, NO), (Checking, NO), opens, opens]),
+            (Happens::Consent, [opens, (Opening, NO), (Open, NO), opens, opens, (Company, NO)]),
+            (Happens::Again, [(Closed, NO), (Opening, NO), (Open, NO), (Checking, NO), opens, opens]),
+            (Happens::Cancelled, [(Closed, Do::Close); 6]),
+            (Happens::Loaded(true), [(Closed, NO), (Open, Do::Show), (Open, NO), (Checking, NO), (Failed, NO), (Company, NO)]),
+            (Happens::Loaded(false), [(Closed, NO), (Failed, Do::Close), (Failed, Do::Close), (Checking, NO), (Failed, NO), (Company, NO)]),
+            (Happens::Late, [(Closed, NO), (Failed, Do::Close), (Open, NO), (Checking, NO), (Failed, NO), (Company, NO)]),
+            (Happens::Through, [(Closed, NO), (Checking, Do::Check), (Checking, Do::Check), (Checking, NO), (Failed, NO), (Company, NO)]),
+            (Happens::Elsewhere, [(Closed, NO), (Opening, NO), (Company, Do::Close), (Checking, NO), (Failed, NO), (Company, NO)]),
+            (Happens::Checked(true), [(Closed, NO), (Opening, NO), (Open, NO), (Closed, NO), (Failed, NO), (Company, NO)]),
+            (Happens::Checked(false), [(Closed, NO), (Opening, NO), (Open, NO), (Failed, NO), (Failed, NO), (Company, NO)]),
         ];
         for (happens, row) in table {
-            for (at, expected) in [Closed, Opening, Open, Checking, Failed].into_iter().zip(row) {
+            for (at, expected) in states.into_iter().zip(row) {
                 assert_eq!(next(at, happens), expected, "{happens:?} to a sheet that is {at:?}");
             }
         }
@@ -527,13 +642,16 @@ mod tests {
     #[test]
     fn it_shows_googles_and_youtubes_pages_and_stops_at_youtube_music() {
         let to = |url: &str| goes(&Url::parse(url).unwrap(), "https://music.youtube.com");
-        for url in [SIGN_IN_URL, "https://accounts.google.com/v3/signin/challenge/pwd?x=1", "https://accounts.google.com.br/accounts/SetSID", "https://accounts.youtube.com/accounts/SetSID", "https://www.youtube.com/signin?next=https%3A%2F%2Fmusic.youtube.com%2F", "about:blank", "about:srcdoc"] {
+        for url in [SIGN_IN_URL, "https://consent.youtube.com/save?continue=https%3A%2F%2Fmusic.youtube.com%2F", "https://accounts.google.com/v3/signin/challenge/pwd?x=1", "https://accounts.google.com.br/accounts/SetSID", "https://accounts.youtube.com/accounts/SetSID", "https://www.youtube.com/signin?next=https%3A%2F%2Fmusic.youtube.com%2F", "about:blank", "about:srcdoc"] {
             assert_eq!(to(url), Goes::There, "{url}");
         }
         for url in ["https://music.youtube.com/", "https://music.youtube.com/?cbrd=1"] {
             assert_eq!(to(url), Goes::Through, "{url}");
         }
-        for url in ["http://accounts.google.com/", "https://google.com.evil.example/", "https://tauri.localhost/", "http://127.0.0.1:17915/", "tauri://localhost/", "file:///etc/hosts", "data:text/html,x", "https://127.0.0.1/"] {
+        for url in ["https://company.okta.example/app/google/sso/saml?SAMLRequest=x", "https://login.microsoftonline.com/x/saml2", "https://google.com.evil.example/", "https://notgstatic.com/", "https://tauri.localhost/", "https://127.0.0.1/"] {
+            assert_eq!(to(url), Goes::Elsewhere, "{url}");
+        }
+        for url in ["http://accounts.google.com/", "http://127.0.0.1:17915/", "tauri://localhost/", "file:///etc/hosts", "data:text/html,x", "https://www.gstatic.com/x", "https://www.recaptcha.net/recaptcha/api2/anchor"] {
             assert_eq!(to(url), Goes::Nowhere, "{url}");
         }
         // The fake's, only where the page is the fake's too.
@@ -578,7 +696,7 @@ mod tests {
         assert_eq!(sheet.goes(2.0), Some((Bounds { x: -8000, ..at(2.0) }, false)));
         sheet.at = At::Open;
         assert_eq!(sheet.goes(2.0), Some((at(2.0), true)));
-        for at in [At::Closed, At::Checking, At::Failed] {
+        for at in [At::Closed, At::Checking, At::Failed, At::Company] {
             assert_eq!(Sheet { at, rect: Some(rect), ..Sheet::default() }.goes(1.0), None, "{at:?}");
         }
     }

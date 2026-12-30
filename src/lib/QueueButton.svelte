@@ -9,6 +9,7 @@
 <script lang="ts">
   import { t } from "./i18n";
   import { TOP_BAR } from "./look";
+  import { withKey } from "./shortcuts";
 
   /** ≡ at the left end of the transport's row (direction A, 2026-12-27), a tab as the top bar's: it opens the queue in the
    *  lyrics' place and puts the lyrics back. It is put at a point: its box's left edge, in the middle of the row. */
@@ -27,7 +28,7 @@
     role="tab"
     aria-selected={queue.lit}
     aria-label={t("tabQueue")}
-    title={t("tabQueue")}
+    title={queue.lit ? withKey(t("tabQueue"), "close") : t("tabQueue")}
     data-player-tab="queue"
     onclick={queue.onPress}
   >
@@ -57,10 +58,6 @@
   }
   .lit {
     background: var(--lit);
-  }
-  button:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
   }
   svg {
     display: block;

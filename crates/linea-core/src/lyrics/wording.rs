@@ -7,7 +7,7 @@
 //!
 //! Only the words two texts dispute are looked at, those one has and the other does not: two texts of a song share most of the
 //! rest, right or wrong. Without a clear word from outside, the text the other rules chose stays.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::text::{main_script, overlap, scripts, spelled};
 use crate::types::{sings_the_title, title_sung, LyricDocument, LyricsTrackRequest};
@@ -53,10 +53,27 @@ pub(crate) fn best(track: &LyricsTrackRequest, shown: &LyricDocument, others: &[
     told
 }
 
+/// Whether a title in the scripts `of_title` would be seen in `text`, were it sung there.
+fn is_seen_in(of_title: &HashSet<u32>, text: &LyricDocument) -> bool {
+    main_script(&text.text()).is_some_and(|script| of_title.iter().all(|own| *own == script))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
     Shown,
     Other,
+}
+
+/// Whether the two say the same is sung.
+pub(crate) fn agree(one: &LyricDocument, other: &LyricDocument) -> bool {
+    overlap(&one.text(), &other.text()) >= SAME_TEXT && disputed(one, other).is_none()
+}
+
+/// Whether `text` does not sing the track's title, though its script would show it: another text that does may be the one.
+pub(crate) fn title_is_against(track: &LyricsTrackRequest, text: &LyricDocument) -> bool {
+    let artists = [track.artist.as_str(), &text.artist];
+    let of_title = scripts(&title_sung(&track.title, &artists));
+    !of_title.is_empty() && is_seen_in(&of_title, text) && !sings_the_title(&track.title, &artists, text)
 }
 
 /// The words one text has and the other does not, and what each weighs.
@@ -94,7 +111,7 @@ fn side(track: &LyricsTrackRequest, shown: &LyricDocument, other: &LyricDocument
     let sings = |document| sings_the_title(&track.title, &artists, document);
     // Any of it that is in another script may be sung and not be seen: "IRIS OUT" is "アイリスアウト" in the one written right.
     let of_title = scripts(&title_sung(&track.title, &artists));
-    let is_seen = [shown, other].iter().all(|text| main_script(&text.text()).is_some_and(|script| of_title.iter().all(|own| *own == script)));
+    let is_seen = [shown, other].iter().all(|text| is_seen_in(&of_title, text));
     let of_the_title = match (sings(shown), sings(other)) {
         (false, true) if is_seen => Some(Side::Other),
         (true, false) if is_seen => Some(Side::Shown),

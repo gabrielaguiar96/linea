@@ -1,5 +1,5 @@
 use super::crisp::{with_causes, Backoff};
-use super::provision::{crispasr_asset, download_verified, install_archive, install_archive_with, lock_target, MODEL_FILE};
+use super::provision::{crispasr_asset, download_leaving, download_verified, install_archive, install_archive_with, lock_target, unpack, MODEL_FILE};
 use super::system::{missing_dlls, WINDOWS_RUNTIME_DLLS};
 use super::*;
 use sha2::{Digest, Sha256};
@@ -29,25 +29,36 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 // --- backend choice ---
 
-#[test]
-fn backend_rule_ignores_software_rasterizers() {
-    assert_eq!(choose_backend(RX_6750_LOG), Backend::Vulkan);
-    assert_eq!(choose_backend(LLVMPIPE_LOG), Backend::Cpu);
-    assert_eq!(choose_backend("crispasr 0.8.57\nggml_vulkan: Found 0 Vulkan devices:\n"), Backend::Cpu);
-    assert_eq!(choose_backend(""), Backend::Cpu);
-    assert_eq!(choose_backend("ggml_vulkan: 0 = SwiftShader Device (Subzero) (SwiftShader driver) | uma: 1\n"), Backend::Cpu);
-    assert_eq!(choose_backend("ggml_vulkan: 0 = LAVAPIPE\r\n"), Backend::Cpu);
-    // One real GPU is enough, also behind a software device and with Windows line endings.
-    let mixed = format!("{}\r\nggml_vulkan: 1 = AMD Radeon RX 6750 XT (RADV NAVI22) | uma: 0\r\n", LLVMPIPE_LOG.trim_end());
-    assert_eq!(choose_backend(&mixed), Backend::Vulkan);
+fn proof(log: &str, works: bool) -> Proof {
+    Proof { log: log.into(), works }
 }
 
-/// A probe that counts its calls and gives `log`.
-fn probe<'a>(calls: &'a AtomicUsize, log: &'static str) -> impl FnOnce() -> std::future::Ready<Result<String, AsrError>> + 'a {
+#[test]
+fn vulkan_is_for_a_card_that_worked_and_is_no_software_rasterizer() {
+    let choice = |log: &str| choose_backend(&proof(log, true));
+    assert_eq!(choice(RX_6750_LOG), Backend::Vulkan);
+    assert_eq!(choose_backend(&proof(RX_6750_LOG, false)), Backend::Cpu, "listed, and it does not work");
+    assert_eq!(choice(LLVMPIPE_LOG), Backend::Cpu);
+    assert_eq!(choice("crispasr 0.8.57\nggml_vulkan: Found 0 Vulkan devices:\n"), Backend::Cpu);
+    assert_eq!(choice(""), Backend::Cpu);
+    assert_eq!(choice("ggml_vulkan: 0 = SwiftShader Device (Subzero) (SwiftShader driver) | uma: 1\n"), Backend::Cpu);
+    assert_eq!(choice("ggml_vulkan: 0 = LAVAPIPE\r\n"), Backend::Cpu);
+    // One real GPU is enough, also behind a software device and with Windows line endings.
+    let mixed = format!("{}\r\nggml_vulkan: 1 = AMD Radeon RX 6750 XT (RADV NAVI22) | uma: 0\r\n", LLVMPIPE_LOG.trim_end());
+    assert_eq!(choice(&mixed), Backend::Vulkan);
+}
+
+/// A probe that counts its calls and gives `log`, of a build that worked.
+fn probe<'a>(calls: &'a AtomicUsize, log: &'static str) -> impl FnOnce() -> std::future::Ready<Result<Proof, AsrError>> + 'a {
     move || {
         calls.fetch_add(1, SeqCst);
-        std::future::ready(Ok(log.to_string()))
+        std::future::ready(Ok(proof(log, true)))
     }
+}
+
+/// A machine as [`machine`] tells it, by its driver's version.
+fn with_driver(version: &str) -> Vec<String> {
+    vec!["engine 91b77cb2".into(), format!("card 0x1002 0x73df {version}")]
 }
 
 fn saved_choice(dir: &Path) -> serde_json::Value {
@@ -55,33 +66,72 @@ fn saved_choice(dir: &Path) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn backend_choice_is_remembered() {
+async fn the_choice_stands_until_the_machine_changes() {
     let dir = tempfile::tempdir().unwrap();
     let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
-    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "vulkan" }));
-    // The second start does not run the Vulkan build to read its log.
-    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, LLVMPIPE_LOG)).await.unwrap(), Backend::Vulkan);
+    let choose = |machine, log| load_or_choose(dir.path(), machine, true, probe(&calls, log));
+    assert_eq!(choose(with_driver("1"), RX_6750_LOG).await.unwrap(), Backend::Vulkan);
+    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "vulkan", "machine": with_driver("1") }));
+    // The second start does not run the Vulkan build.
+    assert_eq!(choose(with_driver("1"), LLVMPIPE_LOG).await.unwrap(), Backend::Vulkan);
     assert_eq!(calls.load(SeqCst), 1);
+    // Another driver, card or engine: proved again, whichever way it goes.
+    assert_eq!(choose(with_driver("2"), LLVMPIPE_LOG).await.unwrap(), Backend::Cpu);
+    assert_eq!(choose(with_driver("2"), RX_6750_LOG).await.unwrap(), Backend::Cpu);
+    assert_eq!(choose(with_driver("3"), RX_6750_LOG).await.unwrap(), Backend::Vulkan);
+    assert_eq!(calls.load(SeqCst), 3);
 }
 
+/// Who was left with a card that does not load the model has a choice that says nothing of the machine.
 #[tokio::test]
-async fn backend_json_can_force_the_cpu_build() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("backend.json"), r#"{"backend":"cpu"}"#).unwrap();
-    let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Cpu);
-    assert_eq!(calls.load(SeqCst), 0);
+async fn a_choice_that_cannot_be_read_or_says_no_machine_is_made_again() {
+    for kept in ["{not json", r#"{"backend":"vulkan"}"#] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("backend.json"), kept).unwrap();
+        let broken = || std::future::ready(Ok(proof(RX_6750_LOG, false)));
+        assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, broken).await.unwrap(), Backend::Cpu, "{kept}");
+        assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu", "machine": with_driver("1") }));
+    }
 }
 
-#[tokio::test]
-async fn an_unreadable_choice_is_made_again() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("backend.json"), "{not json").unwrap();
-    let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, LLVMPIPE_LOG)).await.unwrap(), Backend::Cpu);
-    assert_eq!(calls.load(SeqCst), 1);
-    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
+#[test]
+fn the_machine_changes_with_its_card_its_drivers_and_the_engine() {
+    let root = tempfile::tempdir().unwrap();
+    let put = |path: &str, text: &str| {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let device = |slot: &str, class: &str, id: &str| {
+        for (file, text) in [("class", class), ("vendor", "0x1002\n"), ("device", id), ("revision", "0xc1\n")] {
+            put(&format!("sys/bus/pci/devices/{slot}/{file}"), text);
+        }
+    };
+    let mut seen = vec![system::graphics_under(root.path())];
+    let mut changed = |what: &str| {
+        let now = system::graphics_under(root.path());
+        assert!(!seen.contains(&now), "{what}: {now:?}");
+        seen.push(now);
+    };
+    device("0a.00.0", "0x030000\n", "0x73df\n");
+    changed("a card");
+    device("0b.00.0", "0x038000\n", "0x1638\n");
+    changed("another, with no screen of its own");
+    put("proc/sys/kernel/osrelease", "7.0.1\n");
+    changed("the kernel");
+    put("sys/module/nvidia/version", "610.10\n");
+    changed("NVIDIA's driver");
+    put("usr/share/vulkan/icd.d/radeon_icd.json", "{}");
+    changed("a Vulkan driver");
+    put("usr/share/vulkan/icd.d/radeon_icd.json", "{ }");
+    changed("another version of it");
+    let before = system::graphics_under(root.path());
+    assert!(before.contains(&"card 0x1002 0x73df 0xc1".to_string()), "{before:?}");
+    device("0c.00.0", "0x020000\n", "0x1234\n");
+    assert_eq!(system::graphics_under(root.path()).len(), before.len(), "a network card is none");
+    // This machine, whatever it has: told twice the same, and a loader that comes changes it.
+    assert_eq!(machine(true), machine(true));
+    assert_ne!(machine(true), machine(false));
 }
 
 /// (A folder with its name is what no system replaces with a file.)
@@ -90,14 +140,14 @@ async fn a_choice_the_disk_does_not_take_serves_all_the_same() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("backend.json")).unwrap();
     let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
 }
 
 #[tokio::test]
 async fn a_failed_probe_is_not_remembered() {
     let dir = tempfile::tempdir().unwrap();
     let failed = || std::future::ready(Err(AsrError::Download("offline".into())));
-    assert!(load_or_choose(dir.path(), true, failed).await.is_err());
+    assert!(load_or_choose(dir.path(), with_driver("1"), true, failed).await.is_err());
     assert!(!dir.path().join("backend.json").exists());
 }
 
@@ -105,9 +155,9 @@ async fn a_failed_probe_is_not_remembered() {
 async fn without_a_vulkan_loader_the_cpu_build_is_chosen_without_probing() {
     let dir = tempfile::tempdir().unwrap();
     let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), false, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Cpu);
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), false, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Cpu);
     assert_eq!(calls.load(SeqCst), 0, "the Vulkan build is not started");
-    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
+    assert_eq!(saved_choice(dir.path())["backend"], "cpu");
 }
 
 #[tokio::test]
@@ -116,7 +166,7 @@ async fn a_probe_that_cannot_start_the_build_is_not_remembered() {
     let missing = dir.path().join("no-such-dir").join("crispasr");
     let model = dir.path().join(MODEL_FILE);
     // `Start` (cannot spawn); on a Windows without the runtime DLLs, `WindowsRuntimeMissing` first.
-    let error = load_or_choose(dir.path(), true, || crisp::startup_log(&missing, &model, crisp::HEALTH_WAIT)).await.unwrap_err();
+    let error = load_or_choose(dir.path(), with_driver("1"), true, || crisp::prove(&missing, &model, crisp::HEALTH_WAIT)).await.unwrap_err();
     assert!(matches!(error, AsrError::Start(_) | AsrError::WindowsRuntimeMissing(_)), "{error}");
     assert!(!dir.path().join("backend.json").exists());
 }
@@ -128,7 +178,7 @@ async fn a_probe_of_a_build_that_is_not_executable_is_not_remembered() {
     let bin = dir.path().join("crispasr");
     std::fs::write(&bin, "#!/bin/sh\necho 'ggml_vulkan: 0 = AMD Radeon RX 6750 XT' >&2\n").unwrap(); // mode 644
     let model = dir.path().join(MODEL_FILE);
-    assert!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model, crisp::HEALTH_WAIT)).await.is_err());
+    assert!(load_or_choose(dir.path(), with_driver("1"), true, || crisp::prove(&bin, &model, crisp::HEALTH_WAIT)).await.is_err());
     assert!(!dir.path().join("backend.json").exists());
 }
 
@@ -141,8 +191,8 @@ async fn a_vulkan_build_that_starts_and_exits_without_a_device_means_cpu() {
     std::fs::write(&bin, "#!/bin/sh\necho 'error while loading shared libraries: libvulkan.so.1' >&2\nexit 127\n").unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let model = dir.path().join(MODEL_FILE);
-    assert_eq!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model, crisp::HEALTH_WAIT)).await.unwrap(), Backend::Cpu);
-    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, || crisp::prove(&bin, &model, crisp::HEALTH_WAIT)).await.unwrap(), Backend::Cpu);
+    assert_eq!(saved_choice(dir.path())["backend"], "cpu");
 }
 
 #[test]
@@ -352,6 +402,127 @@ async fn a_cancelled_download_is_resumed_by_the_next_call() {
     let progress = progress.into_inner().unwrap();
     assert!(progress.first().is_some_and(|p| *p >= 33), "the progress counts what was there: {progress:?}");
     assert_eq!(progress.last(), Some(&100));
+}
+
+/// A disk with 1 000 000 bytes left.
+fn a_megabyte(_: &Path) -> std::io::Result<u64> {
+    Ok(1_000_000)
+}
+
+#[tokio::test]
+async fn with_no_room_for_all_of_it_nothing_is_written_and_the_part_goes() {
+    let right = model_bytes(); // 300 000
+    let sha = sha256_hex(&right);
+    let (url, _) = serve_ranged(right.clone(), None).await;
+    for (part, leave, fits) in [
+        (0, 700_000, true),
+        (0, 700_001, false),
+        // What is there of it is not asked of the disk again.
+        (100_000, 800_000, true),
+        (100_000, 800_001, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(MODEL_FILE);
+        if part > 0 {
+            std::fs::write(dir.path().join(format!("{MODEL_FILE}.part")), &right[..part]).unwrap();
+        }
+        let done = download_leaving(leave, a_megabyte, &url, &sha, &dest, |_| {}).await;
+        match done {
+            Ok(_) => assert!(fits && std::fs::read(&dest).unwrap() == right, "{part} {leave}"),
+            Err(error) => {
+                assert!(!fits && error.is_disk_full(), "{part} {leave}: {error}");
+                assert!(entries(dir.path()).is_empty(), "{part} {leave}");
+                // Room again: the next call has it all.
+                download_leaving(0, a_megabyte, &url, &sha, &dest, |_| {}).await.unwrap();
+            }
+        }
+    }
+    // The server sends all of it again: the part it writes over is room too.
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    std::fs::write(dir.path().join(format!("{MODEL_FILE}.part")), &right[..100_000]).unwrap();
+    let url = serve_bytes(right.clone()).await;
+    download_leaving(800_000, a_megabyte, &url, &sha, &dest, |_| {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_disk_that_does_not_say_what_it_has_is_written_to() {
+    fn silent(_: &Path) -> std::io::Result<u64> {
+        Err(std::io::Error::other("no answer"))
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let right = model_bytes();
+    let url = serve_bytes(right.clone()).await;
+    download_leaving(u64::MAX / 2, silent, &url, &sha256_hex(&right), &dest, |_| {}).await.unwrap();
+}
+
+// --- a real small disk (Linux: ci.yml mounts one of 100 MB) ---
+
+/// An empty folder of the disk in `LINEA_SMALL_DISK`, and that disk's room.
+fn small_disk() -> (tempfile::TempDir, u64) {
+    let disk = PathBuf::from(std::env::var_os("LINEA_SMALL_DISK").expect("set LINEA_SMALL_DISK to a disk of 100 MB"));
+    let free = linea_proc::free_space(&disk).unwrap();
+    assert!((50_000_000..200_000_000).contains(&free), "{free}");
+    (tempfile::tempdir_in(&disk).unwrap(), free)
+}
+
+/// The room is back, but for what the file system keeps of its own.
+fn room_is_back(dir: &Path, before: u64) {
+    let free = linea_proc::free_space(dir).unwrap();
+    assert!(free + 1_000_000 > before, "{before} bytes before, {free} after");
+}
+
+#[tokio::test]
+#[ignore = "needs LINEA_SMALL_DISK, and asks for the real model"]
+async fn small_disk_the_real_model_is_not_downloaded() {
+    let (dir, free) = small_disk();
+    let error = ensure_model(dir.path(), |_| {}).await.unwrap_err();
+    println!("{error}");
+    assert!(matches!(error, AsrError::NoSpace { .. }), "{error}");
+    assert!(entries(&dir.path().join("models")).is_empty());
+    room_is_back(dir.path(), free);
+}
+
+#[tokio::test]
+#[ignore = "needs LINEA_SMALL_DISK"]
+async fn small_disk_that_fills_up_half_way_gets_its_room_back_and_the_next_call_works() {
+    use tokio::io::AsyncWriteExt;
+    let (dir, free) = small_disk();
+    let dest = dir.path().join(MODEL_FILE);
+    // A server that does not say how much it sends: only the disk can tell. It sends more than the disk holds.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/asset", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").await;
+        let zeros = vec![0u8; 1 << 20];
+        while socket.write_all(&zeros).await.is_ok() {}
+    });
+    let error = download_verified(&url, "never reached", &dest, |_| {}).await.unwrap_err();
+    assert!(matches!(&error, AsrError::Io(_)) && error.is_disk_full(), "{error}");
+    assert!(entries(dir.path()).is_empty());
+    room_is_back(dir.path(), free);
+    let right = model_bytes();
+    let url = serve_bytes(right.clone()).await;
+    download_leaving(0, linea_proc::free_space, &url, &sha256_hex(&right), &dest, |_| {}).await.unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), right);
+}
+
+#[test]
+#[ignore = "needs LINEA_SMALL_DISK"]
+fn small_disk_an_engine_that_does_not_fit_unpacked_is_a_full_disk_and_no_bad_archive() {
+    let (dir, _) = small_disk();
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    let mut header = tar::Header::new_gnu();
+    header.set_size(200 << 20);
+    header.set_mode(0o644);
+    header.set_cksum();
+    builder.append_data(&mut header, "crispasr/lib", std::io::Read::take(std::io::repeat(0), 200 << 20)).unwrap();
+    let archive = dir.path().join("crispasr.tar.gz");
+    std::fs::write(&archive, builder.into_inner().unwrap().finish().unwrap()).unwrap();
+    let error = unpack(&archive, &dir.path().join("unpacked")).unwrap_err();
+    assert!(error.is_disk_full(), "{error}");
 }
 
 #[tokio::test]
@@ -755,9 +926,6 @@ const FAKE_EXIT_ENV: &str = "LINEA_FAKE_CRISPASR_EXIT_AFTER";
 /// What the fake writes to stderr before it listens.
 #[cfg(unix)]
 const FAKE_LOG_ENV: &str = "LINEA_FAKE_CRISPASR_LOG";
-/// A line the fake writes to stderr right after its "listening on" line.
-#[cfg(unix)]
-const FAKE_TAIL_ENV: &str = "LINEA_FAKE_CRISPASR_TAIL";
 
 /// The fake does not go when it is asked to: only killed, 2 s later.
 #[cfg(unix)]
@@ -883,9 +1051,6 @@ fn fake_crispasr_server() {
     eprint!("{}", std::env::var(FAKE_LOG_ENV).unwrap_or_default());
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     eprintln!("crispasr-server: listening on 127.0.0.1:{port}");
-    if let Ok(tail) = std::env::var(FAKE_TAIL_ENV) {
-        eprintln!("{tail}");
-    }
     let (mut health, mut transcriptions) = (0, 0);
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
@@ -1062,24 +1227,59 @@ async fn a_server_that_exits_at_startup_is_an_error_with_its_log() {
     assert!(matches!(&error, AsrError::Start(text) if text.starts_with("it exited") && text.contains("cannot open model")), "{error}");
 }
 
+/// The fake with the log of a real card, started as the choice starts it.
+#[cfg(unix)]
+async fn proved(dir: &Path, env: &[(&str, &str)]) -> Proof {
+    let bin = fake_crispasr(dir, &[&[(FAKE_LOG_ENV, RX_6750_LOG)][..], env].concat());
+    crisp::prove(&bin, &dir.join(MODEL_FILE), crisp::HEALTH_WAIT).await.unwrap()
+}
+
 #[cfg(unix)]
 #[tokio::test]
-async fn the_probe_reads_the_startup_log_and_stops_the_build() {
+async fn the_proof_transcribes_with_the_build_and_stops_it() {
     let dir = tempfile::tempdir().unwrap();
-    let tail = "crispasr-server: a line after listening";
-    let bin = fake_crispasr(dir.path(), &[(FAKE_LOG_ENV, RX_6750_LOG), (FAKE_TAIL_ENV, tail)]);
-    // The probe stops at "listening on", not at the 90 s deadline nor at an exit (the fake never
-    // exits): the line the fake writes right after it is never read. No clock in the assertion,
-    // so a loaded machine cannot fail it; the timeout, past the 90 s, only stops a hang.
-    let model = dir.path().join(MODEL_FILE);
-    let probe = crisp::startup_log(&bin, &model, crisp::HEALTH_WAIT);
-    let log = tokio::time::timeout(crisp::HEALTH_WAIT + Duration::from_secs(30), probe).await.expect("the probe returns").unwrap();
-    assert!(log.contains("crispasr-server: listening on"), "{log}");
-    assert!(!log.contains(tail), "read past listening: {log}");
-    assert!(log.contains("ggml_vulkan: 0 = AMD Radeon RX 6750 XT"), "{log}");
-    assert_eq!(choose_backend(&log), Backend::Vulkan);
+    let proof = proved(dir.path(), &[]).await;
+    assert!(proof.works);
+    assert!(proof.log.contains("ggml_vulkan: 0 = AMD Radeon RX 6750 XT"), "{}", proof.log);
+    assert!(proof.log.contains("/v1/audio/transcriptions received"), "{}", proof.log);
+    assert_eq!(choose_backend(&proof), Backend::Vulkan);
     // Already stopped: the server started next would load the model beside it.
     assert!(reaped(server_pids(dir.path())[0]));
+}
+
+/// The card is listed, and its driver fails: as it loads the model, or at the first audio. It is the processor from then on.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_listed_card_that_does_not_work_means_the_cpu() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let at_audio = proved(dir.path(), &[(FAKE_DROP_ENV, "1")]).await;
+    assert!(at_audio.log.contains("listening on"), "{}", at_audio.log);
+    let bin = dir.path().join("crispasr");
+    std::fs::write(&bin, format!("#!/bin/sh\ncat >&2 <<'END'\n{RX_6750_LOG}ggml_vulkan: Device memory allocation of size 536870912 failed.\nEND\nexit 1\n")).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let at_load = crisp::prove(&bin, &dir.path().join(MODEL_FILE), crisp::HEALTH_WAIT).await.unwrap();
+    for proof in [at_audio, at_load] {
+        assert!(!proof.works && proof.log.contains("ggml_vulkan: 0 = AMD Radeon RX 6750 XT"), "{}", proof.log);
+        assert_eq!(choose_backend(&proof), Backend::Cpu);
+    }
+}
+
+/// The real builds and model, in `LINEA_E2E_RUNTIME_DIR`, on a machine with no card: Mesa's Vulkan runs on the processor. A build
+/// that works must pass the proof, or every card would be left out.
+#[tokio::test]
+#[ignore = "downloads the engine, and the model: ci.yml (sync-linux) runs it"]
+async fn the_real_engine_passes_the_proof() {
+    let cache = PathBuf::from(std::env::var_os("LINEA_E2E_RUNTIME_DIR").expect("set LINEA_E2E_RUNTIME_DIR"));
+    let model = ensure_model(&cache, |_| {}).await.unwrap();
+    for backend in [Backend::Cpu, Backend::Vulkan] {
+        let bin = ensure_crispasr(&cache, backend, None).await.unwrap();
+        let started = std::time::Instant::now();
+        let proof = crisp::prove(&bin, &model, crisp::HEALTH_WAIT).await.unwrap();
+        println!("{backend:?}: works {}, {} ms\n{}", proof.works, started.elapsed().as_millis(), proof.log);
+        assert!(proof.works, "{backend:?}");
+        assert_eq!(choose_backend(&proof), Backend::Cpu, "no card here");
+    }
 }
 
 /// A build that says one line and never listens; its pid goes to `dir/pids`.
@@ -1092,19 +1292,15 @@ fn stuck_crispasr(dir: &Path) -> PathBuf {
     bin
 }
 
+/// A start may take no longer than the probe: the server would not be ready either, in any song.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_probe_that_runs_out_of_time_is_stopped_and_not_remembered() {
+async fn a_probe_that_runs_out_of_time_is_stopped_and_means_the_cpu() {
     let dir = tempfile::tempdir().unwrap();
     let (bin, model) = (stuck_crispasr(dir.path()), dir.path().join(MODEL_FILE));
-    let probe = || async {
-        let log = crisp::startup_log(&bin, &model, Duration::from_millis(500)).await;
-        assert!(eventually(|| !server_pids(dir.path()).is_empty()).await, "it was started");
-        log
-    };
-    let error = load_or_choose(dir.path(), true, probe).await.unwrap_err();
-    assert!(matches!(&error, AsrError::Start(text) if text.contains("not ready")), "{error}");
-    assert!(!dir.path().join("backend.json").exists());
+    let probe = || crisp::prove(&bin, &model, Duration::from_secs(2));
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, probe).await.unwrap(), Backend::Cpu);
+    assert_eq!(saved_choice(dir.path())["backend"], "cpu");
     assert!(reaped(server_pids(dir.path())[0]), "the probe is left behind");
 }
 
@@ -1113,7 +1309,7 @@ async fn a_probe_that_runs_out_of_time_is_stopped_and_not_remembered() {
 async fn a_probe_no_one_waits_for_any_more_is_stopped() {
     let dir = tempfile::tempdir().unwrap();
     let (bin, model) = (stuck_crispasr(dir.path()), dir.path().join(MODEL_FILE));
-    let probe = tokio::spawn(async move { crisp::startup_log(&bin, &model, crisp::HEALTH_WAIT).await });
+    let probe = tokio::spawn(async move { crisp::prove(&bin, &model, crisp::HEALTH_WAIT).await });
     assert!(eventually(|| !server_pids(dir.path()).is_empty()).await, "it was started");
     probe.abort();
     let pid = server_pids(dir.path())[0];

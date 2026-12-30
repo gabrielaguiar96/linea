@@ -22,11 +22,12 @@
 
   async function ask(preferences) {
     const turn = ++asked;
-    const kept = await chrome.runtime.sendMessage({ type: "LINEA_PREFERENCES", preferences }).catch(() => null);
+    const answer = await chrome.runtime.sendMessage({ type: "LINEA_PREFERENCES", preferences }).catch(() => null);
     if (turn !== asked) return;
+    const kept = answer?.taken ? null : answer;
     attach.disabled = !kept;
     if (kept) attach.checked = kept.attachToVideo;
-    const told = say(kept ? "connected" : "notFound");
+    const told = say(kept ? "connected" : answer?.taken ? "portTaken" : "notFound");
     if (status.textContent !== told) status.textContent = told;
   }
 

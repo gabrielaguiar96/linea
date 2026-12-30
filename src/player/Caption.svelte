@@ -4,7 +4,9 @@
   import { wordMark } from "../lib/look";
   import InstrumentalDots from "../lib/InstrumentalDots.svelte";
   import type { LyricLine } from "../lib/instrumental";
-  import { WORD_TONE_COLORS, wordPieces } from "../lib/wordHighlight";
+  import { isJoined, whiteInk } from "../lib/joined";
+  import { lineLanguage } from "../lib/lyricLanguage";
+  import { WORD_TONE_ALPHAS, wordPieces } from "../lib/wordHighlight";
   import { CAPTION } from "./caption";
 
   /**
@@ -17,6 +19,7 @@
   let {
     line,
     next,
+    language,
     wordIndex,
     positionMs,
     endsAtMs,
@@ -31,6 +34,8 @@
   }: {
     line: LyricLine | null;
     next: LyricLine | null;
+    /** The lyrics', when it is known. */
+    language: string | null;
     wordIndex: number | null;
     /** The lyrics' own clock. */
     positionMs: number;
@@ -126,8 +131,8 @@
         {:else}
           {@const words = ink ? (line.words ?? []) : []}
           <!-- One line, with no space of its own at its ends: the text is measured. -->
-          <p dir="auto" use:fits={{ tells: ink, room }} style:line-height={CAPTION.line} style:font-weight={CAPTION.weight} data-caption={ink ? "current" : undefined} data-content={ink ? "" : undefined} data-contrast={ink && words.length === 0 ? "current" : undefined} data-stained
-            >{#if words.length > 0}{#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style:color={piece.tone === "upcoming" ? `rgba(255,255,255,${CAPTION.upcoming})` : WORD_TONE_COLORS.active} data-contrast={wordMark("current", piece.tone)} data-stained>{piece.text}</span>{/each}{:else}{line.text}{/if}</p
+          <p dir="auto" lang={lineLanguage(language, line.text)} use:fits={{ tells: ink, room }} style:line-height={CAPTION.line} style:font-weight={CAPTION.weight} data-caption={ink ? "current" : undefined} data-content={ink ? "" : undefined} data-contrast={ink && words.length === 0 ? "current" : undefined} data-stained
+            >{#if words.length > 0}{#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style={whiteInk(piece.text, piece.tone === "upcoming" ? CAPTION.upcoming : WORD_TONE_ALPHAS.active)} data-contrast={wordMark("current", piece.tone)} data-stained>{piece.text}</span>{/each}{:else}{line.text}{/if}</p
           >
         {/if}
       </div>
@@ -138,14 +143,15 @@
       <p
         class="next"
         dir="auto"
+        lang={lineLanguage(language, next.text)}
         in:comes
         use:cuts={{ text: next.text, room }}
         style:top="{CAPTION.gap}px"
         style:font-size="{CAPTION.nextPx}px"
         style:line-height={CAPTION.nextLine}
         style:font-weight={CAPTION.nextWeight}
-        style:color={ink ? `rgba(255,255,255,${CAPTION.nextAlpha})` : undefined}
-        style:opacity={nextAlpha < 1 ? nextAlpha : undefined}
+        style:color={ink && !isJoined(next.text) ? `rgba(255,255,255,${CAPTION.nextAlpha})` : undefined}
+        style:opacity={ink && isJoined(next.text) ? CAPTION.nextAlpha * nextAlpha : nextAlpha < 1 ? nextAlpha : undefined}
         data-caption={ink ? "next" : undefined}
         data-contrast={ink ? "inactive" : undefined}
         data-stained
@@ -200,7 +206,7 @@
     text-wrap: balance;
   }
   span {
-    transition: color 120ms linear;
+    transition: color 120ms linear, opacity 120ms linear;
   }
   .next {
     position: absolute;
