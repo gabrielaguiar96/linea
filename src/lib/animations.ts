@@ -23,3 +23,11 @@ export function letGoOnLeaving(element: Element): () => void {
   };
   return () => made.splice(0).forEach(letGo);
 }
+
+/** Svelte's `fade`, for an element whose own `style:opacity` changes as it goes. That one reads the opacity once, and Svelte keeps
+ *  what it was told for as long as the element is there: left, come back midway and left again, it was seen anew at the opacity of
+ *  the first time, over what had come in its place. This one goes by what is seen of it as it starts. */
+export const fadeAsSeen = (element: Element, { duration }: { duration: number }) => ({
+  duration,
+  css: (t: number) => `opacity:${t * Number((element as HTMLElement).style.opacity || 1)}`,
+});

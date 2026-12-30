@@ -19,7 +19,7 @@
   import { PAGE_FAILURES, UNPLAYABLE_REASONS, againKey, queueLead, shownText } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
   import { through } from "../player/through.svelte";
-  import { letGoOnLeaving } from "./animations";
+  import { fadeAsSeen, letGoOnLeaving } from "./animations";
   import { artworkFor } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
   import CaptionButton from "./CaptionButton.svelte";
@@ -660,7 +660,7 @@
    *  the clip and the list's too: that one is drawn as wide as this one for as long as both are seen. */
   const stretch = $derived.by(() => {
     if (flight !== null && at.bar === 0 && listShown && captionEm > 0 && firstRow?.whole && firstRowEm > 0)
-      return { list: 1, bar: 1, clip: 1 + (firstRowEm / captionEm - 1) * Math.min(1, Math.max(0, (1 - at.caption) / 0.1)) };
+      return { list: 1, bar: 1, clip: 1 + (firstRowEm / captionEm - 1) * Math.min(1, Math.max(0, (1 - at.caption) / 0.025)) };
     const own = captionRow ? captionEm : firstRow?.whole ? firstRowEm : 0;
     if (flight === null || own === 0 || !cut?.em) return { list: 1, bar: 1, clip: 1 };
     const em = own + (cut.em - own) * (at.bar ?? 0);
@@ -799,7 +799,7 @@
   {/if}
   {#if panelOver && placed.caption !== null && !page.ad && adRoom === null}<div class="shade" style="top:0;bottom:0;background:rgba(0,0,0,{IMMERSIVE.panel})" transition:fade={{ duration: 200 }} {@attach letGoOnLeaving} data-clip-shade="panel"></div>{/if}
   {#if captionShown}
-    <div class="caption-place" style:opacity={captionAlpha} in:fade={{ duration: flight === null ? 200 : 0 }} out:fade={{ duration: 140 }} {@attach letGoOnLeaving}>
+    <div class="caption-place" style:opacity={captionAlpha} in:fadeAsSeen={{ duration: flight === null ? 200 : 0 }} out:fadeAsSeen={{ duration: 140 }} {@attach letGoOnLeaving}>
       <Caption
         line={currentLine}
         next={captionNext}
@@ -841,7 +841,7 @@
       style:visibility={listOpacity === 0 ? "hidden" : undefined}
       style:mask-image={melted}
       style:-webkit-mask-image={melted}
-      transition:fade={soft()} {@attach letGoOnLeaving}
+      transition:fadeAsSeen={soft()} {@attach letGoOnLeaving}
       role={clip ? "tabpanel" : undefined}
       data-tauri-drag-region={(clip && !column) || panelOpen ? undefined : ""}
     >

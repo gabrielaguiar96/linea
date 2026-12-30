@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { letGo, letGoOnLeaving } from "./animations";
+import { fadeAsSeen, letGo, letGoOnLeaving } from "./animations";
 
 type Made = { effect: object | null; onfinish: (() => void) | null; cancelled: boolean };
 const animation = () => {
@@ -78,4 +78,14 @@ describe("the interface's animations", () => {
       if (!path.endsWith(".test.ts") && /\.getAnimations\(/.test(await Bun.file(path).text())) taken.push(path);
     expect(taken).toEqual([]);
   });
+});
+
+test("a_fade_goes_by_the_opacity_its_element_has_as_it_starts_and_not_by_the_first_one", () => {
+  const element = { style: { opacity: "0.8" } } as unknown as Element;
+  const { css } = fadeAsSeen(element, { duration: 140 });
+  expect([css(1), css(0.5), css(0)]).toEqual(["opacity:0.8", "opacity:0.4", "opacity:0"]);
+  (element as HTMLElement).style.opacity = "0";
+  expect(css(1)).toBe("opacity:0");
+  (element as HTMLElement).style.opacity = "";
+  expect(css(1)).toBe("opacity:1");
 });
