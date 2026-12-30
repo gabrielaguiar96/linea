@@ -45,6 +45,7 @@
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { currentWordIndex } from "./lib/wordHighlight";
   import { type BeforeAd, windowForAd } from "./player/adWindow";
+  import { through } from "./player/through.svelte";
   import { near } from "./player/fit";
   import type { AdRoom } from "./player/immersive";
   import { PANEL_RADIUS, isOver } from "./player/layers";
@@ -1301,6 +1302,7 @@
       hidden = document.hidden;
     };
     const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<SignIn>("linea://music-sign-in", (event) => (signIn = event.payload));
+    const stopThrough = fixture ? Promise.resolve(() => {}) : through.follow();
     const stopStrip = fixture ? Promise.resolve(() => {}) : listen<boolean>("linea://strip", (event) => onStrip(event.payload));
     if (!fixture) void stopStrip.then(() => (hears = true));
     window.addEventListener("resize", onResize);
@@ -1315,6 +1317,7 @@
       void stop.then((unlisten) => unlisten());
       void stopSignIn.then((unlisten) => unlisten());
       void stopStrip.then((unlisten) => unlisten());
+      void stopThrough.then((unlisten) => unlisten());
     };
   });
 </script>

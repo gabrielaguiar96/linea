@@ -4,7 +4,7 @@ use linea_core::playback::now_ms;
 use linea_core::player::{PlayerState, QueueOp};
 use linea_core::youtube::home::HomeItem;
 use linea_core::youtube::{SearchResult, Searcher};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use super::window;
 use crate::app_state::AppContext;
@@ -159,5 +159,22 @@ pub fn player_video_seen(context: State<'_, AppContext>) -> bool {
 pub fn player_place(context: State<'_, AppContext>, kept: Option<Kept>) {
     if let Some(engine) = &context.engine {
         engine.place(kept);
+    }
+}
+
+/// Answers once the page is where `player_place` last told it to be.
+#[tauri::command]
+pub async fn player_placed(app: AppHandle) {
+    let engine = app.state::<AppContext>().engine.clone();
+    if let Some(engine) = engine {
+        engine.settled().await;
+    }
+}
+
+/// The page of `main` has painted its background over the clip's place, as `linea://video-through` number `turn` told it to.
+#[tauri::command]
+pub fn player_covered(context: State<'_, AppContext>, turn: u64) {
+    if let Some(engine) = &context.engine {
+        engine.covered(turn);
     }
 }

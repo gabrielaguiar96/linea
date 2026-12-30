@@ -94,6 +94,10 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["window", "--at", "right"])).toThrow();
   });
 
+  test("window --under asks whose a point of the window is", () => {
+    expect(buildRequest(["window", "--under", "400,20"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { under: { x: 400, y: 20 } } });
+    expect(() => buildRequest(["window", "--under", "top"])).toThrow();
+  });
   test("window --hide goes through the close button's path, and --show through the tray's", () => {
     expect(buildRequest(["window", "--hide"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { hide: true } });
     expect(buildRequest(["window", "--show"]).body).toEqual({ hide: false });

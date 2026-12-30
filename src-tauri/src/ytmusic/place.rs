@@ -1,5 +1,5 @@
-//! When the page may be seen, and where. It is a webview over all of Linea's screen, so it is out of sight
-//! wherever it has nothing to show, and never seen as YouTube Music draws it.
+//! When the page may be seen, where, and who is over whom there. It is a webview of the window beside Linea's own page, out of
+//! sight wherever it has nothing to show, and never seen as YouTube Music draws it.
 use serde::Deserialize;
 
 use super::reading::Snapshot;
@@ -19,6 +19,8 @@ pub struct Kept {
     pub rect: Rect,
     /// The song's clip goes there. `false`: only an ad does, where the screen has the cover or the lyrics.
     pub clip: bool,
+    /// Linea has controls over the clip there (`isOver` in `src/player/layers.ts`), and no room made for an ad.
+    pub over: bool,
     /// Its corners' radii, from the top left one and clockwise: the window's own where the place reaches them
     /// (`src/player/layers.ts`).
     pub corners: [u32; 4],
@@ -42,6 +44,12 @@ pub fn place(kept: Option<Kept>, scale: f64, load_id: u64, page: &Snapshot) -> O
     } else {
         None
     }
+}
+
+/// Whether Linea's own page goes over the video where the two are seen together. One rule: over is whoever takes the presses
+/// there. Linea, with its controls over the clip; the video's page in all the rest, and in an ad always, over which nothing ever is.
+pub fn is_under(kept: Option<Kept>, page: &Snapshot) -> bool {
+    kept.is_some_and(|kept| kept.over && kept.clip) && page.song.as_ref().is_some_and(|song| !song.ad)
 }
 
 /// Only when nothing but the video shows. An ad, wherever a screen keeps a place, and every one that has room does: nothing
@@ -70,8 +78,8 @@ mod tests {
     use super::*;
 
     const RECT: Rect = Rect { x: 20.0, y: 50.0, width: 432.0, height: 243.0 };
-    const CLIP: Kept = Kept { rect: RECT, clip: true, corners: [10; 4] };
-    const COVER: Kept = Kept { rect: RECT, clip: false, corners: [10; 4] };
+    const CLIP: Kept = Kept { rect: RECT, clip: true, over: false, corners: [10; 4] };
+    const COVER: Kept = Kept { rect: RECT, clip: false, over: false, corners: [10; 4] };
 
     /// The page with load 7 drawn, its video isolated, and `change` made to it.
     fn page(change: impl FnOnce(&mut Snapshot, &mut Song)) -> Snapshot {
@@ -113,6 +121,21 @@ mod tests {
         assert_eq!(place(Some(COVER), 1.0, 7, &ad), place(Some(CLIP), 1.0, 7, &ad), "over the cover and the lyrics too");
         assert_eq!(place(Some(COVER), 1.0, 7, &snapshot()), None, "where the song's own clip never is");
         assert!(!is_seen(&page(|page, song| (song.ad, page.only) = (true, false))), "but never the page around it");
+    }
+
+    #[test]
+    fn linea_is_over_the_clip_only_with_controls_there_and_never_over_an_ad() {
+        let over = |kept: Kept, page: &Snapshot| is_under(Some(Kept { over: true, ..kept }), page);
+        assert!(over(CLIP, &snapshot()));
+        assert!(!is_under(Some(CLIP), &snapshot()), "nothing of Linea is over it: the presses are the page's");
+        assert!(!over(COVER, &snapshot()), "no clip goes there");
+        assert!(!is_under(None, &snapshot()));
+        for clip in [Some(true), Some(false), None] {
+            for frame in [true, false] {
+                assert!(!over(CLIP, &page(|_, song| (song.ad, song.clip, song.frame) = (true, clip, frame))), "clip: {clip:?}, frame: {frame}");
+            }
+        }
+        assert!(!over(CLIP, &Snapshot { song: None, ..snapshot() }));
     }
 
     #[test]

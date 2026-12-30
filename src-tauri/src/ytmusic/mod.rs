@@ -10,6 +10,7 @@ pub mod home;
 pub mod native;
 #[cfg(target_os = "linux")]
 mod output;
+pub mod order;
 mod pairs;
 mod place;
 pub mod process;
@@ -26,12 +27,12 @@ use linea_sync::page::{PagePart, PARTS};
 use serde_json::Value;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, Position, Size, Webview, WebviewBuilder, WebviewUrl};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::app_state::AppContext;
 use crate::player::window::Links;
 use audio::{Audio, Heard, Say};
-use driver::{Driver, Effect, Event, Now, LOOK_MS, READ_MS};
+use driver::{Driver, Effect, Event, Now, Top, LOOK_MS, READ_MS};
 use place::Bounds;
 pub use place::{Kept, Rect};
 pub use storage::Storage;
@@ -45,6 +46,11 @@ const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.j
 const LABEL: &str = "youtube-music-";
 /// Whether the page is over Linea's screen, showing the video: a `bool`, only to `main`, at every change.
 pub const SEEN_EVENT: &str = "linea://video-seen";
+/// Whether Linea's page is over the clip, and has its background open there ([`Through`]).
+const THROUGH_EVENT: &str = "linea://video-through";
+/// Linea's page paints its background in two of its frames, and says so. A window that nobody sees draws none, and the music never waits
+/// for one.
+const PAINTS: Duration = Duration::from_millis(250);
 /// The video's corners: `VIDEO_RADIUS` of `src/player/layout.ts`.
 const RADIUS: u32 = 10;
 /// The first size of the window with the clip (`PLAYER_DEFAULT_SIZE` in src/player/layout.ts), in its page's pixels.
@@ -81,11 +87,20 @@ pub struct Site {
     pub storage: Storage,
 }
 
+/// What [`THROUGH_EVENT`] says. Closed, the page answers with its number (`player_covered`) once the background is painted.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+struct Through {
+    open: bool,
+    turn: u64,
+}
+
 /// The page's one owner. It is dropped by nobody: it lives as long as the app.
 #[derive(Clone)]
 pub struct Engine {
     orders: mpsc::UnboundedSender<Order>,
     video_seen: Arc<AtomicBool>,
+    /// The last [`Through`] that Linea's page said it has painted.
+    covered: Arc<watch::Sender<u64>>,
     /// The document that is there gave its Home: another ask for it is for a newer one, and what comes after it can be asked for.
     gave_home: Arc<AtomicBool>,
 }
@@ -97,6 +112,8 @@ enum Order {
     /// The account's things go, with the page closed and nothing else done meanwhile (`account::music_sign_out`).
     SignOut,
     Event(Event),
+    /// Who sent it is told once all that was sent before it is done ([`Engine::settled`]).
+    Settled(oneshot::Sender<()>),
     /// Somebody waits for the page itself (`Engine::up`): whether somebody is signed in to it. Dropped, the page closed.
     Wait(oneshot::Sender<bool>),
     /// Of the page's webview `n`: of one that is gone it says nothing.
@@ -112,8 +129,8 @@ impl Engine {
     /// Nothing opens yet: the page comes when the player waits for it (`Wants::awaits`).
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
-        let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] corners: Arc::new([const { std::sync::atomic::AtomicU32::new(RADIUS) }; 4]), #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, cfg!(not(target_os = "linux")), first_place(crate::settings::get_settings().last_player_size)), site };
+        let engine = Engine { orders, video_seen: Arc::default(), covered: Arc::default(), gave_home: Arc::default() };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, through: 0, times: Times::default(), size: PhysicalSize::default(), scale: 1.0, #[cfg(target_os = "linux")] corners: Arc::new([const { std::sync::atomic::AtomicU32::new(RADIUS) }; 4]), #[cfg(target_os = "linux")] output: output::Output::start({ let engine = engine.clone(); move |event| engine.event(event) }), audio: Audio::default(), sheet: account::Sheet::default(), waiting: Vec::new(), driver: Driver::new(&site.origin, cfg!(not(target_os = "linux")), first_place(crate::settings::get_settings().last_player_size)), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -131,6 +148,19 @@ impl Engine {
     /// Where Linea's screen keeps the page now; `None` puts it out of sight, playing.
     pub fn place(&self, kept: Option<Kept>) {
         self.event(Event::Place(kept));
+    }
+
+    /// Once the page is where it was last told to be, or half a second later: a form never waits longer for it.
+    pub async fn settled(&self) {
+        let (tx, done) = oneshot::channel();
+        if self.orders.send(Order::Settled(tx)).is_ok() {
+            let _ = tokio::time::timeout(2 * PAINTS, done).await;
+        }
+    }
+
+    /// Linea's page has painted its background over the clip's place, for the [`Through`] of this number.
+    pub fn covered(&self, turn: u64) {
+        self.covered.send_replace(turn);
     }
 
     /// A song is about to be asked for: the page opens now, if it is not there.
@@ -232,6 +262,8 @@ struct Worker {
     page: Option<Webview>,
     /// How many there have been: the number of the one there now.
     pages: u64,
+    /// How many times Linea's background was opened over the clip, or closed.
+    through: u64,
     times: Times,
     /// The page's, out of sight ([`Effect::Stays`]).
     size: PhysicalSize<u32>,
@@ -300,6 +332,10 @@ impl Worker {
                 order = inbox.recv() => match order {
                     Some(Order::Event(event)) => event,
                     Some(Order::SignOut) => Event::Leaves,
+                    Some(Order::Settled(who)) => {
+                        let _ = who.send(()); // who no longer waits is not told
+                        continue;
+                    }
                     Some(Order::Wait(who)) => {
                         self.waiting.push(who);
                         Event::Prepare
@@ -368,7 +404,11 @@ impl Worker {
             let (ticked, leaves) = (event == Event::Tick, event == Event::Leaves);
             for effect in self.driver.on(event, now) {
                 self.times.effect(&effect);
-                self.act(effect, &context);
+                if effect == Effect::Cover {
+                    self.covers().await;
+                } else {
+                    self.act(effect, &context);
+                }
             }
             #[cfg(target_os = "linux")]
             self.output.sounds(self.driver.to_sound(now));
@@ -407,8 +447,36 @@ impl Worker {
         }
     }
 
+    /// Linea's background is told to open over the clip, or to close: the number of that.
+    fn says_through(&mut self, open: bool) -> u64 {
+        self.through += 1;
+        let _ = self.app.emit_to("main", THROUGH_EVENT, Through { open, turn: self.through });
+        self.through
+    }
+
+    /// [`Effect::Cover`].
+    async fn covers(&mut self) {
+        let turn = self.says_through(false);
+        let mut covered = self.engine.covered.subscribe();
+        if tokio::time::timeout(PAINTS, covered.wait_for(|last| *last >= turn)).await.is_err() {
+            tracing::info!("Linea's page did not say that its background is painted");
+        }
+    }
+
     fn act(&mut self, effect: Effect, context: &AppContext) {
         match effect {
+            Effect::Top(top) => {
+                let webview = match top {
+                    Top::Linea => self.app.get_webview("main"),
+                    Top::Page => self.page.clone(),
+                };
+                if let Some(Err(error)) = webview.map(|webview| order::raise(&webview)) {
+                    tracing::warn!(%error, ?top, "the page and Linea's stay in the order they had");
+                }
+            }
+            Effect::Through => drop(self.says_through(true)),
+            // The worker's own loop waits for it.
+            Effect::Cover => {}
             Effect::Open => {
                 self.engine.gave_home.store(false, Ordering::SeqCst);
                 context.player.asks_anew();
@@ -553,8 +621,9 @@ impl Worker {
         process::watch(&page, move || drop(engine.orders.send(Order::Of(number, Event::Ended))))?;
         #[cfg(not(target_os = "macos"))]
         self.app.state::<Links>().watch(&page);
+        // It was born over the others, and over the window's border too.
         #[cfg(windows)]
-        crate::pointer::border::above(&page)?;
+        order::raise(&page)?;
         #[cfg(target_os = "linux")]
         {
             page.with_webview(|page| crate::pointer::border::lets_drag(&page.inner()))?;

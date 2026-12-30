@@ -9,7 +9,7 @@
   import { CAPTION } from "../player/caption";
   import { CLIP_COLUMN } from "../player/columnClip";
   import { type AdRoom, FOOT_SHADE, IMMERSIVE, TOP_SHADE } from "../player/immersive";
-  import { FRONT, cornersAt, isOver } from "../player/layers";
+  import { FRONT, cornersAt, holeAt, isOver } from "../player/layers";
   import PlayerChrome from "../player/PlayerChrome.svelte";
   import PlayerFrame from "../player/PlayerFrame.svelte";
   import PlayerLyrics from "../player/PlayerLyrics.svelte";
@@ -18,6 +18,7 @@
   import { PagePlace } from "../player/pagePlace.svelte";
   import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead, shownText } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
+  import { through } from "../player/through.svelte";
   import { artworkFor } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
   import CaptionButton from "./CaptionButton.svelte";
@@ -65,6 +66,7 @@
    *   has no room for one, says there is one, as the artist's line does everywhere.
    * - In one column the clip is from edge to edge, and what the column has is over it or melts into its foot: the lyrics are
    *   on it, two lines of their own (`Caption`), or under it. In two columns nothing is over the video.
+   *   What plays is under this page there, which is open in the clip's place (`open`, `player/through.svelte.ts`).
    * - Nothing is ever over an ad, from its first frame on: the clip is in front of all the rest (`player/layers.ts`), stays
    *   where it is on the screen, and what was over it leaves from behind it, up and down, as the window makes room
    *   (`adRoom`).
@@ -406,14 +408,14 @@
     const covers = clip || page.ad;
     leave();
     flushSync();
-    if (covers) await page.sent;
+    if (covers) await page.settled();
   }
   /** The content's own size now, which is not the window's on the way. */
   export const content = () => ({ width: at.w, height: at.h });
   /** Once the page is where the screen's last change put it. */
   export function placedPage(): Promise<unknown> {
     flushSync();
-    return page.sent;
+    return page.settled();
   }
 
   let frame = 0;
@@ -516,8 +518,10 @@
   const front = $derived(isOver(surface) && (page.ad || adRoom !== null || aside !== null));
   $effect(() => {
     const rect = aside !== null ? { x: at.coverX, y: at.coverY + lowered, width: at.coverW, height: at.coverH } : still && flight === null && !(clip && leaving) ? placed.ad : null;
-    page.keep(rect && { rect, clip, corners: cornersAt(rect, { width: size.width, height: aside?.grown ? Infinity : size.height }, placed.at.adR, panelRadius) });
+    page.keep(rect && { rect, clip, over: isOver(surface) && !front, corners: cornersAt(rect, { width: size.width, height: aside?.grown ? Infinity : size.height }, placed.at.adR, panelRadius) });
   });
+  /** The page that plays is under this one, which shows it: nothing of the window's own is painted in the clip's place but what goes over it. */
+  const open = $derived(through.open && isOver(surface) && !front && flight === null);
   /** The clip hides them: beside it, in the room the window made for the ad, they are there all along. */
   const hides = $derived(isOver(surface) && (aside !== null || (page.ad && adRoom === null)));
   /** What the ad hid comes back over the clip in a moment, and not at once. */
@@ -533,6 +537,8 @@
     return () => clearTimeout(timer);
   });
   const RETURNS_MS = 200;
+  /** Never 0: WebKit throws away what it drew of it, and the first frame it is back in has holes (measured on macOS). */
+  const UNSEEN = 0.002;
   onDestroy(() => page.destroy());
   /** The ad's place is drawn, under the page and on the way to the next form. */
   const adShown = $derived(page.ad && (flight !== null || (!clip && placed.ad !== null)));
@@ -638,6 +644,7 @@
   style:height={flight === null ? undefined : px(at.h)}
   data-floors={shown === "column" ? "sharp" : "blurred"}
   data-form-moving={flight === null ? undefined : ""}
+  data-clip-through={open ? "" : undefined}
   data-player-layout={placed.player?.mode}
   data-player-size="{size.width}x{size.height}"
   data-player-status={clip ? status.status : undefined}
@@ -647,7 +654,7 @@
   data-tauri-drag-region={drag}
 >
   <!-- The window's one background, behind everything, laid out for the size it goes to and stretched on the way. -->
-  <div class="playing__behind" style="width:{size.width}px;height:{size.height}px;{flight === null ? '' : `transform:scale(${at.w / Math.max(1, size.width)}, ${at.h / Math.max(1, size.height)})`}">
+  <div class="playing__behind" style="width:{size.width}px;height:{size.height}px;{flight === null ? '' : `transform:scale(${at.w / Math.max(1, size.width)}, ${at.h / Math.max(1, size.height)})`}" style:clip-path={open ? holeAt({ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }, size) : undefined}>
     <Backdrop src={behind} aspect={cover !== null ? "square" : "16:9"} look={looksSharp ? "sharp" : "blurred"} bind:cellsRead={behindRead} />
   </div>
 
@@ -681,7 +688,7 @@
     {#if placed.player}
       <div class="yt__strip" style={boxOf(placed.player.strip.x, placed.player.strip.y, placed.player.strip.width, placed.player.strip.height)} data-strip-shape={placed.player.stripShape} data-tauri-drag-region></div>
     {/if}
-    <div class="clip" style:z-index={front ? FRONT : undefined} style:opacity={flight === null ? undefined : Math.min(1, Math.max(0, at.clip))}>
+    <div class="clip" style:z-index={front ? FRONT : undefined} style:opacity={open ? UNSEEN : flight === null ? undefined : Math.min(1, Math.max(0, at.clip))}>
       <PlayerFrame radius={Math.max(0, at.coverR)} shadow={at.shadow > 0.001 ? `0 ${at.shadowY}px ${Math.max(0, at.shadowBlur)}px rgba(0,0,0,${at.shadow})` : undefined} rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} still={still && flight === null} placeholder={fixture} thumbnail={clipStill ?? thumbnail} fills={clipStill !== null} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
     </div>
   {/if}

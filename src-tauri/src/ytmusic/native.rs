@@ -75,12 +75,12 @@ unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, 
 pub type Corners = Arc<[AtomicU32; 4]>;
 
 /// WebKitGTK clears a transparent webview's place before it draws: the desktop would show there, not the webview under
-/// it. So it draws on a surface of its own, painted over what is there (a cairo group is not enough: accelerated, it draws
+/// it, whichever of the two that is. So it draws on a surface of its own, painted over what is there (a cairo group is not enough: accelerated, it draws
 /// that one 50 px off). `corners` rounds them, from the top left one and clockwise: a CSS `clip-path` stops an accelerated video.
 ///
 /// The surface is the processor's: an accelerated webview brings its whole picture back from the graphics card for it, at
-/// every frame. Linea's own page is that one, and it is only drawn so while another webview is over it ([`is_under`]), and
-/// while its size changes ([`Settled`]).
+/// every frame. Linea's own page is that one, and it is only drawn so while another webview has a place in common with it, over it
+/// or under it ([`shares`]), and while its size changes ([`Settled`]).
 pub fn draw_apart(webview: &Webview, corners: Corners) -> tauri::Result<()> {
     webview.with_webview(move |webview| {
         let settled = Rc::new(Cell::new(None));
@@ -93,7 +93,7 @@ pub fn draw_apart(webview: &Webview, corners: Corners) -> tauri::Result<()> {
             let now = Settled::next(settled.get(), (view.allocated_width(), view.allocated_height()), Instant::now());
             settled.set(Some(now));
             let changes = now.changes(Instant::now());
-            if is_bottom(view) && !changes && !is_under(view) {
+            if is_linea(view) && !changes && !shares(view) {
                 return Propagation::Proceed;
             }
             let height = if changes { now.tallest } else { view.allocated_height() };
@@ -101,6 +101,32 @@ pub fn draw_apart(webview: &Webview, corners: Corners) -> tauri::Result<()> {
             if draw(view, context, radii, height).is_ok() { Propagation::Stop } else { Propagation::Proceed }
         });
         webview.inner().queue_draw();
+    })
+}
+
+/// The window's webviews are drawn from the lowest up, by the order of their own windows, which is what `order::raise` changes and the
+/// pointer goes by. GTK draws a container's children in the order they were put there, whatever their windows' (measured: the
+/// pointer was Linea's, and the video hid its controls). Once, for the container `linea` is in.
+pub fn draws_in_order(linea: &Webview) -> tauri::Result<()> {
+    linea.with_webview(|webview| {
+        let Some(container) = webview.inner().parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()) else {
+            return tracing::warn!("the window's webviews have no container: the video would hide what is over it");
+        };
+        container.connect_draw(|container, context| {
+            let children = container.children();
+            let own = |child: &gtk::Widget| child.window().filter(|_| child.has_window());
+            let Some(parent) = children.iter().find_map(own).and_then(|own| own.parent()) else { return Propagation::Proceed };
+            // `gdk_window_get_children`: from the top one down.
+            let order = parent.children();
+            let place = |child: &gtk::Widget| own(child).and_then(|own| order.iter().position(|one| one == &own));
+            let mut children: Vec<_> = children.into_iter().map(|child| (place(&child), child)).collect();
+            // One with no window of its own is part of the container's, under them all.
+            children.sort_by_key(|(place, _)| std::cmp::Reverse(place.unwrap_or(usize::MAX)));
+            for (_, child) in &children {
+                container.propagate_draw(child, context);
+            }
+            Propagation::Stop
+        });
     })
 }
 
@@ -134,13 +160,13 @@ impl Settled {
     }
 }
 
-/// Linea's own page: the first webview of its window, with the others put over it.
-fn is_bottom(view: &webkit2gtk::WebView) -> bool {
+/// Linea's own page: the first webview its window had.
+fn is_linea(view: &webkit2gtk::WebView) -> bool {
     view.parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()).and_then(|parent| parent.children().into_iter().next()).is_some_and(|first| &first == view.upcast_ref::<gtk::Widget>())
 }
 
-/// Whether another webview is seen over `view`, by where GTK has them as it draws: one out of the window is not.
-fn is_under(view: &webkit2gtk::WebView) -> bool {
+/// Whether another webview is seen where `view` is, by where GTK has them as it draws: one out of the window is not.
+fn shares(view: &webkit2gtk::WebView) -> bool {
     let Some(parent) = view.parent().and_then(|parent| parent.downcast::<gtk::Container>().ok()) else { return false };
     let here = view.allocation();
     parent.children().iter().any(|other| other != view.upcast_ref::<gtk::Widget>() && other.is_mapped() && here.intersect(&other.allocation()).is_some())
