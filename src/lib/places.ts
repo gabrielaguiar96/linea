@@ -1,7 +1,9 @@
 // Where every piece of the playing window is, in each of its forms: one table, one number per measure, and the forms'
 // spring takes each number from one form's to the next one's (`morph.ts`). The pieces are the same in all of them
 // (`Playing.svelte`): the cover, the title, the artist, the progress, the transport and the lyrics. The sums are each
-// screen's own (`columnLayout`, `wideLayout`, `playerLayout`, `dockProgressRect`).
+// screen's own (`columnLayout`, `wideLayout`, `playerLayout`, `dockProgressRect`). Linea's Home is one of the places they go
+// to and come from: the song's bar at its foot, which Home draws by itself once they are there.
+import { HOME, SONG, WORDS, adBox, songBar } from "../home/home";
 import { CAPTION } from "../player/caption";
 import { columnClip } from "../player/columnClip";
 import { type AdRoom, IMMERSIVE, immersiveClip } from "../player/immersive";
@@ -14,12 +16,13 @@ import type { Surface } from "./surface";
 import { SYNC_PILL_BAND } from "./syncPill";
 
 /** The surfaces drawn with the same pieces; nothing playing and no lyrics are screens of their own. */
-export type PlayingSurface = Extract<Surface, "column" | "wide" | "immersive" | "clipColumn" | "youtube" | "bar">;
+export type PlayingSurface = Extract<Surface, "column" | "wide" | "immersive" | "clipColumn" | "youtube" | "bar" | "home">;
 const PLAYING: readonly Surface[] = ["column", "wide", "immersive", "clipColumn", "youtube", "bar"] satisfies PlayingSurface[];
-export const isPlaying = (surface: Surface): surface is PlayingSurface => PLAYING.includes(surface);
+/** Home is a screen of its own too, but for the way there and back. */
+export const isPlaying = (surface: Surface): surface is Exclude<PlayingSurface, "home"> => PLAYING.includes(surface);
 
 /** What is drawn: a wide window with no room for its cover draws the column. */
-export type Shown = "column" | "wide" | "clip" | "bar";
+export type Shown = "column" | "wide" | "clip" | "bar" | "home";
 
 /** How a tall form lays its lyrics out, before the way there scales them. */
 export interface LyricsLay {
@@ -42,7 +45,7 @@ export type ClipSides = Pick<PlayerLayout, "video" | "strip" | "stripShape" | "b
 export interface Placed {
   shown: Shown;
   at: Measures;
-  /** The lyrics' list; `null` in the bar and with the lyrics on the clip, which have lines of their own. */
+  /** The lyrics' list; `null` in the bar and with the lyrics on the clip, which have lines of their own, and at Home. */
   lyrics: LyricsLay | null;
   /** The two lines on the clip, in the list's place: where the current one ends. */
   caption: { base: number } | null;
@@ -104,6 +107,8 @@ export interface Asked {
   rate: boolean;
   /** The queue's button is there: not in the first opening. */
   queue: boolean;
+  /** Home has the song's bar: not while what the window has was left paused before Linea opened. */
+  homeSong?: boolean;
 }
 
 /** The bar's line and the one under it: their line boxes and the gap between them. */
@@ -118,6 +123,7 @@ const cover = (x: number, y: number, width: number, height: number, radius: numb
   coverW: width,
   coverH: height,
   coverR: radius,
+  coverA: 1,
   shadowY: shadow[0],
   shadowBlur: shadow[1],
   shadow: shadow[2],
@@ -231,7 +237,7 @@ export function columnAd(room: Rect, marginX: number, panel: boolean): { ad: Rec
  *  button, and how far down an ad puts the video. */
 const PLAIN: Measures = { topShade: 0, footShade: 0, melt: 0, caption: 0, captionButton: 0, up: 0 };
 /** Whole measures a tall form shares: the bar's line is nowhere, and everything of the window is there. */
-const TALL: Measures = { ...PLAIN, bar: 0, title: 1, progress: 1, times: 1, transport: 1 };
+const TALL: Measures = { ...PLAIN, bar: 0, home: 0, title: 1, progress: 1, times: 1, transport: 1 };
 
 function lyricsAt(room: Rect, lay: LyricsLay, pillTop: number): Measures {
   const text = room.x + lay.padX;
@@ -556,6 +562,7 @@ function barPlaces(asked: Asked): Placed {
       h: height,
       ...PLAIN,
       bar: 1,
+      home: 0,
       ...cover(DOCK.padX, top + (strip - DOCK.cover) / 2, DOCK.cover, DOCK.cover, DOCK.coverRadius, [1, 8, 0.3]),
       sheet: 0,
       clip: 0,
@@ -608,8 +615,65 @@ function barPlaces(asked: Asked): Placed {
   };
 }
 
+/** The song's bar at Home's foot (`Home.svelte`). The lyrics have no place there: they go where they are, in a window as big. */
+function homePlaces(asked: Asked): Placed {
+  const { width, height } = asked;
+  const under = widePlaces(asked) ?? columnPlaces(asked);
+  const there = asked.homeSong ? 1 : 0;
+  const bar = songBar(width);
+  const { play, skip } = TRANSPORT.compact;
+  const { title, detail } = WORDS.regular;
+  const middle = height - (HOME.bar - SONG.inset) / 2;
+  const controls = transportWidth(play, skip, bar.between);
+  const speakerX = width - bar.right - controls - bar.gap;
+  const x = bar.left + SONG.cover + SONG.apart;
+  const textW = Math.max(0, (asked.volume ? speakerX - ENDS.ink * ENDS.row - bar.gap : speakerX) - x);
+  const top = middle - (title.line + (asked.hasDetail ? detail.line : 0)) / 2;
+  const inLine = (type: { px: number; line: number }) => (type.line - type.px * META_LINE) / 2;
+  return {
+    ...under,
+    shown: "home",
+    at: {
+      ...under.at,
+      home: 1,
+      ...cover(bar.left, middle - SONG.cover / 2, SONG.cover, SONG.cover, SONG.radius, [0, 0, 0]),
+      coverA: there,
+      sheet: 0,
+      title: there,
+      titleX: x,
+      titleY: top + inLine(title),
+      titleW: textW,
+      titlePx: title.px,
+      titleWeight: title.weight,
+      artistX: x,
+      artistY: top + title.line + inLine(detail),
+      artistW: textW,
+      artistPx: detail.px,
+      artist: there * SONG.artistAlpha,
+      progress: there,
+      progressX: 0,
+      progressY: height - HOME.bar,
+      progressW: width,
+      progressH: PROGRESS.height,
+      times: 0,
+      timesPx: PROGRESS.timePx,
+      transport: there,
+      ...transport(width - bar.right - controls / 2, middle, 32, { play, skip, gap: bar.between }),
+      // Home's bar has no like and dislike: they leave where they would be, before the speaker.
+      ...rateAt({ rate: false }, x + textW, middle, ENDS.row * RATE.share, RATE.apart),
+      // The queue's button is the top bar's there.
+      ...ends({ volume: asked.volume && there === 1, queue: false }, speakerX - 2 * ENDS.row - bar.gap, speakerX, ENDS.row),
+      ...adAt(adBox({ width, height }), VIDEO_RADIUS, 1),
+    },
+    lyrics: null,
+    ad: null,
+  };
+}
+
 export function placesOf(asked: Asked): Placed {
   switch (asked.surface) {
+    case "home":
+      return homePlaces(asked);
     case "bar":
       return barPlaces(asked);
     case "immersive":
@@ -629,4 +693,8 @@ export function placesOf(asked: Asked): Placed {
 export const chromeAlpha = (bar: number) => Math.min(1, Math.max(0, 1 - 2 * bar));
 export const listAlpha = (bar: number) => Math.min(1, Math.max(0, 2 - 2 * bar));
 export const barLineAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar));
+/** The lyrics leave before Home's shelves come, as the top bar does before the bar, and never one through the other; between
+ *  Home and the bar there are none. */
+export const lyricsBesideHome = (bar: number, home: number) => (home > 0 ? chromeAlpha(bar + home) : 1);
+export const homeAlpha = (home: number) => Math.min(1, Math.max(0, 2 * home - 1));
 export const barOnlyAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar - 1));

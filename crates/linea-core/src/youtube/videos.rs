@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use super::{language_and_region, largest, length_ms, network, text_of, within, ResultKind, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
+use super::{client, language_and_region, largest, length_ms, network, text_of, within, ResultKind, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const YOUTUBE_BASE_URL: &str = "https://www.youtube.com";
 /// The WEB client version, fixed (read from youtube.com's `ytcfg` on 2026-12-14). The capture
@@ -16,13 +16,11 @@ pub const YOUTUBE_WEB_CLIENT_VERSION: &str = "2.20261210.10.00";
 /// The search filter "Type: Video", as the web client sends it (already URL-encoded).
 const VIDEOS_ONLY: &str = "EgIQAQ%3D%3D";
 
-/// Cheap to clone: the clones share one connection pool.
 #[derive(Clone)]
 pub struct YouTubeVideos {
     base_url: String,
     hl: Option<String>,
     gl: Option<String>,
-    client: reqwest::Client,
     deadline: Duration,
 }
 
@@ -31,7 +29,7 @@ impl YouTubeVideos {
     /// has a region, `gl` ([`language_and_region`]).
     pub fn new(base_url: String, locale: Option<String>) -> Self {
         let (hl, gl) = locale.as_deref().map(language_and_region).unwrap_or_default();
-        YouTubeVideos { base_url, hl, gl, client: reqwest::Client::new(), deadline: SEARCH_DEADLINE }
+        YouTubeVideos { base_url, hl, gl, deadline: SEARCH_DEADLINE }
     }
 
     /// The test seam for the search deadline.
@@ -56,7 +54,7 @@ impl YouTubeVideos {
     /// The search itself; [`Searcher::search`] puts the deadline around it.
     async fn fetch(&self, query: &str) -> Result<Vec<SearchResult>, SearchError> {
         let url = format!("{}/youtubei/v1/search?prettyPrint=false", self.base_url.trim_end_matches('/'));
-        let response = self.client.post(url).json(&self.body(query)).send().await.map_err(network)?;
+        let response = client().post(url).json(&self.body(query)).send().await.map_err(network)?;
         let status = response.status();
         if !status.is_success() {
             return Err(SearchError::Network(format!("status {status}")));

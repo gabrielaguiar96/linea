@@ -237,7 +237,7 @@ mod tests {
     async fn slow_answer_is_a_timeout() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_millis(100)).build().unwrap();
+        let client = crate::http::client_builder().timeout(std::time::Duration::from_millis(100)).build().unwrap();
         let error = client.get(&url).send().await.unwrap_err();
         drop(listener);
         assert_eq!(ProviderError::from(error), ProviderError::Timeout);

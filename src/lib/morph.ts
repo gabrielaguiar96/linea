@@ -56,3 +56,12 @@ export function speeds(flight: Flight, to: Measures, atMs: number): Measures {
   for (const name in to) now[name] = name in flight.from ? (flight.from[name] - to[name]) * r.awayRate + (flight.speed[name] ?? 0) * r.pushRate : 0;
   return now;
 }
+
+/**
+ * A text's weight, or its size in px, on the way: in steps too small to be seen. The engine makes a font for each it is asked
+ * for and keeps them all, so one for every frame is memory that never stops growing (`WEIGHT_STEP`: a fifth of the way from
+ * the title's 650 to its 700; `SIZE_STEP`: under a pixel of any screen).
+ */
+export const WEIGHT_STEP = 10;
+export const SIZE_STEP = 0.25;
+export const inSteps = (value: number, step: number): number => Math.round(value / step) * step;

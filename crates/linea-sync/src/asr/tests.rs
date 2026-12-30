@@ -48,11 +48,18 @@ fn vulkan_is_for_a_card_that_worked_and_is_no_software_rasterizer() {
     assert_eq!(choice(&mixed), Backend::Vulkan);
 }
 
+type Ready<T> = std::future::Ready<Result<T, AsrError>>;
+
+/// A build that is there, and what its proof gives.
+fn ready<P>(proof: P) -> Ready<P> {
+    std::future::ready(Ok(proof))
+}
+
 /// A probe that counts its calls and gives `log`, of a build that worked.
-fn probe<'a>(calls: &'a AtomicUsize, log: &'static str) -> impl FnOnce() -> std::future::Ready<Result<Proof, AsrError>> + 'a {
+fn probe<'a>(calls: &'a AtomicUsize, log: &'static str) -> impl FnOnce() -> Ready<Ready<Proof>> + 'a {
     move || {
         calls.fetch_add(1, SeqCst);
-        std::future::ready(Ok(proof(log, true)))
+        ready(ready(proof(log, true)))
     }
 }
 
@@ -69,9 +76,13 @@ fn saved_choice(dir: &Path) -> serde_json::Value {
 async fn the_choice_stands_until_the_machine_changes() {
     let dir = tempfile::tempdir().unwrap();
     let calls = AtomicUsize::new(0);
-    let choose = |machine, log| load_or_choose(dir.path(), machine, true, probe(&calls, log));
+    let choose = |machine, log| {
+        let chosen = load_or_choose(dir.path(), machine, true, probe(&calls, log));
+        async move { chosen.await.map(|choice| choice.backend) }
+    };
     assert_eq!(choose(with_driver("1"), RX_6750_LOG).await.unwrap(), Backend::Vulkan);
-    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "vulkan", "machine": with_driver("1") }));
+    let saved = saved_choice(dir.path());
+    assert_eq!((&saved["backend"], &saved["machine"], &saved["failed"]), (&"vulkan".into(), &with_driver("1").into(), &0.into()));
     // The second start does not run the Vulkan build.
     assert_eq!(choose(with_driver("1"), LLVMPIPE_LOG).await.unwrap(), Backend::Vulkan);
     assert_eq!(calls.load(SeqCst), 1);
@@ -88,9 +99,10 @@ async fn a_choice_that_cannot_be_read_or_says_no_machine_is_made_again() {
     for kept in ["{not json", r#"{"backend":"vulkan"}"#] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("backend.json"), kept).unwrap();
-        let broken = || std::future::ready(Ok(proof(RX_6750_LOG, false)));
-        assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, broken).await.unwrap(), Backend::Cpu, "{kept}");
-        assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu", "machine": with_driver("1") }));
+        let broken = || ready(ready(proof(RX_6750_LOG, false)));
+        assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, broken).await.unwrap().backend, Backend::Cpu, "{kept}");
+        let saved = saved_choice(dir.path());
+        assert_eq!((&saved["backend"], &saved["machine"], &saved["failed"]), (&"cpu".into(), &with_driver("1").into(), &1.into()));
     }
 }
 
@@ -140,13 +152,13 @@ async fn a_choice_the_disk_does_not_take_serves_all_the_same() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("backend.json")).unwrap();
     let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, probe(&calls, RX_6750_LOG)).await.unwrap().backend, Backend::Vulkan);
 }
 
 #[tokio::test]
 async fn a_failed_probe_is_not_remembered() {
     let dir = tempfile::tempdir().unwrap();
-    let failed = || std::future::ready(Err(AsrError::Download("offline".into())));
+    let failed = || std::future::ready(Err::<Ready<Proof>, _>(AsrError::Download("offline".into())));
     assert!(load_or_choose(dir.path(), with_driver("1"), true, failed).await.is_err());
     assert!(!dir.path().join("backend.json").exists());
 }
@@ -155,7 +167,7 @@ async fn a_failed_probe_is_not_remembered() {
 async fn without_a_vulkan_loader_the_cpu_build_is_chosen_without_probing() {
     let dir = tempfile::tempdir().unwrap();
     let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), with_driver("1"), false, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Cpu);
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), false, probe(&calls, RX_6750_LOG)).await.unwrap().backend, Backend::Cpu);
     assert_eq!(calls.load(SeqCst), 0, "the Vulkan build is not started");
     assert_eq!(saved_choice(dir.path())["backend"], "cpu");
 }
@@ -166,7 +178,7 @@ async fn a_probe_that_cannot_start_the_build_is_not_remembered() {
     let missing = dir.path().join("no-such-dir").join("crispasr");
     let model = dir.path().join(MODEL_FILE);
     // `Start` (cannot spawn); on a Windows without the runtime DLLs, `WindowsRuntimeMissing` first.
-    let error = load_or_choose(dir.path(), with_driver("1"), true, || crisp::prove(&missing, &model, crisp::HEALTH_WAIT)).await.unwrap_err();
+    let error = load_or_choose(dir.path(), with_driver("1"), true, || ready(crisp::prove(&missing, &model, crisp::HEALTH_WAIT))).await.unwrap_err();
     assert!(matches!(error, AsrError::Start(_) | AsrError::WindowsRuntimeMissing(_)), "{error}");
     assert!(!dir.path().join("backend.json").exists());
 }
@@ -178,7 +190,7 @@ async fn a_probe_of_a_build_that_is_not_executable_is_not_remembered() {
     let bin = dir.path().join("crispasr");
     std::fs::write(&bin, "#!/bin/sh\necho 'ggml_vulkan: 0 = AMD Radeon RX 6750 XT' >&2\n").unwrap(); // mode 644
     let model = dir.path().join(MODEL_FILE);
-    assert!(load_or_choose(dir.path(), with_driver("1"), true, || crisp::prove(&bin, &model, crisp::HEALTH_WAIT)).await.is_err());
+    assert!(load_or_choose(dir.path(), with_driver("1"), true, || ready(crisp::prove(&bin, &model, crisp::HEALTH_WAIT))).await.is_err());
     assert!(!dir.path().join("backend.json").exists());
 }
 
@@ -191,8 +203,92 @@ async fn a_vulkan_build_that_starts_and_exits_without_a_device_means_cpu() {
     std::fs::write(&bin, "#!/bin/sh\necho 'error while loading shared libraries: libvulkan.so.1' >&2\nexit 127\n").unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let model = dir.path().join(MODEL_FILE);
-    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, || crisp::prove(&bin, &model, crisp::HEALTH_WAIT)).await.unwrap(), Backend::Cpu);
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, || ready(crisp::prove(&bin, &model, crisp::HEALTH_WAIT))).await.unwrap().backend, Backend::Cpu);
     assert_eq!(saved_choice(dir.path())["backend"], "cpu");
+}
+
+// --- a card that is out ---
+
+const DAY: u64 = 24 * 60 * 60;
+
+/// A card that failed `failed` proofs in a row, the last one `ago` seconds ago.
+fn out(failed: u32, ago: u64) -> BackendChoice {
+    BackendChoice { failed, at: unix_now() - ago, ..BackendChoice::cpu(with_driver("1")) }
+}
+
+#[test]
+fn a_card_that_failed_is_due_after_a_day_and_twice_as_long_at_each_failure_after_it() {
+    for (failed, days) in [(1, 1), (2, 2), (3, 4), (6, 32), (7, 32), (u32::MAX, 32)] {
+        let choice = out(failed, 0);
+        assert!(!choice.is_due(choice.at + days * DAY - 1), "{failed}: still out");
+        assert!(choice.is_due(choice.at + days * DAY), "{failed}: due");
+    }
+    assert!(out(0, 0).is_due(unix_now()), "one of which no proof is written");
+    let ahead = out(1, 0);
+    assert!(ahead.is_due(ahead.at - 1), "a clock that was ahead, and was put right, keeps no card out");
+    assert!(!BackendChoice { backend: Backend::Vulkan, ..out(0, 0) }.is_due(unix_now() + 1_000 * DAY), "one that passed stands");
+}
+
+/// The song has the processor at once: the proof is for later.
+#[tokio::test]
+async fn a_card_that_is_due_makes_no_song_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    out(1, 2 * DAY).keep(&dir.path().join("backend.json"));
+    let calls = AtomicUsize::new(0);
+    let choice = load_or_choose(dir.path(), with_driver("1"), true, probe(&calls, RX_6750_LOG)).await.unwrap();
+    assert!(choice.backend == Backend::Cpu && choice.is_due(unix_now()), "{choice:?}");
+    assert_eq!(calls.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_card_proved_again_is_in_for_good_or_out_for_longer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backend.json");
+    let choice = decide(&path, out(1, 2 * DAY), ready(proof(RX_6750_LOG, false))).await.unwrap();
+    assert_eq!((choice.backend, choice.failed), (Backend::Cpu, 2));
+    assert_eq!(saved_choice(dir.path())["failed"], 2);
+    assert!(!choice.is_due(unix_now() + DAY) && choice.is_due(unix_now() + 2 * DAY));
+    let choice = decide(&path, choice, ready(proof(RX_6750_LOG, true))).await.unwrap();
+    assert_eq!((choice.backend, choice.failed), (Backend::Vulkan, 0));
+    assert_eq!((&saved_choice(dir.path())["backend"], &saved_choice(dir.path())["failed"]), (&"vulkan".into(), &0.into()));
+}
+
+/// A proof under way, as far as it goes by itself.
+async fn under_way(path: &Path, before: BackendChoice) -> std::pin::Pin<Box<impl std::future::Future<Output = Result<BackendChoice, AsrError>> + '_>> {
+    let mut proving = Box::pin(decide(path, before, std::future::pending()));
+    tokio::select! {
+        biased;
+        _ = &mut proving => panic!("it never ends"),
+        () = std::future::ready(()) => {}
+    }
+    proving
+}
+
+/// Nothing of the app runs any more: what the next run finds is what was written before the proof began.
+#[tokio::test]
+async fn a_card_that_takes_the_machine_down_with_its_proof_is_left_alone_from_the_next_run_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backend.json");
+    for (before, days) in [(out(0, 0), 1), (out(1, 2 * DAY), 2)] {
+        std::mem::forget(under_way(&path, before).await);
+        let calls = AtomicUsize::new(0);
+        let next = load_or_choose(dir.path(), with_driver("1"), true, probe(&calls, RX_6750_LOG)).await.unwrap();
+        assert_eq!((next.backend, calls.load(SeqCst)), (Backend::Cpu, 0));
+        assert!(!next.is_due(unix_now() + days * DAY - 60) && next.is_due(unix_now() + days * DAY), "{next:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_proof_given_up_counts_as_no_failure_and_is_not_begun_again_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backend.json");
+    drop(under_way(&path, out(2, 9 * DAY)).await);
+    let kept: BackendChoice = serde_json::from_value(saved_choice(dir.path())).unwrap();
+    assert_eq!((kept.backend, kept.failed), (Backend::Cpu, 2));
+    assert!(!kept.is_due(unix_now() + DAY) && kept.is_due(unix_now() + 2 * DAY), "{kept:?}");
+    // One never proved has no choice yet: the next song's start makes it.
+    drop(under_way(&path, out(0, 0)).await);
+    assert!(!path.exists());
 }
 
 #[test]
@@ -1298,8 +1394,8 @@ fn stuck_crispasr(dir: &Path) -> PathBuf {
 async fn a_probe_that_runs_out_of_time_is_stopped_and_means_the_cpu() {
     let dir = tempfile::tempdir().unwrap();
     let (bin, model) = (stuck_crispasr(dir.path()), dir.path().join(MODEL_FILE));
-    let probe = || crisp::prove(&bin, &model, Duration::from_secs(2));
-    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, probe).await.unwrap(), Backend::Cpu);
+    let probe = || ready(crisp::prove(&bin, &model, Duration::from_secs(2)));
+    assert_eq!(load_or_choose(dir.path(), with_driver("1"), true, probe).await.unwrap().backend, Backend::Cpu);
     assert_eq!(saved_choice(dir.path())["backend"], "cpu");
     assert!(reaped(server_pids(dir.path())[0]), "the probe is left behind");
 }
@@ -1314,6 +1410,76 @@ async fn a_probe_no_one_waits_for_any_more_is_stopped() {
     probe.abort();
     let pid = server_pids(dir.path())[0];
     assert!(eventually(|| reaped(pid)).await, "probe {pid} left behind");
+}
+
+/// What the app finds as it opens on a machine whose card is out: the model, both builds (`card`, given its folder, makes the
+/// Vulkan one) and the choice. Then the first song's server, on the processor.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+async fn opened_with_a_card_out(card: impl FnOnce(&Path) -> PathBuf) -> (tempfile::TempDir, [PathBuf; 2], OnDemandServer) {
+    let cache = tempfile::tempdir().unwrap();
+    let builds = ["crispasr-linux-x86_64", "crispasr-linux-x86_64-vulkan"].map(|stem| cache.path().join("bin").join(stem));
+    for dir in [&builds[0], &builds[1], &cache.path().join("models")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(cache.path().join("models").join(MODEL_FILE), "").unwrap();
+    fake_crispasr(&builds[0], &[]);
+    card(&builds[1]);
+    BackendChoice { machine: machine(true), ..out(1, 2 * DAY) }.keep(&cache.path().join("models/backend.json"));
+    let server = OnDemandServer::new(cache.path().to_path_buf(), None);
+    server.warm().await.unwrap();
+    assert_eq!(builds.each_ref().map(|dir| server_pids(dir).len()), [1, 0], "the song has the processor");
+    (cache, builds, server)
+}
+
+/// The app's clock, `later` seconds from now.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn in_seconds(later: u64) -> Instant {
+    Instant::now() + Duration::from_secs(later)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn a_card_that_works_again_is_found_out_in_the_background_and_is_the_servers_from_its_next_start() {
+    let (cache, builds, server) = opened_with_a_card_out(|dir| fake_crispasr(dir, &[(FAKE_LOG_ENV, RX_6750_LOG)])).await;
+    let started = || builds.each_ref().map(|dir| server_pids(dir).len());
+    let song = server.in_use();
+    server.rest(in_seconds(60), None);
+    drop(song);
+    server.rest(in_seconds(60), Some(Duration::from_secs(20)));
+    server.rest(in_seconds(5), None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(started(), [1, 0], "a song needs the machine, or is about to");
+    server.rest(in_seconds(60), Some(Duration::from_secs(120)));
+    assert!(eventually(|| saved_choice(&cache.path().join("models"))["backend"] == "vulkan").await, "proved again");
+    // The one that was there served meanwhile. After its rest, the card's.
+    assert_eq!(started(), [1, 1]);
+    for _ in 0..50 {
+        server.rest(in_seconds(600), None);
+        server.warm().await.unwrap();
+        if started()[1] == 2 {
+            return;
+        }
+    }
+    panic!("the server never took the card: {:?}", started());
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn a_card_that_hangs_is_stopped_by_the_next_song_and_not_tried_again_in_the_same_run() {
+    let (cache, builds, server) = opened_with_a_card_out(stuck_crispasr).await;
+    server.rest(in_seconds(60), None);
+    assert!(eventually(|| !server_pids(&builds[1]).is_empty()).await, "it began");
+    let song = server.in_use();
+    // Its server is there, and serves.
+    assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3);
+    let pid = server_pids(&builds[1])[0];
+    assert!(eventually(|| reaped(pid)).await, "proof {pid} left behind");
+    drop(song);
+    server.rest(in_seconds(60), None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(builds.each_ref().map(|dir| server_pids(dir).len()), [1, 1], "once a run");
+    let kept: BackendChoice = serde_json::from_value(saved_choice(&cache.path().join("models"))).unwrap();
+    assert!(kept.backend == Backend::Cpu && !kept.is_due(unix_now()), "nor in the next one: {kept:?}");
 }
 
 // --- the Mac's binary ---

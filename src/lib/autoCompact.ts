@@ -36,7 +36,7 @@ export function compactSize(input: { surface: "idle" | "nolyrics"; panelOpen: bo
 }
 
 /**
- * O intervalo em que o estado chega à UI: espelha o `TICK` de `src-tauri/src/app_state.rs` (250 ms).
+ * De quanto em quanto tempo o Rust olha o estado, e conta à UI o que mudou: espelha o `TICK` de `src-tauri/src/app_state.rs` (250 ms).
  */
 export const STATE_TICK_MS = 250;
 

@@ -76,6 +76,46 @@ describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
     expect((second as State).activeLine).toBe(before);
   }, 10_000);
 
+  test("the_window_is_told_what_changes_and_nothing_else", async () => {
+    const listen = `(() => { const t = window.__TAURI_INTERNALS__; window.__told = []; t.invoke("plugin:event|listen", { event: "linea://state", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => window.__told.push([Object.keys(payload).sort().join(), JSON.stringify(payload).length])) }); return "on"; })()`;
+    await ctlOk("eval", listen);
+    const told = async () => JSON.parse(((await ctlOk("eval", "JSON.stringify(window.__told.splice(0))")) as { value: string }).value) as [string, number][];
+    /** What it is told in `ms`, once what came before is over. */
+    const within = async (ms: number) => {
+      await Bun.sleep(1_000);
+      await told();
+      await Bun.sleep(ms);
+      return told();
+    };
+    expect(await within(3_000)).toEqual([]); // paused
+    await ctlOk("action", "play");
+    expect(await within(3_000)).toEqual([]); // it plays, as it was said to
+    await told();
+    await ctlOk("action", "seek", "30000");
+    await Bun.sleep(1_000);
+    const seek = await told();
+    expect(seek.map(([parts]) => parts)).toEqual(["nowPlaying,seq"]);
+    expect(seek[0]![1]).toBeLessThan(500);
+    // Whoever comes later has all of it, and the page the same clock as the app.
+    await ctlOk("eval", `(() => { window.__TAURI_INTERNALS__.invoke("state_now").then((all) => (window.__whole = JSON.stringify(all))); return "on"; })()`);
+    await Bun.sleep(500);
+    const whole = JSON.parse(((await ctlOk("eval", "window.__whole")) as { value: string }).value);
+    expect(Object.keys(whole).sort()).toEqual(["artwork", "lyrics", "nowPlaying", "player", "queue", "seq", "text", "volume"]);
+    const now = (await state()) as State & { positionMs: number };
+    expect(Math.abs(whole.nowPlaying.positionMs + (Date.now() - whole.nowPlaying.positionAtMs) - now.positionMs)).toBeLessThan(300);
+    await ctlOk("action", "pause");
+  }, 30_000);
+
+  test("a_page_that_loads_again_has_all_of_it", async () => {
+    await ctlOk("action", "play"); // paused, the page would open on Home
+    await ctlOk("eval", "(() => { setTimeout(() => location.reload(), 50); return 'on'; })()");
+    await Bun.sleep(500);
+    const html = await domContains(['data-lyrics-state="found"', "the cure line", 'src="data:image/png;base64,'], 10_000);
+    expect(html).toContain("the cure line");
+    expect(html).toContain('src="data:image/png;base64,');
+    await ctlOk("action", "pause");
+  }, 20_000);
+
   test("seek to 0 is before the first verse", async () => {
     await ctl("action", "seek", "0");
     expect((await state()).activeLine).toBeNull();

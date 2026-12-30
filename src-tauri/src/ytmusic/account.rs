@@ -93,8 +93,8 @@ pub enum Happens {
     Late,
     /// Google sent the sheet on to YouTube Music.
     Through,
-    /// It went to a site that is neither Google's nor YouTube's, and was refused. From YouTube's question too, which has a
-    /// way to sign in.
+    /// Its page, and no frame of it, went to a site that is neither Google's nor YouTube's. From YouTube's question too, which
+    /// has a way to sign in.
     Elsewhere,
     /// Whether the page is as the sheet was to leave it: with an account, or only there at all, after the question.
     Checked(bool),
@@ -121,7 +121,7 @@ fn next(at: At, happens: Happens) -> (At, Do) {
         (Happens::Loaded(true), At::Opening) => (At::Open, Do::Show),
         (Happens::Loaded(false), At::Opening | At::Open) | (Happens::Late, At::Opening) => (At::Failed, Do::Close),
         (Happens::Through, At::Opening | At::Open) => (At::Checking, Do::Check),
-        (Happens::Elsewhere, At::Open) => (At::Company, Do::Close),
+        (Happens::Elsewhere, At::Opening | At::Open) => (At::Company, Do::Close),
         (Happens::Checked(true), At::Checking) => (At::Closed, Do::Nothing),
         (Happens::Checked(false), At::Checking) => (At::Failed, Do::Nothing),
         (Happens::Asked | Happens::Consent | Happens::Again | Happens::Loaded(_) | Happens::Late | Happens::Through | Happens::Elsewhere | Happens::Checked(_), _) => (at, Do::Nothing),
@@ -150,10 +150,6 @@ enum Goes {
     Nowhere,
 }
 
-/// Where Google keeps what its own pages are made of. macOS and Linux ask for a frame as for the page itself, with nothing but
-/// the address, and one of these is no way out.
-const GOOGLES_OWN: [&str; 5] = ["gstatic.com", "googleapis.com", "googleusercontent.com", "ggpht.com", "recaptcha.net"];
-
 fn goes(url: &Url, origin: &str) -> Goes {
     if url.origin().ascii_serialization() == origin {
         return Goes::Through;
@@ -166,15 +162,39 @@ fn goes(url: &Url, origin: &str) -> Goes {
         "about" => matches!(url.path(), "blank" | "srcdoc"),
         _ => false,
     };
-    let site = url.host_str().unwrap_or_default();
-    let is_site = url.scheme() == "https" || is_fake && url.scheme() == "http";
     if there {
         Goes::There
-    } else if is_site && !GOOGLES_OWN.iter().any(|own| site.strip_suffix(own).is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))) {
+    } else if url.scheme() == "https" || is_fake && url.scheme() == "http" {
         Goes::Elsewhere
     } else {
         Goes::Nowhere
     }
+}
+
+/// Whether the sheet lets it go there, and what that says of the sheet. Only where its page goes says anything: a frame in it is
+/// the page's own business, whatever site it is of. `is_page`: whether the page itself goes, `None` where the system does not
+/// say. There the page is let go to another site, and told by its own address once the system vouches for it
+/// (`linux::watch_loads`): of one refused there would be no telling whose it was.
+fn answer(goes: Goes, is_page: Option<bool>) -> (bool, Option<Happens>) {
+    match (goes, is_page) {
+        (Goes::There, _) | (Goes::Through | Goes::Elsewhere, Some(false)) | (Goes::Elsewhere, None) => (true, None),
+        (Goes::Through, Some(true) | None) => (false, Some(Happens::Through)),
+        (Goes::Elsewhere, Some(true)) => (false, Some(Happens::Elsewhere)),
+        (Goes::Nowhere, _) => (false, None),
+    }
+}
+
+/// Whether it is the page itself that asks to go somewhere now, in `on_navigation`. WebView2 asks for nothing else there.
+#[cfg(windows)]
+fn is_page() -> Option<bool> {
+    Some(true)
+}
+#[cfg(target_os = "macos")]
+use macos::is_page;
+/// WebKitGTK asks for a frame as for the page, with nothing that tells them apart.
+#[cfg(target_os = "linux")]
+fn is_page() -> Option<bool> {
+    None
 }
 
 /// YouTube's sites (`youtube.com`, `youtube-nocookie.com`) and Google's (`google.com` and every `google.<country>`,
@@ -384,27 +404,29 @@ impl Worker {
             let orders = self.engine.orders.clone();
             move |happens| drop(orders.send(Order::Sheet(Some(number), happens)))
         };
-        let (went, origin) = (says.clone(), self.site.origin.clone());
+        let lets = {
+            let (went, origin) = (says.clone(), self.site.origin.clone());
+            move |url: &Url, is_page: Option<bool>| {
+                let to = goes(url, &origin);
+                let (lets, happens) = answer(to, is_page);
+                match (to, happens) {
+                    (_, Some(Happens::Elsewhere)) => tracing::warn!("the sign-in went to a page that is not Google's: refused"),
+                    (Goes::Nowhere, _) => tracing::warn!(scheme = url.scheme(), "the sheet was sent to what is no page: refused"),
+                    _ => {}
+                }
+                if let Some(happens) = happens {
+                    went(happens);
+                }
+                lets
+            }
+        };
+        #[cfg(target_os = "linux")]
+        let page_goes = lets.clone();
         let builder = WebviewBuilder::new(format!("{LABEL}{number}"), WebviewUrl::External(start))
             .focused(false)
             .on_new_window(Links::hook(&self.app))
             // Asked for every server redirect too, before anything of it is loaded, and for frames.
-            .on_navigation(move |url| match goes(url, &origin) {
-                Goes::There => true,
-                Goes::Through => {
-                    went(Happens::Through);
-                    false
-                }
-                Goes::Elsewhere => {
-                    tracing::warn!("the sign-in went to a page that is not Google's: refused");
-                    went(Happens::Elsewhere);
-                    false
-                }
-                Goes::Nowhere => {
-                    tracing::warn!(scheme = url.scheme(), "the sheet was sent to what is no page: refused");
-                    false
-                }
-            });
+            .on_navigation(move |url| lets(url, is_page()));
         // It says only a load that is over: not one that failed, nor, on Linux, one that failed as the first. The others'
         // own webviews say both (`watch_loads`).
         #[cfg(target_os = "macos")]
@@ -435,10 +457,12 @@ impl Worker {
             #[cfg(target_os = "linux")]
             {
                 super::native::draw_apart(&webview, super::native::Corners::default())?;
-                linux::watch_loads(&webview, hears)?;
+                linux::watch_loads(&webview, hears, move |url| page_goes(url, Some(true)))?;
             }
             #[cfg(windows)]
             windows::watch_loads(&webview, hears)?;
+            #[cfg(target_os = "macos")]
+            macos::tell_frames(&webview)?;
             Ok(webview)
         })?;
         #[cfg(not(target_os = "macos"))]
@@ -514,6 +538,7 @@ mod linux {
 
     use gtk::glib::Error;
     use tauri::webview::Webview;
+    use tauri::Url;
     use webkit2gtk::{LoadEvent, NetworkError, PolicyError, WebViewExt};
 
     use super::Happens;
@@ -524,20 +549,39 @@ mod linux {
     }
 
     /// WebKitGTK says a load failed right before it says it is over. One cut short by the next never says it is over, so
-    /// a load that starts forgets it.
-    pub fn watch_loads(sheet: &Webview, says: impl Fn(Happens) + Clone + Send + 'static) -> tauri::Result<()> {
+    /// a load that starts forgets it. All of this is of the page itself, never of a frame.
+    ///
+    /// `lets` is asked for the page's own address wherever WebKitGTK vouches for it: where its server sends it on to, where it
+    /// came, and where it failed. Not as it starts: of a load the page began by itself, `uri` is still the address before it
+    /// (`isActiveURIChangeBlocked` in WebKitWebView.cpp).
+    pub fn watch_loads(sheet: &Webview, says: impl Fn(Happens) + Clone + Send + 'static, lets: impl Fn(&Url) -> bool + Send + 'static) -> tauri::Result<()> {
         sheet.with_webview(move |webview| {
             let view = webview.inner();
             let failed = Rc::new(Cell::new(false));
             let (fails, came) = (failed.clone(), says.clone());
-            view.connect_load_changed(move |_, event| match event {
-                LoadEvent::Started => failed.set(false),
-                LoadEvent::Finished if !failed.get() => came(Happens::Loaded(true)),
-                _ => {}
+            let lets = Rc::new(lets);
+            let lets_fail = lets.clone();
+            view.connect_load_changed(move |view, event| {
+                if event == LoadEvent::Finished {
+                    if !failed.get() {
+                        came(Happens::Loaded(true));
+                    }
+                    return;
+                }
+                if event == LoadEvent::Started {
+                    failed.set(false);
+                    return;
+                }
+                let address = view.uri().and_then(|address| Url::parse(&address).ok());
+                if address.is_some_and(|address| !lets(&address)) {
+                    failed.set(true);
+                    view.stop_loading();
+                }
             });
-            view.connect_load_failed(move |_, _, _, error| {
+            view.connect_load_failed(move |_, _, address, error| {
                 fails.set(true);
-                if !was_cut(error) {
+                // A company's site that does not answer, as inside its own network alone, is a company's all the same.
+                if !was_cut(error) && Url::parse(address).ok().is_none_or(|address| lets_fail(&address)) {
                     says(Happens::Loaded(false));
                 }
                 // WebKit's own page of the error is not for the person.
@@ -557,6 +601,69 @@ mod linux {
             assert!(!was_cut(&Error::new(NetworkError::Failed, "")));
             assert!(!was_cut(&Error::new(PolicyError::CannotShowUri, "")));
         }
+    }
+}
+
+/// WebKit says whose navigation it asks for, and wry does not pass it on: its delegate is heard first, in the sheet alone.
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::cell::Cell;
+
+    use block2::Block;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
+    use objc2::{msg_send, sel};
+    use objc2_web_kit::WKNavigationActionPolicy;
+    use tauri::webview::Webview;
+
+    const NAME: &std::ffi::CStr = c"LineaSheetNavigationDelegate";
+
+    thread_local! {
+        /// Whether the navigation asked for now is the page's. WebKit asks on the main thread alone, one at a time.
+        static ASKS: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    pub fn is_page() -> Option<bool> {
+        ASKS.get()
+    }
+
+    type Decide = Block<dyn Fn(WKNavigationActionPolicy)>;
+
+    /// `webView:decidePolicyForNavigationAction:decisionHandler:`, with wry's own inside it.
+    unsafe extern "C-unwind" fn asked(this: *mut AnyObject, _: Sel, page: *mut AnyObject, action: *mut AnyObject, decide: *mut Decide) {
+        // SAFETY: WebKit's own arguments, live for the call and given on as they came; `this` is of the class made in
+        // `tell_frames`, whose superclass is wry's.
+        unsafe {
+            // None is a new window's, which is no page of the sheet's: `on_new_window` is asked for it.
+            let frame: Option<Retained<AnyObject>> = msg_send![action, targetFrame];
+            ASKS.set(Some(frame.is_some_and(|frame| msg_send![&*frame, isMainFrame])));
+            let ours = AnyClass::get(NAME).expect("the class of this very object");
+            let wrys = ours.superclass().expect("made with one");
+            let () = msg_send![super(this, wrys), webView: page, decidePolicyForNavigationAction: action, decisionHandler: decide];
+        }
+        ASKS.set(None);
+    }
+
+    pub fn tell_frames(sheet: &Webview) -> tauri::Result<()> {
+        sheet.with_webview(|webview| {
+            // SAFETY: a live WKWebView, on the main thread. The class adds no variable to wry's, and its one method has the
+            // very types of the one it takes the place of.
+            unsafe {
+                let page: *mut AnyObject = webview.inner().cast();
+                let delegate: Option<Retained<AnyObject>> = msg_send![page, navigationDelegate];
+                let Some(delegate) = delegate else {
+                    return tracing::warn!("the sheet has no delegate: a company's account is not told");
+                };
+                let ours = AnyClass::get(NAME).or_else(|| {
+                    let mut class = ClassBuilder::new(NAME, delegate.class())?;
+                    class.add_method(sel!(webView:decidePolicyForNavigationAction:decisionHandler:), asked as unsafe extern "C-unwind" fn(_, _, _, _, _));
+                    Some(class.register())
+                });
+                if let Some(ours) = ours {
+                    AnyObject::set_class(&delegate, ours);
+                }
+            }
+        })
     }
 }
 
@@ -628,7 +735,7 @@ mod tests {
             (Happens::Loaded(false), [(Closed, NO), (Failed, Do::Close), (Failed, Do::Close), (Checking, NO), (Failed, NO), (Company, NO)]),
             (Happens::Late, [(Closed, NO), (Failed, Do::Close), (Open, NO), (Checking, NO), (Failed, NO), (Company, NO)]),
             (Happens::Through, [(Closed, NO), (Checking, Do::Check), (Checking, Do::Check), (Checking, NO), (Failed, NO), (Company, NO)]),
-            (Happens::Elsewhere, [(Closed, NO), (Opening, NO), (Company, Do::Close), (Checking, NO), (Failed, NO), (Company, NO)]),
+            (Happens::Elsewhere, [(Closed, NO), (Company, Do::Close), (Company, Do::Close), (Checking, NO), (Failed, NO), (Company, NO)]),
             (Happens::Checked(true), [(Closed, NO), (Opening, NO), (Open, NO), (Closed, NO), (Failed, NO), (Company, NO)]),
             (Happens::Checked(false), [(Closed, NO), (Opening, NO), (Open, NO), (Failed, NO), (Failed, NO), (Company, NO)]),
         ];
@@ -648,16 +755,33 @@ mod tests {
         for url in ["https://music.youtube.com/", "https://music.youtube.com/?cbrd=1"] {
             assert_eq!(to(url), Goes::Through, "{url}");
         }
-        for url in ["https://company.okta.example/app/google/sso/saml?SAMLRequest=x", "https://login.microsoftonline.com/x/saml2", "https://google.com.evil.example/", "https://notgstatic.com/", "https://tauri.localhost/", "https://127.0.0.1/"] {
+        for url in ["https://company.okta.example/app/google/sso/saml?SAMLRequest=x", "https://login.microsoftonline.com/x/saml2", "https://google.com.evil.example/", "https://notgstatic.com/", "https://tauri.localhost/", "https://127.0.0.1/", "https://www.gstatic.com/x"] {
             assert_eq!(to(url), Goes::Elsewhere, "{url}");
         }
-        for url in ["http://accounts.google.com/", "http://127.0.0.1:17915/", "tauri://localhost/", "file:///etc/hosts", "data:text/html,x", "https://www.gstatic.com/x", "https://www.recaptcha.net/recaptcha/api2/anchor"] {
+        for url in ["http://accounts.google.com/", "http://127.0.0.1:17915/", "tauri://localhost/", "file:///etc/hosts", "data:text/html,x"] {
             assert_eq!(to(url), Goes::Nowhere, "{url}");
         }
         // The fake's, only where the page is the fake's too.
         let fake = goes(&Url::parse("http://localhost:17915/signin").unwrap(), "http://127.0.0.1:17915");
         assert_eq!(fake, if cfg!(feature = "control") { Goes::There } else { Goes::Nowhere });
         assert_eq!(goes(&Url::parse("http://127.0.0.1:17915/").unwrap(), "http://127.0.0.1:17915"), Goes::Through);
+    }
+
+    #[test]
+    fn only_where_the_page_itself_goes_says_anything_of_the_sheet() {
+        let [page, frame, unsaid] = [Some(true), Some(false), None];
+        let table = [
+            (Goes::There, [(true, None), (true, None), (true, None)]),
+            (Goes::Through, [(false, Some(Happens::Through)), (true, None), (false, Some(Happens::Through))]),
+            // Unsaid, it goes, and the page's own address says it as the page (`linux::watch_loads`).
+            (Goes::Elsewhere, [(false, Some(Happens::Elsewhere)), (true, None), (true, None)]),
+            (Goes::Nowhere, [(false, None), (false, None), (false, None)]),
+        ];
+        for (goes, row) in table {
+            for (is_page, expected) in [page, frame, unsaid].into_iter().zip(row) {
+                assert_eq!(answer(goes, is_page), expected, "{goes:?}, the page: {is_page:?}");
+            }
+        }
     }
 
     #[test]

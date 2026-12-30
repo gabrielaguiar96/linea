@@ -6,7 +6,7 @@
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use linea_core::playback::AppState;
+use linea_core::playback::StateNews;
 use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
@@ -51,7 +51,7 @@ fn decided(known: Known, elapsed: Duration) -> bool {
 /// The state the first screen is decided from, once it can be. No track before it in the app's life: none of the wait
 /// between two tracks (`COMPACT_DEBOUNCE_MS`, `src/lib/autoCompact.ts`) applies.
 #[tauri::command]
-pub async fn first_state(app: AppHandle) -> AppState {
+pub async fn first_state(app: AppHandle) -> Option<StateNews> {
     let context = app.state::<AppContext>();
     let bar = crate::settings::get_settings().dock_locked;
     loop {
@@ -63,7 +63,7 @@ pub async fn first_state(app: AppHandle) -> AppState {
         let elapsed = STARTED.elapsed();
         if decided(known, elapsed) {
             tracing::info!(at_ms = elapsed.as_millis() as u64, ?known, "first screen decided");
-            return state;
+            return context.told_with(state);
         }
         tokio::time::sleep(LOOK_EVERY).await;
     }

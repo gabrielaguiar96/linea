@@ -102,6 +102,36 @@ fn act_targets_the_session_playing_the_current_track() {
     assert_eq!(pick_session(&[other_app], &current), None);
 }
 
+/// Windows tells that a song stopped, or goes on, and only then (or never) where it was.
+#[test]
+fn a_change_told_before_its_place_leaves_the_song_where_it_was() {
+    let read = |playing, position_ms, position_at_ms| NowPlaying { position_ms, position_at_ms, ..now_playing_from_fields(&fields(if playing { GsmtcStatus::Playing } else { GsmtcStatus::Paused }, 0, 1_000, 0), 1_000).unwrap() };
+    let mut clocks = super::clocks::Clocks::default();
+    let mut at = |np: NowPlaying, now_ms: u64| {
+        let np = clocks.go_on(vec![np], now_ms).remove(0);
+        (np.playing, np.position_now(now_ms), np.position_now(now_ms + 1_000))
+    };
+    assert_eq!(at(read(true, 20, 1_000), 1_000), (true, 20, 1_020));
+    assert_eq!(at(read(false, 20, 1_000), 2_600), (false, 1_620, 1_620), "it stops where it is, not where it last said");
+    assert_eq!(at(read(false, 20, 1_000), 9_000), (false, 1_620, 1_620), "and stays there with no other word");
+    assert_eq!(at(read(false, 1_606, 2_590), 9_100), (false, 1_606, 1_606), "its own word is the one that counts");
+    assert_eq!(at(read(true, 1_606, 2_590), 62_590), (true, 1_606, 2_606), "a minute stopped is no minute played");
+    assert_eq!(at(read(true, 1_606, 2_590), 63_590), (true, 2_606, 3_606));
+    assert_eq!(at(read(true, 90_000, 64_000), 64_100), (true, 90_100, 91_100), "a seek");
+    assert_eq!(at(read(true, 0, 65_000), 65_000), (true, 0, 1_000));
+}
+
+#[test]
+fn each_session_of_an_app_has_its_own_clock() {
+    let read = |playing, position_ms| NowPlaying { position_ms, position_at_ms: 1_000, ..now_playing_from_fields(&fields(if playing { GsmtcStatus::Playing } else { GsmtcStatus::Paused }, 0, 1_000, 0), 1_000).unwrap() };
+    let mut clocks = super::clocks::Clocks::default();
+    clocks.go_on(vec![read(true, 0), read(true, 50_000)], 1_000);
+    let now = clocks.go_on(vec![read(false, 0), read(true, 50_000)], 3_000);
+    assert_eq!(now.iter().map(|np| np.position_now(3_000)).collect::<Vec<_>>(), [2_000, 52_000]);
+    // One of them went: which is left is not known by its place, and its own word is what there is.
+    assert_eq!(clocks.go_on(vec![read(true, 50_000)], 4_000)[0].position_now(4_000), 53_000);
+}
+
 /// Sessions for `read_sessions` and `poll`: an app id (or none) and a read (or no answer).
 mod presence {
     use super::super::{poll, read_sessions, Held, SessionRead, RENEW_MS};
@@ -327,5 +357,16 @@ mod presence {
                 at += 250;
             }
         }
+    }
+}
+
+#[test]
+fn a_missed_event_is_looked_for_only_while_somebody_sees_the_window() {
+    let look = Look { plays: false, unsure: false, seen: true };
+    for plays in [false, true] {
+        let every = pace(Look { plays, ..look }).unwrap().as_millis() as u64;
+        assert!((RENEW_MS..RENEW_MS + 100).contains(&every), "the manager held is old by then: {every}");
+        assert_eq!(pace(Look { plays, seen: false, ..look }), None);
+        assert_eq!(pace(Look { plays, seen: false, unsure: true }), Some(RETRY));
     }
 }

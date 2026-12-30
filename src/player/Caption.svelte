@@ -1,5 +1,6 @@
 <script lang="ts">
   import { cubicOut } from "svelte/easing";
+  import { letGoOnLeaving } from "../lib/animations";
   import { biggestThatFits } from "../lib/attached";
   import { wordMark } from "../lib/look";
   import InstrumentalDots from "../lib/InstrumentalDots.svelte";
@@ -27,6 +28,7 @@
     width,
     bottom,
     scale,
+    stretch,
     shift,
     nextAlpha,
     height = $bindable(0),
@@ -45,6 +47,8 @@
     width: number;
     bottom: number;
     scale: number;
+    /** How much wider than that, as it turns into the bar's line (`Playing`). */
+    stretch: number;
     /** How far the whole of it is from the middle of its room. */
     shift: number;
     nextAlpha: number;
@@ -119,7 +123,7 @@
 {#snippet lyrics(ink: boolean)}
   {#if line}
     {#key line.id}
-      <div class="line" in:rises out:leaves>
+      <div class="line" in:rises out:leaves {@attach letGoOnLeaving}>
         {#if line.isInstrumental}
           <div class="dots" use:fits={{ tells: ink, room }} style:height="{ROW}px">
             {#if ink}
@@ -144,7 +148,7 @@
         class="next"
         dir="auto"
         lang={lineLanguage(language, next.text)}
-        in:comes
+        in:comes {@attach letGoOnLeaving}
         use:cuts={{ text: next.text, room }}
         style:top="{CAPTION.gap}px"
         style:font-size="{CAPTION.nextPx}px"
@@ -162,7 +166,7 @@
 {/snippet}
 
 <!-- Three times: thick, black and blurred, both lines in one stain; tight around each stroke; and the ink. -->
-<div class="caption" style="left:{x}px;top:{bottom}px;width:{width}px;transform:translateX({shift}px) scale({scale})">
+<div class="caption" style="left:{x}px;top:{bottom}px;width:{width}px;transform:translateX({shift}px) scale({scale * stretch},{scale})">
   <div class="halo" style="-webkit-text-stroke-width:{CAPTION.halo}px;filter:blur({CAPTION.soft}px);opacity:{CAPTION.dark}" aria-hidden="true">{@render lyrics(false)}</div>
   <div class="edge" style:text-shadow={CAPTION.edge} aria-hidden="true">{@render lyrics(false)}</div>
   {@render lyrics(true)}

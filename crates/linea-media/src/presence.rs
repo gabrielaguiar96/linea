@@ -97,6 +97,11 @@ impl Presence {
         }
     }
 
+    /// The listing, or a player on it, did not answer the last time it was asked.
+    pub(crate) fn quiet(&self) -> bool {
+        self.list_quiet_since.is_some() || self.answers.values().any(|answer| answer.quiet_since.is_some())
+    }
+
     /// Whether the last listing named any player: a reader that cannot even reach the system (no
     /// D-Bus connection, no GSMTC manager) reads as unlisted only then.
     pub(crate) fn has_players(&self) -> bool {

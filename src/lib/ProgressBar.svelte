@@ -11,6 +11,7 @@
     positionFraction,
     progressAttributes,
     scrubStep,
+    wholePixels,
   } from "./transport";
 
   /**
@@ -45,7 +46,10 @@
   let dragging = $state(false);
   /** The fraction painted during a drag; `null` outside one. */
   let preview = $state<number | null>(null);
-  const fraction = $derived(preview ?? positionFraction(positionMs, durationMs));
+  /** How wide the track is, on the page. */
+  let width = $state(0);
+  /** Whole pixels of the screen, which is all it can show: a change under one would have the window drawn again for nothing. */
+  const fraction = $derived(wholePixels(preview ?? positionFraction(positionMs, durationMs), width * devicePixelRatio));
   const shownMs = $derived(preview === null ? positionMs : fractionToPositionMs(preview, durationMs));
   const seekable = $derived(onSeek !== undefined);
   const attributes = $derived(progressAttributes(seekable, shownMs, durationMs));
@@ -124,13 +128,13 @@
       onpointercancel={onPointerCancel}
       onkeydown={onKeyDown}
     >
-      <div class="progress__track" bind:this={track} style:height="{height}px" style:background={look.track}>
+      <div class="progress__track" bind:this={track} bind:clientWidth={width} style:height="{height}px" style:background={look.track}>
         <span style:width="{fraction * 100}%" style:background={look.fill}></span>
       </div>
     </div>
   {:else}
     <div class="progress__band" style:height="{height}px" {...attributes} data-tauri-drag-region>
-      <div class="progress__track" bind:this={track} style:height="{height}px" style:background={look.track} data-tauri-drag-region>
+      <div class="progress__track" bind:this={track} bind:clientWidth={width} style:height="{height}px" style:background={look.track} data-tauri-drag-region>
         <span style:width="{fraction * 100}%" style:background={look.fill}></span>
       </div>
     </div>

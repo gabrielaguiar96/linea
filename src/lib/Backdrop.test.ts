@@ -40,7 +40,7 @@ describe("Backdrop", () => {
     expect(used.has("src")).toBe(true);
     expect(used.has("aspect")).toBe(true);
     // The look, the size and what is drawn from them never reach the read.
-    for (const name of ["look", "looks", "switchMs", "drawn", "veil", "veilOf", "width", "height", "layers"]) {
+    for (const name of ["look", "looks", "switchMs", "drawn", "veil", "veilOf", "width", "height", "layers", "covered", "blurred"]) {
       expect({ name, used: used.has(name) }).toEqual({ name, used: false });
     }
   });
@@ -49,5 +49,12 @@ describe("Backdrop", () => {
     // `lookCells` is given no look: a change of look reads nothing. Which looks' grids the one read fills
     // (those that read the cover) is `lookCells`'s, tested in `veil.test.ts`.
     expect(SOURCE).toMatch(/lookCells\(cover, aspect\)/);
+    expect(SOURCE).toMatch(/coverPicture\(cover\)/);
+  });
+
+  test("the_blurred_look_is_a_picture_and_the_pages_own_filter_only_where_there_is_none", () => {
+    // A live blur is worked out again at every change of anything over it.
+    expect(SOURCE.match(/backdropFilter\(/g)).toHaveLength(1);
+    expect(SOURCE).toMatch(/\{#if image\}\s*<img[\s\S]*\{:else if blurred\}\s*<canvas[\s\S]*\{:else\}\s*<img[^>]*backdropFilter\(drawn\)/);
   });
 });

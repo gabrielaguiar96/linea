@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { STATE_TICK_MS } from "./autoCompact";
 import { HOLD_SCANS } from "./hold";
 import type { WireVolume } from "./state";
 import { GESTURE_MS, VOLUME_STEP, VolumeControl, volumeShortcut } from "./volume";
@@ -74,6 +75,21 @@ describe("the volume", () => {
     volume.to(20);
     await answer(false);
     volume.hears(62, OWN);
+    expect(shown()).toBe(62);
+  });
+
+  test("the state says nothing while nothing changes: a player that never does it, or refuses, has the last word all the same", async () => {
+    const { volume, answer, shown } = rig();
+    volume.to(20);
+    await answer();
+    await Bun.sleep((HOLD_SCANS - 1) * STATE_TICK_MS - 100);
+    expect(shown()).toBe(20);
+    await Bun.sleep(STATE_TICK_MS + 200);
+    expect(shown()).toBe(62);
+    volume.to(20);
+    await answer(false);
+    expect(shown()).toBe(20);
+    await Bun.sleep(STATE_TICK_MS + 100);
     expect(shown()).toBe(62);
   });
 

@@ -59,7 +59,7 @@ pulseaudio = "0.3.2"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder", "NSWindow", "block2", "objc2-core-foundation"] }
 # Signing out of YouTube Music (ytmusic::forget): what the sites keep, one by one.
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSSet", "NSString"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKNavigationDelegate", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
 block2 = "0.6"
 objc2 = "0.6"
 # Control builds only: Cmd-Q's way out, for a test (app_exit::terminate).

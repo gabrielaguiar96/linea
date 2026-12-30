@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { STATE_TICK_MS } from "../lib/autoCompact";
 import { type Rect, VIDEO_RADIUS } from "./layout";
 
 /** The place a screen keeps for the page (Rust `place.rs`, `Kept`). */
@@ -24,8 +25,10 @@ export const onlyAd = (rect: Rect): Kept => ({ rect, clip: false, over: false, c
 export class PagePlace {
   #over = $state(false);
   #ended = $state(false);
-  /** An ad was on as the screen itself put the page away, before the state told of it: it is on until the state tells more. */
+  /** An ad was on as the screen itself put the page away, before the state told of it: it is on until the state tells more,
+   *  or had the time to and did not. */
   #held = $state(false);
+  #heldFor: ReturnType<typeof setTimeout> | undefined;
   #kept: Kept | null = null;
   #stops: Promise<() => void>[] = [];
   #sent: Promise<unknown> = Promise.resolve();
@@ -42,7 +45,7 @@ export class PagePlace {
       if (payload) this.#ended = false;
       this.#over = ad && payload;
     });
-    // At every state, whether it changes what `told` reads or not: an ad may come and go between two of them.
+    // At any state, whether it changes what `told` reads or not: an ad may come and go between two of them.
     const state = listen("linea://state", () => (this.#held = false));
     this.#stops = [seen, state].map((stop) => stop.catch(() => () => {}));
     $effect(() => {
@@ -59,6 +62,8 @@ export class PagePlace {
     if (JSON.stringify(kept) === JSON.stringify(this.#kept)) return;
     this.#kept = kept;
     this.#held = this.#over && kept === null;
+    clearTimeout(this.#heldFor);
+    if (this.#held) this.#heldFor = setTimeout(() => (this.#held = false), 2 * STATE_TICK_MS);
     if (kept === null || kept.clip) this.#over = false;
     if (!this.offline) this.#sent = invoke("player_place", { kept: this.#kept }).catch(() => {});
   }

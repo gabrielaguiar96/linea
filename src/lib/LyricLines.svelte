@@ -5,6 +5,9 @@
   const reading: { key: string; line: string | null; part: number } = { key: "", line: null, part: 0 };
   /** Another song plays: the same one, when it comes again, begins at the top too. */
   export const forgetReading = () => void (reading.key = "");
+  /** Of a line on the way between two forms: how wide its first row is, at the lyrics' own size, whether it is all there is of
+   *  the line, and whether it starts at the right. */
+  export type FirstRow = { width: number; whole: boolean; fromRight: boolean };
 </script>
 
 <script lang="ts">
@@ -12,13 +15,14 @@
   import { lineRole } from "./design";
   import { lineLanguage, readingLanguage } from "./lyricLanguage";
   import { t } from "./i18n";
+  import { letGo } from "./animations";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { isJoined } from "./joined";
   import { type Fade, LINE_STEP, NO_STAGE, type Stage, type Straight, fadeAlong, straight } from "./lineStep";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
   import { type BackdropLookName, LYRICS, EVEN, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, openEnd, openHead, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
-  import { breaksOf, cutAt, piecesAt } from "./rows";
+  import { type RowsWay, breaksOf, cutAt, piecesAt, rowShift } from "./rows";
   import { textRows } from "./textRows";
   import { type AnchorEdge, anchorScrollTop, leadBlank, middleAnchor } from "./playingLayout";
   import { SYNC_PILL_BAND } from "./syncPill";
@@ -70,6 +74,7 @@
     below = 0,
     moving = false,
     dots = null,
+    way = null,
     bare = false,
     end = 0,
     aux = null,
@@ -108,6 +113,8 @@
     moving?: boolean;
     /** The current line's dots on the way to the bar's, or from them, and how far under the line's top (`dotsBetween`). */
     dots?: { size: number; gap: number; down: number } | null;
+    /** Where the lines' rows are on that way (`cutRows`); `null`, at rest. */
+    way?: RowsWay | null;
     /** The ends are drawn whole: who shows the lyrics melts them (`ends`). */
     bare?: boolean;
     /** How far above this parent's bottom the scroller ends, in px (the column's, `columnLyricsEnd`); 0, at it. */
@@ -226,7 +233,7 @@
   /**
    * Between two forms the rows go from the start of the text to its middle, or back, each by its own room, which
    * `text-align` cannot do: every line is drawn as the rows it wraps in, a box each, and `Playing` says how far along
-   * they are (`rowShare`) and how wide the text is there (`--measure`). `null`, at rest: plain text.
+   * they are and how wide the text is there (`way`). `null`, at rest: plain text.
    * By the text they were cut from, so another song's line never wears them.
    */
   let rows = $state.raw<ReadonlyMap<string, readonly number[]> | null>(null);
@@ -234,11 +241,19 @@
   let fromRight = $state.raw<ReadonlySet<string>>(new Set());
   const keyOf = (id: string, text: string) => `${id} ${text.trimEnd()}`;
   const breaksIn = (id: string, text: string): readonly number[] | null => rows?.get(keyOf(id, text)) ?? null;
-  /** The lines as rows, from how they wrap now; those far out of sight stay as they are. */
-  export function cutRows() {
-    if (scroller === null) return;
+  /** `turns`: the row that turns into the bar's line. */
+  const shiftOf = (line: LyricLine, turns = false) => (way === null || rows === null ? undefined : rowShift(way, fromRight.has(line.id), turns));
+  /** To the bar the current line becomes the bar's, which is one row and has the next line under it: the other rows go as
+   *  that one comes, or both would be read at once. */
+  const restOf = (first: boolean) => (first || rows === null ? undefined : way?.rest);
+  /** The lines as rows, from how they wrap now; those far out of sight stay as they are. It gives the first row of each, by
+   *  the line: any of them may be the current one before the way is over. */
+  export function cutRows(): ReadonlyMap<string, FirstRow> {
+    if (scroller === null) return new Map();
     const cuts = new Map<string, readonly number[]>();
     const right = new Set<string>();
+    const first = new Map<string, FirstRow>();
+    const scale = scaleOf(scroller);
     const [from, to] = [scroller.scrollTop - scroller.clientHeight, scroller.scrollTop + 2 * scroller.clientHeight];
     for (const line of scroller.querySelectorAll<HTMLElement>("[data-line]")) {
       if (line.offsetTop + line.offsetHeight < from || line.offsetTop > to) continue;
@@ -248,29 +263,30 @@
         for (let node = walker.nextNode(); node; node = walker.nextNode()) if (within !== line || node.parentElement?.closest("[data-aux]") === null) nodes.push(node as Text);
         return nodes;
       };
-      const add = (id: string, nodes: Text[]) => cuts.set(keyOf(id, nodes.map((node) => node.data).join("")), breaksOf(nodes));
-      add(line.dataset.line ?? "", texts(line));
-      if (getComputedStyle(line).direction === "rtl") right.add(line.dataset.line ?? "");
+      const add = (id: string, nodes: Text[]) => {
+        const breaks = breaksOf(nodes);
+        cuts.set(keyOf(id, nodes.map((node) => node.data).join("")), breaks);
+        return breaks;
+      };
+      const id = line.dataset.line ?? "";
+      const whole = add(id, texts(line)).length === 0;
+      const fromRight = getComputedStyle(line).direction === "rtl";
+      if (fromRight) right.add(id);
+      first.set(id, { width: widthOfFirstRow(line) / scale, whole, fromRight });
       line.querySelectorAll("[data-aux]").forEach((span, index) => add(`${line.dataset.line}/${index}`, texts(span)));
     }
     rows = cuts;
     fromRight = right;
-    firstRowPx = widthOfFirstRow(scroller);
+    return first;
   }
-  let firstRowPx = 0;
-  /** How wide the current line's first row was when the rows were cut, at the lyrics' own size, and whether it starts at the
-   *  right: where the bar's line starts from. */
-  export const firstRow = () => ({ width: firstRowPx, fromRight: currentLineId !== null && fromRight.has(currentLineId) });
-  function widthOfFirstRow(scroller: HTMLElement): number {
-    const line = scroller.querySelector("[data-line][data-active=true]");
-    if (line === null) return 0;
+  function widthOfFirstRow(line: HTMLElement): number {
     const dots = line.querySelector(".instr");
     const range = document.createRange();
     range.selectNodeContents(line);
     const boxes = (dots ? [dots.getBoundingClientRect()] : Array.from(range.getClientRects())).filter((box) => box.width > 0);
     const top = boxes.reduce((least, box) => (box.top < least.top ? box : least), boxes[0]);
     const row = boxes.filter((box) => box.top < top.top + top.height / 2);
-    return row.length === 0 ? 0 : (Math.max(...row.map((box) => box.right)) - Math.min(...row.map((box) => box.left))) / scaleOf(scroller);
+    return row.length === 0 ? 0 : Math.max(...row.map((box) => box.right)) - Math.min(...row.map((box) => box.left));
   }
   /** The lines as plain text again: at rest, and before they are cut anew. */
   export function wholeRows() {
@@ -438,8 +454,6 @@
     if (step === null && !stepping) return;
     stopSlide();
     stepping = false;
-    // WebKit lets a transition under way run to its end though nothing asks for it any more (measured).
-    for (const one of scroller?.getAnimations({ subtree: true }) ?? []) if (one instanceof CSSTransition) one.cancel();
   }
 
   function stopSlide() {
@@ -447,7 +461,7 @@
     const { slide, frame } = step;
     step = null;
     cancelAnimationFrame(frame);
-    slide.cancel();
+    letGo(slide);
   }
 
   /** The person's own scroll: it goes on from where the list is drawn. */
@@ -653,7 +667,7 @@
   }
 </script>
 
-{#snippet inRows(text: string, breaks: readonly number[] | null, seekable: boolean)}{#if breaks === null}{text}{:else}{#each cutAt(text, breaks) as row, index (index)}<span class="row" data-tauri-drag-region={dragRegion(seekable)}>{row}</span>{/each}{/if}{/snippet}
+{#snippet inRows(text: string, breaks: readonly number[] | null, seekable: boolean, line: LyricLine, current: boolean)}{#if breaks === null}{text}{:else}{#each cutAt(text, breaks) as row, index (index)}<span class="row" style:transform={shiftOf(line, current && index === 0)} style:opacity={restOf(current && index === 0)} data-tauri-drag-region={dragRegion(seekable)}>{row}</span>{/each}{/if}{/snippet}
 
 <div class="ll">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions: the wheel, the touch and the keys only note a hand scroll, which quiets the follow -->
@@ -735,7 +749,6 @@
           style:text-shadow={shade}
           style:--down={line.isInstrumental ? `${own.down}px` : undefined}
           style:--under={line.isInstrumental ? `${INSTRUMENTAL_LYRIC_DOTS.size - own.size - own.down}px` : undefined}
-          data-from-right={rows !== null && fromRight.has(line.id) ? "" : undefined}
           style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
           data-tauri-drag-region={dragRegion(seekable)}
           role={seekable ? "button" : undefined}
@@ -755,6 +768,7 @@
               gap={own.gap}
               track={INSTRUMENTAL_LYRIC_DOTS.track}
               drag={drag && !seekable}
+              shift={shiftOf(line)}
             />
           {:else if words.length > 0}
             <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line), its
@@ -770,11 +784,11 @@
                 data-contrast={wordMark(look.role, piece.tone)}
                 data-tauri-drag-region={dragRegion(seekable)}>{text}</span
               >{/snippet}
-            {#if breaks === null}{#each pieces as piece, wordIndex (wordIndex)}{@render word(piece, piece.text)}{/each}{:else}{#each piecesAt(pieces, breaks) as row, rowIndex (rowIndex)}<span class="row" data-tauri-drag-region={dragRegion(seekable)}
+            {#if breaks === null}{#each pieces as piece, wordIndex (wordIndex)}{@render word(piece, piece.text)}{/each}{:else}{#each piecesAt(pieces, breaks) as row, rowIndex (rowIndex)}<span class="row" style:transform={shiftOf(line, look.role === "current" && rowIndex === 0)} style:opacity={restOf(look.role === "current" && rowIndex === 0)} data-tauri-drag-region={dragRegion(seekable)}
                   >{#each row as part (part.index)}{@render word(part.piece, part.text)}{/each}</span
                 >{/each}{/if}
           {:else}
-            {@render inRows(line.text, breaksIn(line.id, line.text), seekable)}
+            {@render inRows(line.text, breaksIn(line.id, line.text), seekable, line, look.role === "current")}
           {/if}
           {#each auxLines as text, auxIndex (auxIndex)}
             <!-- Inside the line, whose alpha (`--dim`) it takes: its own is the ratio, so it shows at `auxLook`'s. On the
@@ -789,7 +803,7 @@
               style:font-weight={auxShown.weight}
               style:--aux={auxShown.opacity / look.opacity}
               style:text-shadow={shade}
-              data-tauri-drag-region={dragRegion(seekable)}><bdi data-tauri-drag-region={dragRegion(seekable)}>{@render inRows(text, breaksIn(`${line.id}/${auxIndex}`, text), seekable)}</bdi></span
+              data-tauri-drag-region={dragRegion(seekable)}><bdi data-tauri-drag-region={dragRegion(seekable)}>{@render inRows(text, breaksIn(`${line.id}/${auxIndex}`, text), seekable, line, false)}</bdi></span
             >
           {/each}
         </div>
@@ -818,6 +832,8 @@
     flex-direction: column;
     box-sizing: border-box;
     overflow-y: auto;
+    /* The follow alone scrolls: the browser, holding a line in its place by itself, took the list 49 px away in the middle of a step (macOS). */
+    overflow-anchor: none;
     scrollbar-width: none;
     color: #fff;
     text-align: start;
@@ -839,9 +855,11 @@
     margin: 0;
     overflow-wrap: anywhere;
     color: rgba(255, 255, 255, var(--dim));
+    transition: none;
   }
   /* The light passes with the list, and what an edge hides or lets go fades with them: only during a step. At any other
-     time (a scroll by hand, a resize, a jump) all of it is there at once. */
+     time (a scroll by hand, a resize, a jump) all of it is there at once: `none` is said, for with nothing said (`all 0s`) a
+     transition under way runs to its end. */
   [data-stepping] .line {
     transition:
       --dim var(--step) var(--curve),
@@ -907,26 +925,16 @@
   .ll__scroller:focus-visible {
     outline-offset: -2px;
   }
-  /* A row between two forms, laid out at its start: the room beside it that is on its left (`rowShare`, from `Playing`), less
-     what its start already leaves there. */
+  /* A row between two forms, laid out at its start: what it is moved by is its own (`shiftOf`). */
   .row,
   .ll [data-rows] .line :global(.instr) {
     width: max-content;
     margin-inline: 0;
-    transform: translateX(calc(var(--from-left, 0) * (var(--measure, 100%) - 100%)));
-  }
-  .line[data-from-right] .row {
-    transform: translateX(calc((var(--from-right, 1) - 1) * (var(--measure, 100%) - 100%)));
+    transform-origin: 0 0;
   }
   .row {
     display: block;
     white-space: nowrap;
-    /* To the bar the current line becomes the bar's, which is one row and has the next line under it: the other rows go
-       as that one comes, or both would be read at once. */
-    opacity: var(--rest, 1);
-  }
-  .line[data-active="true"] > .row:first-child {
-    opacity: 1;
   }
   .line__aux {
     display: block;

@@ -1,6 +1,6 @@
 //! Wires the core (now-playing source, resolver, playback hub, audio sync) into the Tauri app.
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
@@ -12,7 +12,7 @@ use linea_core::lyrics::{LrclibProvider, LyricsCache, LyricsProvider, NetEasePro
 use crate::control::local_audio::{audio_source, sync_fetcher, video_subtitles, AudioSlot, AudioSource, CaptionSlot};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
-use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, StateNews, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, Told};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
 use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
@@ -37,8 +37,9 @@ use crate::ytmusic::home::Home;
 use crate::ytmusic::{Engine, Site, Storage};
 
 pub const STATE_EVENT: &str = "linea://state";
-/// How often the state reaches the UI, at least: what is new reaches it at once (`PlaybackHub::news`). Mirrored by `STATE_TICK_MS` in `src/lib/autoCompact.ts`, whose
-/// mini-player debounce is two ticks plus a margin.
+/// How often the state is looked at, at least: what is new is seen at once (`PlaybackHub::news`). The UI is told what changed, and
+/// nothing when nothing did (`Told`). Mirrored by `STATE_TICK_MS` in `src/lib/autoCompact.ts`, whose mini-player debounce is two
+/// ticks plus a margin.
 const TICK: Duration = Duration::from_millis(250);
 
 /// Shared app objects: the hub follows the router, which picks the clock owner by its one rule
@@ -46,6 +47,8 @@ const TICK: Duration = Duration::from_millis(250);
 /// the platform source.
 pub struct AppContext {
     pub hub: PlaybackHub,
+    /// What the window was last told of the hub's state.
+    told: Mutex<Told>,
     /// The UI's transport and the control CLI act through it.
     pub router: Arc<SourceRouter>,
     /// Linea's own YouTube player, over the saved queue.
@@ -244,6 +247,7 @@ impl AppContext {
         hub.set_aux_prefs(aux.get());
         Self {
             hub,
+            told: Mutex::default(),
             pictures,
             speech,
             aux,
@@ -269,6 +273,23 @@ impl AppContext {
     pub fn answered(&self) -> bool {
         self.router.answered()
     }
+
+    fn told(&self) -> MutexGuard<'_, Told> {
+        self.told.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// All the window needs to know, with `state` in it.
+    pub fn told_with(&self, state: AppState) -> Option<StateNews> {
+        let mut told = self.told();
+        told.news(state);
+        told.whole()
+    }
+}
+
+/// All that the window was told of the state until now: for a page that began to listen, that comes back, or that lost some.
+#[tauri::command]
+pub fn state_now(context: tauri::State<AppContext>) -> Option<StateNews> {
+    context.told().whole()
 }
 
 /// YouTube Music's lyrics in the control build: none when the run is offline (`LINEA_SYNC_OFFLINE=1`) and `search` is still
@@ -400,17 +421,23 @@ fn sync_event(update: SyncUpdate) -> SyncEvent {
 pub use linea_core::playback::now_ms;
 
 /// 4 Hz, and at once when there is something new to show: tell the player what the OS did to the window, detect track
-/// changes, resolve lyrics, and push the state to the UI.
+/// changes, resolve lyrics, and tell the UI what changed.
 pub fn start_ticker(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let hub = app.state::<AppContext>().hub.clone();
         loop {
             crate::player::window::watch_main(&app);
+            let context = app.state::<AppContext>();
+            context.router.watched(context.window_watch.on_screen());
             let state = hub.tick(now_ms()).await;
             crate::attached::refresh_with(&app, &state);
-            app.state::<AppContext>().speech.rest(Instant::now(), left_of(&state));
-            let _ = app.emit_to("main", STATE_EVENT, &state);
+            context.speech.rest(Instant::now(), left_of(&state));
+            // Told with nothing held: the window's thread may be asking for the whole (`state_now`) meanwhile.
+            let news = context.told().news(state);
+            if let Some(news) = news {
+                let _ = app.emit_to("main", STATE_EVENT, news);
+            }
             let _ = tokio::time::timeout(TICK, hub.news()).await;
         }
     });
@@ -987,5 +1014,40 @@ mod tests {
             assert_eq!(serde_json::to_value(&mirrored).unwrap(), wire);
         }
         assert_eq!(sync_event(SyncUpdate::Times(vec![Some(1), None])), SyncEvent::Times(vec![Some(1), None]));
+    }
+
+    /// `setup` makes the context on the thread that opens the window. This test runs itself with certificates that never
+    /// come (a pipe nobody writes to): a client made there would wait for them for good.
+    #[cfg(unix)]
+    #[test]
+    fn the_window_waits_for_no_certificate() {
+        const CERTIFICATES: &str = "SSL_CERT_FILE";
+        const ITSELF: &str = "CERTIFICATES_NEVER_COME";
+        /// Not 0, which a run that found no test by that name ends with too.
+        const MADE: i32 = 42;
+        let dir = tempfile::tempdir().unwrap();
+        if std::env::var_os(ITSELF).is_some() {
+            drop(AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path(), None, None, PlayerEnds::youtube(Storage::Person)));
+            // Not by the test's end: the lyrics' clients, on a thread of their own, still wait.
+            std::process::exit(MADE);
+        }
+        let pipe = dir.path().join("certificates.pem");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let mut itself = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app_state::tests::the_window_waits_for_no_certificate"])
+            .env(CERTIFICATES, &pipe)
+            .env(ITSELF, "1")
+            .spawn()
+            .unwrap();
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_secs(20) {
+            if let Some(status) = itself.try_wait().unwrap() {
+                return assert_eq!(status.code(), Some(MADE), "{status}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        itself.kill().unwrap();
+        itself.wait().unwrap();
+        panic!("the window waits for the certificates");
     }
 }

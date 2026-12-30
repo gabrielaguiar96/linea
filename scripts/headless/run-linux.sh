@@ -38,6 +38,8 @@
 # GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 shows that choice in the app's log.
 #      LINEA_HEADLESS_SOUND=1 gives the app a sound server of the run's own, whose one output leads nowhere, for the
 #      suite that listens to it (sound.sh): still nothing sounds, and nothing of the computer's is reached.
+#      LINEA_HEADLESS_SOUND=/sound/pulse is the same with a server that verify-linux-clean.sh has beside the container, at that
+#      one address: no computer has its own there.
 # The app's whole log goes to target/e2e-logs/ when the run fails, or is stopped, and with LINEA_KEEP_LOG=1 always.
 # Its cache and its config (LINEA_CACHE_DIR, LINEA_CONFIG_DIR: settings, queue, API key) are fresh
 # on every run and gone on exit, so nothing reaches the person's own.
@@ -163,9 +165,12 @@ export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_
 # No accessibility bridge: GTK never looks for the accessibility bus, which this session does not have.
 export NO_AT_BRIDGE=1
 export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
-if [ "${LINEA_HEADLESS_SOUND:-}" = 1 ]; then
-  export GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK#pulsesink:NONE,}"
-fi
+case "${LINEA_HEADLESS_SOUND:-}" in
+  '') ;;
+  1) export GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK#pulsesink:NONE,}" ;;
+  /sound/pulse) export GST_PLUGIN_FEATURE_RANK="${GST_PLUGIN_FEATURE_RANK#pulsesink:NONE,}" PULSE_SERVER="unix:$LINEA_HEADLESS_SOUND" ;;
+  *) echo "LINEA_HEADLESS_SOUND must be 1 or /sound/pulse (got $LINEA_HEADLESS_SOUND)" >&2; exit 2 ;;
+esac
 export ROOT LINEA_HEADLESS_SOUND="${LINEA_HEADLESS_SOUND:-}"
 export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}" LINEA_HEADLESS_ONLY="${LINEA_HEADLESS_ONLY:-}"
 

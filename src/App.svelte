@@ -6,6 +6,7 @@
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
+  import { letGoOnLeaving } from "./lib/animations";
   import AttachedStrip from "./lib/AttachedStrip.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
@@ -18,7 +19,7 @@
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
   import { artworkFor } from "./lib/artwork";
-  import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
+  import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid, STATE_TICK_MS } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
   import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type Picture, type TallForm, type Turning, type WindowSettings, fitClip, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./lib/forms";
@@ -28,11 +29,12 @@
   import { retryLyrics, retryShown } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import type { Stage } from "./lib/lineStep";
+  import { nextChange } from "./lib/nextChange";
   import { isPlaying } from "./lib/places";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
   import { applyState, type Clock, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState, type WireVolume } from "./lib/state";
-  import { createTicker } from "./lib/ticker";
+  import { StateFeed, type StateNews } from "./lib/stateFeed";
   import {
     compactFor,
     fixWindowAt,
@@ -56,7 +58,7 @@
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import { Panels } from "./player/panels.svelte";
   import Home from "./home/Home.svelte";
-  import { type Account, accountOf, begins, HOME_MIN, HOME_SIZE, type HomeState, SHEET, type SheetOf, type SignIn } from "./home/home";
+  import { type Account, accountOf, begins, HOME_MIN, HOME_SIZE, type HomeNews, newest, SHEET, type SheetOf, type SignIn } from "./home/home";
   import SignInSheet from "./home/SignInSheet.svelte";
   import demoCover from "./onboarding/cover.jpg?inline";
   import Ink from "./onboarding/Ink.svelte";
@@ -122,21 +124,31 @@
   let settingsLoaded = $state(false);
   /** The window is on screen, with its first screen at its size: only `openFirst` sizes it before that. */
   let opened = $state(false);
+  /** What Rust tells of the state, put together. */
+  const feed = new StateFeed(
+    () => invoke<StateNews | null>("state_now"),
+    (state) => {
+      // Before the first one worth deciding from (`first_state`, `settingsLoaded`), "no track" may only mean that it is
+      // not known yet.
+      if (opened) onState(state);
+      else if (settingsLoaded) held = state;
+    },
+  );
   /** The last state that came while it opens: `openFirst` takes it when it can still size the window for it. */
   let held: WireState | null = null;
   /** Nobody can see the window. */
   let hidden = $state(document.hidden);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
-  /** After play/pause, show the asked state until the player reports it: the state arrives at 4 Hz,
+  /** After play/pause, show the asked state until the player reports it: the state has it a moment later,
    *  and a second click before it would otherwise send the same action again. */
   let playHold = $state<Hold<boolean> | null>(null);
   let seekShownAt = $state<{ positionMs: number; atMs: number } | null>(null);
 
   const hasTrack = $derived(fixture ? (fixture.hasTrack ?? true) : view.title !== null);
   const lyrics = $derived(fixture ? { phase: fixture.lyricsPhase ?? "found", cause: fixture.noLyricsCause ?? "track" } : lyricsPhaseFor(view.status));
-  // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
-  // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
+  // Strings, so they only notify when they change: `lyrics` is a new object at every state, and an effect keyed on it
+  // would restart before its debounce ever fired.
   const lyricsPhase = $derived(lyrics.phase);
   /** What there is to tell of the lyrics to who does not see them: that they are looked for, and that there are none. */
   const lyricsSaid = $derived.by(() => {
@@ -183,6 +195,10 @@
   const onHome = !fixture || fixture.surface === "home" || fixture.withHome ? goHome : undefined;
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
+  /** On the way to Home or back: both are drawn, Home under the pieces of the song's screen (`Playing`). */
+  let passes = $state(false);
+  /** Home's size as the window left it. */
+  let homeLeft = $state.raw<Size | null>(null);
   /** The mark is over the window: the first opening's beginning. `sooner`: a song plays already, and is under it. */
   let ink = $state.raw<{ sooner: boolean } | null>(fixture?.onboarding?.ink === undefined ? null : { sooner: false });
   /** The places to listen are there. */
@@ -207,6 +223,26 @@
         ? "wide"
         : surfaceFor({ form: formOf(size, settings, pictureShown), hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, clip: pictureShown === "clip", lyricsOnVideo: settings.lyricsOnVideo, mini, home: atHome }),
   );
+
+  /** Only between Home and a form of the song's: one that ends, or has no lyrics, on the way has a screen of its own at once. */
+  const passing = $derived(passes && (surface === "home" || isPlaying(surface)));
+  /** The song's screen as drawn: in one of its forms, or on the way to Home. */
+  const drawn = $derived(isPlaying(surface) ? surface : surface === "home" && passing ? "home" : null);
+  const homeSize = $derived(surface === "home" ? size : (homeLeft ?? size));
+  /** Home on the way: as big as the content is by then, its background filling that, and all of its shelves in it, smaller
+   *  where there is less room, so that none is cut. */
+  const homeWay = $derived.by(() => {
+    const content = passing ? screen?.content() : undefined;
+    if (!content) return null;
+    const scale = Math.min(content.width / homeSize.width, content.height / homeSize.height);
+    const x = (content.width - homeSize.width * scale) / 2;
+    const fill = `translate(${-x / scale}px) scale(${content.width / homeSize.width / scale}, ${content.height / homeSize.height / scale})`;
+    return {
+      box: `width:${content.width}px;height:${content.height}px`,
+      room: `width:${homeSize.width}px;height:${homeSize.height}px;transform:translate(${x}px) scale(${scale})`,
+      fill,
+    };
+  });
 
   /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
   const playing = $derived(fixture ? fixture.isPlaying : (playHold?.target ?? transportPlaying(view)));
@@ -397,18 +433,26 @@
     if (theirs && framed) await invoke("outline_window", { content: null }).catch(() => {});
     const has = theirs ? now.size : await resize(to, straight ? null : stretched, stays).catch(() => to);
     await pageIs(has);
-    // Or as it landed, which nothing else says: until here the window's sizes are not heard (`onResize`).
+    // As it landed, whoever gave it that size: until here the window's sizes are not heard (`onResize`).
     const landed = await windowNow().catch(() => null);
     if (mine !== turn) return;
-    const dragged = landed !== null && landed.drag !== null;
-    size = dragged ? landed.size : has;
+    size = landed?.size ?? has;
+    passes = false;
+    hear();
+  }
+
+  /** The window's sizes are heard from here on (`onResize`), and it is asked for the one it has: one that came before told
+   *  nobody, nor did a border dragged by then. */
+  function hear() {
     still = true;
-    // Asked again with the window heard: a border dragged between that answer and here told nobody.
+    const mine = turn;
     inWindow(async () => {
+      const had = size;
       const now = await windowNow().catch(() => null);
-      if (!still || mine !== turn || (now !== null && now.drag === null)) return;
-      if (now !== null) size = now.size;
-      await look();
+      if (!still || mine !== turn) return;
+      // One heard meanwhile is newer than this answer.
+      if (now !== null && size === had && !near(size, now.size, 1)) size = now.size;
+      if (now === null || now.drag !== null) await look();
     });
   }
 
@@ -423,14 +467,20 @@
    * `ad`: the room the new form has for an ad. With none, the window gives back how far up it went for one.
    */
   async function change(to: Size, mutate: () => void, { ad = null, right = false }: { ad?: AdRoom | null; right?: boolean } = {}) {
-    const from = screen;
     const stays = { right: right && opened, down: ad === null ? lifted : 0 };
     const shows = () => {
       if (ad === null) lifted = 0;
       adRoom = ad;
       mutate();
     };
-    if (from === null || !opened || hidden || ink !== null || calm()) return straight(to, shows, stays);
+    if (!opened || hidden || ink !== null || calm()) return straight(to, shows, stays);
+    if (atHome) {
+      // The song's screen comes over Home, with its pieces where Home has them.
+      [homeLeft, passes] = [{ ...size }, true];
+      flushSync();
+    }
+    const from = screen;
+    if (from === null) return straight(to, shows, stays);
     const mine = ++turn;
     // No page over the clip's place, nor the ad's, from the first step on.
     await from.uncover(() => (still = false));
@@ -447,6 +497,7 @@
     from.depart();
     [size, mini] = [to, false];
     shows();
+    if (atHome) passes = true;
     flushSync();
     if (screen !== from) return landOn(to, mine);
     await from.arrive({ ...way, framed }, () => inWindow(() => landOn(to, mine)));
@@ -456,13 +507,14 @@
     const mine = ++turn;
     still = false;
     screen?.rest();
+    passes = false;
     [size, mini] = [to, false];
     mutate();
     return landOn(to, mine, true, stays);
   }
   // Out of sight there are no frames to go by, and a screen that is no more goes nowhere: the window takes its size.
   $effect(() => {
-    const gone = opened && !still && (hidden || !isPlaying(surface));
+    const gone = opened && !still && (hidden || drawn === null);
     if (!gone || fixture) return;
     untrack(() => {
       screen?.rest();
@@ -520,10 +572,10 @@
       const fixed = compactForm !== null;
       // The mini-player has no clip: from there it opens at once, also to the form it came from.
       const opens = fixed && button === "video" && hasTrack;
-      if (form === from && !opens) return;
+      if (form === from && !opens && !atHome) return;
       const shows = hasTrack ? picture : pictureShown;
       if (form === "bar") {
-        const { width } = demo !== null ? { width: DEMO_SIZES.bar } : fixed ? sizeOf(from as TallForm, pictureShown, away ?? settings, now.room) : at;
+        const { width } = demo !== null ? { width: DEMO_SIZES.bar } : fixed ? sizeOf(from as TallForm, pictureShown, away ?? settings, now.room) : homeFrom?.form === "bar" ? homeFrom : at;
         away = null;
         await release();
         // Shown as a bar at once, locked: a resize event on the way never reads a tall locked bar (`still`).
@@ -533,7 +585,7 @@
         });
       }
       await release();
-      await take(form, shows, now.room, form === from);
+      await take(form, shows, now.room, form === from && !atHome);
     });
   }
 
@@ -593,14 +645,13 @@
   /** Home in the window at `at`: it grows to `HOME_SIZE` where it is smaller. */
   async function enterHome(from: Form, at: Size, room: Size, barWidth = at.width) {
     const side = (name: "width" | "height") => (at.width < HOME_SIZE.width || at.height < HOME_SIZE.height ? Math.min(room[name], HOME_SIZE[name]) : at[name]);
-    await straight({ width: side("width"), height: side("height") }, () => {
-      adRoom = null;
+    // The first opening's song has nothing to go to there: it goes as Home comes under it (`demoLeaves`).
+    await (demo !== null ? straight : change)({ width: side("width"), height: side("height") }, () => {
       homeFrom = { form: from, width: barWidth };
       atHome = true;
       if (demo !== null) endDemo();
       if (panels.panel === "search") panels.panel = "lyrics"; // Home has its own, and no 🔍 to close this one
-    }, { down: lifted });
-    lifted = 0;
+    });
     await leastHome();
   }
   const leastHome = () => getCurrentWindow().setMinSize(new LogicalSize(HOME_MIN.width, HOME_MIN.height));
@@ -740,7 +791,8 @@
   function stop() {
     turn++;
     screen?.rest();
-    still = true;
+    passes = false;
+    hear();
   }
 
   /** The mini-player's fixed size let go of, or Home's least: under it no smaller form has its size. */
@@ -1073,6 +1125,7 @@
       }
       attached = false;
       lent = false;
+      hear();
       await veil(false);
     }
   }
@@ -1106,13 +1159,14 @@
   /** Whose Home is on the screen, once it says. */
   let account = $state<Account | null>(fixture?.onboarding?.account ?? null);
   $effect(() => {
-    if (surface !== "home" && !demoing && !fixture) account = null; // it may change meanwhile, from the tray
+    if (surface !== "home" && !passing && !demoing && !fixture) account = null; // it may change meanwhile, from the tray; on the way out Home is still there, and says it once
   });
   // The places to listen say it too, and the Home they lead to is there by then.
   $effect(() => {
     if (!demoing || fixture) return;
-    const told = listen<HomeState>("linea://music-home", ({ payload }) => (account = accountOf(payload)));
-    void told.then(() => invoke<HomeState>("music_home", { opens: false, pressed: false })).then((home) => (account = accountOf(home)), () => {});
+    const takes = newest((home) => (account = accountOf(home)));
+    const told = listen<HomeNews>("linea://music-home", ({ payload }) => takes(payload));
+    void told.then(() => invoke<HomeNews>("music_home", { opens: false, pressed: false })).then(takes, () => {});
     return () => void told.then((unlisten) => unlisten());
   });
   /** The account's menu is open: an ad would be over it. */
@@ -1181,7 +1235,7 @@
       const [saved, first] = await Promise.all([
         // Unreadable, they are the defaults (unlocked).
         invoke<Settings>("get_settings").catch(() => settings),
-        invoke<WireState>("first_state").catch(() => null),
+        invoke<StateNews | null>("first_state").then((news) => news && feed.all(news)).catch(() => null),
       ]);
       // The size as the window has it: a page never shown may have none.
       const now = await windowNow();
@@ -1329,10 +1383,14 @@
 
   const tryAgain = $derived(playerItem !== null && !(player?.shown && player.ad) && player?.status.status === "failed" ? () => act({ kind: "play" }) : undefined);
 
+  /** The song's bar at Home. */
+  const homeSong = $derived(hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null);
+  const accountButton = $derived({ account, given: fixture?.menu ? { menu: fixture.menu } : undefined, onOpen: (open: boolean) => (menuOpen = open), onSignIn, onSignOut: signOut });
+
   /** The forms' buttons in the top bar: none with nothing playing, and without lyrics only the screens there are. */
   const forms = $derived.by((): FormButtons | null => {
     if (surface === "idle" || surface === "bar") return null;
-    const at = (surface === "home" && homeFrom?.form) || (surface === "youtube" || surface === "wide" ? "two" : "one");
+    const at = surface === "home" ? null : surface === "youtube" || surface === "wide" ? "two" : "one";
     // The one recording a song has is no choice, and at Home there is no cover to change for the clip.
     const both = playerItem?.pair !== undefined && surface !== "home";
     const shown: Form[] = surface !== "nolyrics" ? ["one", "two", "bar"] : ["bar"];
@@ -1349,10 +1407,11 @@
 
   function onState(next: WireState) {
     const before = trackKey(heard);
-    // Open with nothing in it is away too: the state comes 4 times a second, and a player that closes, opens and plays
-    // between two of them is never seen closed.
+    // Open with nothing in it is away too: Rust looks 4 times a second, and a player that closes, opens and plays
+    // between two of its looks is never seen closed.
     const [silent, away] = [!began, !heard.player?.shown || heard.player.current === null];
     heard = applyState(heard, next);
+    now = Date.now();
     loud.hears(next.volume ?? null, next.nowPlaying?.source ?? null);
     began = begins(began, heard);
     // Linea's player takes over, from a cover or the tray: on to its own song, which the state may not have yet, never to
@@ -1366,6 +1425,11 @@
       clearHolds();
       forgetReading();
     }
+    settleAsked();
+  }
+
+  /** What the person asked for and the players do not say yet: over once they do, or after a few looks at what they say. */
+  function settleAsked() {
     if (turning !== null) turning = stillTurning(turning, { item: playerItem, current: player?.current ?? null, hasTrack });
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(heard)).hold;
     if (seekHold !== null) {
@@ -1376,27 +1440,52 @@
       if (apply) seekShownAt = null;
     }
   }
-
-  // The playhead's frame loop: only while visible and playing. Hidden or paused, nothing moves;
-  // back, it is on the right spot at once (`onVisibility`).
-  const ticker = createTicker({
-    request: (frame) => requestAnimationFrame(frame),
-    cancel: (handle) => cancelAnimationFrame(handle as number),
-    onFrame: () => (now = Date.now()),
+  const awaited = $derived(playHold !== null || seekHold !== null || (turning?.mayPass ?? 0) > 0);
+  // The state says nothing while nothing changes, as when a player does not do what it was asked: it is looked at again.
+  $effect(() => {
+    if (!awaited) return;
+    const again = setInterval(settleAsked, STATE_TICK_MS);
+    return () => clearInterval(again);
   });
-  $effect(() => ticker.setActive(fixture === null && !hidden && clockMoves));
+
+  // The playhead goes on only at the moments when something on the screen changes (`nextChange`), and only while visible and
+  // playing. Hidden or paused, nothing moves; back, it is on the right spot at once (`onVisibility`).
+  const songMoves = $derived(fixture === null && !hidden && clockMoves);
+  $effect(() => {
+    if (songMoves) now = Date.now();
+  });
+  /** Every waking, for the next one: the clock may say the same moment twice. */
+  let wakes = $state(0);
+  $effect(() => {
+    void wakes;
+    const rate = view.clock?.rate ?? 1;
+    if (!songMoves || rate <= 0) return;
+    const next = nextChange({
+      positionMs,
+      durationMs,
+      pixels: size.width * devicePixelRatio,
+      scale: devicePixelRatio,
+      lines: synced ? displayLines : [],
+      current: currentIndex,
+      offsetMs,
+      marks: demo === null ? [] : [SUNG_MS],
+    });
+    if (next === null) return;
+    const timer = setTimeout(() => {
+      now = Date.now();
+      wakes++;
+    }, Math.max(1, Math.ceil((next - positionMs) / rate - (Date.now() - now))));
+    return () => clearTimeout(timer);
+  });
 
   onMount(() => {
     if (!fixture) {
       // Nothing sizes the window, nor saves over the settings, before this.
       inWindow(openFirst);
     }
-    const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => {
-          // Before the first one worth deciding from (`first_state`, `settingsLoaded`), "no track" may only mean that it is
-          // not known yet.
-          if (opened) onState(event.payload);
-          else if (settingsLoaded) held = event.payload;
-        });
+    const stop = fixture ? Promise.resolve(() => {}) : listen<StateNews>("linea://state", (event) => feed.news(event.payload));
+    // What was told before anyone listened.
+    if (!fixture) void stop.then(() => feed.ask());
     const onResize = () => {
       if (!still || attached) return; // the window's, on the way or on the video: not a size of anyone's
       const has = { width: window.innerWidth, height: window.innerHeight };
@@ -1422,6 +1511,7 @@
       if (hidden && !document.hidden) {
         now = Date.now();
         flushSync();
+        if (!fixture) void feed.ask();
       }
       hidden = document.hidden;
     };
@@ -1435,7 +1525,6 @@
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(lookAgain);
-      ticker.setActive(false);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKey);
@@ -1472,79 +1561,21 @@
       wordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
       positionMs={positionMs - offsetMs}
     />
-  {:else if isPlaying(surface)}
-    <!-- The demonstration goes as Home comes under it. -->
-    <div class="song" class:song--leaves={demoLeaves} inert={covered} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }}>
-    <Playing
-      bind:this={screen}
-      {surface}
-      {size}
-      {still}
-      leaving={hasTrack && pictureShown === "clip" && picture === "cover"}
-      title={shown.title}
-      detail={playerNote ?? shown.artist}
-      {hasTrack}
-      cover={shown.cover}
-      isPlaying={fixture?.youtube ? transportPlaying({ videoId: "", player, clock: null }) : playing}
-      {positionMs}
-      {durationMs}
-      {offsetMs}
-      lines={displayLines}
-      {synced}
-      {currentLineId}
-      {currentIndex}
-      nextLine={nextLyricLine(displayLines, currentIndex)}
-      lineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
-      wordIndex={surface === "bar" || surface === "immersive" ? currentWordIndex(displayLines, currentLineId, positionMs - offsetMs) : null}
-      pill={pill.face}
-      {adRoom}
-      ratio={clipRatio}
-      lyricsOnVideo={fixture ? surface !== "clipColumn" : settings.lyricsOnVideo}
-      panelRadius={framed ? 0 : PANEL_RADIUS}
-      onLyricsOnVideo={swapLyrics}
-      {aux}
-      {language}
-      phase={lyrics.phase}
-      cause={lyrics.cause}
-      onRetry={fixture ? noop : retryNow}
-      {retrying}
-      {stage}
-      player={queued}
-      fixture={fixture !== null}
-      {volume}
-      {rating}
-      {forms}
-      expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
-      {panels}
-      onPlayPause={() => act({ kind: "playPause" })}
-      onPlay={() => act({ kind: "play" })}
-      onTryAgain={tryAgain}
-      onPrevious={() => act({ kind: "previous" })}
-      onNext={() => act({ kind: "next" })}
-      onSeek={fixture ? undefined : seekToFraction}
-      onQueue={queueOp}
-      onAutoplay={setAutoplay}
-      onChoose={choose}
-      onPlayResult={(result) => void addResult(result, true).catch(() => {})}
-      onAddResult={(result) => addResult(result, false)}
-      onExpand={() => pressed("expand")}
-      onHide={hideWindow}
-      onMinimize={minimizeWindow}
-      onHome={demoing || fixture?.onboarding ? undefined : onHome}
-      {tour}
-    />
-    </div>
   {:else}
-    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined} inert={covered}>
+    {#if drawn === null || passing}
+    {@const home = surface === "home" || passing}
+    <div class="under" style={homeWay?.box}>
+    <FloatingPanel background={surface === "idle" || home ? IDLE.background : undefined} inert={covered || passing}>
+      <div class="room" style={homeWay?.room} data-tauri-drag-region>
       <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
            the lyrics' place. -->
       <RegularWindow
         {panels}
-        width={size.width}
+        width={home ? homeSize.width : size.width}
         idle={surface === "idle"}
         queueOnTop={surface !== "nolyrics"}
-        searches={surface !== "home"}
-        onHome={surface !== "home" ? onHome : undefined}
+        searches={!home}
+        onHome={home ? undefined : onHome}
         onHide={hideWindow}
         onMinimize={minimizeWindow}
         {forms}
@@ -1555,21 +1586,24 @@
         radio={queued}
         onQueue={queueOp}
         onAutoplay={setAutoplay}
-        account={surface === "home" ? { account, given: fixture?.menu ? { menu: fixture.menu } : undefined, onOpen: (open) => (menuOpen = open), onSignIn, onSignOut: signOut } : undefined}
+        account={home ? accountButton : undefined}
+        bare={passing}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
             <IdleScreen onOpenHome={goHome} onOpenExtension={offer === "new" ? openExtension : undefined} />
-          {:else if surface === "home"}
+          {:else if home}
             <Home
-              width={size.width}
-              height={size.height}
+              width={homeSize.width}
+              height={homeSize.height}
+              {passing}
+              fill={homeWay?.fill}
               ad={player?.shown === true && player.ad}
               covered={sheetShown || menuOpen}
               given={fixture?.home ?? null}
               {panel}
               {volume}
-              song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
+              song={homeSong}
               onPlayed={goOn}
               onSong={() => goOn(null)}
               onSearch={(session) => (panels.home = session)}
@@ -1607,7 +1641,75 @@
           {/if}
         {/snippet}
       </RegularWindow>
+      </div>
     </FloatingPanel>
+    </div>
+    {/if}
+    {#if drawn !== null}
+    <!-- The demonstration goes as Home comes under it. -->
+    <div class="song" class:song--leaves={demoLeaves} inert={covered} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }} {@attach letGoOnLeaving}>
+    <Playing
+      bind:this={screen}
+      surface={drawn}
+      {size}
+      {still}
+      leaving={hasTrack && pictureShown === "clip" && picture === "cover"}
+      title={shown.title}
+      detail={playerNote ?? shown.artist}
+      {hasTrack}
+      cover={shown.cover}
+      isPlaying={fixture?.youtube ? transportPlaying({ videoId: "", player, clock: null }) : playing}
+      {positionMs}
+      {durationMs}
+      {offsetMs}
+      lines={displayLines}
+      {synced}
+      {currentLineId}
+      {currentIndex}
+      nextLine={nextLyricLine(displayLines, currentIndex)}
+      lineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
+      wordIndex={drawn === "bar" || drawn === "immersive" || drawn === "home" ? currentWordIndex(displayLines, currentLineId, positionMs - offsetMs) : null}
+      pill={pill.face}
+      {adRoom}
+      ratio={clipRatio}
+      lyricsOnVideo={fixture ? surface !== "clipColumn" : settings.lyricsOnVideo}
+      panelRadius={framed ? 0 : PANEL_RADIUS}
+      onLyricsOnVideo={swapLyrics}
+      {aux}
+      {language}
+      phase={lyrics.phase}
+      cause={lyrics.cause}
+      onRetry={fixture ? noop : retryNow}
+      {retrying}
+      {stage}
+      player={queued}
+      fixture={fixture !== null}
+      {volume}
+      {rating}
+      {forms}
+      expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
+      {panels}
+      onPlayPause={() => act({ kind: "playPause" })}
+      onPlay={() => act({ kind: "play" })}
+      onTryAgain={tryAgain}
+      onPrevious={() => act({ kind: "previous" })}
+      onNext={() => act({ kind: "next" })}
+      onSeek={fixture ? undefined : seekToFraction}
+      onQueue={queueOp}
+      onAutoplay={setAutoplay}
+      onChoose={choose}
+      onPlayResult={(result) => void addResult(result, true).catch(() => {})}
+      onAddResult={(result) => addResult(result, false)}
+      onExpand={() => pressed("expand")}
+      onHide={hideWindow}
+      onMinimize={minimizeWindow}
+      onHome={demoing || fixture?.onboarding ? undefined : onHome}
+      {tour}
+      account={accountButton}
+      homeSong={homeSong !== null}
+    />
+    </div>
+    {/if}
   {/if}
   <!-- Always here, and only its words change: a screen reader tells what comes into it, whichever screen shows it. -->
   <p class="unseen" role="status" data-lyrics-said>{lyricsSaid}</p>
@@ -1663,9 +1765,14 @@
       transition: none;
     }
   }
-  .song {
+  .song,
+  .under,
+  .room {
     position: absolute;
     inset: 0;
+  }
+  .room {
+    transform-origin: 0 0;
   }
   .song--leaves {
     z-index: 10;

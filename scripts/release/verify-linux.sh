@@ -1,6 +1,6 @@
 #!/bin/sh
 # What the Linux packages must be, looked at without running the app: the .deb asks for the player's codecs, the
-# AppImage carries them, both hold a release (nothing of the control build) that the least system can load.
+# AppImage carries them and little else, both hold a release (nothing of the control build) that the least system can load.
 # Usage: sh scripts/release/verify-linux.sh DEB APPIMAGE
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -39,9 +39,10 @@ echo "the .deb recommends: $recommends"
 
 (cd "$OUT" && "$APPIMAGE" --appimage-extract >/dev/null) || fail "the AppImage does not unpack"
 look "$OUT/squashfs-root" "the AppImage"
-# Opus and the clip's VP9 or AV1, in WebM or MP4, and what the WebKitGTK plays them with.
-for plugin in app audioconvert audioresample autodetect coreelements isomp4 libav matroska opus playback typefindfunctions videoparsersbad vpx aom; do
-  [ -s "$OUT/squashfs-root/usr/lib/gstreamer-1.0/libgst$plugin.so" ] || fail "the AppImage has no GStreamer plugin $plugin"
-done
+# Everyone who has it downloads it whole at every update. It was 176 MB with every plugin of Ubuntu, and is some 103 MB with
+# those of gstreamer-plugins.txt: what goes past this brought something that is to be looked at. (Its compression is the
+# bundler's, zstd in blocks of 128 KB. In blocks of 1 MB it is 8 MB less and takes 0.2 s more to open, every time; the
+# AppImage's runtime opens no xz.)
+sh "$HERE/verify-appimage.sh" "$APPIMAGE" 110000000
 ls -l "$DEB" "$APPIMAGE" | awk '{ print $5, $NF }'
 echo "verify-linux: ok"

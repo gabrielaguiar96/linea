@@ -301,7 +301,9 @@ describe.skipIf(!chosen)("the opening", () => {
     // What is in no other Home plays as ever; and by the house, the new one.
     expect((await app.ctl("click", "[data-home] [aria-label*='Kept, two']")).code).toBe(0);
     expect(await until(async () => ((await app.ctl("state")).output as { nowPlaying: { videoId?: string } | null } | null)?.nowPlaying?.videoId === "lineasyncfx")).toBe(true);
-    expect(await until(async () => (await surface(app)) === "immersive")).toBe(true); // it is a clip
+    // Gone, and not on its way: asked for again before that, it would be the same one. The song has no lyrics: its screen is
+    // a column only while they are looked for.
+    expect(await until(async () => (await surface(app)) !== "home" && ((await app.ctl("eval", "String(document.querySelector('[data-home]') === null)")).output as { value: string }).value === "true")).toBe(true);
     expect((await app.ctl("click", "[data-action=home]")).code).toBe(0);
     expect(await until(async () => (await surface(app)) === "home" && (await titlesOf(app))[0] === "Vídeos em alta")).toBe(true);
     expect(await titlesOf(app)).not.toContain("Kept");
@@ -697,10 +699,10 @@ describe.skipIf(!chosen)("the opening", () => {
       expect((await app.ctl("hold", "--before")).code).toBe(0);
       expect(await until(async () => ((await app.ctl("hold")).output as { resizeHeld: boolean } | null)?.resizeHeld === true)).toBe(true);
       await change(app);
-      // The page has it, though it draws nothing yet: the app tells it before anyone who listens since.
-      const told = `(() => { const t = window.__TAURI_INTERNALS__; window.__told = 0; t.invoke("plugin:event|listen", { event: "linea://state", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => { if (payload.nowPlaying) window.__told++; }) }); return "on"; })()`;
+      // The page has it, though it draws nothing yet: the app tells it before anyone who asks since.
+      const told = `(() => { window.__told = false; const look = async () => { const all = await window.__TAURI_INTERNALS__.invoke("state_now"); if (all?.nowPlaying) window.__told = true; else setTimeout(look, 50); }; look(); return "on"; })()`;
       expect((await app.ctl("eval", told)).code).toBe(0);
-      expect(await until(async () => Number(((await app.ctl("eval", "String(window.__told)")).output as { value: string }).value) > 0)).toBe(true);
+      expect(await until(async () => ((await app.ctl("eval", "String(window.__told)")).output as { value: string }).value === "true")).toBe(true);
       expect((await app.ctl("hold", "--end")).code).toBe(0);
       return app;
     };
