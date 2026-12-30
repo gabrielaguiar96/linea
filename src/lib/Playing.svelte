@@ -38,7 +38,7 @@
   import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds, turns } from "./morph";
-  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, asideBy, barSeen, barTextWidth, captionAside, captionFit, captionSeen, chromeAlpha, expandAlpha, homeAlpha, linesByClip, listAlpha, listSeen, lyricsBesideHome, meltOf, placesOf, shadesOf } from "./places";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, asideBy, barSeen, barTextWidth, captionAside, captionFit, captionSeen, chromeAlpha, expandAlpha, homeAlpha, linesByClip, listAlpha, listAside, listSeen, lyricsBesideHome, meltOf, nextSeen, placesOf, shadesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
   import { type RowsWay, breaksOf, cutAt, piecesAt, rowShare } from "./rows";
   import { pictureAt } from "../player/thumb";
@@ -821,7 +821,7 @@
         scale={captionScale}
         stretch={stretch.clip}
         shift={(rowShare(asideBy(at) > 0 ? 1 : at.centre, at.bar ?? 0, false) - 0.5) * (at.textW - captionW * captionScale * stretch.clip)}
-        nextAlpha={captionSeen(at, false)}
+        nextAlpha={nextSeen(at)}
         onTheWay={flight !== null}
         bind:height={captionH}
         bind:wide={captionW}
@@ -837,7 +837,7 @@
   <!-- The lyrics, their states, the queue or the search, in the form's own rectangle. -->
   {#if panelOver || (listShown && lay !== null)}
     {@const lay = laid}
-    {@const room = (panelOver && placed.caption !== null) || (panelOpen && flight === null) ? placed.room : { x: box.lyricsX, y: box.lyricsY, width: box.lyricsW, height: box.lyricsH }}
+    {@const room = (panelOver && placed.caption !== null) || (panelOpen && flight === null) ? placed.room : { x: box.lyricsX + (box === besideRest ? listAside(at, box) : 0), y: box.lyricsY, width: box.lyricsW, height: box.lyricsH }}
     <div
       class="lyrics"
       class:ptc__body={!clip || panelOver}

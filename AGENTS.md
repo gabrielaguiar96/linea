@@ -223,6 +223,8 @@ person wrote for the video, only correct their timing.
     top and the foot are darker. A clip of another shape is whole, in the middle, with the background around it.
     `src/player/immersive.ts` alone says all of it. What the lyrics' own screen would say (none, no timing, not loaded) the
     sync's pill does (`pillFace`), and how a line reads (below, "Under each line of the lyrics") is not said there.
+    On the way to another form no line is seen twice (`captionSeen`, `listSeen` in `places.ts`): one that wraps alike in both is one all the way, and
+    one that does not leaves before the other comes. In two columns the list comes only where it rests, with the clip past it.
   - **Under it** (`clipColumn`), the clip is at the window's top, from side to side, and melts into the lyrics: 600 × 716 at first, never
     under 480 wide; on a screen that does not hold it, narrower, and then the type gives way (`src/player/columnClip.ts`).
   - Each has its size (`lastImmersiveSize`, `lastColumnClipSize`), apart from the cover's, so "Music" gives that one back.

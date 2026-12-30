@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { SEEN, inksOf, leapersOf, leapsOf, met } from "./crossing";
 import { META_LINE } from "./look";
 import { FLIGHT_S, type Flight, type Measures, away, during, speeds } from "./morph";
-import { type Asked, type PlayingSurface, barLineAlpha, barSeen, captionFit, captionSeen, linesByClip, listSeen, meltOf, placesOf, shadesOf } from "./places";
+import { type Asked, type PlayingSurface, barLineAlpha, barSeen, captionFit, captionSeen, linesByClip, listAside, listSeen, meltOf, placesOf, shadesOf } from "./places";
 
 /** Each form as small as it goes, at its own size and big. */
 const SIZES: Record<PlayingSurface, [number, number][]> = {
@@ -208,7 +208,9 @@ describe("no piece goes over another between two forms", () => {
       if (!whole || beside === null) continue;
       if (listSeen(at, beside) > SEEN) {
         seen.list += 1;
-        const deep = Math.min(at.coverX + at.coverW - at.textX, at.coverY + at.coverH - beside.lyricsY);
+        const x = at.textX + listAside(at, beside);
+        const deep = Math.min(at.coverX + at.coverW - x, at.coverY + at.coverH - beside.lyricsY);
+        if (x + at.textW > at.w) over.push(`${name}: the list past the window`);
         // Its first letters, faint, as the edge goes by.
         if (deep > 0 && listSeen(at, beside) * deep > 6) over.push(`${name}: the list by ${deep.toFixed(1)} px`);
       }
