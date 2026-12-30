@@ -1271,6 +1271,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
         const { width, height } = (await ctlOk("window")) as { width: number; height: number };
         return (await surface()) === "nolyrics" && `${width}x${height}` === "320x488";
       }, 15_000);
+    /** The button is there with the state that says why the song does not play, which may come after the window's size. */
+    const comesBack = async () => {
+      await until("the way back to it", async () => (await evaluate("String(document.querySelector('[data-action=retryPlayer]') !== null)")) === "true", 5_000);
+      await ctlOk("click", "[data-action=retryPlayer]");
+    };
     await untilAsked();
     // With a song's square picture: by a clip's it would be one, which has a screen without lyrics too.
     const picture = `${process.env.LINEA_INNERTUBE_URL}/yt3/lineasong01=w544-h544-l90-rj`;
@@ -1278,16 +1283,15 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await questionOpens();
     await ctlOk("click", "[data-action=signInCancel]");
     await closes();
-    await ctlOk("click", "[data-action=oneColumn]");
     await mini("the mini-player");
-    await ctlOk("click", "[data-action=retryPlayer]");
+    await comesBack();
     await questionOpens();
     expect(await surface()).toBe("home");
     await ctlOk("click", "[data-action=signInCancel]");
     await closes();
     await mini("the mini-player again, with no answer");
     if (shares) {
-      await ctlOk("click", "[data-action=retryPlayer]");
+      await comesBack();
       await questionOpens();
       await answers("yes");
       await closes();
