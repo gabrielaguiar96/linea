@@ -300,15 +300,21 @@ pub fn draws_in_order(webview: &Webview) {
             let order = first.children();
             for (place, own) in order.iter().enumerate().rev() {
                 let Some(child) = children.iter().find(|child| child.window().as_ref() == Some(own)) else { continue };
-                let _ = context.save();
-                if let (0, true, Some((top, foot))) = (place, child == linea.upcast_ref::<gtk::Widget>(), bands) {
-                    let (width, height) = (f64::from(child.allocated_width()), f64::from(child.allocated_height()));
-                    context.rectangle(0.0, 0.0, width, top);
-                    context.rectangle(0.0, (height - foot).max(top), width, foot);
+                let (width, height) = (f64::from(child.allocated_width()), f64::from(child.allocated_height()));
+                let parts = match bands {
+                    Some((top, foot)) if place == 0 && child == linea.upcast_ref::<gtk::Widget>() => vec![(0.0, top), ((height - foot).max(top), foot)],
+                    _ => vec![(0.0, height)],
+                };
+                // Each by itself: a clip of the two would have the whole window for its bounds.
+                for (from, tall) in parts {
+                    let _ = context.save();
+                    context.rectangle(0.0, from, width, tall);
                     context.clip();
+                    if context.clip_extents().is_ok_and(|(left, top, right, bottom)| right > left && bottom > top) {
+                        container.propagate_draw(child, context);
+                    }
+                    let _ = context.restore();
                 }
-                container.propagate_draw(child, context);
-                let _ = context.restore();
             }
             gtk::glib::Propagation::Stop
         });

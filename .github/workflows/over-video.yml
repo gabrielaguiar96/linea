@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: soft-1x, draw: soft, scale: 1, size: 600x741, screen: 1100x800 }
+          - { name: accel-2x, draw: accel, scale: 2, size: 600x741, screen: 2100x1560 }
           - { name: soft-2x, draw: soft, scale: 2, size: 600x741, screen: 2100x1560 }
           - { name: soft-4k, draw: soft, scale: 2, size: 1900x1060, screen: 3840x2160 }
           - { name: accel-4k, draw: accel, scale: 2, size: 1900x1060, screen: 3840x2160 }
@@ -52,9 +52,16 @@ jobs:
         with: { name: bin-linux }
       - uses: actions/download-artifact@v6
         with: { name: clip }
-      - run: chmod +x over-video && OV_BIN=$PWD/over-video OV_CLIP=$PWD/clip.mp4 OV_MODES='cheio a' OV_PARTS=points,fps,cost,ad bash spikes/over-video/run.sh out
-      - run: OV_BANDS=96,320 OV_BIN=$PWD/over-video OV_CLIP=$PWD/clip.mp4 OV_MODES=a OV_PARTS=points,fps,cost,ad bash spikes/over-video/run.sh bands
-      - run: python3 spikes/over-video/read.py out/*-1 | tee out/read.jsonl; python3 spikes/over-video/read.py bands/*-1 | tee bands/read.jsonl; mv bands out/bands
+      - run: |
+          chmod +x over-video
+          export OV_BIN=$PWD/over-video OV_CLIP=$PWD/clip.mp4 OV_PARTS=points,fps,cost OV_ROUNDS=1
+          mkdir out
+          for round in 1 2; do
+            OV_MODES="hoje cheio a" bash spikes/over-video/run.sh out/whole-$round
+            OV_PART=1 OV_MODES="hoje cheio a" bash spikes/over-video/run.sh out/part-$round
+            OV_PART=1 OV_BANDS=96,320 OV_MODES=a bash spikes/over-video/run.sh out/bands-$round
+          done
+          for one in out/*/; do python3 spikes/over-video/read.py $one*-1 | tee $one/read.jsonl; done
       - run: find out -name '*.mkv' -size +90M -delete
         if: always()
       - uses: actions/upload-artifact@v6

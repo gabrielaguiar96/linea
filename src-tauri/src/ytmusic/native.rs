@@ -92,7 +92,7 @@ pub fn draw_apart(webview: &Webview, radius: f64) -> tauri::Result<()> {
                 return Propagation::Proceed;
             }
             let height = if changes { now.tallest } else { view.allocated_height() };
-            if draw(view, context, radius, height).is_ok() { Propagation::Stop } else { Propagation::Proceed }
+            if draw(view, context, radius, height, !changes).is_ok() { Propagation::Stop } else { Propagation::Proceed }
         });
         webview.inner().queue_draw();
     })
@@ -140,11 +140,22 @@ fn is_under(view: &webkit2gtk::WebView) -> bool {
     parent.children().iter().any(|other| other != view.upcast_ref::<gtk::Widget>() && other.is_mapped() && here.intersect(&other.allocation()).is_some())
 }
 
-/// `tall` is the surface's height, the view's own or more ([`Settled`]): what is past the view is not painted.
-fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64, tall: i32) -> Result<(), gtk::cairo::Error> {
+/// `tall` is the surface's height, the view's own or more ([`Settled`]): what is past the view is not painted. With `part`,
+/// the surface is only as big as what has to be drawn again (`context`'s clip).
+fn draw(view: &webkit2gtk::WebView, context: &Context, radius: f64, tall: i32, part: bool) -> Result<(), gtk::cairo::Error> {
     let (width, height, scale) = (view.allocated_width(), view.allocated_height(), view.scale_factor());
-    let surface = ImageSurface::create(Format::ARgb32, width * scale, tall * scale)?;
+    let (left, top, right, bottom) = if part && std::env::var_os("OV_PART").is_some() {
+        let (left, top, right, bottom) = context.clip_extents()?;
+        ((left.floor() as i32).max(0), (top.floor() as i32).max(0), (right.ceil() as i32).min(width), (bottom.ceil() as i32).min(tall))
+    } else {
+        (0, 0, width, tall)
+    };
+    if right <= left || bottom <= top {
+        return Ok(());
+    }
+    let surface = ImageSurface::create(Format::ARgb32, (right - left) * scale, (bottom - top) * scale)?;
     surface.set_device_scale(f64::from(scale), f64::from(scale));
+    surface.set_device_offset(f64::from(-left * scale), f64::from(-top * scale));
     let own = Context::new(&surface)?;
     let widget: &gtk::Widget = view.upcast_ref();
     let widget: *mut gtk::ffi::GtkWidget = widget.to_glib_none().0;
