@@ -450,7 +450,8 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
     expect(await sizeIs(app, { width: 820, height: 520 })).toBe(true);
     expect(await surface(app)).toBe("wide");
-    expect(settingsOf(app)).toMatchObject({ onboarded: true, twoColumns: true, lastWideSize: [820, 520] });
+    expect(await until(async () => settingsOf(app).onboarded, 5_000)).toBe(true);
+    expect(settingsOf(app)).toMatchObject({ twoColumns: true, lastWideSize: [820, 520] });
   }, 2 * HANG);
 
   test("google_s_sheet_opens_over_the_places_to_listen_and_gives_them_back", async () => {
