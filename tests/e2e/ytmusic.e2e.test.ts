@@ -22,6 +22,7 @@ import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { PAGE_CATALOG, type Sound, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { okWith } from "./ctl-ok";
 import { type Kept, keptApart } from "./kept-apart";
+import { GIVEN, LEFT_BEHIND, NOTE_ANIMATIONS, NOTE_VALUES, screenMemory } from "./kept-in-memory";
 import { preferMotion } from "./line-step";
 import { ROWS_SONG, lineaE2ELyrics } from "./lyrics-fake";
 import { partedTest } from "./parts";
@@ -216,7 +217,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
     if (!innertubeUrl || !ytmusicUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_YTMUSIC_URL must name the local fakes (AGENTS.md)");
     const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one", "Linea player long", "Linea long ad"];
-    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG, lineaE2ELyrics("Linea long song", 120, "Linea Long"), lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long")));
+    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG, lineaE2ELyrics("Linea long song", 120, "Linea Long"), lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long"), [1, 2, 3].map((n) => lineaE2ELyrics(`Linea many lines ${n}`, 960))));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
     // Every test of the forms goes with the motion whole, whatever the machine asks for; less of it is a test's own.
@@ -2003,5 +2004,88 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(await until(async () => sounds().every((sound) => sound.toMs !== null))).toBe(true);
       await noPage();
     }
+  }, TEST_LIMIT);
+
+  /** Another player's song, with its lyrics on the screen. */
+  const elsewhere = async (title: string, durationS = 20) => {
+    await ctlOk("fake", "--title", title, "--artist", "Linea E2E", "--duration", String(durationS * 1000), "--position", "2500");
+    expect(await until(async () => (await evaluate("document.querySelector('[data-lyrics-scroller] [data-line]')?.textContent ?? ''")).includes(title.toLowerCase()))).toBe(true);
+  };
+  const tallForm = async () => {
+    expect(await until(async () => ["column", "wide"].includes(await surface()) && (await settled()))).toBe(true);
+    if ((await surface()) !== "column") await ctlOk("click", "[data-action=oneColumn]");
+    expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
+  };
+  const lapOfForms = async () => {
+    for (const [click, there] of [["twoColumns", "wide"], ["dock", "bar"], ["expand", "wide"], ["oneColumn", "column"]] as const) {
+      await ctlOk("click", `[data-action=${click}]`);
+      expect(await until(async () => (await surface()) === there && (await settled()))).toBe(true);
+    }
+  };
+
+  test("no_animation_holds_the_lyrics_of_a_song_that_went", async () => {
+    await reset();
+    await elsewhere("Linea player one");
+    await evaluate(NOTE_ANIMATIONS);
+    try {
+      for (const title of ["Linea player two", "Linea song one", "Linea player one", "Linea ad before"]) {
+        await elsewhere(title);
+        // The list goes to its next line: that is an animation too, and the song may go in the middle of it.
+        const line = await evaluate("document.querySelector('[data-line][data-active=true]')?.dataset.line ?? ''");
+        expect(await until(async () => (await evaluate("document.querySelector('[data-line][data-active=true]')?.dataset.line ?? ''")) !== line)).toBe(true);
+      }
+      await ctlOk("fake", "--clear");
+      expect(await until(async () => (await evaluate("String(!document.querySelector('.song'))")) === "true")).toBe(true);
+      const { gone, holding } = JSON.parse(await evaluate(LEFT_BEHIND)) as { gone: number; holding: string[] };
+      console.log(`MEASURE animations ${process.platform}: ${gone} of what left the page, ${holding.length} still hold it`);
+      // One for each list that went, at least: with none the page was not read.
+      expect(gone).toBeGreaterThanOrEqual(5);
+      expect(holding).toEqual([]);
+    } finally {
+      await evaluate("(window.__noteNoMore?.(), 'off')");
+    }
+  }, TEST_LIMIT);
+
+  test("on_the_way_between_two_forms_no_font_nor_inherited_value_is_of_a_single_frame", async () => {
+    await reset();
+    await elsewhere("Linea player long", 120);
+    await tallForm();
+    await evaluate(NOTE_VALUES);
+    await lapOfForms();
+    await lapOfForms();
+    const given = JSON.parse(await evaluate(GIVEN)) as [string, number][];
+    console.log(`MEASURE values ${process.platform}: ${JSON.stringify(given.slice(0, 12))}`);
+    expect(given.length).toBeGreaterThan(0);
+    // The most any has of its own is the title's weight, by tens from 650 to 750 (`WEIGHT_STEP`), and one past each end for
+    // the spring. A value for every frame is dozens: two laps are eight flights of a second.
+    expect(given.filter(([, values]) => values > 13)).toEqual([]);
+  }, TEST_LIMIT);
+
+  // What all of it is for, in the memory itself, as Linux counts it: a list of 480 lines for each song weighs what tells it
+  // from the noise. Warm first, and rested, so that what the engine gives back is back.
+  test.if(process.platform === "linux")("song_after_song_the_memory_of_the_window_stays", async () => {
+    await reset();
+    const songs = async (count: number) => {
+      for (let i = 0; i < count; i++) await elsewhere(`Linea many lines ${(i % 3) + 1}`, 960);
+      await Bun.sleep(10_000);
+      return screenMemory();
+    };
+    const at = [await songs(12), await songs(24), await songs(24)];
+    console.log(`MEASURE memory songs ${process.platform}: ${at.map(Math.round).join(" -> ")} MB, warm and after each 24 songs of 480 lines`);
+    expect(at[2] - at[0]).toBeLessThan(1000);
+  }, TEST_LIMIT);
+
+  test.if(process.platform === "linux")("form_after_form_the_memory_of_the_window_stays", async () => {
+    await reset();
+    await elsewhere("Linea player long", 120);
+    await tallForm();
+    const laps = async (count: number) => {
+      for (let i = 0; i < count; i++) await lapOfForms();
+      await Bun.sleep(10_000);
+      return screenMemory();
+    };
+    const at = [await laps(3), await laps(8), await laps(8)];
+    console.log(`MEASURE memory forms ${process.platform}: ${at.map(Math.round).join(" -> ")} MB, warm and after each 8 laps`);
+    expect(at[2] - at[0]).toBeLessThan(1000);
   }, TEST_LIMIT);
 });
