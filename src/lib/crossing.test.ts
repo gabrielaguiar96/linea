@@ -240,6 +240,20 @@ describe("no piece goes over another between two forms", () => {
     expect(Math.min(seen.list, seen.caption)).toBeGreaterThan(50);
   });
 
+  test("and_the_list_beside_the_clip_never_starts_nor_stops_at_once", () => {
+    const wrong: string[] = [];
+    const steps: number[] = [];
+    for (const { name, at, last, whole, beside } of clipWays()) {
+      if (last === null) steps.length = 0;
+      if (!whole || beside === null || last === null) continue;
+      steps.push(listAside(at, beside) - listAside(last, beside));
+      const [was, is] = steps.slice(-2);
+      // As the window's own side: the spring gathers speed by a small part of its way in each frame.
+      if (steps.length > 1 && listSeen(at, beside) > SEEN && Math.abs(is - was) > 1.5 + 0.03 * Math.abs(beside.w - SIZES.immersive[name.includes("640,360") ? 0 : name.includes("1200,675") ? 2 : 1][0])) wrong.push(`${name}: ${was.toFixed(1)}, then ${is.toFixed(1)}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
   test("and_none_of_them_comes_nor_goes_at_once_nor_jumps_while_it_is_seen", () => {
     const wrong: string[] = [];
     for (const { name, at, last, beside, whole } of clipWays()) {

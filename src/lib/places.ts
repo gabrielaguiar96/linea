@@ -726,8 +726,8 @@ const besideSeen = (at: Measures) => ramp(at.caption, 0.24, 0);
 export const barSeen = (at: Measures, one: boolean) => (one ? by(asideBy(at), 1, besideSeen(at)) : besideSeen(at));
 /** And of the list. */
 const otherSeen = (at: Measures) => by(asideBy(at), ramp(at.caption, 0.75, 0.4), besideSeen(at));
-/** How far to the left of where it rests the list beside the clip is, in a window that is still too narrow for it. */
-export const listAside = (at: Measures, rest: Measures) => Math.min(0, at.w - rest.textX - rest.textW - 1);
+/** How far to the left of where it rests the list beside the clip is, in a window that is still too narrow for it: it goes with its right side. */
+export const listAside = (at: Measures, rest: Measures) => Math.min(0, at.w - rest.w);
 /** The list beside the clip, `rest` with both where they rest, comes as the clip's edge goes past where it begins. */
 export function listSeen(at: Measures, rest: Measures | null): number {
   if (rest === null) return otherSeen(at);
