@@ -82,8 +82,9 @@
   }
   /** On the way the other form's own list or line goes on under it: one that ends is gone at once, or it would be over the next. */
   const leaves = (_: Element) => ({ duration: onTheWay ? 0 : 100, css: (t: number, u: number) => `opacity:${t};transform:translateY(${calm.matches ? 0 : -8 * u}px)` });
-  /** Nor does one come then: it would come whole, whatever is to be seen of it (`nextAlpha`). */
-  const comes = (_: Element) => (onTheWay ? { duration: 0 } : { duration: 240, delay: 110, css: (t: number) => `opacity:${t}` });
+  const comes = (_: Element) => ({ duration: 240, delay: 110, css: (t: number) => `opacity:${t}` });
+
+  const seenOf = (alpha: number) => (alpha < 1 ? alpha : undefined);
 
   type Room = { text: string; width: number; ready: boolean };
   const room = $derived<Room>({ text: line?.text ?? "", width, ready: fontsReady });
@@ -150,29 +151,31 @@
   {/if}
   {#if next}
     {#key next.id}
-      <p
-        class="next"
-        dir="auto"
-        lang={lineLanguage(language, next.text)}
-        in:comes {@attach letGoOnLeaving}
-        use:cuts={{ text: next.text, room }}
-        style:top="{CAPTION.gap}px"
-        style:font-size="{CAPTION.nextPx}px"
-        style:line-height={CAPTION.nextLine}
-        style:font-weight={CAPTION.nextWeight}
-        style:color={ink && !isJoined(next.text) ? `rgba(255,255,255,${CAPTION.nextAlpha})` : undefined}
-        style:opacity={ink && isJoined(next.text) ? CAPTION.nextAlpha * nextAlpha : nextAlpha < 1 ? nextAlpha : undefined}
-        data-caption={ink ? "next" : undefined}
-        data-contrast={ink ? "inactive" : undefined}
-        data-stained
-        data-content={ink ? "" : undefined}
-      ></p>
+      <!-- What is seen of it is its own element's to say: its coming would say another over it. -->
+      <div class="after" style:opacity={seenOf(ink && isJoined(next.text) ? CAPTION.nextAlpha * nextAlpha : nextAlpha)}>
+        <p
+          class="next"
+          dir="auto"
+          lang={lineLanguage(language, next.text)}
+          in:comes {@attach letGoOnLeaving}
+          use:cuts={{ text: next.text, room }}
+          style:top="{CAPTION.gap}px"
+          style:font-size="{CAPTION.nextPx}px"
+          style:line-height={CAPTION.nextLine}
+          style:font-weight={CAPTION.nextWeight}
+          style:color={ink && !isJoined(next.text) ? `rgba(255,255,255,${CAPTION.nextAlpha})` : undefined}
+          data-caption={ink ? "next" : undefined}
+          data-contrast={ink ? "inactive" : undefined}
+          data-stained
+          data-content={ink ? "" : undefined}
+        ></p>
+      </div>
     {/key}
   {/if}
 {/snippet}
 
 <!-- Three times: thick, black and blurred, both lines in one stain; tight around each stroke; and the ink. -->
-<div class="caption" style="left:{x}px;top:{bottom}px;width:{width}px;transform:translateX({shift}px) scale({scale * stretch},{scale})">
+<div class="caption" class:moving={onTheWay} style="left:{x}px;top:{bottom}px;width:{width}px;transform:translateX({shift}px) scale({scale * stretch},{scale})">
   <div class="halo" style="-webkit-text-stroke-width:{CAPTION.halo}px;filter:blur({CAPTION.soft}px);opacity:{CAPTION.dark}" aria-hidden="true">{@render lyrics(false)}</div>
   <div class="edge" style:text-shadow={CAPTION.edge} aria-hidden="true">{@render lyrics(false)}</div>
   {@render lyrics(true)}
@@ -209,6 +212,14 @@
     bottom: 0;
     left: 0;
     transform-origin: 50% 100%;
+  }
+  /* A line that began just before the way is there at once too, and the one before it gone: over what their transitions still say. */
+  .moving .line {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .moving .line:global([inert]) {
+    opacity: 0 !important;
   }
   p {
     margin: 0;

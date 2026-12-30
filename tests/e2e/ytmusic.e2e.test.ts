@@ -898,25 +898,32 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // Every two of the list's line, the bar's and the clip's that are seen, one over the other: where the ink of each is at every frame both are seen, with another
     // line that begins on the way, which the list slides to and which is not as wide: in the middle it starts elsewhere. On the clip
     // it wraps by its own width: one that does not wrap alike is never seen twice, and beside the clip none is, nor over it.
-    /** The way by `click`; how many lines were the current one on it, and whether one of the clip's was seen turning into the other. */
-    const way = async (click: string, to: string) => {
+    /** The way by `click`; how many lines were the current one on it, and whether one of the clip's was seen turning into the other.
+     *  `soon`: asked for as a line has just begun, with that one still rising into its place and the one before it leaving. */
+    const way = async (click: string, to: string, soon = false) => {
       const from = await surface();
       await evaluate(`(() => { const [both, twice, lines] = [window.__both = [], window.__twice = [], window.__lines = new Set()]; window.__recording = true;
         const at = (el) => { const range = document.createRange(); range.selectNodeContents(el); const { left, right, top } = range.getBoundingClientRect(); return [left, right, top]; };
-        const line = () => (document.querySelector("[data-line][data-active=true]") ?? document.querySelector("[data-caption=current]") ?? document.querySelector(".bar-line"))?.textContent.trim();
+        const line = () => (document.querySelector("[data-line][data-active=true]") ?? [...document.querySelectorAll("[data-caption=current]")].at(-1) ?? document.querySelector(".bar-line"))?.textContent.trim();
         const seen = (el, place) => el && Number(getComputedStyle(place).opacity) > 0.05 ? el : null;
         const [first, everyMs] = [line(), 2000];
         let pressed = false;
         const step = () => { if (!window.__recording) return;
-          if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), everyMs - 450); }
+          if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), ${soon ? 0 : "everyMs - 450"});
+            // As on a slow machine, where they are not over by the way's first frame.
+            if (${soon}) for (const one of document.querySelectorAll(".caption .line")) for (const animation of one.getAnimations()) animation.playbackRate = 0.1; }
           const list = seen(document.querySelector("[data-line][data-active=true] > .row"), document.querySelector(".lyrics"));
           const bar = seen(document.querySelector(".bar-line"), document.querySelector(".bar-line"));
           const captions = document.querySelectorAll("[data-caption=current]");
           const clip = seen(captions[captions.length - 1], document.querySelector(".caption-place"));
           const place = document.querySelector(".cover").getBoundingClientRect();
           const nexts = document.querySelectorAll("[data-caption=next]");
-          if (document.querySelector("[data-form-moving]") && clip && list && [...nexts].some((one) => Number(getComputedStyle(one).opacity) > 0.1)) twice.push(["the next line", nexts[0].textContent.trim(), line()]);
-          if (document.querySelector("[data-form-moving]") && captions.length > 1 && clip && (list || bar)) twice.push(["the line before", captions[0].textContent.trim(), line()]);
+          if (document.querySelector("[data-form-moving]") && clip && list && [...nexts].some((one) => Number(getComputedStyle(one).opacity) * Number(getComputedStyle(one.parentElement).opacity) > 0.1)) twice.push(["the next line", nexts[0].textContent.trim(), line()]);
+          if (document.querySelector("[data-form-moving]") && clip) {
+            const drawn = [...captions].map((one) => getComputedStyle(one.closest(".line")));
+            if (drawn.slice(0, -1).some(({ opacity }) => Number(opacity) > 0.05)) twice.push(["the line before", captions[0].textContent.trim(), line()]);
+            if (drawn.at(-1).transform !== "none") twice.push(["still rising", line(), drawn.at(-1).transform]);
+          }
           if (document.querySelector("[data-form-moving]")) lines.add(line());
           // Beside the clip: faint first letters are all that may be over its edge.
           if (document.querySelector("[data-form-moving]") && ${[from, to].includes("youtube")} && list) {
@@ -979,6 +986,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await showTheClip();
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await until(async () => (await surface()) === "immersive" && (await settled()))).toBe(true);
+    for (const [there, to, back] of [["dock", "bar", "expand"], ["lyricsOnVideo", "clipColumn", "lyricsOnVideo"], ["twoColumns", "youtube", "oneColumn"]] as const) {
+      await way(there, to, true);
+      await way(back, "immersive", true);
+    }
     await thereAndBack(["dock", "bar"], ["expand", "immersive"]);
     await thereAndBack(["lyricsOnVideo", "clipColumn"], ["lyricsOnVideo", "immersive"]);
     await thereAndBack(["twoColumns", "youtube"], ["oneColumn", "immersive"], true);

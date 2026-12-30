@@ -71,7 +71,7 @@ const CLOCK = `(() => {
       dots: [...line.querySelectorAll(".instr")].map((e) => box(e.getBoundingClientRect())),
       aux: [...line.querySelectorAll("[data-aux]")].map((e) => ({ seen: seen(e), cut: e.querySelectorAll(".row").length, rows: rows(e) })),
     }));
-    const caption = [...document.querySelectorAll(".caption > .line, .caption > .next")].map((e) => ({ next: e.matches(".next"), seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
+    const caption = [...document.querySelectorAll(".caption > .line, .caption > .after > .next")].map((e) => ({ next: e.matches(".next"), seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
     const bar = [...document.querySelectorAll(".bar-line")].map((e) => ({ seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
     const hands = [...document.querySelectorAll("[data-rate]")].map((e) => ({ name: e.dataset.rate, seen: seen(e), box: box(e.querySelector("g").getBoundingClientRect()) }));
     const words = [...document.querySelectorAll(".text")].map((e) => ({ seen: seen(e), box: box(e.getBoundingClientRect()) }));
