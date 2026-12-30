@@ -141,6 +141,11 @@ async function immersiveIs(ad: AdRoom | null = null, asked?: { width: number; he
   expect(await screenIs("immersive", size.width, size.height)).toBe(true);
   return size;
 }
+/** What the settings on the disk say. */
+const saved = (name: string) => JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR!, "settings.json"), "utf8"))[name] as unknown;
+/** A size dragged is kept a moment after the border is let go, and a form asked for before that forgets the drag:
+ *  what comes after a drag waits for this, or the form is the size of before it. */
+const keeps = (name: string, { width, height }: { width: number; height: number }) => until(async () => JSON.stringify(saved(name)) === JSON.stringify([width, height]));
 /** The button beside the queue's: the lyrics on the clip, or under it. */
 async function lyricsGo(where: "on" | "under") {
   const lit = () => evaluate("document.querySelector('[data-action=lyricsOnVideo]')?.getAttribute('aria-pressed') ?? ''");
@@ -636,8 +641,6 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await clipColumnIs();
     await ctlOk("click", "[data-view=music]");
     expect(await screenIs("column", 600, 600)).toBe(true);
-    const saved = (name: string) => JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR!, "settings.json"), "utf8"))[name] as unknown;
-    const keeps = (name: string, { width, height }: { width: number; height: number }) => until(async () => JSON.stringify(saved(name)) === JSON.stringify([width, height]));
     const press = (view: "music" | "video") => ctlOk("click", `[data-view=${view}]`);
     // A cover's column narrower than the clip may be grows for it, and is as narrow again after.
     await ctlOk("window", "--drag", "400x560");
@@ -1436,6 +1439,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const chosen = { width: 720, height: 0 };
     await ctlOk("window", "--drag", "720x405");
     const plain = await immersiveIs(null, chosen);
+    expect(await keeps("lastImmersiveSize", plain)).toBe(true);
     expect(await until(inPlace)).toBe(true);
     /** The video's top left corner on the desktop, and the window's. */
     const onDesk = async () => {
@@ -1483,6 +1487,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await preferMotion(evaluate, "full");
     await ctlOk("window", "--drag", `${first.width}x${first.height}`);
     await immersiveIs(null, first);
+    expect(await keeps("lastImmersiveSize", first)).toBe(true);
   }, TEST_LIMIT);
 
   test("lineas_page_is_over_the_clip_where_it_has_controls_and_the_videos_everywhere_else_and_in_an_ad", async () => {
@@ -1614,7 +1619,6 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     if ((await surface()) !== "immersive") await ctlOk("click", "[data-action=oneColumn]");
     const first = await immersiveIs();
-    const saved = (name: string) => JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR!, "settings.json"), "utf8"))[name] as unknown;
     const caption = () => evaluate("document.querySelector('[data-caption=current]')?.textContent?.trim() ?? ''");
     expect(await until(async () => (await caption()) !== "")).toBe(true);
     expect((await place())!.box).toEqual({ x: 0, y: 0, ...first });
@@ -1622,12 +1626,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     for (const [to, asked] of [["720x450", { width: 720, height: 0 }], ["720x378", { width: 672, height: 0 }], ["500x300", { width: 640, height: 0 }]] as const) {
       await ctlOk("window", "--drag", to);
       const now = await immersiveIs(null, asked);
-      expect(await until(async () => JSON.stringify(saved("lastImmersiveSize")) === JSON.stringify([now.width, now.height]))).toBe(true);
+      expect(await keeps("lastImmersiveSize", now)).toBe(true);
     }
     // Wider than two columns are at the least, it is still the one it was.
     const wide = { width: Math.min(900, first.width + 100), height: 0 };
     await ctlOk("window", "--drag", `${wide.width}x360`);
     const left = await immersiveIs(null, wide);
+    expect(await keeps("lastImmersiveSize", left)).toBe(true);
     // Under it, a size of its own; and the window's right end stays with the hand.
     const right = async () => insets(...(Object.values(await placedOnScreen(evaluate)) as [never, never]), process.platform).right;
     const before = await right();
@@ -1651,6 +1656,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await immersiveIs(null, left);
     await ctlOk("window", "--drag", `${first.width}x${first.height}`);
     await immersiveIs(null, first);
+    expect(await keeps("lastImmersiveSize", first)).toBe(true);
   }, TEST_LIMIT);
 
   test("an_ad_keeps_its_place_at_every_frame_from_one_form_to_another", async () => {
@@ -1834,9 +1840,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("window", "--drag", "900x620");
     expect(await screenIs("wide", 900, 620)).toBe(true);
     // Kept once the border is let go, with no change of form to ask for it; a size nobody dragged is not.
-    const file = join(process.env.LINEA_CONFIG_DIR!, "settings.json");
-    const keeps = (name: string, size: number[]) => until(async () => JSON.stringify(JSON.parse(readFileSync(file, "utf8"))[name]) === JSON.stringify(size));
-    expect(await keeps("lastWideSize", [900, 620])).toBe(true);
+    expect(await keeps("lastWideSize", { width: 900, height: 620 })).toBe(true);
     expect(await moved()).toBe("0");
     await ctlOk("window", "--size", "1000x700");
     expect(await screenIs("wide", 1000, 700)).toBe(true);
@@ -1844,13 +1848,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("bar", 1000, 70)).toBe(true);
     await ctlOk("click", "[data-action=expand]");
     expect(await screenIs("wide", 900, 620)).toBe(true);
-    expect(await keeps("lastWideSize", [900, 620])).toBe(true);
+    expect(await keeps("lastWideSize", { width: 900, height: 620 })).toBe(true);
     await evaluate("String((window.__moved = 0))");
     // No taller than a screen of 1024 × 768 has room for, with the Mac's bar and Dock on it (684): a form's button goes by that.
     await ctlOk("window", "--drag", "520x680");
     expect(await screenIs("column", 520, 680)).toBe(true);
     expect(await moved()).toBe("0");
-    expect(await keeps("lastColumnSize", [520, 680])).toBe(true);
+    expect(await keeps("lastColumnSize", { width: 520, height: 680 })).toBe(true);
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 900, 620)).toBe(true);
     expect(await moved()).not.toBe("0");
@@ -1869,20 +1873,20 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
     await ctlOk("window", "--drag", "540x670");
-    expect(await keeps("lastColumnSize", [540, 670])).toBe(true);
+    expect(await keeps("lastColumnSize", { width: 540, height: 670 })).toBe(true);
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 900, 620)).toBe(true);
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 540, 670)).toBe(true);
     await ctlOk("window", "--drag", "520x680");
-    expect(await keeps("lastColumnSize", [520, 680])).toBe(true);
+    expect(await keeps("lastColumnSize", { width: 520, height: 680 })).toBe(true);
     expect(await moved()).toBe("0");
     await preferMotion(evaluate, "full");
     // A border taken while the forms change is still the person's: the way does not end over it.
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
     await ctlOk("window", "--drag", "940x640");
-    expect(await keeps("lastWideSize", [940, 640])).toBe(true);
+    expect(await keeps("lastWideSize", { width: 940, height: 640 })).toBe(true);
     expect(await screenIs("wide", 940, 640)).toBe(true);
     // One the desktop gives it by then (a shortcut that tiles, a window manager) stays as well, and is no size to keep.
     await ctlOk("click", "[data-action=oneColumn]");
@@ -1895,7 +1899,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await screenIs("column", 560, 660)).toBe(true);
     await Bun.sleep(1_000);
     expect(await screenIs("column", 560, 660)).toBe(true);
-    expect(await keeps("lastColumnSize", [520, 680])).toBe(true);
+    expect(await keeps("lastColumnSize", { width: 520, height: 680 })).toBe(true);
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 940, 640)).toBe(true);
     // Nor does it pull the window from the hand: near the screen's edge the way takes the window back, and stops there.
@@ -1925,12 +1929,12 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // As the other tests find them.
     await ctlOk("window", "--drag", "820x560");
     expect(await screenIs("wide", 820, 560)).toBe(true);
-    expect(await keeps("lastWideSize", [820, 560])).toBe(true);
+    expect(await keeps("lastWideSize", { width: 820, height: 560 })).toBe(true);
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 520, 680)).toBe(true);
     await ctlOk("window", "--drag", "600x600");
     expect(await screenIs("column", 600, 600)).toBe(true);
-    expect(await keeps("lastColumnSize", [600, 600])).toBe(true);
+    expect(await keeps("lastColumnSize", { width: 600, height: 600 })).toBe(true);
   }, TEST_LIMIT);
 
   test("a_bar_dragged_taller_with_the_clip_chosen_hugs_it", async () => {

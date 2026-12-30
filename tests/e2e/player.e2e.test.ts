@@ -684,6 +684,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     // As the other tests find it.
     await ctlOk("window", "--drag", "960x500");
     expect(await windowIs({ width: 960, height: besideHeight(960) })).toBe(true);
+    expect(await until(async () => kept("lastPlayerSize") === JSON.stringify([960, besideHeight(960)]))).toBe(true);
   }, TEST_LIMIT);
 
   test("closed_on_the_way_to_another_form_the_window_keeps_the_sizes_of_both", async () => {
