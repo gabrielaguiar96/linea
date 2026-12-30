@@ -3,7 +3,7 @@
   import Icon from "../lib/Icon.svelte";
   import { artworkFor } from "../lib/artwork";
   import { formatTime } from "../lib/design";
-  import { t } from "../lib/i18n";
+  import { named, t } from "../lib/i18n";
   import { LIST, SEARCH } from "../lib/look";
   import { nearView } from "../lib/nearView";
   import type { SearchResult } from "../lib/state";
@@ -108,7 +108,7 @@
             class="row__add"
             type="button"
             style:background={SEARCH.addFill}
-            aria-label={t(added ? "addedToQueue" : "addToQueue")}
+            aria-label={named(added ? "songAddedToQueue" : "addSongToQueue", result.title)}
             title={t(added ? "addedToQueue" : "addToQueue")}
             data-action="resultAdd"
             data-added={added ? "" : undefined}
@@ -155,7 +155,6 @@
     cursor: pointer;
   }
   .row__play:focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.7);
     outline-offset: -2px;
   }
   .row__body {

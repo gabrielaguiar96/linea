@@ -8,6 +8,7 @@ import {
   STATE_TICK_MS,
   wantsCompact,
 } from "./autoCompact";
+import { BOTTOM_BLOCK, NO_LYRICS, PROGRESS } from "./look";
 
 describe("auto-compactar sem letra", () => {
   test("sem letra e sem fila, compacta", () => {
@@ -42,11 +43,15 @@ describe("compactSize", () => {
     expect(compactSize({ surface: "nolyrics", panelOpen: false, stalled: false })).toEqual({ width: 320, height: 488 });
   });
 
-  test("a_panel_or_the_retry_pill_takes_the_tall_one", () => {
+  test("a_panel_or_the_retry_pill_takes_a_tall_one", () => {
     for (const surface of ["idle", "nolyrics"] as const) {
       expect(compactSize({ surface, panelOpen: true, stalled: false })).toEqual({ width: 320, height: 528 });
     }
-    expect(compactSize({ surface: "nolyrics", panelOpen: false, stalled: true })).toEqual({ width: 320, height: 528 });
+    // The pill's: its block, with the drawn air over the progress, fills it, and a panel that opens moves no border.
+    const n = NO_LYRICS;
+    const over = n.titleRow + n.artistGap + n.artistRow + n.statusGap + n.statusRow + n.retryGap + n.retry + n.progressGap;
+    const tall = n.cover + n.coverGap + over + PROGRESS.height + BOTTOM_BLOCK.timeGap + BOTTOM_BLOCK.timeRow + BOTTOM_BLOCK.transportGap + BOTTOM_BLOCK.transportRow + BOTTOM_BLOCK.marginBottom;
+    for (const panelOpen of [false, true]) expect(compactSize({ surface: "nolyrics", panelOpen, stalled: true })).toEqual({ width: 320, height: Math.ceil(tall) });
     // Nothing playing has no lyrics to retry.
     expect(compactSize({ surface: "idle", panelOpen: false, stalled: true })).toEqual({ width: 320, height: 252 });
   });

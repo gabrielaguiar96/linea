@@ -54,6 +54,7 @@ pub struct LyricsNews {
 pub struct LyricsText {
     pub document: Option<LyricDocument>,
     pub romanization: Option<Romanization>,
+    pub language: Option<&'static str>,
 }
 
 /// The parts, as they were last told.
@@ -72,13 +73,13 @@ impl Parts {
     fn of(state: AppState) -> Self {
         // Every field by its name: a new one does not build until it is said here whether the window hears of it.
         let AppState { now_playing, position_ms: _, volume, lyrics, active_line: _, artwork, mut player, browser: _ } = state;
-        let LyricsState { status, origin, document, sync, romanization, foreseen: _ } = lyrics;
+        let LyricsState { status, origin, document, sync, romanization, language, foreseen: _ } = lyrics;
         let queue = player.as_mut().map(|player| std::mem::take(&mut player.queue)).unwrap_or_default();
         Self {
             now_playing,
             volume,
             lyrics: LyricsNews { status, origin, sync },
-            text: LyricsText { document, romanization },
+            text: LyricsText { document, romanization, language },
             artwork,
             player,
             queue,

@@ -78,9 +78,4 @@
   .idle__home:active {
     transform: scale(0.97);
   }
-  .idle__home:focus-visible,
-  .idle__link:focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
-  }
 </style>

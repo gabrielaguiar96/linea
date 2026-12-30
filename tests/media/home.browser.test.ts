@@ -122,7 +122,7 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
   async function open(fixture: string, language = "pt-BR") {
     await browser.send("Emulation.setUserAgentOverride", { userAgent: "Linea's tests", acceptLanguage: language });
     await browser.send("Page.navigate", { url: `http://127.0.0.1:${server.port}/?fixture=${fixture}&tone=dark` });
-    for (let tries = 0; tries < 200 && !(await browser.evaluate(`navigator.language === ${JSON.stringify(language)} && location.search.includes("fixture=${fixture}&") && !!document.querySelector("[data-home=shelves] .card")`)); tries += 1) await Bun.sleep(25);
+    for (let tries = 0; tries < 200 && !(await browser.evaluate(`navigator.language === ${JSON.stringify(language)} && location.search.includes("fixture=${fixture}&") && !!document.querySelector("${fixture === "home-loading" ? "[data-home=loading] .ghost" : "[data-home=shelves] .card"}")`)); tries += 1) await Bun.sleep(25);
     await browser.evaluate("document.fonts.ready.then(() => true)");
     await frame();
   }
@@ -265,6 +265,37 @@ describe.skipIf(!HAS_CHROME)("the Home, whole, in a real browser", () => {
     expect(await downOf()).toBeLessThanOrEqual(48);
     await steps();
     expect(await rested(downOf)).toBeCloseTo(pitch, 0);
+  });
+
+  // The ghosts of a Home on its way are where what comes is: nothing moves as it does.
+  test("what_loads_takes_the_place_of_its_ghosts", async () => {
+    const boxes = (cover: string, line: string) => `(() => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); };
+      return [...document.querySelectorAll("[data-home] section")].slice(0, 2).map((row) => ({
+        covers: [...row.querySelectorAll(${JSON.stringify(cover)})].slice(0, 2).map(box),
+        lines: [...row.querySelectorAll(${JSON.stringify(line)})].slice(0, 1).map((el) => box(el).slice(0, 2)),
+        head: box(row.querySelector("header")),
+      }));
+    })()`;
+    for (const [width, height] of [[360, 320], [420, 600], [712, 470], [1000, 700], [1400, 900]] as const) {
+      await resize(width, height);
+      await open("home-loading");
+      const ghosts = await browser.evaluate<unknown[]>(boxes(".ghost--cover", ".ghost__line"));
+      const stops = await browser.evaluate(`[...document.querySelectorAll("[data-home=loading], [data-home=loading] *")].filter((el) => el.tabIndex >= 0 || (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX))).length`);
+      await open("home-full");
+      await readAt(width, height, "home-full");
+      const loaded = await browser.evaluate<unknown[]>(boxes(".card__cover", ".card__title"));
+      expect(ghosts!.length).toBeGreaterThan(0);
+      expect(loaded!.slice(0, ghosts!.length), `${width}x${height}`).toEqual(ghosts!);
+      expect(stops, "Tab stops at a ghost").toBe(0);
+    }
+  });
+
+  test("the_page_is_in_the_apps_language", async () => {
+    for (const language of ["pt-BR", "en-US"]) {
+      await open("home", language);
+      expect(await browser.evaluate("document.documentElement.lang")).toBe(language === "pt-BR" ? "pt-BR" : "en");
+    }
   });
 
   test("the_keys_go_past_the_edges_to_whole_shelves_and_covers", async () => {

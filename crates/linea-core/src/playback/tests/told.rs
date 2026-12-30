@@ -117,11 +117,13 @@ fn who_comes_later_gets_all_that_was_told() {
     let mut song = Song::new();
     told.news(state_of(Some(song.read()), 3));
     song.playing = false;
-    let state = state_of(Some(song.read()), 2);
+    let mut state = state_of(Some(song.read()), 2);
+    state.lyrics.language = Some("en");
     assert_eq!(told.news(state.clone()).unwrap().seq, 2);
     let whole = told.whole().unwrap();
     assert_eq!((whole.seq, whole.now_playing, whole.queue), (2, Some(state.now_playing.clone()), Some(queue_of(2))));
-    assert_eq!(whole.text.unwrap().document, state.lyrics.document);
+    let text = whole.text.unwrap();
+    assert_eq!((text.document, text.language), (state.lyrics.document.clone(), Some("en")));
     assert_eq!(told.news(state), None, "asking changes nothing of what is told next");
 }
 

@@ -11,7 +11,7 @@ const all = (seq: number): StateNews => structuredClone({
   nowPlaying: song,
   volume: 60,
   lyrics: { status: "found", origin: "lrclib", sync: null },
-  text: { document: { synced: true, lines: [{ id: "l0", text: "all the pretty girls", timestampMs: 10_000 }] }, romanization: null },
+  text: { document: { synced: true, lines: [{ id: "l0", text: "all the pretty girls", timestampMs: 10_000 }] }, romanization: null, language: "en" },
   artwork: { status: "found", url: "https://is1-ssl.mzstatic.com/a.jpg" },
   player,
   queue,

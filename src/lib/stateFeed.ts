@@ -9,7 +9,7 @@ export interface StateNews {
   nowPlaying?: WireNowPlaying | null;
   volume?: WireVolume | null;
   lyrics?: { status: LyricsStatus; origin: string | null; sync: SyncStatus | null };
-  text?: { document: WireDocument | null; romanization: Record<string, string> | null };
+  text?: { document: WireDocument | null; romanization: Record<string, string> | null; language: string | null };
   artwork?: WireState["artwork"];
   /** Its queue is always empty: it goes apart. */
   player?: WirePlayer | null;
@@ -18,7 +18,7 @@ export interface StateNews {
 
 const NOTHING: WireState = {
   nowPlaying: null,
-  lyrics: { status: "idle", origin: null, document: null, sync: null, romanization: null },
+  lyrics: { status: "idle", origin: null, document: null, sync: null, romanization: null, language: null },
   artwork: { status: "idle", url: null },
   player: null,
   volume: null,
@@ -34,7 +34,9 @@ export function merged(prev: WireState, news: StateNews): WireState {
   return {
     nowPlaying: kept(prev.nowPlaying, news.nowPlaying),
     lyrics: {
-      ...(news.lyrics ?? prev.lyrics),
+      ...prev.lyrics,
+      ...news.lyrics,
+      ...news.text,
       document: kept(prev.lyrics.document, news.text?.document),
       romanization: kept(prev.lyrics.romanization, news.text?.romanization),
     },

@@ -183,10 +183,6 @@
   button:active {
     transform: scale(0.96);
   }
-  button:focus-visible {
-    outline: 2px solid #fff;
-    outline-offset: 2px;
-  }
   .pill {
     height: 32px;
     padding: 0 15px;

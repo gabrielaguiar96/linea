@@ -33,6 +33,12 @@ describe("bundle config", () => {
     expect(json("src-tauri/tauri.linux.conf.json").bundle.linux.deb.depends).toEqual(wanted);
   });
 
+  // The interface's font has no Japanese, Chinese nor Korean, and a system with none draws boxes in their place. Recommended:
+  // apt installs it, and whoever has another one may leave it out.
+  test("deb_recommends_a_font_for_the_asian_scripts", () => {
+    expect(json("src-tauri/tauri.linux.conf.json").bundle.linux.deb.recommends).toEqual(["fonts-noto-cjk"]);
+  });
+
   test("appimage_bundles_gstreamer", () => {
     expect(json("src-tauri/tauri.linux.conf.json").bundle.linux.appimage.bundleMediaFramework).toBe(true);
   });

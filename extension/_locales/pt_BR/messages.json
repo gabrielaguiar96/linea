@@ -9,7 +9,10 @@
     "message": "Conectado ao Linea"
   },
   "notFound": {
-    "message": "Abra o app Linea"
+    "message": "Abra o app Linea. Já está aberto? Outro programa pode estar usando a porta 17931: feche esse programa e o Linea se conecta sozinho."
+  },
+  "portTaken": {
+    "message": "Outro programa está usando a porta 17931, de que o Linea precisa. Feche esse programa e o Linea se conecta sozinho."
   },
   "attach": {
     "message": "Letra no vídeo"

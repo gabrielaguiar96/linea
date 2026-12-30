@@ -51,6 +51,10 @@ impl Offer for Update {
         Update::download(self, chunk, || ()).await.map_err(failure)
     }
 
+    fn is_its_own(&self, package: &[u8]) -> bool {
+        self.verify(package).is_ok()
+    }
+
     fn install(&self, package: &[u8], restart: bool) -> Result<(), String> {
         self.clone().restart_after_install(restart).install(package).map_err(|error| error.to_string())
     }

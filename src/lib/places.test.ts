@@ -16,6 +16,7 @@ const asked = (surface: PlayingSurface, width: number, height: number, more: Par
   panel: false,
   ad: false,
   volume: true,
+  rate: false,
   queue: true,
   ...more,
 });
@@ -130,10 +131,10 @@ describe("where the pieces are", () => {
     for (const width of [320, 360, 420, 600, 820]) {
       for (const hasTrack of [true, false]) {
         const { at } = placesOf({ ...asked("bar", width, 70), hasTrack });
-        expect(at.lyricsW).toBe(barTextWidth(width, hasTrack, true));
+        expect(at.lyricsW).toBe(barTextWidth(width, hasTrack, true, false));
       }
     }
-    expect(barTextWidth(320, true, false)).toBe(104);
+    expect(barTextWidth(320, true, false, false)).toBe(104);
   });
 
   test("an ad is there at every height above the bar's, over a list too", () => {
@@ -230,11 +231,68 @@ describe("the queue and the volume, at the ends of the transport's row", () => {
       expect([none.speaker, none.transportX, none.queue]).toEqual([0, has.transportX, has.queue]);
       if (form.surface !== "bar") expect(none.queueX).toBe(has.queueX);
     }
-    expect(barTextWidth(712, true, false) - barTextWidth(712, true, true)).toBe(36);
+    expect(barTextWidth(712, true, false, false) - barTextWidth(712, true, true, false)).toBe(36);
     expect(placesOf({ ...FORMS.bar, hasTrack: false }).at.speaker).toBe(0);
     // Nor in a bar where the line would be left with less than the narrowest one gives it.
-    for (let width = 320; width <= 420; width += 1) expect(barTextWidth(width, true, true)).toBeGreaterThanOrEqual(104);
+    for (let width = 320; width <= 420; width += 1) expect(barTextWidth(width, true, true, false)).toBeGreaterThanOrEqual(104);
     expect([355, 356].map((width) => placesOf(asked("bar", width, 70)).at.speaker)).toEqual([0, 1]);
+  });
+});
+
+describe("like and dislike", () => {
+  /** The ink of each, as drawn: a hand is 18 of the 24 of its box. */
+  const inks = ({ at }: ReturnType<typeof placesOf>) => {
+    const ink = (at.rateSize * 18) / 24;
+    const like = at.rateX - 2 * ink - at.rateApart - at.rateSize / 4;
+    return [like, like + ink, at.rateX - ink, at.rateX, at.rateY];
+  };
+  const rated = (surface: PlayingSurface, width: number, height: number, more: Partial<Asked> = {}) => placesOf(asked(surface, width, height, { rate: true, ...more }));
+  const close = (got: number[], want: number[]) => got.forEach((value, i) => expect(value, `${i} of ${got}`).toBeCloseTo(want[i], 1));
+
+  test("as in the approved drawing, in every form", () => {
+    // Where the text ends, and the middle of the two: measured in the drawing (2026-12-29).
+    close([...inks(rated("column", 600, 600)).slice(3), rated("column", 600, 600).at.titleW], [580, 485, 491.5]);
+    close([...inks(rated("wide", 820, 560)).slice(3), rated("wide", 820, 560).at.titleW], [348, 406, 231.5]);
+    close([...inks(rated("youtube", 960, 530)).slice(3), rated("youtube", 960, 530).at.titleW], [598, 412, 513.5]);
+    close([...inks(rated("youtube", 799, 423)).slice(3), rated("youtube", 799, 423).at.titleW], [251.1, 353, 169.8]);
+    close(inks(rated("bar", 712, 70)).slice(3), [523.9, 35]);
+  });
+
+  test("with none, the text goes where it always did, and nothing else moves", () => {
+    for (const form of Object.values(FORMS)) {
+      const [has, none] = [placesOf({ ...form, rate: true }).at, placesOf(form).at];
+      expect([has.rate, none.rate]).toEqual([1, 0]);
+      expect(has.titleW).toBeLessThan(none.titleW);
+      const { titleW, artistW, rate, lyricsW, progressW, ...rest } = none;
+      expect(has).toMatchObject(form.surface === "bar" ? rest : { ...rest, lyricsW, progressW });
+    }
+  });
+
+  test("they end with the progress, 16 px from the text, and touch neither the queue nor the speaker", () => {
+    for (const [surface, width, height] of [["column", 320, 300], ["column", 639, 700], ["wide", 700, 390], ["wide", 1440, 900], ["youtube", 960, 530], ["youtube", 480, 423], ["youtube", 1440, 900]] as const) {
+      const placed = rated(surface, width, height);
+      const { at } = placed;
+      const [left, , , right] = inks(placed);
+      const row = placed.player?.stripShape === "row";
+      const end = row ? at.queueX + at.queueSize / 12 - 24 : at.progressX + at.progressW;
+      expect(right, `${surface} ${width}`).toBeCloseTo(end, 0);
+      expect(left - (at.titleX + at.titleW)).toBeGreaterThanOrEqual(16 - 1e-9);
+      expect(at.titleW).toBeGreaterThan(0);
+    }
+  });
+
+  test("a bar narrower than 430 px has none, with a volume or not, and its text all their room", () => {
+    for (const volume of [true, false]) {
+      expect([429, 430].map((width) => rated("bar", width, 70, { volume }).at.rate)).toEqual([0, 1]);
+      expect(barTextWidth(429, true, volume, true)).toBe(barTextWidth(429, true, volume, false));
+      for (let width = 430; width <= 900; width += 1) expect(barTextWidth(width, true, volume, true)).toBeGreaterThanOrEqual(104);
+    }
+    expect(rated("bar", 712, 70, { hasTrack: false }).at.rate).toBe(0);
+    const { at } = rated("bar", 600, 70);
+    expect([at.titleW, at.progressW, at.lyricsW]).toEqual([1, 1, 1].map(() => barTextWidth(600, true, true, true)));
+    // Between the text and the speaker's ink.
+    expect(inks(rated("bar", 600, 70))[0]).toBeGreaterThan(at.titleX + at.titleW);
+    expect(at.speakerX - (at.speakerSize * 18.1) / 24 - at.rateX).toBeCloseTo(28, 9);
   });
 });
 

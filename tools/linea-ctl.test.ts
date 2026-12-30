@@ -172,6 +172,8 @@ describe("buildRequest", () => {
     expect(buildRequest(["player", "crash"])).toEqual({ method: "POST", path: "/__linea_control/player/crash", body: null });
     expect(buildRequest(["player", "autoplay", "off"])).toEqual({ method: "POST", path: "/__linea_control/player/autoplay", body: { on: false } });
     expect(() => buildRequest(["player", "autoplay"])).toThrow("on or off");
+    expect(buildRequest(["player", "rate", "lineaplay01", "dislike"])).toEqual({ method: "POST", path: "/__linea_control/player/rate", body: { videoId: "lineaplay01", button: "dislike" } });
+    for (const odd of [["like"], ["lineaplay01"], ["lineaplay01", "love"]]) expect(() => buildRequest(["player", "rate", ...odd])).toThrow("like or dislike");
     expect(buildRequest(["home"])).toEqual({ method: "GET", path: "/__linea_control/home" });
     expect(buildRequest(["player", "page", "1", "+", "1"])).toEqual({ method: "POST", path: "/__linea_control/player/page", body: { expression: "1 + 1" } });
     expect(() => buildRequest(["player", "page"])).toThrow();

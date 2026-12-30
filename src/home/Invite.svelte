@@ -55,10 +55,6 @@
     font-weight: 650;
     cursor: pointer;
   }
-  button:focus-visible {
-    outline: 2px solid #fff;
-    outline-offset: 2px;
-  }
   @media (prefers-reduced-motion: reduce) {
     .invite {
       animation: none;

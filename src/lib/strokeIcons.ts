@@ -5,7 +5,7 @@
 /** All of them in the viewBox "0 0 16 16". */
 export const STROKE_VIEWBOX = "0 0 16 16";
 
-export const STROKE_ICONS: Record<"close" | "minimize" | "oneColumn" | "twoColumns" | "dock" | "search" | "queue" | "expand" | "note" | "home" | "clip" | "previousPage" | "nextPage" | "person", string> = {
+export const STROKE_ICONS: Record<"close" | "minimize" | "oneColumn" | "twoColumns" | "dock" | "search" | "queue" | "expand" | "note" | "home" | "clip" | "previousPage" | "nextPage" | "person" | "check", string> = {
   close: "M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5",
   minimize: "M3.5 8H12.5",
   // The window's forms: one pane, two panes and a low strip (the approved preview, `modos-da-janela.html`).
@@ -23,6 +23,8 @@ export const STROKE_ICONS: Record<"close" | "minimize" | "oneColumn" | "twoColum
   nextPage: "M6 3.5L10.5 8L6 12.5",
   // Nobody signed in yet: where to.
   person: "M8 2.5a2.75 2.75 0 1 1 0 5.5 2.75 2.75 0 0 1 0-5.5ZM2.8 13.5c.5-2.3 2.6-3.5 5.2-3.5s4.7 1.2 5.2 3.5",
+  // A menu's switch that is on.
+  check: "M3 8.5L6.5 12L13 4.5",
   expand: "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9.5 6.5M2.5 13.5L6.5 9.5",
   // Beamed eighth notes (♫), the empty cover's.
   note: "M6 11.5V3.5L12 2.5V10.5M6 11.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM12 10.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z",
