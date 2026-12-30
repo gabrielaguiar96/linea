@@ -898,16 +898,19 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // Every two of the list's line, the bar's and the clip's that are seen, one over the other: where the ink of each is at every frame both are seen, with another
     // line that begins on the way, which the list slides to and which is not as wide: in the middle it starts elsewhere. On the clip
     // it wraps by its own width: one that does not wrap alike is never seen twice, and beside the clip none is, nor over it.
+    const numberOf = (line: string) => Number(/line\s*(\d+)/.exec(line)?.[1]);
     /** The way by `click`; how many lines were the current one on it, and whether one of the clip's was seen turning into the other.
      *  `soon`: asked for as a line has just begun, with that one still rising into its place and the one before it leaving. */
     const way = async (click: string, to: string, soon = false) => {
       const from = await surface();
-      await evaluate(`(() => { const [both, twice, lines] = [window.__both = [], window.__twice = [], window.__lines = new Set()]; window.__recording = true;
+      await evaluate(`(() => { const [both, twice, lines] = [window.__both = [], window.__twice = [], window.__lines = []]; window.__recording = true;
         const at = (el) => { const range = document.createRange(); range.selectNodeContents(el); const { left, right, top } = range.getBoundingClientRect(); return [left, right, top]; };
-        const line = () => (document.querySelector("[data-line][data-active=true]") ?? [...document.querySelectorAll("[data-caption=current]")].at(-1) ?? document.querySelector(".bar-line"))?.textContent.trim();
+        const says = () => [["the list", document.querySelector("[data-line][data-active=true]")], ["the clip", [...document.querySelectorAll("[data-caption=current]")].at(-1)], ["the bar", document.querySelector(".bar-line")]].find(([, el]) => el) ?? ["nobody", null];
+        const line = () => says()[1]?.textContent.trim();
         const seen = (el, place) => el && Number(getComputedStyle(place).opacity) > 0.05 ? el : null;
         const [first, everyMs] = [line(), 2000];
         let pressed = false;
+        const began = performance.now();
         const step = () => { if (!window.__recording) return;
           if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), ${soon ? 0 : "everyMs - 450"});
             // As on a slow machine, where they are not over by the way's first frame.
@@ -924,7 +927,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
             if (drawn.slice(0, -1).some(({ opacity }) => Number(opacity) > 0.05)) twice.push(["the line before", captions[0].textContent.trim(), line()]);
             if (drawn.at(-1).transform !== "none") twice.push(["still rising", line(), drawn.at(-1).transform]);
           }
-          if (document.querySelector("[data-form-moving]")) lines.add(line());
+          if (document.querySelector("[data-form-moving]")) {
+            const now = line() || "none";
+            if (lines.at(-1)?.line !== now) lines.push({ line: now, by: says()[0], ms: Math.round(performance.now() - began) });
+            lines.at(-1).until = Math.round(performance.now() - began);
+          }
           // Beside the clip: faint first letters are all that may be over its edge.
           if (document.querySelector("[data-form-moving]") && ${[from, to].includes("youtube")} && list) {
             const row = list.getBoundingClientRect();
@@ -955,7 +962,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       console.log(`MEASURE the line by ${click} ${process.platform} to ${to}: at most ${most.toFixed(1)} px apart in ${both.length} frames (left/right/top: ${apart.map((by) => by.map((d) => d.toFixed(1)).join("/")).join(" ")})`);
       expect(most).toBeLessThan(2);
       const onClip = [from, to].includes("immersive");
-      return { lines: onClip ? Number(await evaluate("String(window.__lines.size)")) : new Set(both.map(({ line }) => line)).size, turned: !onClip || both.some((by) => by.whole) };
+      // Each once, in the song's order, and never a frame with none: a line that comes back, or a gap between two, is told here.
+      const said = JSON.parse(await evaluate("JSON.stringify(window.__lines)")) as { line: string; by: string; ms: number; until: number }[];
+      const inOrder = said.every(({ line }, i) => numberOf(line) > 0 && (i === 0 || numberOf(line) === numberOf(said[i - 1].line) + 1));
+      expect(inOrder ? [] : said.map(({ line, by, ms, until }) => `${ms}-${until} ms, ${by}: ${line}`)).toEqual([]);
+      return { lines: onClip ? said.length : new Set(both.map(({ line }) => line)).size, turned: !onClip || both.some((by) => by.whole) };
     };
     /** `apart`: no line goes from one to the other. */
     const thereAndBack = async (there: readonly [string, string], back: readonly [string, string], apart = false) => {
@@ -967,7 +978,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         went = more(went, await way(...there));
         came = more(came, await way(...back));
       }
-      expect([went, came]).toEqual([{ lines: 2, turned: true }, { lines: 2, turned: true }]);
+      // Never fewer than two. A machine so slow that a way takes over 2 s has a third in it (measured: one of 1 s takes from 2.2 to 5 s there).
+      expect([went, came].map(({ lines, turned }) => ({ lines: Math.min(lines, 2), turned }))).toEqual([{ lines: 2, turned: true }, { lines: 2, turned: true }]);
     };
     for (const [form, to, wrapped] of [["oneColumn", "column"], ["twoColumns", "wide"], ["twoColumns", "wide", true], ["oneColumn", "column", true]] as const) {
       // In more rows or fewer than the one before, a line rests elsewhere in the list.
