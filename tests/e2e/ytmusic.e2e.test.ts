@@ -900,8 +900,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // it wraps by its own width: one that does not wrap alike is never seen twice, and beside the clip none is, nor over it.
     const numberOf = (line: string) => Number(/line\s*(\d+)/.exec(line)?.[1]);
     /** The way by `click`; how many lines were the current one on it, and whether one of the clip's was seen turning into the other.
-     *  `soon`: asked for as a line has just begun, with that one still rising into its place and the one before it leaving. */
-    const way = async (click: string, to: string, soon = false) => {
+     *  `soon`: asked for as a line has just begun, with that one still rising into its place and the one before it leaving.
+     *  `earlyMs`: how long before the next line begins it is asked for, otherwise. */
+    const way = async (click: string, to: string, soon = false, earlyMs = 450) => {
       const from = await surface();
       await evaluate(`(() => { const [both, twice, lines] = [window.__both = [], window.__twice = [], window.__lines = []]; window.__recording = true;
         const at = (el) => { const range = document.createRange(); range.selectNodeContents(el); const { left, right, top } = range.getBoundingClientRect(); return [left, right, top]; };
@@ -912,7 +913,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         let pressed = false;
         const began = performance.now();
         const step = () => { if (!window.__recording) return;
-          if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), ${soon ? 0 : "everyMs - 450"});
+          if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), ${soon ? 0 : `everyMs - ${earlyMs}`});
             // As on a slow machine, where they are not over by the way's first frame.
             if (${soon}) for (const one of document.querySelectorAll(".caption .line")) for (const animation of one.getAnimations()) animation.playbackRate = 0.1; }
           const list = seen(document.querySelector("[data-line][data-active=true] > .row"), document.querySelector(".lyrics"));
@@ -970,13 +971,14 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     };
     /** `apart`: no line goes from one to the other. */
     const thereAndBack = async (there: readonly [string, string], back: readonly [string, string], apart = false) => {
-      // A slow machine may begin the way after the other line did: there and back again, until each has had two.
+      // A slow machine may begin the way after the other line did: there and back again, each time asked for earlier, until each has had two.
       // And on the clip some of the lines wrap as elsewhere, and others do not.
       let [went, came] = [{ lines: 0, turned: apart }, { lines: 0, turned: apart }];
       const more = (one: typeof went, other: typeof went) => ({ lines: Math.max(one.lines, other.lines), turned: one.turned || other.turned });
       for (let tries = 0; tries < 6 && !(Math.min(went.lines, came.lines) >= 2 && went.turned && came.turned); tries++) {
-        went = more(went, await way(...there));
-        came = more(came, await way(...back));
+        const earlyMs = 450 + 200 * tries;
+        went = more(went, await way(...there, false, earlyMs));
+        came = more(came, await way(...back, false, earlyMs));
       }
       // Never fewer than two. A machine so slow that a way takes over 2 s has a third in it (measured: one of 1 s takes from 2.2 to 5 s there).
       expect([went, came].map(({ lines, turned }) => ({ lines: Math.min(lines, 2), turned }))).toEqual([{ lines: 2, turned: true }, { lines: 2, turned: true }]);
