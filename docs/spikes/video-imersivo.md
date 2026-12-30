@@ -147,7 +147,9 @@ o tempo até o app saber do anúncio (ele lê a página a cada 250 ms, e a cada 
   trabalho aparecia nos 48 px do pé, em 40 de 40 idas de cada sistema: de 1 a 3 quadros no Linux e de 1 a 5 no Windows (30/12/2026). No
   Linux o app desenha a página, e desenha o último 48 px mais baixo até o pé dela vir pintado (`native::lowers`). No Windows quem
   desenha é o navegador: a parte da tela sob o clipe fica parada numa janela própria, que não recebe clique, até a página dizer que
-  pintou e passarem 2 quadros da tela (`foot.rs`). No macOS não foi medido.
+  pintou e passarem 2 quadros da tela (`foot.rs`). Assim, em nenhuma de 120 idas no Linux (Xvfb, sem gerenciador) e de 40 no Windows. No
+  macOS não foi medido. **No fim do anúncio resta o avesso disso:** a página desenha a altura antiga numa janela que já desceu, e o texto
+  aparece 48 px mais baixo por um instante, em 119 de 120 saídas no Linux e 39 de 40 no Windows, sem a área de trabalho aparecer.
 - `backdrop-filter` não alcança outra webview: sobre o clipe, vidro vira uma cor escura translúcida.
 
 ## Linux com placa de vídeo
