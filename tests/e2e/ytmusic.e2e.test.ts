@@ -1153,6 +1153,25 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect((await state()).positionMs!).toBeLessThan(16_000);
   }, TEST_LIMIT);
 
+  // As the last song is when Linea opens, or one paused before it came: the player's own seek would play it.
+  test("a_seek_in_a_song_that_never_played_leaves_it_paused_there_and_a_play_goes_from_it", async () => {
+    await reset();
+    await play("lineaplong1");
+    await ctlOk("action", "pause");
+    expect(await playerIs("paused", "lineaplong1")).toBe(true);
+    const from = (await page<number>("window.ytmusicFake.sounds.length")).value;
+    await ctlOk("action", "seek", "34500");
+    expect((await state()).positionMs).toBe(34_500);
+    await Bun.sleep(1_500);
+    expect((await page<number>("window.ytmusicFake.sounds.length")).value).toBe(from);
+    const still = await state();
+    expect([still.player?.status.status, still.positionMs]).toEqual(["paused", 34_500]);
+    await ctlOk("action", "play");
+    expect(await playerIs("playing")).toBe(true);
+    expect(await until(async () => ((await state()).positionMs ?? 0) > 35_000)).toBe(true);
+    expect((await state()).positionMs!).toBeLessThan(38_000);
+  }, TEST_LIMIT);
+
   // Pressed in the clip, a webview of its own, or in Linea's: the same three keys do the same, in every form.
   test("the_windows_keys_work_with_the_focus_in_the_page_and_in_every_form_but_an_ad_has_its_own", async () => {
     const F = process.platform === "darwin" ? "{ key: 'f', code: 'KeyF', metaKey: true }" : "{ key: 'f', code: 'KeyF', ctrlKey: true }";
