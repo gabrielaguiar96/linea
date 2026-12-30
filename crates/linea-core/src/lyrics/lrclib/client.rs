@@ -21,7 +21,7 @@ static LRCLIB_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 // LRCLIB day into late lyrics instead of no lyrics.
 const LRCLIB_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn lrclib_client() -> &'static reqwest::Client {
+pub(in crate::lyrics) fn lrclib_client() -> &'static reqwest::Client {
     LRCLIB_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(LRCLIB_REQUEST_TIMEOUT)

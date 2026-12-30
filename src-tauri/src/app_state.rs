@@ -194,12 +194,14 @@ impl AppContext {
         let ytm = ytm_lyrics(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), &search, &youtube_music);
         #[cfg(not(feature = "control"))]
         let ytm: Option<Arc<dyn LyricsProvider>> = Some(Arc::new(YtmLyrics::new(youtube_music.clone())));
-        let resolver = Resolver::with_ytm(
+        let resolver = Arc::new(Resolver::with_ytm(
             Arc::new(lrclib),
             Arc::new(netease),
             LyricsCache::open(LyricsCache::default_dir()),
             ytm,
-        );
+        ));
+        let ready = resolver.clone();
+        tauri::async_runtime::spawn(async move { ready.get_ready().await });
         let own: Arc<dyn NowPlayingSource> = player.clone();
         #[cfg(feature = "control")]
         let fake = Arc::new(FakeSource::default());
@@ -238,7 +240,7 @@ impl AppContext {
         let options = HubOptions { artwork: Some(artwork), pictures: Some(pictures.clone()), sync: Some(sync), captions: Some(Arc::new(VideoCaptions::new(subtitles))), player: Some(player.clone()), browser: Some(browser.clone()) };
         // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
         let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
-        let (hub, aux) = (PlaybackHub::with_options(followed, Arc::new(resolver), options), AuxStore::open(config));
+        let (hub, aux) = (PlaybackHub::with_options(followed, resolver, options), AuxStore::open(config));
         hub.set_aux_prefs(aux.get());
         Self {
             hub,
