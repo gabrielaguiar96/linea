@@ -245,14 +245,15 @@ fn a_busy_port_leaves_the_app_running_and_is_its_own_once_free() {
     let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = taken.local_addr().unwrap().port();
     let (cell, dir) = (BrowserCell::default(), tempfile::tempdir().unwrap());
+    let served = served(&cell, &dir);
     let (opened, open) = mpsc::channel();
-    start(port, Duration::from_millis(20), served(&cell, &dir), move |serving| opened.send(serving).unwrap());
+    start(port, Duration::from_millis(20), served.clone(), move |serving| opened.send(serving).unwrap());
     assert_eq!(cell.state(0).bridge, BridgeStatus::PortBusy);
     assert!(open.recv_timeout(Duration::from_millis(200)).is_err(), "it is still another's");
     drop(taken);
     let server = open.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!((server.host(), cell.state(0).bridge), (format!("127.0.0.1:{port}"), BridgeStatus::On));
-    assert_eq!(Bridge { server, cell, dir }.post("/v1/preferences", "{}").status, 200);
+    assert_eq!(Bridge { server, cell, dir, served }.post("/v1/preferences", "{}").status, 200);
 }
 
 #[test]
