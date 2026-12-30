@@ -129,11 +129,14 @@ o tempo até o app saber do anúncio (ele lê a página a cada 250 ms, e a cada 
 
   | | Fim, dois pedidos | Fim, um só | Começo, dois pedidos | Começo, um só |
   |---|---|---|---|---|
-  | Sem gerenciador (`picom`) | 87 de 120 | 0 de 160 | 44 de 60 | 0 de 60 |
-  | mutter 46 (GNOME) | 13 de 20 | 0 de 20 | 14 de 20 | 0 de 20 |
-  | KWin 5.27 | 17 de 20 | 12 de 20 | 14 de 20 | 15 de 20 |
+  | Sem gerenciador (`picom`) | 86 de 120 | 0 de 160 | 44 de 60 | 0 de 60 |
+  | mutter 46 (GNOME) | 3 de 10 (1) | 0 de 20 | 4 de 10 (1) | 0 de 20 |
+  | KWin 5.27 | 7 de 10 (1) | 12 de 20 | 4 de 10 (1) | 15 de 20 |
   | xfwm4 4.18 | 9 de 20 | 14 de 20 | 7 de 20 | 8 de 20 |
   | openbox | 48 de 60 | 25 de 60 | 36 de 40 | 22 de 40 |
+
+  (1) Só com a letra sobre o clipe. Com a letra embaixo, os dois pedidos deixavam a janela 24 px fora do lugar em todas as 20 idas de
+  cada um; com um só, em nenhuma.
 
   Nos três últimos o que sobra é do gerenciador: ele põe a janela dentro de outra, dele, e atende o pedido único em dois passos, move
   a dele e depois muda o tamanho da nossa (`frame.c` do openbox, `X11Window::updateServerGeometry` do KWin, `client.c` do xfwm4). Um passo que só move leva o

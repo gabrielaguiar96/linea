@@ -980,7 +980,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         went = more(went, await way(...there, false, earlyMs));
         came = more(came, await way(...back, false, earlyMs));
       }
-      // Never fewer than two. A machine so slow that a way takes over 2 s has a third in it (measured: one of 1 s takes from 2.2 to 5 s there).
+      // Never fewer than two, and a way of over 2 s has a third in it. On GitHub's Linux the one to the lyrics under the clip takes 2 s.
       expect([went, came].map(({ lines, turned }) => ({ lines: Math.min(lines, 2), turned }))).toEqual([{ lines: 2, turned: true }, { lines: 2, turned: true }]);
     };
     for (const [form, to, wrapped] of [["oneColumn", "column"], ["twoColumns", "wide"], ["twoColumns", "wide", true], ["oneColumn", "column", true]] as const) {
