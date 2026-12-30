@@ -288,6 +288,7 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-lyrics-syncing-percent", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR, dom: PILL_PERCENT },
   { fixture: "youtube-sync-done", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-loading", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-consent", width: 960, height: 480, group: "youtube", tones: ["dark"], check: true, optics: BAR },
   { fixture: "youtube-failed", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-blocked", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-min", width: 480, height: 536, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 1 },
@@ -385,6 +386,9 @@ export const SHOTS: Shot[] = [
   { fixture: "home-failed", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet", width: 712, height: 538, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet-failed", width: 440, height: 560, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-sheet-company", width: 440, height: 560, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-consent", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-consent-sheet", width: 360, height: 538, group: "home", tones: ["dark"], check: true, optics: BAR },
   // Full, as an account's is: whole shelves and whole words at each size, with a song and without.
   { fixture: "home-full", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-full", width: 1000, height: 700, group: "home", tones: ["dark"], check: true, name: "home-full-1000", optics: BAR },

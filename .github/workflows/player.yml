@@ -201,7 +201,7 @@ jobs:
         if: ${{ matrix.suite == 'home' }}
         timeout-minutes: 10
         run: >-
-          LINEA_E2E_HOME=1
+          mkdir -p home-shots && LINEA_E2E_HOME=1 LINEA_HOME_SHOTS="$PWD/home-shots"
           sh scripts/headless/run-linux.sh "bun test tests/e2e/home.e2e.test.ts"
       - name: The opening end-to-end (Xvfb; its own apps)
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.suite == 'home' }}
@@ -225,6 +225,11 @@ jobs:
         with:
           name: player-linux-shot
           path: player-linux.png
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() && matrix.suite == 'home' }}
+        with:
+          name: home-linux-shots
+          path: home-shots
       - uses: actions/upload-artifact@v6
         if: failure()
         with:

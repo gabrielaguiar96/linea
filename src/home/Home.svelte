@@ -164,9 +164,9 @@
 
   /** The person asked again: it is being looked for, until there is an answer. */
   let again = $state(false);
-  /** `opens`: with the newest there is, whatever showed. */
-  async function ask(opens = false) {
-    if (!offline) home = await invoke<HomeState>("music_home", { opens }).catch(() => home);
+  /** `opens`: with the newest there is, whatever showed. `pressed`: by the person, who is then asked YouTube's question. */
+  async function ask(opens = false, pressed = false) {
+    if (!offline) home = await invoke<HomeState>("music_home", { opens, pressed }).catch(() => home);
   }
   const askAgain = () => void ask();
 
@@ -204,7 +204,8 @@
     const heard = listen<HomeState>("linea://music-home", ({ payload }) => {
       home = payload;
       again = false;
-      failures = payload.error ? failures + 1 : 0;
+      // YouTube's question waits for the person, not for another try.
+      failures = payload.error && payload.error !== "consent" ? failures + 1 : 0;
     });
     let gone = false;
     void heard.then(() => (gone ? undefined : ask(true)));
@@ -323,7 +324,8 @@
   data-tauri-drag-region
 >
   {#if shows === "failed"}
-    <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
+    {@const asked = home?.error === "consent"}
+    <div class="failed"><StateMessage title={t(asked ? "consentAsked" : "homeFailed")} action={{ label: t(asked ? "consentAnswer" : "retry"), onClick: () => ((again = true), void ask(false, true)), name: "retryHome" }} size="lyric" /></div>
   {:else if shows === "loading"}
     <div class="wait" role="status" aria-label={t("homeLoading")}>
       {#each Array(grid.shelves) as _, shelf (shelf)}

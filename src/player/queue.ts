@@ -1,7 +1,7 @@
 // Origem: lyric-overlay-plus 88cc64d6:src/lib/queue.ts (de `upcomingItems` fica só a conta do "a seguir"; a lista mostra a fila inteira)
 import type { StringKey } from "../lib/i18n";
 import { LIST } from "../lib/look";
-import type { QueueItem, Unplayable, WirePlayer } from "../lib/state";
+import type { PlayerStatus, QueueItem, Unplayable, WirePlayer } from "../lib/state";
 import { THUMB } from "./thumb";
 
 /** Why an item cannot play, as said under it in the queue and, for the current item, in the strip under the video. */
@@ -20,9 +20,13 @@ export const PAGE_FAILURES: Partial<Record<string, StringKey>> = {
   "ytmusic-changed": "ytmusicChanged",
   "ytmusic-refused": "ytmusicRefused",
   "ytmusic-crashed": "ytmusicCrashed",
+  "ytmusic-consent": "consentAsked",
   "unplayable-run": "ytmusicRefusedRun",
   "sound-gone": "soundGone",
 };
+
+/** What the button beside a failure says: playing again leads to YouTube's question, when that is what holds the song. */
+export const againKey = (status: PlayerStatus | undefined): StringKey => (status?.status === "failed" && status.reason === "ytmusic-consent" ? "consentAnswer" : "retry");
 
 /** An item's title and channel to show: `null` where there is none, or only the video's id stands for it, which says
  *  nothing to a person. */

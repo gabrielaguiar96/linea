@@ -47,11 +47,11 @@
   import { currentWordIndex } from "./lib/wordHighlight";
   import { near } from "./player/fit";
   import { playerMinSize } from "./player/layout";
-  import { PAGE_FAILURES, shownText, UNPLAYABLE_REASONS } from "./player/queue";
+  import { againKey, PAGE_FAILURES, shownText, UNPLAYABLE_REASONS } from "./player/queue";
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import { Panels } from "./player/panels.svelte";
   import Home from "./home/Home.svelte";
-  import { type Account, accountOf, begins, HOME_MIN, HOME_SIZE, type HomeState, SHEET, type SignIn } from "./home/home";
+  import { type Account, accountOf, begins, HOME_MIN, HOME_SIZE, type HomeState, SHEET, type SheetOf, type SignIn } from "./home/home";
   import SignInSheet from "./home/SignInSheet.svelte";
   import demoCover from "./onboarding/cover.jpg?inline";
   import Ink from "./onboarding/Ink.svelte";
@@ -164,8 +164,9 @@
   let ink = $state.raw<{ sooner: boolean } | null>(fixture?.onboarding?.ink === undefined ? null : { sooner: false });
   /** The places to listen are there. */
   const placesShown = $derived(demo?.places ?? fixture?.onboarding?.places ?? false);
-  /** The sheet of Google's sign-in, over Home and over the places to listen. */
+  /** The sheet of Google's sign-in, over Home and over the places to listen; or of YouTube's question, over any screen. */
   let signIn = $state<SignIn>(fixture?.signIn ?? "closed");
+  let sheetOf = $state<SheetOf>(fixture?.sheetOf ?? "account");
   /** The window is on the browser's video, or on its way there or back (`strip`): Rust has it, and nothing here sizes it. */
   let lent = $state(false);
   /** The strip is what the window shows. */
@@ -829,7 +830,7 @@
   }
 
   $effect(() => {
-    if (fixture || !opened || lent) return;
+    if (fixture || !opened || lent || sheetShown) return;
     void compactHeight;
     const compact = compactNow();
     if (compact === null) return;
@@ -931,18 +932,35 @@
   $effect(() => {
     if (!demoing || fixture) return;
     const told = listen<HomeState>("linea://music-home", ({ payload }) => (account = accountOf(payload)));
-    void told.then(() => invoke<HomeState>("music_home", { opens: false })).then((home) => (account = accountOf(home)), () => {});
+    void told.then(() => invoke<HomeState>("music_home", { opens: false, pressed: false })).then((home) => (account = accountOf(home)), () => {});
     return () => void told.then((unlisten) => unlisten());
   });
   /** The account's menu is open: an ad would be over it. */
   let menuOpen = $state(false);
   const onSignIn = () => void (fixture || invoke("music_sign_in"));
   const signOut = () => void (fixture || invoke("music_sign_out"));
-  const sheetShown = $derived(signIn !== "closed" && (surface === "home" || (placesShown && surface !== "bar")));
+  /** YouTube's question comes to where the person asked for a song. */
+  const asksHere = $derived(signIn !== "closed" && sheetOf === "consent" && surface !== "attached");
+  /** Neither the bar nor the mini-player has room for the sheet. */
+  const noRoom = $derived(surface === "bar" || compactForm !== null);
+  const sheetShown = $derived(signIn !== "closed" && (surface === "home" || (placesShown && surface !== "bar") || (asksHere && !noRoom)));
   /** Nothing under Google's sheet, or under the first opening's mark, is there for the keyboard. */
   const covered = $derived(sheetShown || (ink !== null && !fixture));
   $effect(() => {
-    if (!fixture && signIn !== "closed" && !sheetShown) void invoke("music_sign_in_cancel");
+    if (!fixture && signIn !== "closed" && !sheetShown && !asksHere) void invoke("music_sign_in_cancel");
+  });
+  /** From those the window goes Home for it, and back to the song once it is closed, answered or not. */
+  let wentForSheet = false;
+  $effect(() => {
+    const [goes, over] = [asksHere && noRoom && !atHome, signIn === "closed" && atHome];
+    if (fixture || !opened) return;
+    if (goes) {
+      wentForSheet = true;
+      goHome();
+    } else if (over && wentForSheet) {
+      wentForSheet = false;
+      goOn(null);
+    }
   });
   $effect(() => {
     void sheetShown;
@@ -1215,7 +1233,7 @@
       }
       hidden = document.hidden;
     };
-    const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<SignIn>("linea://music-sign-in", (event) => (signIn = event.payload));
+    const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<{ at: SignIn; of: SheetOf }>("linea://music-sign-in", ({ payload }) => ([signIn, sheetOf] = [payload.at, payload.of]));
     const stopStrip = fixture ? Promise.resolve(() => {}) : listen<boolean>("linea://strip", (event) => onStrip(event.payload));
     if (!fixture) void stopStrip.then(() => (hears = true));
     window.addEventListener("resize", onResize);
@@ -1373,6 +1391,7 @@
               onRetry={fixture ? noop : retryNow}
               {retrying}
               onTryAgain={tryAgain}
+              againText={t(againKey(player?.status))}
               ad={player?.shown === true && player.ad}
               offline={fixture !== null}
               {panel}
@@ -1400,17 +1419,18 @@
     <div class="over window-shape">
       <SignInSheet
         at={signIn}
+        of={sheetOf}
         windowSize={size}
         offline={fixture !== null}
         onCancel={() => void (fixture || invoke("music_sign_in_cancel"))}
-        onRetry={() => void (fixture || invoke("music_sign_in"))}
+        onRetry={() => void (fixture || invoke("music_sign_in_again"))}
       />
     </div>
   {/if}
 </main>
 
 {#snippet places()}
-  <Places {account} {signIn} {offer} column={surface === "column"} still={fixture !== null} {onSignIn} onExtension={openExtension} onHome={demoGoesHome} />
+  <Places {account} signIn={sheetOf === "account" ? signIn : "closed"} {offer} column={surface === "column"} still={fixture !== null} {onSignIn} onExtension={openExtension} onHome={demoGoesHome} />
 {/snippet}
 
 <style>

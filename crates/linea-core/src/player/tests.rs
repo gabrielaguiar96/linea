@@ -2943,6 +2943,21 @@ fn a_failure_that_is_over_goes_on_by_itself_unless_the_person_paused() {
     assert_eq!(rig.player.wants().awaits, None);
 }
 
+/// YouTube asked for the person's consent before it gave any page: the song chosen meanwhile plays once they answered.
+#[test]
+fn a_song_whose_engine_never_came_up_goes_on_too_once_what_held_it_is_over() {
+    let rig = Rig::new(Queue::default());
+    rig.player.add(vec![item("a")], false, true);
+    let session = rig.player.state().session;
+    rig.player.fail(None, "ytmusic-consent");
+    assert_eq!((rig.player.state().status, rig.player.wants().awaits), (failed_for("ytmusic-consent"), None));
+    rig.take();
+    rig.player.go_on();
+    assert_eq!((rig.player.state().status, rig.player.wants().awaits), (PlayerStatus::Loading, Some(session)));
+    rig.player.frame_ready(session);
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+}
+
 #[test]
 fn an_engine_that_never_came_up_fails_too() {
     let queue = Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) };

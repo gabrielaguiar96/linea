@@ -228,6 +228,28 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(drawn.some((words) => words.includes(THE_CURE.title))).toBe(false);
   }, 2 * HANG);
 
+  test("youtubes_question_of_consent_never_opens_by_itself", async () => {
+    page.options.needsConsent = true;
+    try {
+      const sheet = async (app: ReturnType<typeof start>) => ((await app.ctl("eval", "String(document.querySelector('[data-sign-in]') !== null)")).output as { value: string } | null)?.value;
+      // Who follows another player has nothing to do with YouTube Music: its page is not even opened.
+      const openings = page.openings();
+      const follows = start({ playing: THE_CURE });
+      await opensAt(follows, "another player's song, in the European Union", TALL);
+      await Bun.sleep(3_000);
+      expect([await sheet(follows), page.openings()]).toEqual(["false", openings]);
+      // At Home it is said, with the way to it, and the window is as it was.
+      const app = start();
+      await opensAt(app, "nothing playing, in the European Union", HOME_SIZE);
+      const says = async () => ((await app.ctl("eval", "document.querySelector('[data-home=failed]')?.innerText ?? ''")).output as { value: string } | null)?.value ?? "";
+      expect(await until(async () => ((words) => [STRINGS.en, STRINGS["pt-BR"]].some((strings) => words.includes(strings.consentAsked) && words.includes(strings.consentAnswer)))(await says()))).toBe(true);
+      await Bun.sleep(1_500);
+      expect([await sheet(app), await sizeIs(app, HOME_SIZE), page.answered()]).toEqual(["false", true, []]);
+    } finally {
+      page.options.needsConsent = false;
+    }
+  }, 3 * HANG);
+
   /** A Home of the last run that came `ago` ms ago: nothing of it is in the fake's but one shelf's name and one video. */
   const lastHome = (ago: number) => {
     const card = (title: string, detail: string, videoId = "lineasyncfx") => ({ opens: { type: "video", videoId, kind: "video" }, title, detail, thumbnailUrl: null });

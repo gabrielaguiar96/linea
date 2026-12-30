@@ -54,6 +54,7 @@
     onRetry = undefined,
     retrying = false,
     onTryAgain = undefined,
+    againText = t("retry"),
     ad = false,
     offline = false,
     panel = undefined,
@@ -80,6 +81,8 @@
     retrying?: boolean;
     /** Linea's player failed, which the artist's line says: plays the song again. */
     onTryAgain?: () => void;
+    /** What its button says. */
+    againText?: string;
     /** Linea's player says an ad plays. */
     ad?: boolean;
     /** The snapshot rig: nothing is invoked. */
@@ -214,7 +217,7 @@
     >
       {#if artist}<span class="nls__line" title={onTryAgain ? artist : undefined} data-contrast="meta" data-content dir="auto" data-tauri-drag-region>{artist}</span>{/if}
       {#if onTryAgain}
-        <button class="nls__again" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t("retry")}</span></button>
+        <button class="nls__again" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{againText}</span></button>
       {:else}
         <span class="nls__short" data-contrast="meta" data-tauri-drag-region>{artist ? "\u00a0· " : ""}{t("noLyricsShort")}</span>
       {/if}

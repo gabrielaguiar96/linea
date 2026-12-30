@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME_SIZE } from "../../src/home/home";
+import { type StringKey, STRINGS } from "../../src/lib/i18n";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
@@ -16,7 +17,7 @@ import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
-type State = { positionMs: number | null; volume: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; rating?: string; rates?: boolean; leavingTo?: number; status: { status: string } } | null };
+type State = { positionMs: number | null; volume: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; rating?: string; rates?: boolean; leavingTo?: number; status: { status: string; reason?: string } } | null };
 const state = async () => (await ctlOk("state")) as State;
 const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
 const surface = () => evaluate("document.getElementById('linea').dataset.surface");
@@ -462,16 +463,39 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("closed", async () => (await signIn()) === "closed");
   }, 60_000);
 
-  test("a_load_of_the_sheet_refused_or_cut_short_leaves_it_open_and_one_that_fails_says_so", async () => {
-    const goes = (to: string) => ctlOk("player", "sheet", `(location.href = ${JSON.stringify(to)}, '')`);
+  const goes = (to: string) => ctlOk("player", "sheet", `(location.href = ${JSON.stringify(to)}, '')`);
+  /** The sheet's own words have these, in the app's language. */
+  const says = async (key: StringKey) => {
+    const words = await evaluate("document.querySelector('[data-sign-in]')?.innerText ?? ''");
+    return [STRINGS.en[key], STRINGS["pt-BR"][key]].some((text) => words.includes(text));
+  };
+  const noSheet = async () => (await run(["player", "sheet", "1"], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) })).code !== 0;
+  /** The screen, for a person to look at: only where it is asked for. */
+  function shoot(name: string) {
+    const [dir, display] = [process.env.LINEA_HOME_SHOTS, process.env.XVFB_DISPLAY];
+    if (dir && display) Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-video_size", "1280x800", "-i", display, "-frames:v", "1", join(dir, `${name}.png`)]);
+  }
+
+  test("an_account_that_signs_in_on_its_companys_site_is_told_so_and_another_one_can_be_used", async () => {
     if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
     await sheetOpens();
-    const refusals = () => log().split("a page that is not Google's: refused").length;
-    const before = refusals();
     await goes("/signin/away");
-    await until("refused", async () => refusals() > before);
-    await Bun.sleep(700);
-    expect([await signIn(), (await sheet()).value]).toEqual(["open", expect.stringContaining("Fazer login")]);
+    await until("told so", async () => (await signIn()) === "company", 10_000);
+    expect([await says("companyAccount"), await says("companyAccountWhy")]).toEqual([true, true]);
+    await until("nothing of Google's over it", noSheet, 5_000);
+    expect(log()).not.toContain("example.invalid"); // it names whose company it is
+    shoot("sheet-company");
+    // From the start, with nothing of that account's.
+    await ctlOk("click", "[data-action=signInRetry]");
+    await until("Google's page again", async () => (await signIn()) === "open");
+    expect((await sheet()).value).toContain("Fazer login");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
+
+  test("a_load_of_the_sheet_cut_short_leaves_it_open_and_one_that_fails_says_so", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    await sheetOpens();
     // Stopped by the page itself: WebView2 runs nothing it is asked for while a page is on its way.
     await ctlOk("player", "sheet", "(setTimeout(() => window.stop(), 300), '')");
     await goes("/signin/never");
@@ -1102,6 +1126,193 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(said("no more of the Home came") - failed).toBeLessThanOrEqual(1);
     expect((await titles()).slice(0, 2)).toEqual(first); // what was there is where it was, once
     expect(new Set(await titles()).size).toBe((await titles()).length);
+  }, 120_000);
+
+  // YouTube's question of consent, which who has no account is asked in the European Union before any page comes.
+
+  const asked = async () => {
+    const words = await evaluate("document.querySelector('[data-home=failed]')?.innerText ?? ''");
+    return [STRINGS.en, STRINGS["pt-BR"]].some((strings) => words.includes(strings.consentAsked));
+  };
+  /** Nobody is in, nothing plays, and what was answered before went with what the sites kept: Home waits for the answer. */
+  async function untilAsked() {
+    await nobody();
+    const left = said("signed out of YouTube Music");
+    ytmusic.options.needsConsent = true;
+    await invokes("music_sign_out");
+    await until("signed out", async () => said("signed out of YouTube Music") > left);
+    await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
+    await until("Home says so", asked);
+  }
+  /** The question is in the sheet, in its place, over any screen. */
+  async function questionOpens() {
+    await until("the question", async () => (await signIn()) === "open");
+    await until("in its place", async () => (await sheet()).at.x > 0 && (await sheet()).at.height >= 419, 10_000);
+    expect([(await sheet()).value.includes("Antes de continuar"), await says("consentTitle")]).toEqual([true, true]);
+  }
+  const answers = (answer: "yes" | "no") => ctlOk("player", "sheet", `(document.querySelector('form').requestSubmit(document.querySelector('button[value=${answer}]')), '')`);
+  const chooses = () => ctlOk("player", "choose", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
+  const heldBy = async () => (await state()).player?.status.reason;
+  const closes = () => until("closed", async () => (await signIn()) === "closed");
+
+  test("the_question_of_consent_waits_at_home_until_the_person_presses_and_closed_it_can_be_come_back_to", async () => {
+    const before = ytmusic.answered().length;
+    await untilAsked();
+    // It is theirs to answer: Home does not go on trying, and no sheet comes by itself.
+    const openings = ytmusic.openings();
+    await Bun.sleep(6_000);
+    expect([await signIn(), ytmusic.openings()]).toEqual(["closed", openings]);
+    shoot("home-consent");
+    await ctlOk("click", "[data-action=retryHome]");
+    await questionOpens();
+    shoot("sheet-consent-home");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await until("Home says so again", asked);
+    await ctlOk("click", "[data-action=retryHome]");
+    await questionOpens();
+    expect(ytmusic.answered()).toHaveLength(before); // nobody answers for them
+    if (shares) {
+      await answers("no");
+      await closes();
+      await until("the shelves", async () => (await titles()).length >= 2);
+      expect(ytmusic.answered().slice(before)).toEqual(["no"]);
+    } else {
+      await ctlOk("click", "[data-action=signInCancel]");
+      await closes();
+    }
+    expect(log()).toContain("YouTube asks for the person's consent first");
+  }, 120_000);
+
+  test("a_companys_account_from_the_question_is_told_so_too_and_leads_back_to_the_question", async () => {
+    const before = ytmusic.answered().length;
+    await untilAsked();
+    await ctlOk("click", "[data-action=retryHome]");
+    await questionOpens();
+    await goes("/signin/away");
+    await until("told so", async () => (await signIn()) === "company", 10_000);
+    expect(await says("companyAccount")).toBe(true);
+    await until("nothing of Google's over it", noSheet, 5_000);
+    await ctlOk("click", "[data-action=signInRetry]");
+    await questionOpens();
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    expect(ytmusic.answered()).toHaveLength(before);
+  }, 120_000);
+
+  test("a_song_chosen_brings_the_question_and_closed_the_song_says_how_to_come_back_to_it", async () => {
+    await untilAsked();
+    const [before, sounds] = [ytmusic.answered().length, ytmusic.sounds().length];
+    await chooses();
+    await questionOpens();
+    expect([await heldBy(), await surface() === "home"]).toEqual(["ytmusic-consent", false]);
+    expect(log()).toContain('reason="ytmusic-consent"');
+    shoot("sheet-consent-song");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await Bun.sleep(1_500);
+    expect([await signIn(), await heldBy(), ytmusic.sounds().length]).toEqual(["closed", "ytmusic-consent", sounds]);
+    shoot("song-consent");
+    await ctlOk("click", "[data-action=retryPlayer]");
+    await questionOpens();
+    if (!shares) {
+      await ctlOk("click", "[data-action=signInCancel]");
+      return void (await closes());
+    }
+    await answers("yes");
+    await closes();
+    await plays("lineasong01"); // with nothing else pressed
+    expect(ytmusic.answered().slice(before)).toEqual(["yes"]);
+  }, 120_000);
+
+  test.if(shares)("from_the_bar_the_window_makes_room_for_the_question_and_is_the_bar_again", async () => {
+    /** The window's size once the bar is at rest in it: on the way there the window is bigger than what it shows. */
+    const bar = async (what: string) => {
+      const sized = async () => (({ width, height }) => `${width}x${height}`)((await ctlOk("window")) as { width: number; height: number });
+      let now = "";
+      await until(what, async () => (await surface()) === "bar" && (await evaluate("String(document.querySelector('[data-form-moving]') === null)")) === "true" && (now = await sized()).endsWith("x70"), 10_000).catch(async (error) => {
+        throw new Error(`${error.message}; the window has ${await sized()}`);
+      });
+      return now;
+    };
+    await plays("lineasong01");
+    await ctlOk("click", "[data-action=dock]");
+    const before = await bar("the bar");
+    // The page goes with what was answered, and the song is asked for again there.
+    const left = said("signed out of YouTube Music");
+    await invokes("music_sign_out");
+    await until("signed out", async () => said("signed out of YouTube Music") > left);
+    await ctlOk("action", "play");
+    await questionOpens();
+    expect(await surface()).toBe("home");
+    await answers("yes");
+    await closes();
+    await plays("lineasong01");
+    expect(await bar("the bar again")).toBe(before);
+    await ctlOk("click", "[data-action=expand]");
+    await until("a tall form", async () => (await surface()) !== "bar");
+  }, 120_000);
+
+  test("from_the_mini_player_the_window_makes_room_for_the_question_and_is_the_mini_player_again", async () => {
+    const mini = (what: string) =>
+      until(what, async () => {
+        const { width, height } = (await ctlOk("window")) as { width: number; height: number };
+        return (await surface()) === "nolyrics" && `${width}x${height}` === "320x488";
+      }, 15_000);
+    await untilAsked();
+    await ctlOk("player", "choose", "--id", "lineasyncfx", "--title", "zzqx linea sem letra", "--channel", "Linea E2E", "--duration", "44000", "--song");
+    await questionOpens();
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await ctlOk("click", "[data-action=oneColumn]");
+    await mini("the mini-player");
+    await ctlOk("click", "[data-action=retryPlayer]");
+    await questionOpens();
+    expect(await surface()).toBe("home");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await mini("the mini-player again, with no answer");
+    if (shares) {
+      await ctlOk("click", "[data-action=retryPlayer]");
+      await questionOpens();
+      await answers("yes");
+      await closes();
+      await plays("lineasyncfx");
+      await mini("the mini-player again, with the song playing");
+    }
+  }, 120_000);
+
+  test.if(shares)("a_list_pressed_waits_for_the_answer_and_one_that_does_not_stay_is_said", async () => {
+    await untilAsked();
+    ytmusic.options.consentLost = true;
+    try {
+      await opens();
+      await questionOpens();
+      await answers("yes");
+      await until("it did not go through", async () => (await signIn()) === "failed");
+      expect([await says("homeFailed"), await evaluate("window.__opened")]).toEqual([true, "on its way"]);
+    } finally {
+      ytmusic.options.consentLost = false;
+    }
+    await ctlOk("click", "[data-action=signInRetry]");
+    await questionOpens();
+    await answers("no");
+    await closes();
+    await until("the list", async () => (await evaluate("window.__opened")) === "opened");
+    await until("its first song", async () => (await state()).player?.status.status === "playing");
+  }, 120_000);
+
+  test.if(shares)("who_signs_in_instead_is_not_asked", async () => {
+    await untilAsked();
+    const before = ytmusic.answered().length;
+    await sheetOpens();
+    await ctlOk("player", "sheet", "document.querySelector('form').submit()");
+    await closes();
+    await until("the person's shelves", async () => (await titles()).includes("Ouça de novo"));
+    await Bun.sleep(1_000);
+    expect([await signIn(), ytmusic.answered().length]).toEqual(["closed", before]);
+    ytmusic.options.needsConsent = false;
+    signedInLog();
   }, 120_000);
 
   /** Nothing said of it has the account, its shelves or an address. */
