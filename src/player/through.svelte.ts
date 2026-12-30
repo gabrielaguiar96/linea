@@ -16,7 +16,7 @@ export function painted(): Promise<void> {
 /**
  * Linea's page is over the clip, in the forms with controls there, and its background is open in the clip's place, by Rust's word
  * alone (`linea://video-through`; `Driver::goes_to`): the page that plays never leaves or moves from under it before the
- * background is painted back, and is told so here. One for the whole window: a screen that comes or goes misses nothing of it.
+ * background is painted back, nor goes under it, as an ad ends, before it is painted open. Rust is told so here. One for the whole window: a screen that comes or goes misses nothing of it.
  */
 class Through {
   open = $state(false);
@@ -24,7 +24,7 @@ class Through {
   follow(): Promise<() => void> {
     return listen<{ open: boolean; turn: number }>("linea://video-through", ({ payload: { open, turn } }) => {
       this.open = open;
-      if (!open) void painted().then(() => invoke("player_covered", { turn }));
+      void painted().then(() => invoke("player_covered", { turn }));
     });
   }
 }

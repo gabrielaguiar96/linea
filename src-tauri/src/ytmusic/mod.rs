@@ -91,7 +91,7 @@ pub struct Site {
     pub storage: Storage,
 }
 
-/// What [`THROUGH_EVENT`] says. Closed, the page answers with its number (`player_covered`) once the background is painted.
+/// What [`THROUGH_EVENT`] says. The page answers with its number (`player_covered`) once the background is painted so.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 struct Through {
     open: bool,
@@ -424,10 +424,10 @@ impl Worker {
             let (ticked, leaves) = (event == Event::Tick, event == Event::Leaves);
             for effect in self.driver.on(event, now) {
                 self.times.effect(&effect);
-                if effect == Effect::Cover {
-                    self.covers().await;
-                } else {
-                    self.act(effect, &context);
+                match effect {
+                    Effect::Cover => self.paints(false).await,
+                    Effect::Through => self.paints(true).await,
+                    effect => self.act(effect, &context),
                 }
             }
             #[cfg(target_os = "linux")]
@@ -474,9 +474,9 @@ impl Worker {
         self.through
     }
 
-    /// [`Effect::Cover`].
-    async fn covers(&mut self) {
-        let turn = self.says_through(false);
+    /// [`Effect::Cover`] and [`Effect::Through`].
+    async fn paints(&mut self, open: bool) {
+        let turn = self.says_through(open);
         let mut covered = self.engine.covered.subscribe();
         if tokio::time::timeout(PAINTS, covered.wait_for(|last| *last >= turn)).await.is_err() {
             tracing::info!("Linea's page did not say that its background is painted");
@@ -494,9 +494,8 @@ impl Worker {
                     tracing::warn!(%error, ?top, "the page and Linea's stay in the order they had");
                 }
             }
-            Effect::Through => drop(self.says_through(true)),
-            // The worker's own loop waits for it.
-            Effect::Cover => {}
+            // The worker's own loop waits for them.
+            Effect::Through | Effect::Cover => {}
             Effect::Open => {
                 self.engine.gave_home.store(false, Ordering::SeqCst);
                 context.player.asks_anew();

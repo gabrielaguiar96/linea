@@ -232,9 +232,10 @@ person wrote for the video, only correct their timing.
   page and the one that plays are two webviews side by side, and over is whoever takes the presses there. Linea's, transparent in the clip's
   place, where it has controls over the clip (one column, on it or under it); the video's in all the rest, before every `load`, and in an ad
   always. `docs/spikes/video-imersivo.md` has why, and `ytmusic/order.rs` how, by system; GTK draws by it because of `draws_in_order`.
-  - Linea's background opens in the clip's place alone, only once it is over (`linea://video-through`, `src/player/through.svelte.ts`),
-    and the page never leaves or moves from under it before the background is painted back (`Effect::Cover`, 250 ms at most): between the
-    two the desktop would show. For an ad the page goes over first, at the size it has.
+  - Linea's background opens in the clip's place alone (`linea://video-through`, `src/player/through.svelte.ts`), and the page never
+    leaves or moves from under it before the background is painted back (`Effect::Cover`, 250 ms at most): between the two the desktop
+    would show. For an ad the page goes over first, at the size it has. Once the ad has ended the background opens first, still under the
+    video (`Effect::Through`, waited for as much), and only then does Linea go over it: the other way round its background hides the video.
   - `backdrop-filter` does not reach another webview: over the clip, glass is a dark translucent color (`solid` in `Volume.svelte`).
   - `linea-ctl window --under X,Y` says whose a point is, and the keyboard, as the system has it.
 - **During an ad nothing is over the video**: no control, caption, shade, panel nor drag area, at any frame, and it takes the clicks.
@@ -242,7 +243,8 @@ person wrote for the video, only correct their timing.
   title's block needs under it (800 × 647; 600 × 764 with the lyrics under it), all of it down where the screen has no room above
   (`ad_room` in `src-tauri/src/window_size.rs`). With the queue or the search open the video is smaller, beside them (800 × 467). The
   room goes with the ad, and no size with it is remembered. The page asks the window which way it will grow (`ad_lift`) and paints that
-  before it does, so that nothing jumps; a panel that opens or closes meanwhile takes one step, with the ad never out of sight (`adSteps`
+  before it does, so that nothing jumps (on Linux the window's place and size are one request to the X server, `put_whole`: GTK's own two
+  show the video 48 px off for a frame); a panel that opens or closes meanwhile takes one step, with the ad never out of sight (`adSteps`
   in `App.svelte`). Without an ad only the clip in one column has anything over it; in two
   columns nothing ever is.
 - **With the clip**, every size the app itself gives the window has room for a 480 × 270 video. In two columns (`src/player/layout.ts`) it hugs its content: once

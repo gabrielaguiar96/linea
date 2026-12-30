@@ -1428,6 +1428,12 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     /** What is drawn where the video is, of the pieces that leave it. */
     const over = () =>
       evaluate(`JSON.stringify((() => { const place = document.querySelector('[data-yt-place], [data-ad-place]').getBoundingClientRect(); return ["[data-optic=top-bar]", ".text", ".progress-place", ".transport-place", "[data-caption]", "[data-clip-shade]"].filter((at) => [...document.querySelectorAll(at)].some((e) => { const r = e.getBoundingClientRect(); const shows = getComputedStyle(e); return r.width > 0 && Number(shows.opacity) > 0 && shows.visibility === "visible" && r.bottom > place.top + 1 && r.top < place.bottom - 1 && r.right > place.left + 1 && r.left < place.right - 1; })); })())`);
+    /** Every top and height the window had after `since`: it takes the two at once, or the video is off by the room for a moment. */
+    const framesSince = async (since: number) => ((await ctl("window")).output as { seenFrames: number[][] }).seenFrames.filter(([at]) => at >= since).map(([, , y, , height]) => [y, height]);
+    const inOneStep = async (since: number, ...known: number[][]) => {
+      const odd = (await framesSince(since)).filter(([y, height]) => !known.some((one) => Math.abs(one[0] - y) <= 1 && Math.abs(one[1] - height) <= 1));
+      expect(odd).toEqual([]);
+    };
     // How often the page was put away, by its own word to the app: as a song goes, and never for the window's way.
     await evaluate(`(() => { const t = window.__TAURI_INTERNALS__; window.__away = 0; void t.invoke("plugin:event|listen", { event: "linea://video-seen", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => { if (!payload) window.__away += 1; }) }); return ''; })()`);
     const away = async () => Number(await evaluate("(() => { const n = window.__away; window.__away = 0; return String(n); })()"));
@@ -1440,6 +1446,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await Bun.sleep(300);
       const before = await onDesk();
       await away();
+      const last = async () => (await framesSince(0)).at(-1)!;
+      const [asked, small] = [Date.now(), await last()];
       await ctlOk("player", "play", "1");
       const grown = await immersiveIs({ panel: false }, chosen);
       expect(await until(async () => (await inPlace()) && sounds().some((sound) => sound.ad && sound.toMs === null))).toBe(true);
@@ -1453,11 +1461,15 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       // The caption goes in its own time, under the ad.
       expect(await until(async () => (await over()) === "[]") || (await over())).toBe(true);
       expect(await away()).toBeLessThanOrEqual(1);
+      const big = await last();
+      await inOneStep(asked, small, big);
+      const left = Date.now();
       await ctlOk("player", "play", gapTop > 0 ? "2" : "0");
       expect(await playerIs("playing", gapTop > 0 ? "lineaplay01" : "lineaplong1")).toBe(true);
       await immersiveIs(null, chosen);
       expect(await until(inPlace)).toBe(true);
       expect(await onDesk()).toEqual(before);
+      await inOneStep(left, small, big);
       expect(await away()).toBeLessThanOrEqual(1);
     }
     // As the other tests find it.

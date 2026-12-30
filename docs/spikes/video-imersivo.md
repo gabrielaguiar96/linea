@@ -120,7 +120,12 @@ o tempo até o app saber do anúncio (ele lê a página a cada 250 ms, e a cada 
 - **Windows:** `SetWindowPos(HWND_TOP)` na janela da webview e, depois, na `TAURI_DRAG_RESIZE_BORDERS`.
 - **Linux:** `gdk_window_raise` só muda os cliques: o GTK 3 desenha os filhos na ordem em que foram postos. O contêiner tem de desenhar na
   ordem das janelas (`draws_in_order` em `spikes/over-video/src/os.rs`). `draw_apart`, que já existe, serve sem mudança.
-- Nos três: a página do Linea só fica transparente depois de estar por cima, e volta a ter fundo antes de sair de lá.
+- Nos três: a página do Linea só fica transparente onde o clipe está, e volta a ter fundo antes de sair de cima dele. No fim de um anúncio
+  ela fica transparente primeiro, ainda por baixo do vídeo, e só depois vai para cima. Na ordem contrária o fundo dela cobria o vídeo por
+  um quadro ou mais: em 9 de 40 saídas no Windows e 21 de 40 no Linux; assim, em nenhuma das 40 de cada um (30/12/2026).
+- **Linux:** o lugar e o tamanho da janela vão num pedido só (`gdk_window_move_resize`), com o que já está desenhado preso à tela
+  (`StaticGravity`). O GTK faz deles dois pedidos, e o vídeo aparecia 48 px fora do lugar por um quadro em 34 de 40 saídas; assim, em
+  nenhuma de 40. Medido no Xvfb com o `picom`, sem gerenciador de janelas.
 - `backdrop-filter` não alcança outra webview: sobre o clipe, vidro vira uma cor escura translúcida.
 
 ## Linux com placa de vídeo

@@ -134,7 +134,8 @@ pub enum Effect {
     /// Linea's page closes the place of the clip in its background, and what follows waits until it is painted: whatever leaves or
     /// moves under a page that is open there shows the desktop.
     Cover,
-    /// Linea's page is over the clip, and may open its background there.
+    /// Linea's page may open its background in the clip's place, and what follows waits until that is painted: it is over the clip, or
+    /// is about to be.
     Through,
     /// The page is drawn with these corners from now on, where it does not round its video itself.
     Corners([u32; 4]),
@@ -585,11 +586,14 @@ impl Driver {
     }
 
     /// The page's way from where it is to `at`, and under Linea's or over it. The desktop is never seen between the two: Linea's
-    /// background is open only while the clip is still under it.
+    /// background is open only where the clip is, under it or still over it.
     fn goes_to(&mut self, at: Option<Bounds>, under: bool) -> Vec<Effect> {
+        let stays = at.is_some() && self.at == at;
         let moves = (std::mem::replace(&mut self.at, at) != at).then_some(Effect::Move(at));
         let mut way = Vec::new();
         match (std::mem::replace(&mut self.under, under), under) {
+            // In sight already, it covers all that opens: opened after, Linea's background would blink over the clip.
+            (false, true) if stays => way.extend([Effect::Through, Effect::Top(Top::Linea)]),
             (false, true) => {
                 way.push(Effect::Top(Top::Linea));
                 way.extend(moves);
@@ -1035,7 +1039,7 @@ mod tests {
     /// Load 7 playing under Linea's controls.
     fn under() -> Rig {
         let mut rig = Rig::playing();
-        assert_eq!(rig.on(Event::Place(Some(UNDER))), [Effect::Top(Top::Linea), Effect::Through], "it stays where it is");
+        assert_eq!(rig.on(Event::Place(Some(UNDER))), [Effect::Through, Effect::Top(Top::Linea)], "it stays where it is");
         rig
     }
 
@@ -1065,7 +1069,7 @@ mod tests {
         assert_eq!(rig.on(Event::Place(Some(room))), [Effect::Move(Some(Bounds { y: 98, ..THERE }))]);
         assert!(!rig.reads(Some(snapshot())).iter().any(|e| matches!(e, Effect::Top(_) | Effect::Move(_))));
         assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(THERE))]);
-        assert_eq!(rig.on(Event::Place(Some(UNDER))), [Effect::Top(Top::Linea), Effect::Through]);
+        assert_eq!(rig.on(Event::Place(Some(UNDER))), [Effect::Through, Effect::Top(Top::Linea)]);
     }
 
     #[test]
@@ -1077,7 +1081,7 @@ mod tests {
         let ad = rig.reads(with(|_, song| (song.load_id, song.ad, song.frame) = (8, true, false)));
         assert_eq!(ad[0], Effect::Move(Some(THERE)));
         assert!(!ad.iter().any(|e| matches!(e, Effect::Top(_) | Effect::Through | Effect::Cover)), "{ad:?}");
-        assert_eq!(rig.reads(with(|_, song| song.load_id = 8))[..2], [Effect::Top(Top::Linea), Effect::Through]);
+        assert_eq!(rig.reads(with(|_, song| song.load_id = 8))[..2], [Effect::Through, Effect::Top(Top::Linea)]);
     }
 
     #[test]
