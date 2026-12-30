@@ -852,7 +852,7 @@ mod resolver_tests {
             let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
             let r = Resolver::with_ytm(after(silent.clone(), lrclib_ms), Arc::new(StaticProvider("netease", None)), cache, Some(after(from_ytm(), ytm_ms)));
             let foreseen = AtomicBool::new(false);
-            let out = r.resolve_foreseen(&LyricsTrackRequest { video_id: Some("lineaTest01".into()), ..request() }, || foreseen.store(true, Ordering::SeqCst)).await;
+            let out = r.resolve_foreseen(&LyricsTrackRequest { video_id: Some("lineaTest01".into()), ..request() }, || foreseen.store(true, Ordering::SeqCst), |_| Box::pin(async {})).await;
             assert_eq!((out.document, out.origin, out.provider_failed), (None, ResolutionOrigin::NotFound, false));
             assert!(!foreseen.load(Ordering::SeqCst), "no lyrics were promised");
         }
@@ -1053,11 +1053,12 @@ mod resolver_tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         let foreseen_at = |r: Resolver| async move {
             let (start, at) = (tokio::time::Instant::now(), AtomicU64::new(u64::MAX));
-            let out = r.resolve_foreseen(&request(), || at.store(start.elapsed().as_millis() as u64, Ordering::SeqCst)).await;
+            let out = r.resolve_foreseen(&request(), || at.store(start.elapsed().as_millis() as u64, Ordering::SeqCst), |_| Box::pin(async {})).await;
             (at.load(Ordering::SeqCst), out)
         };
-        // NetEase never answers: the result waits for its budget, the word that there are lyrics does not.
-        let (r, _dir) = resolver(StaticProvider("lrclib", hit("lrclib")), HangingProvider);
+        // NetEase never answers, and might know the text better: the result waits for its budget, the word that there are lyrics does not.
+        let another = ProviderHit { others: other_lyrics("lrclib", 4, false, true).into_iter().collect(), ..hit("lrclib").unwrap() };
+        let (r, _dir) = resolver(StaticProvider("lrclib", Some(another)), HangingProvider);
         let (at, out) = foreseen_at(r).await;
         assert_eq!((at, out.origin), (0, ResolutionOrigin::Lrclib));
         assert!(out.elapsed_ms > 2_000);
@@ -1068,6 +1069,89 @@ mod resolver_tests {
             let (r, _dir) = resolver(StaticProvider("lrclib", lrclib), StaticProvider("netease", hit("netease")));
             let (at, out) = foreseen_at(r).await;
             assert_eq!((at, out.origin), (u64::MAX, ResolutionOrigin::NetEase));
+        }
+    }
+
+    /// What a lookup gives, with its time; and the text shown before it, if any, with its own.
+    type Told = ((Option<LyricDocument>, u64), Option<(Option<LyricDocument>, u64)>);
+
+    /// With NetEase's after `netease_ms` and, where the video is known, YouTube Music's after `ytm.1`. And what is kept.
+    async fn told(lrclib: ProviderHit, netease: Option<ProviderHit>, netease_ms: u64, ytm: Option<(Option<ProviderHit>, u64)>) -> (Told, Option<LyricDocument>) {
+        let dir = tempfile::tempdir().unwrap();
+        let after = |hit, ms| Arc::new(After(hit, Duration::from_millis(ms), Default::default())) as Arc<dyn LyricsProvider>;
+        let track = LyricsTrackRequest { video_id: ytm.as_ref().map(|_| "lineaTest01".into()), ..request() };
+        let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+        let r = Resolver::with_ytm(after(Some(lrclib), 0), after(netease, netease_ms), cache.clone(), ytm.map(|(hit, ms)| after(hit, ms)));
+        let shown = std::sync::Mutex::new(None);
+        let text = |out: crate::lyrics::Resolution| {
+            *shown.lock().unwrap() = Some((out.document, out.elapsed_ms));
+            Box::pin(async {}) as _
+        };
+        let out = r.resolve_foreseen(&track, || {}, text).await;
+        let shown = shown.lock().unwrap().take();
+        (((out.document, out.elapsed_ms), shown), cache.get(&track))
+    }
+
+    /// The first lyrics after the app opened came in 3 s, all of them NetEase's (2026-12-29).
+    #[tokio::test(start_paused = true)]
+    async fn lyrics_nobody_may_change_wait_for_nobody() {
+        let alone = hit("lrclib").unwrap();
+        for (netease, ytm) in [(hit("netease"), None), (None, None), (None, Some((None, 0))), (hit("netease"), Some((Some(worded("ytm", &[&alone.document.lines[0].text, &alone.document.lines[1].text, &alone.document.lines[2].text])), 0)))] {
+            let (((document, ms), shown), kept) = told(alone.clone(), netease, 2_000, ytm).await;
+            assert_eq!((document.as_ref(), ms, shown), (Some(&by_the_rule(alone.document.clone())), 0, None));
+            assert_eq!(kept, document, "for good");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lyrics_with_another_text_somewhere_wait_for_netease() {
+        let own = || hit("lrclib").unwrap();
+        let with = |change: &dyn Fn(&mut ProviderHit)| {
+            let mut changed = own();
+            change(&mut changed);
+            changed
+        };
+        let verses = |texts: [&str; 4]| with(&|hit| hit.document.lines.iter_mut().zip(texts).for_each(|(line, text)| line.text = text.into()));
+        let cases = [
+            ("names that only resemble", with(&|hit| hit.exact = false)),
+            ("somebody else beside the artist", with(&|hit| hit.document.artist = "Olivia Rodrigo, Ana Luz".into())),
+            ("a question with no answer", with(&|hit| hit.unanswered = true)),
+            ("another text", with(&|hit| hit.others = other_lyrics("lrclib", 4, true, true).into_iter().collect())),
+            ("a text that disputes it", ProviderHit { others: vec![worded("lrclib", &[SHARED, SUNG])], ..worded("lrclib", &[SHARED, HEARD]) }),
+            ("its title is not sung", verses(["all pretty girls in a foreground of my mind", "i thought i found it this time", "my head is full of poison", "it will never be"])),
+            ("how it reads", verses(["nanika ga tarite nai nichijou ni", "flash mitai na kimi datta the cure", "imada ni mada me ga itai kurai", "wasurerarenai yo kimi no koto the cure"])),
+        ];
+        for (name, lrclib) in cases {
+            let (((document, ms), shown), _) = told(lrclib, None, 1_000, None).await;
+            assert_eq!((document.is_some(), ms, shown), (true, 1_000, None), "{name}");
+        }
+        // The text of the very video is another, or did not come: it may side with NetEase's.
+        for (ytm, name) in [(Some((Some(worded("ytm", &[SHARED, SUNG])), 0)), "against it"), (Some((None, 60_000)), "not heard yet")] {
+            let (((_, ms), shown), _) = told(worded("lrclib", &[SHARED, HEARD]), None, 1_000, ytm).await;
+            assert_eq!((ms, shown), (1_000, None), "{name}");
+        }
+    }
+
+    /// The lyrics of the song under its clip: they can be read, and which line is lit comes after.
+    #[tokio::test(start_paused = true)]
+    async fn a_text_with_the_times_of_another_recording_is_shown_before_its_times_are_known() {
+        let of = |source: &str, lines: &[&str], length_ms| {
+            let mut found = worded(source, lines);
+            found.document.length_ms = Some(length_ms);
+            found
+        };
+        let (song, own_ms) = (of("lrclib", &[SHARED, HEARD], 190_000), 214_000);
+        for (name, netease, takes_its_place) in [
+            ("the times of what plays", Some(of("netease", &[&SHARED.to_uppercase(), HEARD], own_ms)), true),
+            ("a text with other words", Some(of("netease", &[SHARED, SUNG], own_ms)), false),
+            ("those of another recording too", Some(of("netease", &[SHARED, SUNG], 230_000)), false),
+            ("another text", other_lyrics("netease", 9, true, true).map(|mut other| { other.document.length_ms = Some(own_ms); other }), false),
+            ("nothing", None, false),
+        ] {
+            let ((last, shown), _) = told(song.clone(), netease.clone(), 1_000, None).await;
+            assert_eq!(shown, Some((Some(song.document.clone()), 0)), "{name}");
+            let expected = if takes_its_place { netease.unwrap().document } else { by_the_rule(song.document.clone()) };
+            assert_eq!(last, (Some(expected), 1_000), "{name}");
         }
     }
 
@@ -1087,7 +1171,7 @@ mod resolver_tests {
         // NetEase's are longer and tell of another song: they won the choice, and were dropped after it.
         let foreseen = AtomicBool::new(false);
         let (r, _dir) = resolver(StaticProvider("lrclib", hit("lrclib")), StaticProvider("netease", other_lyrics("netease", 9, false, false)));
-        let out = r.resolve_foreseen(&request(), || foreseen.store(true, Ordering::SeqCst)).await;
+        let out = r.resolve_foreseen(&request(), || foreseen.store(true, Ordering::SeqCst), |_| Box::pin(async {})).await;
         assert_eq!(out.origin, ResolutionOrigin::Lrclib);
         assert!(foreseen.load(Ordering::SeqCst), "foreseen, and there");
         // The other way round: LRCLIB's are a guess of a search, and NetEase has the track's.

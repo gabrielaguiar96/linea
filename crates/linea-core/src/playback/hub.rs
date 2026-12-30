@@ -1,5 +1,7 @@
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -184,7 +186,8 @@ struct Current {
     /// Nothing was found without the id, which came later: the lookup with it is under way, and nothing on the screen says so.
     asking_again: bool,
     /// The lyrics found are YouTube Music's, which have no times, and a source that may have some with them failed: it is
-    /// asked again while these have none ([`Current::may_get_better`]), and nothing on the screen says so.
+    /// asked again while these have none ([`Current::may_get_better`]), and nothing on the screen says so. Or they are LRCLIB's
+    /// with the times of another recording, and NetEase has not answered yet.
     stand_in: bool,
     /// Bumped with `epoch`, at every turn to the other recording and when a sync starts over with the video's id: a sync's
     /// update only lands in its own.
@@ -286,7 +289,8 @@ impl Current {
     /// said to be of what plays take their place: others would put it out.
     fn is_better(&self, document: &LyricDocument) -> bool {
         let lit = self.lyrics.document.as_ref().is_some_and(|shown| shown.synced);
-        document.synced && (!lit || document.length_ms.is_some() && self.playing_ms.is_some() && document.times_are_of(self.playing_ms))
+        let is_shown = self.original.as_ref().is_some_and(|original| original.lines == document.lines);
+        !is_shown && document.synced && (!lit || document.length_ms.is_some() && self.playing_ms.is_some() && document.times_are_of(self.playing_ms))
     }
 
     /// Which recording the times of the lyrics as found are of. They were asked for one of the two (`request`), and may have
@@ -556,6 +560,11 @@ impl PlaybackHub {
         self.shared.ahead.lock().unwrap_or_else(|e| e.into_inner()).wants(next, &givers);
     }
 
+    #[cfg(test)]
+    pub(super) fn may_look_ahead(&self) -> bool {
+        self.shared.current().has_all_it_needs()
+    }
+
     /// The song's other recording, when Linea's own player has it. Asks the player, so never under the hub's lock.
     fn other_recording(&self, np: &NowPlaying) -> Option<Pair> {
         let player = self.shared.player.as_ref().filter(|_| np.source == crate::player::SOURCE)?;
@@ -737,9 +746,7 @@ impl PlaybackHub {
         };
         tracing::info!(epoch = lookup.epoch, "lyrics retried now");
         let resolution = self.shared.resolver.resolve(&request).await;
-        let reading = read_with(&self.shared, lookup, &resolution).await;
-        let (live, _) = self.shared.playing();
-        apply_resolution_to(&self.shared, lookup, resolution, reading, live.as_ref());
+        land(&self.shared, lookup, resolution).await;
         let current = self.shared.current();
         current.epoch == lookup.epoch && current.lyrics.status == LyricsStatus::Found
     }
@@ -783,11 +790,14 @@ async fn resolve_with_retry(shared: Weak<Shared>, lookup: Lookup, request: Lyric
                 current.lyrics.foreseen = true;
             }
         };
-        let resolution = strong.resolver.resolve_foreseen(&request, foreseen).await;
-        let reading = read_with(&strong, lookup, &resolution).await;
-        // The duration the sync needs is read now: players often report it after the title.
-        let (live, _) = strong.playing();
-        let retry = apply_resolution_to(&strong, lookup, resolution, reading, live.as_ref());
+        let text = |resolution| -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+            let landing = land(&strong, lookup, resolution);
+            Box::pin(async {
+                landing.await;
+            })
+        };
+        let resolution = strong.resolver.resolve_foreseen(&request, foreseen, text).await;
+        let retry = land(&strong, lookup, resolution).await;
         drop(strong);
         if !retry {
             return;
@@ -806,6 +816,14 @@ fn still_retrying(current: &Current, lookup: Lookup) -> bool {
     current.epoch == lookup.epoch && current.lookup == lookup.number && (current.lyrics.status == LyricsStatus::Retrying || current.may_get_better())
 }
 
+/// [`apply_resolution_to`], with how the lyrics read and what plays now.
+async fn land(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolution) -> bool {
+    let reading = read_with(shared, lookup, &resolution).await;
+    // The duration the sync needs is read now: players often report it after the title.
+    let (live, _) = shared.playing();
+    apply_resolution_to(shared, lookup, resolution, reading, live.as_ref())
+}
+
 /// Lands one resolution of the lyrics of a track, the loop's and "Try again"'s alike: the
 /// lyrics are shown at once and their audio sync is started (or left pending) under the same lock.
 /// `reading` is how they read ([`read_with`]). `live` is the source's track as read when the resolution came back. It lands only while the lyrics of
@@ -816,8 +834,11 @@ fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolut
     let mut current = shared.current();
     let retry = resolution.provider_failed;
     if !current.takes(lookup, &resolution) {
-        // Another track, or already settled by another path; or lyrics that stand in, and still do while a source fails.
-        return retry && still_retrying(&current, lookup);
+        // Another track, or already settled by another path; or lyrics that stand in, and still do while a source fails: with
+        // every source heard, they are the track's.
+        let waits = still_retrying(&current, lookup);
+        current.stand_in &= retry || !waits;
+        return retry && waits;
     }
     if current.lyrics.status == LyricsStatus::Found {
         current.recording += 1; // the session of the ones they replace is of other lines
