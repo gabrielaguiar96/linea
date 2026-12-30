@@ -455,11 +455,14 @@ const takeMore = (one) => {
   if (home.given < home.parts.length || home.next === null) return give(one, home.given);
   if (one.asked) return;
   one.asked = true;
-  // As the page asks when its mark comes into sight, which it never does here (`SCREENS`). `listenTo` hears the answer.
+  // As the page asks when its mark comes into sight, which it never does here (`SCREENS`). The answer is taken from its
+  // client and not from `listenTo`: one that the client already has goes through no `fetch` of the window's.
   const network = document.querySelector("ytmusic-app")?.networkManager;
   if (!network) return settle(one, null);
-  const token = encodeURIComponent(home.next);
-  Promise.resolve(network.fetch(`/browse?ctoken=${token}&continuation=${token}&type=next`, {})).catch(() => {});
+  const [of, token] = [home, encodeURIComponent(home.next)];
+  Promise.resolve(network.fetch(`/browse?ctoken=${token}&continuation=${token}&type=next`, {}))
+    .then(hearMore.bind(null, of, of.next))
+    .catch(() => settle(one, null));
 };
 
 // What the page is answered. Whose an answer is, it says itself (measured: a list's, its id; the Home's, its own), and the

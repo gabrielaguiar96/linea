@@ -193,7 +193,7 @@ O Linea lê as respostas do `fetch` da própria página e a leva aos lugares com
 |---|---|---|
 | Início, ao abrir | nada a pedir | embutido na página, não no `fetch`: ler `data` das prateleiras (`ytmusic-carousel-shelf-renderer`) |
 | Início, de novo | `browseEndpoint: FEmusic_home` | `browse`: prateleiras e `nextContinuationData` |
-| Mais do Início | `networkManager.fetch("/browse?ctoken=…&continuation=…&type=next", {})`: em 0,4 a 0,6 s, sem rolar a página (medido sem conta) | `browse`: 3 prateleiras por vez, com `nextContinuationData` de novo |
+| Mais do Início | `networkManager.fetch("/browse?ctoken=…&continuation=…&type=next", {})`: em 0,4 a 0,6 s, sem rolar a página (medido sem conta). Com a conta, no Linux, a resposta chega ao `networkManager` e nenhum pedido passa pelo `fetch` da janela: a resposta se lê da promessa dele | `browse`: 3 prateleiras por vez, com `nextContinuationData` de novo |
 | Álbum | `browseEndpoint: MPREb_…` | `browse`: 11 faixas em `musicResponsiveListItemRenderer`, com id, título e duração |
 | Playlist | `browseEndpoint: VL…` | `browse`: 90 faixas, iguais às do álbum, e `nextContinuationData` |
 | Mix | `watchPlaylistEndpoint: RDAMVM…` | `next`: 50 faixas em `playlistPanelVideoRenderer` e `nextRadioContinuationData`. **A página já começa a primeira música.** |
