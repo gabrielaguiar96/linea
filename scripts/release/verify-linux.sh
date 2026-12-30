@@ -38,7 +38,7 @@ done < "$OUT/wanted"
 look "$OUT/squashfs-root" "the AppImage"
 # Everyone who has it downloads it whole at every update. It was 176 MB with every plugin of Ubuntu, and is some 102 MB with
 # those of gstreamer-plugins.txt: what goes past this brought something that is to be looked at. (Its compression is the
-# bundler's, zstd in blocks of 128 KB. In blocks of 1 MB it is 8 MB less and takes 0.3 s more to open, every time; the
+# bundler's, zstd in blocks of 128 KB. In blocks of 1 MB it is 8 MB less and takes 0.2 s more to open, every time; the
 # AppImage's runtime opens no xz.)
 sh "$HERE/verify-appimage.sh" "$APPIMAGE" 110000000
 ls -l "$DEB" "$APPIMAGE" | awk '{ print $5, $NF }'

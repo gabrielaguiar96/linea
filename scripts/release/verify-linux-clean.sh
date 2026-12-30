@@ -17,8 +17,6 @@ on_exit() {
   find "$OUT" -delete
 }
 trap on_exit EXIT
-sh "$ROOT/scripts/release/verify-appimage.sh" "$2"
-sh "$ROOT/scripts/release/verify-appimage.sh" "$3"
 cp "$1" "$OUT/linea.deb"
 cp "$2" "$OUT/release.AppImage"
 cp "$3" "$OUT/control.AppImage"
@@ -39,6 +37,8 @@ grep -q "first screen decided" /tmp/release.txt || { echo "it never decided its 
 ! grep -E " ERROR |panicked|GStreamer element .* not found" /tmp/release.txt
 EOF
 chmod 755 "$OUT" "$OUT"/*
+sh "$ROOT/scripts/release/verify-appimage.sh" "$OUT/release.AppImage"
+sh "$ROOT/scripts/release/verify-appimage.sh" "$OUT/control.AppImage"
 
 docker build -q -t linea-clean - < "$ROOT/scripts/release/linux-clean.Dockerfile" >/dev/null
 docker build -q -t linea-deb -f - "$OUT" >/dev/null <<'EOF'
