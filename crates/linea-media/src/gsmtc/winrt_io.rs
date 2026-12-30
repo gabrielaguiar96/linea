@@ -10,6 +10,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 
+use super::clocks::Clocks;
 use super::mixer::app_of;
 use super::wasapi::WindowsMixer;
 use super::{now_playing_from_fields, pace, pick_session, poll, GsmtcFields, GsmtcStatus, Held};
@@ -138,7 +139,7 @@ impl GsmtcSource {
         let plays = latest.clone();
         let kept = Kept::start(WindowsMixer, Box::new(move || plays.current().and_then(|track| Some((app_of(&track.source)?, track.playing)))), Wake::default());
         let wake = Wake::default();
-        let (rings, mut ears) = (wake.clone(), None);
+        let (rings, mut ears, mut clocks) = (wake.clone(), None, Clocks::default());
         let reader = spawn_reader("gsmtc", wake.clone(), latest.clone(), Some(kept.wake.clone()), pace, move || {
             // Heard before they are read: what changes between the two rings.
             let listed = |manager: &Manager| {
@@ -146,7 +147,7 @@ impl GsmtcSource {
                 ears = Some(Ears::of(manager, &sessions, &rings));
                 Ok(sessions)
             };
-            let sessions = poll(&mut held, manager, listed, &mut presence, now_ms);
+            let sessions = poll(&mut held, manager, listed, &mut presence, now_ms).map(|sessions| clocks.go_on(sessions, now_ms()));
             Found { sessions, quiet: presence.quiet() }
         });
         Arc::new(Self { latest, kept, wake, _reader: reader })
