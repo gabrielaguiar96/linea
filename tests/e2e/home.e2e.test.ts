@@ -1288,6 +1288,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
         const { width, height } = (await ctlOk("window")) as { width: number; height: number };
         return (await surface()) === "nolyrics" && `${width}x${height}` === "320x488";
       }, 15_000);
+    // The song is asked for again as the form changes, and its line says "No lyrics" until the question is back.
+    const pressesAnswer = async () => {
+      await until("the question's button", async () => (await evaluate("String(!!document.querySelector('[data-action=retryPlayer]'))")) === "true");
+      await ctlOk("click", "[data-action=retryPlayer]");
+    };
     await untilAsked();
     await ctlOk("player", "choose", "--id", "lineasyncfx", "--title", "zzqx linea sem letra", "--channel", "Linea E2E", "--duration", "44000", "--song");
     await questionOpens();
@@ -1295,14 +1300,14 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await closes();
     await ctlOk("click", "[data-action=oneColumn]");
     await mini("the mini-player");
-    await ctlOk("click", "[data-action=retryPlayer]");
+    await pressesAnswer();
     await questionOpens();
     expect(await surface()).toBe("home");
     await ctlOk("click", "[data-action=signInCancel]");
     await closes();
     await mini("the mini-player again, with no answer");
     if (shares) {
-      await ctlOk("click", "[data-action=retryPlayer]");
+      await pressesAnswer();
       await questionOpens();
       await answers("yes");
       await closes();
