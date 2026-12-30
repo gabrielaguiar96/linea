@@ -76,7 +76,7 @@ pub async fn change(context: &AppContext, video_id: &str, button: RatingButton) 
         if !player.wants_rating(&change) {
             return None;
         }
-        engine.up().await.filter(|signed_in| *signed_in)?; // it may have slept
+        engine.up(true).await.ok().filter(|signed_in| *signed_in)?; // it may have slept
         let call = format!("rate({}, {})", Value::from(video_id), serde_json::to_value(change.rating).ok()?);
         engine.answer(&call).await
     };
