@@ -3,7 +3,9 @@
 
 /** Notes it from here on. */
 export const NOTE_CROSSINGS = `(() => {
-  const noted = window.__crossings = { frames: 0, seen: {}, met: {} };
+  const noted = window.__crossings = { frames: 0, seen: {}, met: {}, gone: [] };
+  // The speaker is in every form: it is one and the same all the way.
+  const speaker = document.querySelector(".row-end svg.speaker");
   const PIECES = {
     previous: ".transport [data-action=previous] svg", playPause: ".transport [data-action=playPause] svg", next: ".transport [data-action=next] svg",
     queue: ".row-end [data-player-tab=queue] svg", speaker: ".row-end svg.speaker", like: "[data-rate=like] svg", dislike: "[data-rate=dislike] svg",
@@ -24,6 +26,7 @@ export const NOTE_CROSSINGS = `(() => {
     const playing = document.querySelector(".playing");
     if (playing && document.querySelector("[data-form-moving]")) {
       noted.frames += 1;
+      if (speaker && !speaker.isConnected && noted.gone.length === 0) noted.gone.push("speaker");
       const seen = Object.entries(PIECES).flatMap(([name, at]) => { const element = playing.querySelector(at); return element && opacity(element) * ink(element) > 0.05 ? [[name, box(name, element)]] : []; });
       for (const [name] of seen) noted.seen[name] = (noted.seen[name] ?? 0) + 1;
       seen.forEach(([a, one], i) => { for (const [b, other] of seen.slice(i + 1)) {
@@ -36,6 +39,7 @@ export const NOTE_CROSSINGS = `(() => {
   requestAnimationFrame(step);
   return "";
 })()`;
-/** What was noted: how many frames of a way, in how many each piece was seen, and how deep, in px, one went over another. */
-export type Crossings = { frames: number; seen: Record<string, number>; met: Record<string, number> };
+/** What was noted: how many frames of a way, in how many each piece was seen, how deep, in px, one went over another, and what
+ *  left the page instead of only not being seen. */
+export type Crossings = { frames: number; seen: Record<string, number>; met: Record<string, number>; gone: string[] };
 export const CROSSINGS = "(() => { const noted = window.__crossings; delete window.__crossings; return JSON.stringify(noted); })()";

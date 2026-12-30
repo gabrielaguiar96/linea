@@ -1031,11 +1031,13 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     ] as const) {
       await evaluate(NOTE_CROSSINGS);
       await go(action, there);
-      const { frames, seen, met } = JSON.parse(await evaluate(CROSSINGS)) as Crossings;
+      const { frames, seen, met, gone } = JSON.parse(await evaluate(CROSSINGS)) as Crossings;
       if (name === "") continue;
       console.log(`MEASURE crossings ${name} ${process.platform}: ${frames} frames, ${JSON.stringify(met)}, seen in ${JSON.stringify(seen)}`);
       // A way that was not looked at proves nothing.
       expect([name, frames > 10, ["previous", "playPause", "next", "speaker", "progress", ...(shares ? ["like"] : [])].filter((piece) => !seen[piece])]).toEqual([name, true, []]);
+      // From Home it is another one: Home draws its own bar.
+      if (action !== "backToSong") expect([name, gone]).toEqual([name, []]);
       if (Object.keys(met).length > 0) crossed.push([name, met]);
     }
     expect(crossed).toEqual([]);
@@ -1391,7 +1393,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await questionOpens();
     await ctlOk("click", "[data-action=signInCancel]");
     await closes();
-    await ctlOk("click", "[data-action=oneColumn]");
+    // Signed out there was a silence, or not yet, as the song was chosen: after one it is on its way there by itself (`outOfHome`).
+    await evaluate("(document.querySelector('[data-action=oneColumn]')?.click(), '')");
     await mini("the mini-player");
     await pressesAnswer();
     await questionOpens();

@@ -322,6 +322,8 @@
 
   const to = $derived<Measures>(shown === "bar" ? { ...placed.at, ...ends } : { ...placed.at, ...ends, lineY: placed.at.lyricsY + lineIn });
   const at = $derived(flight === null ? to : during(flight, to, clock));
+  /** A piece stays in the page while it leaps, seen or not: what has the keyboard, or is held, is not lost on the way. */
+  const there = (piece: "progress" | "queue" | "rate" | "speaker") => at[piece] > 0.001 || placed.at[piece] > 0.001;
   /** An alert is whole white, and the spinner is no text: they come and go with the artist, whose place they have. */
   const noteSeen = $derived(Math.min(1, Math.max(0, at.artist / BOTTOM_BLOCK.artistAlpha)));
   /** The lyrics as laid out: the tall form's, and on the way to the bar still the one before it. */
@@ -725,7 +727,7 @@
     </span>
   {/if}
 
-  {#if at.progress > 0.001}
+  {#if there("progress")}
     <div class="progress-place" class:is-bar={shown === "bar"} style="left:{at.progressX}px;top:{at.progressY}px;width:{Math.max(0, at.progressW)}px" style:opacity={at.progress < 1 ? at.progress : undefined} data-tauri-drag-region>
       <ProgressBar song={stage.track} {positionMs} {durationMs} onSeek={shown === "column" || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={(flight === null ? at.timesPx : inSteps(at.timesPx, SIZE_STEP)) / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
     </div>
@@ -817,17 +819,17 @@
   {/if}
 
   <!-- At the ends of the transport's row, each at a point of it: the queue, and the speaker, whose pill is over the rest, the bar's line too. -->
-  {#if at.queue > 0.001}
+  {#if there("queue")}
     <div class="row-end" style="left:{at.queueX}px;top:{at.queueY}px" style:opacity={at.queue < 1 ? at.queue : undefined}>
       <QueueButton queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }} size={at.queueSize} covered={covered === "queue"} />
     </div>
   {/if}
-  {#if rating && at.rate > 0.001}
+  {#if rating && there("rate")}
     <div class="row-end" style="left:{at.rateX}px;top:{at.rateY}px" style:opacity={at.rate < 1 ? at.rate : undefined}>
       <Rating {rating} size={at.rateSize} apart={at.rateApart} covered={rateCovered} />
     </div>
   {/if}
-  {#if volume && at.speaker > 0.001}
+  {#if volume && there("speaker")}
     <div class="row-end" style="left:{at.speakerX}px;top:{at.speakerY}px" style:opacity={at.speaker < 1 ? at.speaker : undefined}>
       <Volume {volume} size={at.speakerSize} width={placed.pill.width} flat={clip} still={flight === null} bind:open={volumeOpen} />
     </div>
