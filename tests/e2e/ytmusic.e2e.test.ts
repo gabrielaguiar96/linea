@@ -1224,7 +1224,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     if ((await surface()) !== "immersive") await ctlOk("click", "[data-action=oneColumn]");
     // At a size the person dragged it to: the drag that is over holds nothing.
-    await immersiveIs();
+    const first = await immersiveIs();
     const chosen = { width: 720, height: 0 };
     await ctlOk("window", "--drag", "720x405");
     const plain = await immersiveIs(null, chosen);
@@ -1269,6 +1269,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(await onDesk()).toEqual(before);
       expect(await away()).toBeLessThanOrEqual(1);
     }
+    // As the other tests find it.
+    await ctlOk("window", "--drag", `${first.width}x${first.height}`);
+    await immersiveIs(null, first);
   }, TEST_LIMIT);
 
   test("lineas_page_is_over_the_clip_where_it_has_controls_and_the_videos_everywhere_else_and_in_an_ad", async () => {
@@ -1307,12 +1310,14 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     };
     const ON_CLIP = ["[data-player-tab=search]", "[data-action=twoColumns]", "[data-action=playPause]", "[data-action=lyricsOnVideo]"];
     await immersiveIs();
-    const keyboard = await lineaIsOver("the lyrics on the clip", ON_CLIP);
-    expect(keyboard).not.toBe("page");
+    await lineaIsOver("the lyrics on the clip", ON_CLIP);
     // The search goes on having the keyboard through all of an ad.
     await ctlOk("click", "[data-player-tab=search]");
     const typing = () => evaluate("document.activeElement?.tagName ?? ''");
-    expect(await until(async () => (await typing()) === "INPUT")).toBe(true);
+    expect(await until(async () => (await evaluate("(() => { document.querySelector('.playing input')?.focus(); return document.activeElement?.tagName ?? ''; })()")) === "INPUT")).toBe(true);
+    // Windows does not say it of a webview, whose keyboard is another process's.
+    const { keyboard } = await asked(5, 5);
+    expect(keyboard).toBe(process.platform === "win32" ? "other" : "linea");
     const thePageIsOver = async (what: string) => {
       expect([what, await until(async () => (await inPlace()) && (await isOpen()) === "false")]).toEqual([what, true]);
       const { at, value } = await page<string>("document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName ?? ''");

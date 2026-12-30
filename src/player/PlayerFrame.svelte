@@ -6,8 +6,9 @@
   import type { Rect } from "./layout";
 
   /**
-   * The video's place. What plays in it is the YouTube Music page, a webview that Rust puts over this rectangle while
-   * it has a picture to show (`player_place`, `linea://video-seen`), and under it is what shows while it has none: the
+   * The video's place. What plays in it is the YouTube Music page, a webview that Rust puts at this rectangle while
+   * it has a picture to show (`player_place`, `linea://video-seen`): over it, or under it where Linea has controls over the clip, and
+   * then the screen opens this place (`through.svelte.ts`). Here is what shows while it has none: the
    * clip's still, or the song's cover, or `failure` with its "Try again". The picture stays there under the page: as that one
    * leaves, a frame or two before anyone here is told, there is no black.
    *
@@ -41,7 +42,7 @@
     still?: boolean;
   } = $props();
 
-  /** The page is over this rectangle now. */
+  /** The page is at this rectangle now, over it or under it. */
   let seen = $state(false);
   /** The video, or the picture that stands for it in the rig, fills the place. */
   const filled = $derived(placeholder ? failure === null : seen && still);
