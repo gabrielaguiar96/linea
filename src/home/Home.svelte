@@ -21,7 +21,7 @@
   import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { type Account, accountOf, adBox, arrowTo, footOf, type Grid, gridOf, HEAD, HOME, type HomeItem, type HomeState, homeShows, invitation, isSearch, keyOf, retryAfterMs, rowsOf, rowsOver, SHELF, spanOf, type UpdateNotice, WORDS } from "./home";
+  import { type Account, accountOf, adBox, arrowTo, footOf, type Grid, gridOf, HEAD, HOME, type HomeItem, type HomeNews, type HomeState, homeShows, invitation, isSearch, keyOf, newest, retryAfterMs, rowsOf, rowsOver, SHELF, spanOf, type UpdateNotice, WORDS } from "./home";
   import { measureIn } from "./measure.svelte";
   import { firstFor, rests } from "./rest";
   import SongWords from "./SongWords.svelte";
@@ -170,8 +170,9 @@
   let again = $state(false);
   /** `opens`: with the newest there is, whatever showed. `pressed`: by the person, who is then asked YouTube's question. */
   async function ask(opens = false, pressed = false) {
-    if (!offline) home = await invoke<HomeState>("music_home", { opens, pressed }).catch(() => home);
+    if (!offline) await invoke<HomeNews>("music_home", { opens, pressed }).then(takes, () => {});
   }
+  const takes = newest((next) => (home = next));
   const askAgain = () => void ask();
 
   /** The person moved the pointer, scrolled or pressed something: what is there is theirs, and stays. */
@@ -205,8 +206,8 @@
   onMount(() => {
     if (offline) return;
     // Listening first: what comes meanwhile is not lost.
-    const heard = listen<HomeState>("linea://music-home", ({ payload }) => {
-      home = payload;
+    const heard = listen<HomeNews>("linea://music-home", ({ payload }) => {
+      takes(payload);
       again = false;
       // YouTube's question waits for the person, not for another try.
       failures = payload.error && payload.error !== "consent" ? failures + 1 : 0;

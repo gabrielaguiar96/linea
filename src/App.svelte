@@ -53,7 +53,7 @@
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import { Panels } from "./player/panels.svelte";
   import Home from "./home/Home.svelte";
-  import { type Account, accountOf, begins, HOME_MIN, HOME_SIZE, type HomeState, SHEET, type SheetOf, type SignIn } from "./home/home";
+  import { type Account, accountOf, begins, HOME_MIN, HOME_SIZE, type HomeNews, newest, SHEET, type SheetOf, type SignIn } from "./home/home";
   import SignInSheet from "./home/SignInSheet.svelte";
   import demoCover from "./onboarding/cover.jpg?inline";
   import Ink from "./onboarding/Ink.svelte";
@@ -973,8 +973,9 @@
   // The places to listen say it too, and the Home they lead to is there by then.
   $effect(() => {
     if (!demoing || fixture) return;
-    const told = listen<HomeState>("linea://music-home", ({ payload }) => (account = accountOf(payload)));
-    void told.then(() => invoke<HomeState>("music_home", { opens: false, pressed: false })).then((home) => (account = accountOf(home)), () => {});
+    const takes = newest((home) => (account = accountOf(home)));
+    const told = listen<HomeNews>("linea://music-home", ({ payload }) => takes(payload));
+    void told.then(() => invoke<HomeNews>("music_home", { opens: false, pressed: false })).then(takes, () => {});
     return () => void told.then((unlisten) => unlisten());
   });
   /** The account's menu is open: an ad would be over it. */

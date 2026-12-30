@@ -31,6 +31,17 @@ export interface HomeState {
   /** What shows is half a day old, and there is a newer one, which takes its place now if nobody did anything to it. */
   outdated: boolean;
 }
+/** Rust `HomeNews`. */
+export type HomeNews = HomeState & { seq: number };
+/** What the event and the answers to `music_home` say, each by a way of its own: one that comes after a newer one is let go. */
+export function newest(takes: (home: HomeState) => void): (news: HomeNews) => void {
+  let last = 0;
+  return (news) => {
+    if (news.seq <= last) return;
+    last = news.seq;
+    takes(news);
+  };
+}
 
 /** The window as it opens, and the least it may be there. */
 export const HOME_SIZE = { width: 712, height: 470 } as const;

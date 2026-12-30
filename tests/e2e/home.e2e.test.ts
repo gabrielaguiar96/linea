@@ -794,7 +794,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const was = await rating();
     if (was !== "none") expect((await rate("lineasong02", was === "liked" ? "like" : "dislike")).code).toBe(0);
     await ctlOk("player", "add", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
-    await until("heard at 40, with no rating", async () => (await rating()) === "none" && (await pageVolume()) === 40);
+    // The file is written by a thread of its own, at the disk's pace.
+    await until("heard at 40, and kept, with no rating", async () => (await rating()) === "none" && (await pageVolume()) === 40 && kept() === 40);
     await until("the two hands", async () => (await hands()).length === 2);
     await ctlOk("action", "seek", "1000"); // it is 20 s long
     expect((await state()).nowPlaying?.videoId).toBe("lineasong02");
@@ -1318,6 +1319,26 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect([await signIn(), ytmusic.answered().length]).toEqual(["closed", before]);
     ytmusic.options.needsConsent = false;
     signedInLog();
+  }, 120_000);
+
+  // On Windows the page's asks do not go by `fetch`: there is none of them to hold.
+  test.if(process.platform !== "win32")("an_answer_from_before_the_question_that_comes_after_it_does_not_hide_it", async () => {
+    ytmusic.options.needsConsent = false;
+    await choosesAsked();
+    await plays("lineasong01");
+    await outOfHome(); // Home asks as it opens
+    ytmusic.options.documentMs = 1_000;
+    await evaluate("(window.__fetch = window.fetch, window.fetch = async (at, how) => { const answer = await window.__fetch(at, how); if (/music_home$/.test(String(at))) { await new Promise((goes) => setTimeout(goes, 2500)); window.__late = (window.__late ?? 0) + 1; } return answer; }, '')");
+    try {
+      await untilAsked();
+      expect(await evaluate("String(window.__late ?? 0)")).toBe("0");
+      await until("the late answer", async () => (await evaluate("String(window.__late ?? 0)")) !== "0", 10_000);
+      await Bun.sleep(500);
+      expect(await asked()).toBe(true);
+    } finally {
+      await evaluate("(window.fetch = window.__fetch, '')");
+      [ytmusic.options.documentMs, ytmusic.options.needsConsent] = [0, false];
+    }
   }, 120_000);
 
   /** Nothing said of it has the account, its shelves or an address. */
