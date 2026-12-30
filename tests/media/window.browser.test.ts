@@ -151,7 +151,7 @@ describe.skipIf(!HAS_CHROME)("the window, in a real browser", () => {
   });
 
   // Letters that touch are drawn one over the other where they meet: in a see-through white, each join was a brighter blotch.
-  for (const [fixture, width, height, bottom] of [["playing-arabic", 380, 600, 440], ["dock-arabic", 460, 70, 70]] as const) {
+  for (const [fixture, width, height, bottom] of [["playing-arabic", 380, 600, 440], ["dock-arabic", 820, 70, 70]] as const) {
     test(`${fixture}: no join is brighter than the line it is of`, async () => {
       await open(fixture, width, height);
       // What comes in fading is read once it is there: the picture is taken a moment after the opacities are.
