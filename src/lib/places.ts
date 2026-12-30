@@ -720,9 +720,12 @@ const by = (share: number, one: number, other: number) => one + (other - one) * 
 export const captionSeen = (at: Measures, one: boolean) => by(asideBy(at), one ? ramp(at.caption, 0, 0.4) : ramp(at.caption, 0.75, 1), ramp(at.caption, 0.4, 0.65));
 /** Of the line after it, of what is seen of that one: beside the list the two go together. */
 export const nextSeen = (at: Measures) => by(asideBy(at), ramp(at.caption, 0.75, 1), 1);
-/** And of the list or the bar's line, by the lines on the clip. */
-const otherSeen = (at: Measures) => by(asideBy(at), ramp(at.caption, 0.75, 0.4), ramp(at.caption, 0.24, 0));
-export const barSeen = (at: Measures, one: boolean) => (one ? by(asideBy(at), 1, otherSeen(at)) : otherSeen(at));
+/** What is beside the clip comes with the clip's edge about to be past it. */
+const besideSeen = (at: Measures) => ramp(at.caption, 0.24, 0);
+/** And of the bar's line, by the lines on the clip: over them all the way where it is the same drawing, and else once it is beside the clip. */
+export const barSeen = (at: Measures, one: boolean) => (one ? by(asideBy(at), 1, besideSeen(at)) : besideSeen(at));
+/** And of the list. */
+const otherSeen = (at: Measures) => by(asideBy(at), ramp(at.caption, 0.75, 0.4), besideSeen(at));
 /** How far to the left of where it rests the list beside the clip is, in a window that is still too narrow for it. */
 export const listAside = (at: Measures, rest: Measures) => Math.min(0, at.w - rest.textX - rest.textW - 1);
 /** The list beside the clip, `rest` with both where they rest, comes as the clip's edge goes past where it begins. */

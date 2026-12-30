@@ -1004,7 +1004,7 @@
         dir={ends ? cut?.dir : "auto"}
         lang={ends ? (barLine === null ? undefined : lineLanguage(language, barLine.text)) : lineLanguage(language, barNext ?? "")}
         style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};{ends ? `font-weight:${DOCK.endWeight}` : whole ? '' : `color:rgba(255,255,255,${DOCK.nextAlpha})`}"
-        style:opacity={whole ? (textLeaves ? 0 : DOCK.nextAlpha) * (flight === null ? 1 : barOnlyAlpha(at.bar)) : flight === null ? undefined : barOnlyAlpha(at.bar)}
+        style:opacity={whole ? (textLeaves ? 0 : DOCK.nextAlpha) * (flight === null ? 1 : barOnlyAlpha(at.bar) * barSeen(at, captionOne)) : flight === null ? undefined : barOnlyAlpha(at.bar) * barSeen(at, captionOne)}
         data-contrast={textLeaves ? undefined : !ends ? "inactive" : pieces.length > 0 ? undefined : "current"}
         data-bar-row={ends ? "end" : "next"}
         data-content

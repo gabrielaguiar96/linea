@@ -192,6 +192,22 @@ describe("no piece goes over another between two forms", () => {
     expect(twice).toEqual([]);
   });
 
+  test("nor_does_it_come_over_the_edge_of_the_clip_that_is_the_bars_cover", () => {
+    const over: string[] = [];
+    let seen = 0;
+    for (const { name, at, whole } of clipWays()) {
+      if (!whole || at.bar === 0 || at.home > 0) continue;
+      const line = barSeen(at, false) * barLineAlpha(at.bar);
+      if (line <= SEEN) continue;
+      seen += 1;
+      // One of more rows than one fills its room: it begins where that does.
+      const deep = at.coverX + at.coverW - at.textX;
+      if (deep * line > 3) over.push(`${name}: by ${deep.toFixed(1)} px, ${line.toFixed(2)} seen`);
+    }
+    expect(over).toEqual([]);
+    expect(seen).toBeGreaterThan(50);
+  });
+
   test("one_that_does_is_there_all_the_way_but_to_the_list_beside_the_clip", () => {
     const gone: string[] = [];
     for (const { name, at, whole } of clipWays()) {
