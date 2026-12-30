@@ -22,7 +22,8 @@ import { startLrclibFake } from "../media/lrclib-fake";
 import { PAGE_CATALOG, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { type Pill, PILL_PROBE, PILL_READ, PILL_TEXT, type PillRead, clear } from "./pill-probe";
 import { okWith } from "./ctl-ok";
-import { cutAtTop, nextTop, saidTop } from "./line-step";
+import { cutAtTop, lineOn, nextTop, preferMotion, saidTop } from "./line-step";
+import { LINE_STEP } from "../../src/lib/lineStep";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -326,12 +327,21 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
         after = await pill();
       }
       expect(corrected).toContain(after ?? "");
-      // It is a cue of 4 s, and the song is paused. A line goes up to the pill's band and melts there, never cut by it.
-      await ctlOk("action", "seek", "29500");
-      await Bun.sleep(700);
-      const under = await nextTop(evaluate, () => ctlOk("action", "seek", "34500"));
+      // It is a cue of 4 s, and the song is paused. A line goes up to the pill's band and melts there, never cut by it: from
+      // one line to the one beside, which the list slides to.
+      await preferMotion(evaluate, "full");
+      await ctlOk("action", "seek", "34500");
+      let lit = false;
+      for (let i = 0; i < 40 && !lit; i += 1) {
+        await Bun.sleep(50);
+        lit = (await evaluate(lineOn("Our neighbor walks"))) === "true";
+      }
+      expect(lit).toBe(true);
+      await Bun.sleep(LINE_STEP.durationS * 1_000);
+      const under = await nextTop(evaluate, () => ctlOk("action", "seek", "39500"));
       console.log(`MEASURE top under the pill: ${saidTop(under)}`);
-      expect(under.some(({ band }) => band > 0)).toBe(true);
+      expect(under.every(({ band }) => band > 0)).toBe(true);
+      expect(under.some(({ jump }) => jump > 0)).toBe(true); // something did melt
       expect(cutAtTop(under)).toEqual([]);
       // No line is under it, and as it goes the lyrics are drawn over its band and none moves.
       const probe = async () => JSON.parse(await evaluate(PILL_PROBE)) as Pill;
