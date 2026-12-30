@@ -283,7 +283,7 @@ O dono testou o modo YouTube a 960 × 600 e disse: "tem muito espaço vazio aind
 - **YouTube com a fila vazia:** o modo abre na busca, e o retângulo do vídeo mostra a capa vazia (a nota), não um bloco preto.
 - **Janela normal:** o lado a lado entra a partir de 640 px (antes 750).
 - **Nada tocando:** 320 × 300, sem a capa vazia de 200 px: a nota de 44 px, o título, a frase e o botão. Com a busca ou a fila aberta, 320 × 528; ao fechar, volta.
-- **Sem letra:** 320 × 488, com "Artista · Sem letra" numa linha (o artista é que corta). Com a busca ou a fila aberta, ou com "Tentar de novo", 320 × 528.
+- **Sem letra:** 320 × 488, com "Artista · Sem letra" numa linha (o artista é que corta). Com a busca ou a fila aberta, 320 × 528. Com "Tentar de novo", 320 × 539: o progresso fica a 18 px do botão, e não a 7 [revisto em 2026-12-29].
 
 **Não mudam:** a coluna com a capa nítida, a barra, as linhas da busca e da fila.
 

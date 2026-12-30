@@ -217,7 +217,7 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 - [ ] Clicar num álbum, playlist ou mix toca a lista; enquanto as faixas não chegam, a capa mostra que está abrindo. Lista que não abre: "Não deu para abrir esta lista" e **Tentar de novo**.
 - [ ] Medidas do protótipo: janela 712 × 470 ao abrir; 4 capas por linha, 3 abaixo de 600 px e 2 abaixo de 440 px; capas de 9 px de raio, espaço de 16 px; a segunda prateleira aparece cortada, dizendo que há mais.
 - [ ] A busca é a do redesenho, no mesmo campo: digitar troca as prateleiras pelos resultados.
-- [ ] Carregando pela primeira vez: esqueleto com o mesmo formato, sem texto. Falha sem nada guardado: "O YouTube Music não abriu" e **Tentar de novo**. Capa que não carrega: a capa vazia do redesenho.
+- [ ] Carregando pela primeira vez: esqueleto com o mesmo formato, sem texto. Falha sem nada guardado: "O YouTube Music não abriu" (ou, sem rede, "Sem conexão com o YouTube Music") e **Tentar de novo**. Capa que não carrega: a capa vazia do redesenho.
 - [ ] Teclado: setas andam entre as capas, Enter toca, foco visível. Leitor de tela: "Tocar <música>, de <artista>".
 - [ ] Galeria: Início sem login, com login, guardado, carregando, falha; 440, 712, 960 e 1280 de largura; claro e escuro; a medida de faixa vazia do redesenho vale aqui. PASS. Commit. **O dono aprova no app.**
 
@@ -238,7 +238,7 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
   - A troca usa o mapa: dentro de um segmento, `counterpartVideoStartTime + (posição − primaryVideoStartTime)`, e o inverso na volta. Fora dos trechos (cena só do clipe, por exemplo), o começo do próximo; depois do último, a mesma distância do fim dele (decidido em 24/12; antes era "o mesmo tempo", que num clipe de 3 trechos caía 50 s adiante). Sem lista, a mesma linha da letra nas duas gravações, se as duas já foram ouvidas; senão, o mesmo tempo. Nunca nos últimos 2 s da outra gravação, e a faixa em 0 começa a outra em 0. A letra e a sincronia são de cada gravação.
   - Os tempos da letra levados pelo mapa (`line_in_own`) usam a mesma conta dentro dos trechos e depois do último. Entre dois trechos, a linha segue a partir do trecho anterior e nunca passa do começo do próximo: uma linha cantada bem no fim de um trecho não espera a cena acabar. Assim ela nunca fica depois do ponto da troca, e a letra não anda para trás.
   - O formato lido: `playlistPanelVideoWrapperRenderer { primaryRenderer.playlistPanelVideoRenderer, counterpart[0].{ counterpartRenderer.playlistPanelVideoRenderer, segmentMap.segment[] } }`.
-- [ ] Fila: "A seguir" com as escolhidas e "Reprodução automática" com o botão; seção vazia diz "Procurando músicas parecidas…", "Nada parecido por aqui" ou "Sem conexão, tentando de novo". `unplayable-run`: "Estas músicas não tocam aqui. Escolha outra."
+- [ ] Fila: "A seguir" com as escolhidas e "Reprodução automática" com o botão; seção vazia diz "Procurando músicas parecidas…", "Nada parecido por aqui" ou "Sem conexão com o YouTube Music". `unplayable-run`: "Estas músicas não tocam aqui. Escolha outra."
 - [ ] Galeria e e2e com 30 capturas em volta da troca: nenhum quadro vazio. PASS. Commit. **O dono aprova no app.**
 
 ### Task 8: sai o player do quadro

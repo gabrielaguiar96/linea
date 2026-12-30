@@ -19,6 +19,7 @@
   import { t } from "./i18n";
   import { ENDS, VOLUME_PILL } from "./look";
   import { fractionAtX, volumeFractionToPercent } from "./transport";
+  import { onMac } from "./shortcuts";
   import { VOLUME_STEP, volumeShortcut } from "./volume";
 
   /**
@@ -129,7 +130,7 @@
     else return;
     event.preventDefault();
   }
-  const mac = /Mac/.test(navigator.platform);
+  const mac = onMac();
   /** The window's keys change it with or without the speaker there (`App.svelte`): here they show the level. */
   function shortcut(event: KeyboardEvent) {
     if (volumeShortcut(event, mac) === 0) return;
@@ -304,11 +305,6 @@
   }
   .speaker__part {
     transition: opacity 150ms;
-  }
-  .mute:focus-visible,
-  .slide:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
     .pill,

@@ -222,6 +222,32 @@ const answerThere = () => {
  *  answered. Nobody is to see one, and the song goes on in the document that comes: heard first, it goes no further. */
 window.addEventListener("beforeunload", (event) => event.stopImmediatePropagation());
 
+// ---- Linea's keys ----
+
+/** Space, Ctrl+F (⌘F on a Mac) and Esc pressed here since they were last read: Linea does with them what it does with its own
+ *  window's (`windowKey` in src/lib/shortcuts.ts, the same three by the same rule), and the page has none of them. While an
+ *  ad is there the keys are the ad's, every one. */
+let keys = [];
+const MAC = /Mac/.test(navigator.platform);
+const keyOf = ({ key, code, ctrlKey, metaKey, altKey, shiftKey, isComposing }) => {
+  if (isComposing || altKey || shiftKey) return null;
+  const letter = String(key).toLowerCase();
+  const isF = letter === "f" || (code === "KeyF" && !/^[a-z]$/.test(letter));
+  if (ctrlKey || metaKey) return isF && ctrlKey !== metaKey && metaKey === MAC ? "search" : null;
+  return { " ": "play", Escape: "close" }[key] ?? null;
+};
+window.addEventListener(
+  "keydown",
+  (event) => {
+    const key = keyOf(event);
+    if (key === null || !isolated() || player()?.classList.contains("ad-showing")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) keys.push(key);
+  },
+  true,
+);
+
 // ---- what the system shows as playing ----
 
 /** The one of linea-media's own.rs, whose readers of the system know the page's session by it, in an ad too. It ends
@@ -593,6 +619,8 @@ window.__linea = {
     isolate();
     tick();
     seePicture();
+    const pressed = keys;
+    keys = [];
     return {
       atMs: Date.now(),
       ready: Boolean(player() && typeof player().loadVideoById === "function"),
@@ -601,6 +629,7 @@ window.__linea = {
       only: isolated(),
       volume: loud.told === null ? null : { told: loud.told, now: loud.heard ? volumeNow() : loud.told },
       ...tell(now.song, Date.now()),
+      keys: pressed,
     };
   },
 

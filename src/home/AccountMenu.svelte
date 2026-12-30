@@ -44,6 +44,7 @@
       return items.at((at + (event.key === "ArrowDown" ? 1 : -1)) % items.length)?.focus();
     }
     if (event.key !== "Escape") return;
+    event.preventDefault(); // this one is the menu's, and not the search's under it (`windowKey`)
     open = false;
     root.querySelector("button")?.focus();
   }
@@ -53,7 +54,7 @@
   onpointerdown={(event) => {
     if (!root.contains(event.target as Node)) open = false;
   }}
-  onkeydown={onKey}
+  onkeydowncapture={onKey}
 />
 
 {#snippet row({ item, text, on }: AppItem)}
@@ -129,7 +130,6 @@
     background: var(--btn-lit-fill);
   }
   button:focus-visible {
-    outline: 2px solid #fff;
     outline-offset: -2px;
   }
   .menu {

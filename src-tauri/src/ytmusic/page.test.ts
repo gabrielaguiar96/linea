@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { windowKey } from "../../../src/lib/shortcuts";
 import { ACCOUNT_NAME, CLIP_OPENING_MS, CLIPS, homeSections, moreShelves, PAGE_CATALOG } from "../../../tests/media/ytmusic-fake";
 import { FakeStorage, openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
@@ -57,6 +58,53 @@ test("a_document_that_goes_asks_nobody", async () => {
   const goes = new Event("beforeunload", { cancelable: true });
   expect(window.dispatchEvent(goes)).toBe(true);
   expect(goes.defaultPrevented).toBe(false);
+});
+
+describe("Linea's keys, with the focus in the page", () => {
+  const press = (page: Page, key: string, more: Partial<KeyboardEvent> = {}) => {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { key, code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, repeat: false, ...more });
+    let went = false;
+    page.window.addEventListener("keydown", () => (went = true), { once: true });
+    page.window.dispatchEvent(event);
+    return { taken: event.defaultPrevented && !went, event };
+  };
+  const only = async (id: string, options = {}) => {
+    const page = await openPage(options);
+    page.eval((l) => l.only(true, 10, true));
+    page.eval((l) => l.load(id, true, 0, 1));
+    return page;
+  };
+
+  test("the_page_has_none_of_them_and_linea_hears_each_once", async () => {
+    const page = await only(ONE);
+    await page.until("the song", playing);
+    const pressed = [press(page, " "), press(page, "f", { ctrlKey: true }), press(page, "Escape"), press(page, " ", { repeat: true })];
+    expect(pressed.map((one) => one.taken)).toEqual([true, true, true, true]);
+    expect(page.eval((l) => l.snapshot()).keys).toEqual(["play", "search", "close"]);
+    expect(page.eval((l) => l.snapshot()).keys).toEqual([]);
+  });
+
+  test("they_are_the_windows_own_three_by_the_same_rule", async () => {
+    const page = await only(ONE);
+    await page.until("the song", playing);
+    const flags = [{}, { ctrlKey: true }, { metaKey: true }, { ctrlKey: true, metaKey: true }, { shiftKey: true }, { altKey: true, ctrlKey: true }, { isComposing: true }, { code: "KeyF", ctrlKey: true }];
+    for (const key of [" ", "Escape", "f", "F", "а", "u", "k", "Enter", "ArrowUp"]) {
+      for (const more of flags) {
+        const said = windowKey({ target: null, defaultPrevented: false, key, code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, ...more } as unknown as KeyboardEvent, false);
+        expect(press(page, key, more).taken).toBe(said !== null);
+        expect(page.eval((l) => l.snapshot()).keys).toEqual(said === null ? [] : [said]);
+      }
+    }
+  });
+
+  test("an_ad_has_all_of_its_own", async () => {
+    const page = await only("lineaadbef1");
+    await page.until("the ad", (s) => s.song?.ad === true);
+    expect([press(page, " "), press(page, "Escape"), press(page, "f", { ctrlKey: true })].map((one) => one.taken)).toEqual([false, false, false]);
+    expect(page.eval((l) => l.snapshot()).keys).toEqual([]);
+    await page.until("the song after it", playing);
+    expect(press(page, " ").taken).toBe(true);
+  });
 });
 
 describe("the picture", () => {

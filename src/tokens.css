@@ -54,6 +54,9 @@
   /* Substrate for the shared floating shell; album-art bodies paint above it (5fa935bc). */
   --surface-base: #14141a;
 
+  /* Where the keyboard is: the one ring of the whole app, drawn by `:focus-visible` below. */
+  --focus: rgba(255, 255, 255, 0.72);
+
   /* Marca: azul único de destaque (docs/brand.md) */
   --brand-accent: #5b7cfa;
 
@@ -109,6 +112,30 @@ html,
 body,
 #app {
   height: 100%;
+}
+
+/* Where the keyboard is, one drawing for everything it reaches and never the browser's blue. A component only says how far
+   from its edge the ring sits (`outline-offset`), where another edge would cut it, and how round it is. */
+:focus-visible,
+[data-field]:has(input:focus-visible),
+:focus-visible > [data-ring] {
+  outline: 1.5px solid var(--focus);
+  outline-offset: 2px;
+}
+/* What is typed in shows it on the whole field, and a cover's card on the cover. */
+[data-field] input:focus-visible,
+:focus-visible:has(> [data-ring]) {
+  outline: none;
+}
+
+/* For who hears the window instead of seeing it. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* A janela é TRANSPARENTE (`transparent(true)`) e quem desenha a forma do

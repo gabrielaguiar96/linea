@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { STRINGS, localeFrom, t } from "./i18n";
+import { STRINGS, localeFrom, named, t } from "./i18n";
 
 describe("i18n", () => {
   test("i18n_falls_back_to_english", () => {
@@ -35,6 +35,21 @@ describe("i18n", () => {
     expect([t("nowPlayingSection", "pt-BR"), t("nowPlayingSection", "en")]).toEqual(["Tocando agora", "Now playing"]);
     expect([t("playedSection", "pt-BR"), t("playedSection", "en")]).toEqual(["Já tocadas", "Played"]);
     expect([t("tryingAgain", "pt-BR"), t("tryingAgain", "en")]).toEqual(["Tentando de novo…", "Trying again…"]);
+  });
+
+  test("a_song_is_named_as_it_is_written", () => {
+    expect(named("removeSong", "Cash $& $1 Machine", "en")).toBe(STRINGS.en.removeSong.replace("{title}", () => "Cash $& $1 Machine"));
+    for (const key of ["removeSong", "moveSongUp", "moveSongDown", "addSongToQueue", "songAddedToQueue"] as const) {
+      for (const locale of ["en", "pt-BR"] as const) expect(named(key, "Gravity", locale)).toContain("Gravity");
+    }
+  });
+
+  test("one_name_for_the_search_and_one_sentence_for_no_connection", () => {
+    for (const locale of ["en", "pt-BR"] as const) {
+      const texts = Object.values(STRINGS[locale]);
+      expect(texts.filter((text) => /conex|connection|offline/i.test(text))).toEqual([STRINGS[locale].ytmusicOffline]);
+      expect(texts.filter((text) => /Nada encontrado|Nothing found/i.test(text))).toEqual([STRINGS[locale].searchNothing]);
+    }
   });
 
   // Owner, 2026-12-26: the screens explain nothing. One short line each, never a second sentence.

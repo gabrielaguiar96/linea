@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { type StringKey, t } from "../lib/i18n";
+  import { t } from "../lib/i18n";
   import StateMessage from "../lib/StateMessage.svelte";
   import type { SearchResult } from "../lib/state";
   import { listFade } from "./listFade";
@@ -7,23 +7,34 @@
   import SearchResultRow from "./SearchResultRow.svelte";
 
   /** What a search found, or what it is at: the panel's (`SearchPanel`) and the Home's (`src/home/Home.svelte`), in a flex column. */
-  let { view, onPlay, onAdd }: { view: SearchView; onPlay: (result: SearchResult) => void; onAdd?: (result: SearchResult) => Promise<unknown> } = $props();
+  let {
+    view,
+    onRetry,
+    onPlay,
+    onAdd,
+  }: { view: SearchView; /** The search that failed, again. */ onRetry: () => void; onPlay: (result: SearchResult) => void; onAdd?: (result: SearchResult) => Promise<unknown> } = $props();
 
-  const ERRORS: Record<string, StringKey> = {
-    network: "searchNetwork",
-    changed: "searchChanged",
-  };
+  const nothing = $derived(!view.searching && view.error === null && view.results?.length === 0);
 </script>
 
-{#if view.searching}
-  <StateMessage size="panel" spinner title={t("searching")} />
-{:else if view.error !== null}
+<!-- There before its words are: a screen reader tells what comes into it, and not what comes with it. -->
+<div class="state" class:is-silent={!view.searching && !nothing} role="status">
+  {#if view.searching}
+    <StateMessage size="panel" spinner title={t("searching")} />
+  {:else if nothing}
+    <StateMessage size="panel" title={t("searchNothing")} />
+  {/if}
+</div>
+{#if !view.searching && view.error !== null}
   <div class="state" data-search-error={view.error} role="alert">
-    <StateMessage size="panel" title={t(ERRORS[view.error] ?? "searchNetwork")} />
+    <!-- One that another Linea is needed for has nothing to try again. -->
+    {#if view.error === "changed"}
+      <StateMessage size="panel" title={t("searchChanged")} />
+    {:else}
+      <StateMessage size="panel" title={t("ytmusicOffline")} action={{ label: t("retry"), onClick: onRetry, name: "retrySearch" }} />
+    {/if}
   </div>
-{:else if view.results !== null && view.results.length === 0}
-  <StateMessage size="panel" title={t("searchNothing")} />
-{:else if view.results !== null}
+{:else if !view.searching && view.results !== null && !nothing}
   <ol class="list" use:listFade>
     {#each view.results as result, index (`${index}:${result.videoId}`)}
       <li data-result-index={index}>
@@ -57,5 +68,8 @@
   .state {
     flex: 1;
     min-height: 0;
+  }
+  .is-silent {
+    flex: none;
   }
 </style>

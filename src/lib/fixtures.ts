@@ -215,6 +215,26 @@ const RTL_LINES: FixtureLine[] = [
   { id: "l5", text: "חסד, אף אחד מאיתנו לא האשים אותך", timestampMs: 12000 },
 ];
 
+/** Letras ligadas: onde uma encosta na outra, os dois traços se sobrepõem. A atual tem o tempo de cada palavra. */
+const ARABIC_LINES: FixtureLine[] = [
+  { id: "l1", text: "الليل طويل والنجوم بعيدة", timestampMs: 0 },
+  { id: "l2", text: "أمشي وحيدا نحو البحر", timestampMs: 3000 },
+  {
+    id: "l3",
+    text: "كل شيء يعود إلى مكانه",
+    timestampMs: 6000,
+    words: [
+      { text: "كل", startMs: 6_000, endMs: 6_600 },
+      { text: "شيء", startMs: 6_600, endMs: 7_200 },
+      { text: "يعود", startMs: 7_200, endMs: 7_800 },
+      { text: "إلى", startMs: 7_800, endMs: 8_400 },
+      { text: "مكانه", startMs: 8_400, endMs: 9_000 },
+    ],
+  },
+  { id: "l4", text: "نحن شهود على الضوء", timestampMs: 9000 },
+  { id: "l5", text: "يا قلبي لا تخف من الريح", timestampMs: 12000 },
+];
+
 export type PfbFixture = {
   name: string;
   /** `null`: a faixa sem capa (a `playing-nocover`). */
@@ -265,6 +285,8 @@ export type PfbFixture = {
   coverIsImage?: boolean;
   /** As linhas auxiliares (romanização e tradução, plano 6) por id de linha. */
   aux?: Record<string, string[]>;
+  /** O idioma da letra, quando se sabe. */
+  language?: string;
   /** The line that leads to the browser's extension. */
   invited?: boolean;
   /** A casa na barra de cima, como no app: sem ela a barra tem um botão a menos. */
@@ -664,6 +686,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-square": { ...BASE, name: "playing-square", cover: COVERS.dark, lines: SQUARE_LINES },
   /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
   "playing-rtl": { ...BASE, name: "playing-rtl", cover: COVERS.dark, lines: RTL_LINES },
+  "playing-arabic": { ...BASE, name: "playing-arabic", cover: COVERS.dark, lines: ARABIC_LINES, language: "ar" },
+  "playing-wide-arabic": { ...BASE, name: "playing-wide-arabic", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn", lines: ARABIC_LINES, language: "ar" },
   /** Tocando, lado a lado (tela 2, 820×560): a capa nítida à esquerda e a letra grande à direita. */
   "playing-wide": { ...BASE, name: "playing-wide", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn", lines: SONG_LINES },
   /** O lado a lado com a sincronia pelo áudio em curso: o selo na faixa reservada da letra. */
@@ -709,6 +733,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "dock-short": { ...BASE, name: "dock-short", cover: COVERS.dark, surface: "dock", currentLineId: "l2" },
   /** Da direita para a esquerda, cortado: o começo do verso fica, e o fim dele vai para baixo. */
   "dock-rtl": { ...BASE, name: "dock-rtl", cover: COVERS.dark, surface: "dock", lines: RTL_LINES, currentLineId: "l5", positionMs: 12_500 },
+  "dock-arabic": { ...BASE, name: "dock-arabic", cover: COVERS.dark, surface: "dock", lines: ARABIC_LINES, language: "ar", currentLineId: "l1" },
   /** A barra larga (820×70): a linha atual cabe inteira. */
   "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
   /** A barra no instrumental: as bolinhas no lugar da linha, com a próxima embaixo. */

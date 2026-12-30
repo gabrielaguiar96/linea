@@ -173,6 +173,8 @@ export const LYRICS = {
    * would fade the shadow with it (`LyricLines`).
    */
   columnShadow: "0 1px 10px rgba(0,0,0,0.45)",
+  /** The same over a line that fades whole (`isJoined`): stronger by what its own opacities take from it. */
+  joinedShadow: "0 1px 10px rgb(0 0 0 / calc(0.45 / (var(--dim) * var(--tone, 1) * var(--aux, 1))))",
   /** Lyrics without timing, at this share of the size (lote 2, frame 8: "Everything falls into place" on one row). */
   unsyncedScale: 0.85,
   /**
@@ -303,8 +305,12 @@ export const LIST = {
   rowPadY: 6,
   /** A thumbnail's corners, in both lists (lote 2, frames 6 and 7: 3 drawing px). */
   thumbRadius: 4,
-  /** The side of a queue row's ↑ ↓ ✕ button. */
-  controlBox: 24,
+  /** How wide a queue row's ↑ ↓ ✕ button is; it is as tall as the picture. */
+  controlBox: 28,
+  /** A list's own sides, outside its rows' 10 px: as drawn (lote 2, frames 6 and 7), and beside a cover or a clip, where
+   *  the pictures and the headings start at the lyrics' own edge, as the search's field does (`SEARCH.fieldInsetX`). */
+  sideX: 12,
+  sideBesideX: 6,
 } as const;
 
 /**
@@ -502,7 +508,7 @@ export const NO_LYRICS = {
   progressGap: 17.5,
   /** The same with the artist and "No lyrics" on one line (`lote3-outras-telas.png`, 320 × 488). */
   lineProgressGap: 12,
-  /** The least that room gives way to: the retry pill's case fills 320 × 528 with it. */
+  /** The least that room gives way to: in a panel's window, or in one lower than its own. */
   progressGapMin: 7,
   /** The pill's ink while its retry runs (`BUSY_ACTION_ALPHA`). */
   retryBusyAlpha: BUSY_ACTION_ALPHA,

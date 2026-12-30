@@ -11,6 +11,7 @@
   import type { Form, FormButtons } from "../lib/forms";
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
+  import { withKey } from "../lib/shortcuts";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
 
   /**
@@ -148,7 +149,7 @@
               role="tab"
               aria-selected={panel === tab.id}
               aria-label={tab.label}
-              title={tab.label}
+              title={panel === tab.id ? withKey(tab.label, "close") : tab.id === "search" ? withKey(tab.label, "search") : tab.label}
               data-player-tab={tab.id}
               onclick={() => onPanel(tab.id)}
             >
@@ -216,7 +217,6 @@
     background: var(--btn-lit-fill);
   }
   .btn:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
     outline-offset: 1px;
   }
 
@@ -237,7 +237,6 @@
     color: var(--btn-lit-color);
   }
   .skip:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
     outline-offset: 1px;
   }
 
@@ -272,7 +271,6 @@
     background: var(--btn-lit-fill);
   }
   .view:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
     outline-offset: 1px;
   }
   .view__icon {

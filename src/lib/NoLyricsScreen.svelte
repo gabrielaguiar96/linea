@@ -17,7 +17,7 @@
   import { coverTopScrim, topScrimFor } from "./veil";
 
   /**
-   * No lyrics (spec 5.2, item 6, and 10.2), the mini-player of 320 × 488 (528 with a panel open or with
+   * No lyrics (spec 5.2, item 6, and 10.2), the mini-player of 320 × 488 (528 with a panel open, 539 with
    * the "Try again" pill, `compactSize`): the sharp cover edge to edge in the top
    * 320 × 320, the top bar's icons over it on a black that fades out by 96 px (`topScrimFor`), then the
    * title, the artist, the progress and the transport, over the cover's backdrop.
@@ -30,9 +30,8 @@
    *
    * The text hangs under the cover, and the progress and the transport follow it, `NO_LYRICS.progressGap`
    * under the state line, as drawn (lote 1, frame 4), or `lineProgressGap` under the artist's; the window's spare height goes under the transport,
-   * where the drawing leaves it, inside the block's 20/20/18 (`data-optic="bottom-block"`). With the retry
-   * pill the room above the progress gives way first, down to `progressGapMin`, so the pill's case fits
-   * 320 × 528, retrying or not.
+   * where the drawing leaves it, inside the block's 20/20/18 (`data-optic="bottom-block"`). In a window some system
+   * made lower, the room above the progress gives way first, down to `progressGapMin`.
    * An ad takes the cover's place under the bar, or the search's top; the artist's line says there is one.
    * With `panel` (the bar's search), the search takes the cover's place and the spare height, from under
    * the bar down to the title: the text, the progress and the transport keep their order and their 20/20/18,
@@ -386,7 +385,6 @@
     cursor: pointer;
   }
   .nls__again:focus-visible {
-    outline: 2px solid #fff;
     outline-offset: -2px;
   }
   /* "No lyrics" is never what a long artist cuts. */
@@ -424,10 +422,6 @@
   }
   .nls__retry:disabled {
     cursor: default;
-  }
-  .nls__retry:focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
   }
   /* The room above the progress gives way first, down to its least (its shrink outweighs every other
      item's); only a block taller still would squeeze the rest. The spare height is under the transport. */

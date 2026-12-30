@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SYNC_PILL_BAND } from "./syncPill";
-import { LYRICS, STACK_META, TOP_BAR, fadeAlpha, lyricFade } from "./look";
+import { LYRICS, SEARCH, STACK_META, TOP_BAR, fadeAlpha, lyricFade } from "./look";
 import { WIDE_LIST_MIN, COLUMN_ANCHOR, COLUMN_END, WIDE_BAND_MAX, WIDE_MIN_COVER, anchorScrollTop, columnLayout, columnLyricsEnd, leadBlank, wideLayout, wideList } from "./playingLayout";
 
 describe("playingLayout", () => {
@@ -229,8 +229,12 @@ describe("playingLayout", () => {
       expect(list.x).toBeGreaterThanOrEqual(wide.cover.x + wide.cover.size + 16);
       expect(list.x + list.width).toBeLessThanOrEqual(width - 14);
     }
-    // 640 x 560: the lyrics' room is 250. Where it is enough, the list has it as it is.
     expect(at(640, 560).wide.lyrics.width).toBeLessThan(WIDE_LIST_MIN);
-    expect(at(820, 560).list).toEqual(at(820, 560).wide.lyrics);
+    // What is in the list, `SEARCH.fieldInsetX` from its side, starts where the lyrics do, and ends where they end.
+    for (const [width, height] of [[640, 560], [820, 560], [1280, 800]]) {
+      const { wide, list } = at(width, height);
+      expect(list.x + SEARCH.fieldInsetX).toBe(wide.lyrics.x);
+      expect(list.x + list.width).toBe(Math.max(wide.lyrics.x + wide.lyrics.width, list.x + WIDE_LIST_MIN));
+    }
   });
 });

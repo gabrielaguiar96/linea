@@ -20,11 +20,13 @@
   import type { FormButtons } from "./forms";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
+  import { isJoined, whiteInk } from "./joined";
   import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
-  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, META_LINE, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
+  import { BOTTOM_BLOCK, COLUMN_BLOCK, LIST, LYRICS, META_LINE, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
+  import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
   import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, listAlpha, placesOf } from "./places";
@@ -39,7 +41,7 @@
   import QueueButton from "./QueueButton.svelte";
   import Rating, { type RatingFace } from "./Rating.svelte";
   import Volume, { type VolumeFace } from "./Volume.svelte";
-  import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
+  import { WORD_TONE_ALPHAS, wordPieces } from "./wordHighlight";
 
   /**
    * The window while something plays, in all its forms: one column, two columns with the cover (Music) or the clip
@@ -81,6 +83,7 @@
     wordIndex,
     pill,
     aux = null,
+    language = null,
     phase,
     cause,
     retrying = false,
@@ -138,6 +141,8 @@
     /** The pill over the lyrics (`cuedSyncPill`, App's, drawn by `syncPillKind`), or `null`. */
     pill: { text: string; kind: "working" | "done" | "plain"; label?: string | null; percent?: number | null } | null;
     aux?: Record<string, string[]> | null;
+    /** The lyrics' language, when it is known. */
+    language?: string | null;
     phase: LyricsPhase;
     cause: NoLyricsCause;
     /** The lyrics' "Try again" is running. */
@@ -576,6 +581,7 @@
       class:yt__panel={clip}
       class:is-beside={placed.player?.mode === "beside"}
       style={boxOf(room.x, room.y, room.width, room.height)}
+      style:--list-side="{shown === "wide" || placed.player?.mode === "beside" ? LIST.sideBesideX : LIST.sideX}px"
       style:opacity={listOpacity}
       style:visibility={listOpacity === 0 ? "hidden" : undefined}
       style:mask-image={melted}
@@ -589,7 +595,7 @@
         <div class="lyrics__panel ptc__panel">
           {#if panels.panel === "queue"}
             <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
-              <QueuePanel {queue} {current} kept={panels} radio={player} {onAutoplay} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
+              <QueuePanel {queue} {current} kept={panels} radio={player} {onAutoplay} onSearch={() => void panels.goSearch(false)} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
             </div>
           {:else}
             <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={placed.player?.mode === "below" ? "strip" : "bar"} />
@@ -620,6 +626,7 @@
             bare={flight !== null}
             end={lay.end}
             {aux}
+            {language}
             {stage}
             onSeekLine={canSeekLine ? seekLine : undefined}
             drag={!clip}
@@ -688,7 +695,7 @@
     <div class="bar-measure" dir="auto" style="width:{Math.max(0, barWidth - 1)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight}" aria-hidden="true" bind:this={barMeasure}>{barText}</div>
   {/if}
   {#snippet sung(row: number)}
-    {#each barRows.pieces[row] ?? [] as { index, piece, text } (index)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={textLeaves ? undefined : wordMark("current", piece.tone)} data-tauri-drag-region>{text}</span>{/each}
+    {#each barRows.pieces[row] ?? [] as { index, piece, text } (index)}<span style={whiteInk(text, WORD_TONE_ALPHAS[piece.tone])} data-contrast={textLeaves ? undefined : wordMark("current", piece.tone)} data-tauri-drag-region>{text}</span>{/each}
   {/snippet}
   {#if at.bar > 0}
     <!-- The bar's own: its line, that line's end or the one after it, and the button that expands it. -->
@@ -699,6 +706,7 @@
         class:leaves={textLeaves}
         class:rests={flight === null}
         dir={cut?.dir ?? "auto"}
+        lang={barLine === null ? undefined : lineLanguage(language, barLine.text)}
         style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
         style:opacity={flight === null ? undefined : barLineAlpha(at.bar)}
         data-contrast={textLeaves || pieces.length > 0 ? undefined : "current"}
@@ -718,6 +726,8 @@
     {#if barHasNext && (barBreaks.length > 0 || barNext !== null)}
       {@const scale = at.textPx / DOCK.linePx}
       {@const ends = barBreaks.length > 0}
+      <!-- Letters that touch recede whole, by the row's own opacity (`isJoined`). -->
+      {@const whole = !ends && isJoined(barNext ?? "")}
       <!-- The current line's end, in its own ink; or the next lyric line, which recedes as every line off the current one
            does (`inactive`). Both in the same row, so that nothing moves from one lyric line to the next. -->
       <div
@@ -725,8 +735,9 @@
         class:leaves={textLeaves}
         class:rests={flight === null}
         dir={ends ? cut?.dir : "auto"}
-        style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};{ends ? `font-weight:${DOCK.endWeight}` : `color:rgba(255,255,255,${DOCK.nextAlpha})`}"
-        style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
+        lang={ends ? (barLine === null ? undefined : lineLanguage(language, barLine.text)) : lineLanguage(language, barNext ?? "")}
+        style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};{ends ? `font-weight:${DOCK.endWeight}` : whole ? '' : `color:rgba(255,255,255,${DOCK.nextAlpha})`}"
+        style:opacity={whole ? (textLeaves ? 0 : DOCK.nextAlpha) * (flight === null ? 1 : barOnlyAlpha(at.bar)) : flight === null ? undefined : barOnlyAlpha(at.bar)}
         data-contrast={textLeaves ? undefined : !ends ? "inactive" : pieces.length > 0 ? undefined : "current"}
         data-bar-row={ends ? "end" : "next"}
         data-content
@@ -904,7 +915,6 @@
     cursor: pointer;
   }
   .text__retry:focus-visible {
-    outline: 2px solid #fff;
     outline-offset: -2px;
   }
   .text__spinner {
@@ -967,8 +977,6 @@
     cursor: pointer;
   }
   .expand:focus-visible {
-    outline: 1px solid rgba(255, 255, 255, 0.85);
-    outline-offset: 2px;
     border-radius: 6px;
   }
   .bar-edge {

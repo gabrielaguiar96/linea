@@ -34,6 +34,7 @@ use crate::player::window::Links;
 use audio::{Audio, Heard, Say};
 use driver::{Driver, Effect, Event, Now, LOOK_MS, READ_MS};
 use place::Bounds;
+use reading::Key;
 pub use place::{Kept, Rect};
 pub use storage::Storage;
 
@@ -46,6 +47,8 @@ const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.j
 const LABEL: &str = "youtube-music-";
 /// Whether the page is over Linea's screen, showing the video: a `bool`, only to `main`, at every change.
 pub const SEEN_EVENT: &str = "linea://video-seen";
+/// One of Linea's own keys was pressed with the focus in the page: which (`KEY_EVENT` of src/lib/shortcuts.ts), only to `main`.
+const KEY_EVENT: &str = "linea://page-key";
 /// The video's corners: `VIDEO_RADIUS` of `src/player/layout.ts`.
 const RADIUS: u32 = 10;
 /// The first size of the window with the clip (`PLAYER_DEFAULT_SIZE` in src/player/layout.ts), in its page's pixels.
@@ -471,6 +474,15 @@ impl Worker {
             Effect::Fail(load_id, reason) => {
                 tracing::warn!(reason, "the YouTube Music page failed");
                 context.player.fail(load_id, reason);
+            }
+            Effect::Key(key) => {
+                // The search's field, or whoever opened what closes, is in Linea's page: the focus of the window goes there first.
+                if key != Key::Play {
+                    if let Some(Err(error)) = self.app.get_webview("main").map(|main| main.set_focus()) {
+                        tracing::warn!(%error, "Linea's page did not take the focus");
+                    }
+                }
+                let _ = self.app.emit_to("main", KEY_EVENT, key);
             }
         }
     }

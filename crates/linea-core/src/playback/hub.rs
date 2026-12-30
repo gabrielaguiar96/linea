@@ -13,6 +13,7 @@ use super::now_playing::{now_ms, Loudness, NowPlaying, NowPlayingSource};
 use super::sync::{filled, timed, with_times, CaptionTimes, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus, Tries};
 use crate::artwork::{song_art, ArtworkProvider, PictureAhead};
 use crate::browser::{BrowserCell, BrowserState};
+use crate::lang::language_of_lyrics;
 use crate::lang::romanize::{romanize_lines, Romanization};
 use crate::lyrics::{Resolution, ResolutionOrigin, Resolver};
 use crate::player::{HeardLines, PlayerState, YouTubePlayer};
@@ -46,6 +47,8 @@ pub struct LyricsState {
     /// How the lines read in Latin letters, by the line's id; `None` when none needs it or the person has it off. It comes
     /// with the lyrics, in the same state.
     pub romanization: Option<Romanization>,
+    /// The language of the lyrics (`ja`), for who reads them aloud; `None` when nothing says it (`language_of`).
+    pub language: Option<&'static str>,
     /// `Loading`, but the track has lyrics: a source has them, and not all answered yet (`Resolver::resolve_foreseen`).
     #[serde(skip)]
     foreseen: bool,
@@ -53,7 +56,7 @@ pub struct LyricsState {
 
 impl LyricsState {
     pub fn idle() -> Self {
-        Self { status: LyricsStatus::Idle, origin: None, document: None, sync: None, romanization: None, foreseen: false }
+        Self { status: LyricsStatus::Idle, origin: None, document: None, sync: None, romanization: None, language: None, foreseen: false }
     }
     fn loading() -> Self {
         Self { status: LyricsStatus::Loading, ..Self::idle() }
@@ -813,6 +816,7 @@ fn still_retrying(current: &Current, lookup: Lookup) -> bool {
 /// never turns found lyrics back into a retry. `true` while the lyrics are to be tried again (a source
 /// failed, and there are none or only YouTube Music's).
 fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolution, reading: Reading, live: Option<&NowPlaying>) -> bool {
+    let language = resolution.document.as_ref().and_then(|document| language_of_lyrics(&document.lines));
     let mut current = shared.current();
     let retry = resolution.provider_failed;
     if !current.takes(lookup, &resolution) {
@@ -857,7 +861,7 @@ fn apply_resolution_to(shared: &Arc<Shared>, lookup: Lookup, resolution: Resolut
         "lyrics resolved"
     );
     let document = resolution.document.and_then(|_| current.shown());
-    current.lyrics = LyricsState { status, origin: Some(resolution.origin), document, romanization: current.romanization(), ..LyricsState::idle() };
+    current.lyrics = LyricsState { status, origin: Some(resolution.origin), document, romanization: current.romanization(), language, ..LyricsState::idle() };
     shared.bell.ring();
     retry
 }
