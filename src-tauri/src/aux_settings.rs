@@ -1,9 +1,9 @@
 //! What the person wants under the lyrics (`AuxPrefs`), kept for the next run. The app keeps it, and nobody else: the tray
 //! changes it, and the hub shows it. A file of its own, since the window's page writes all of `settings.json`.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use linea_core::disk::write_whole;
+use linea_core::disk::kept::KeptFile;
 use linea_core::playback::AuxPrefs;
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
@@ -18,7 +18,7 @@ pub struct AuxChange {
 }
 
 pub struct AuxStore {
-    path: PathBuf,
+    file: KeptFile<AuxPrefs>,
     now: Mutex<AuxPrefs>,
 }
 
@@ -26,9 +26,8 @@ impl AuxStore {
     /// `aux-lines.json` in `dir`; what a person who never chose has, when there is none. (Not `aux.json`: Windows takes no
     /// file whose name is `aux`, whatever comes after its dot.)
     pub fn open(dir: &Path) -> Self {
-        let path = dir.join("aux-lines.json");
-        let prefs = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-        Self { path, now: Mutex::new(prefs) }
+        let (file, saved) = KeptFile::open(dir.join("aux-lines.json"), "what goes under the lyrics");
+        Self { file, now: Mutex::new(saved.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()) }
     }
 
     fn now(&self) -> MutexGuard<'_, AuxPrefs> {
@@ -39,15 +38,17 @@ impl AuxStore {
         *self.now()
     }
 
-    /// Kept for the next run too, and answered as it is now. One the disk does not take still holds for this run.
+    /// Kept for the next run too, and answered as it is now.
     pub fn change(&self, AuxChange { romanize }: AuxChange) -> AuxPrefs {
         let mut now = self.now();
         *now = AuxPrefs { romanize: romanize.unwrap_or(now.romanize) };
-        let saved = serde_json::to_vec(&*now).map_err(std::io::Error::other).and_then(|bytes| write_whole(&self.path, &bytes));
-        if let Err(error) = saved {
-            tracing::warn!(%error, "what goes under the lyrics was not saved");
-        }
+        self.file.keep(*now);
         *now
+    }
+
+    /// The app is ending: what was chosen is on the disk before this returns.
+    pub fn settle(&self) {
+        self.file.settle();
     }
 }
 
@@ -71,6 +72,7 @@ mod tests {
         assert!(!store.change(AuxChange { romanize: Some(false) }).romanize);
         assert!(!store.change(AuxChange::default()).romanize, "what is left out stays");
         assert!(!store.get().romanize);
+        store.settle();
         assert!(!AuxStore::open(dir.path()).get().romanize);
     }
 
