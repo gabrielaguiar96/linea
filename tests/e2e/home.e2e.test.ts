@@ -11,7 +11,7 @@ import { type StringKey, STRINGS } from "../../src/lib/i18n";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
-import { NOBODY, CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
+import { NOBODY, CLIP_OPENING_MS, CLIPS, ELSEWHERE, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 import { preferMotion } from "./line-step";
@@ -479,6 +479,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test("an_account_that_signs_in_on_its_companys_site_is_told_so_and_another_one_can_be_used", async () => {
     if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
     await sheetOpens();
+    // Straight there, and through a page of its own site that sends it on.
+    await goes(ELSEWHERE);
+    await until("told so", async () => (await signIn()) === "company", 10_000);
+    await ctlOk("click", "[data-action=signInRetry]");
+    await until("Google's page again", async () => (await signIn()) === "open");
     await goes("/signin/away");
     await until("told so", async () => (await signIn()) === "company", 10_000);
     expect([await says("companyAccount"), await says("companyAccountWhy")]).toEqual([true, true]);
@@ -489,6 +494,27 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("click", "[data-action=signInRetry]");
     await until("Google's page again", async () => (await signIn()) === "open");
     expect((await sheet()).value).toContain("Fazer login");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+  }, 60_000);
+
+  /** A frame of another site in the sheet's page, once it is there. */
+  const framed = () => ctlOk("player", "sheet", `(document.body.append(Object.assign(document.createElement("iframe"), { src: ${JSON.stringify(ELSEWHERE)} })), '')`);
+
+  test("a_frame_of_another_site_in_googles_page_is_no_companys_account", async () => {
+    if ((await surface()) !== "home") await ctlOk("click", "[data-action=home]");
+    ytmusic.options.signInFrame = true; // one that comes with the page too
+    try {
+      await sheetOpens();
+      await framed();
+      await Bun.sleep(1_500);
+      expect([await signIn(), (await sheet()).value, log().includes("example.invalid")]).toEqual(["open", expect.stringContaining("Fazer login"), false]);
+      // And an account of a company's is told of there all the same.
+      await goes(ELSEWHERE);
+      await until("told so", async () => (await signIn()) === "company", 10_000);
+    } finally {
+      ytmusic.options.signInFrame = false;
+    }
     await ctlOk("click", "[data-action=signInCancel]");
     await until("closed", async () => (await signIn()) === "closed");
   }, 60_000);
@@ -539,6 +565,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test.if(shares)("signed_in_the_home_is_the_persons_and_the_music_is_where_it_was", async () => {
     await plays((await state()).nowPlaying!.videoId!);
     const before = await state();
+    // With a frame of another site in Google's page: it is no way out of it.
+    await framed();
+    await Bun.sleep(500);
     await ctlOk("player", "sheet", "document.querySelector('form').submit()");
     const ms = await until("closed", async () => (await signIn()) === "closed");
     const shelves = await until("the person's shelves", async () => (await titles()).includes("Ouça de novo"));
