@@ -25,7 +25,7 @@ const NAME: &str = "linea.log";
 const OLDER: &str = "linea.old.log";
 
 /// The fields with words of the code's own, or the system's: never a name, a title or an id.
-const WORDS: [&str; 8] = ["message", "error", "reason", "why", "step", "code", "kind", "os"];
+const WORDS: [&str; 9] = ["message", "error", "reason", "why", "what", "step", "code", "kind", "os"];
 
 /// Linea's own alone, as a release says them on stderr (`crate::log`): the title is at info in the hub, and the sync's and
 /// the captions' warnings repeat other programs' words.
@@ -236,13 +236,13 @@ mod tests {
         let text = said(|| {
             tracing::info!(target: "linea_lib::opening", at_ms = 812, "first screen decided");
             tracing::warn!(target: "linea_lib::ytmusic", reason = "silent", ms = -3, there = true, "the YouTube Music page failed");
-            tracing::warn!(target: "linea_lib::settings", error = %io::Error::other("no space left on device"), "settings not saved");
+            tracing::warn!(target: "linea_core::disk::kept", what = "the settings", error = %io::Error::other("no space left on device"), "not saved yet");
         });
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3, "{text}");
         assert!(lines[0].ends_with("  INFO linea_lib::opening: first screen decided at_ms=812"), "{text}");
         assert!(lines[1].ends_with("  WARN linea_lib::ytmusic: the YouTube Music page failed reason=silent ms=-3 there=true"), "{text}");
-        assert!(lines[2].ends_with("  WARN linea_lib::settings: settings not saved error=no space left on device"), "{text}");
+        assert!(lines[2].ends_with("  WARN linea_core::disk::kept: not saved yet what=the settings error=no space left on device"), "{text}");
     }
 
     #[test]

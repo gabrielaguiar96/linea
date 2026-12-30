@@ -18,6 +18,7 @@ struct Bridge {
     server: Serving,
     cell: BrowserCell,
     dir: tempfile::TempDir,
+    served: Arc<Served>,
 }
 
 fn served(cell: &BrowserCell, dir: &tempfile::TempDir) -> Arc<Served> {
@@ -26,9 +27,10 @@ fn served(cell: &BrowserCell, dir: &tempfile::TempDir) -> Arc<Served> {
 
 fn bridge() -> Bridge {
     let (cell, dir) = (BrowserCell::default(), tempfile::tempdir().unwrap());
+    let served = served(&cell, &dir);
     let (opened, open) = mpsc::channel();
-    start(0, AGAIN, served(&cell, &dir), move |serving| opened.send(serving).unwrap());
-    Bridge { server: open.try_recv().unwrap(), cell, dir }
+    start(0, AGAIN, served.clone(), move |serving| opened.send(serving).unwrap());
+    Bridge { server: open.try_recv().unwrap(), cell, dir, served }
 }
 
 struct Answer {
@@ -198,6 +200,7 @@ fn the_preference_is_the_apps() {
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": true }), "nobody chose yet");
     assert_eq!(ask(r#"{"attachToVideo":false}"#).json(), json!({ "attachToVideo": false }));
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": false }));
+    bridge.served.preferences.settle();
     assert!(!PreferenceStore::open(bridge.dir.path()).get().attach_to_video, "the next run has it");
     assert_eq!(ask(r#"{"attachToVideo":"yes"}"#).status, 422);
     assert_eq!(ask("{}").json(), json!({ "attachToVideo": false }));
@@ -207,7 +210,10 @@ fn the_preference_is_the_apps() {
 #[test]
 fn only_who_never_had_the_extension_is_invited_to_its_page() {
     let bridge = bridge();
-    let met = || PreferenceStore::open(bridge.dir.path()).met();
+    let met = || {
+        bridge.served.preferences.settle();
+        PreferenceStore::open(bridge.dir.path()).met()
+    };
     assert!(!met());
     assert_eq!(bridge.post("/v1/report", "{}").status, 422);
     assert!(!met(), "that was not the extension's word");
