@@ -624,6 +624,7 @@
   const viewAlpha = $derived(chromeAlpha(at.home));
   let lastView: PlayerView | null = null;
   const viewLeft = $derived(surface === "home" ? untrack(() => lastView) : (lastView = surface === "bar" ? null : (forms?.view ?? null)));
+  // `viewLeft` first: it is read in every form, or it would not know at Home what the one before had.
   const viewGoes = $derived(viewLeft !== null && surface === "home" && viewAlpha > 0);
   const chromeButtons = $derived(chromeForms !== null && viewGoes ? { ...chromeForms, view: viewLeft } : chromeForms);
   let wasHome = false;
