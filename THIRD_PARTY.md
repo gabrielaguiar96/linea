@@ -132,18 +132,23 @@ On Linux and Windows, a second start of Linea brings back the window of the firs
 [tauri-plugin-single-instance](https://github.com/tauri-apps/plugins-workspace/tree/v2/plugins/single-instance) 2.5.5
 (MIT or Apache-2.0), the version `Cargo.lock` pins.
 
-## Inside the Linux AppImage: WebKitGTK, GStreamer, FFmpeg and the other libraries of Ubuntu 24.04
+## Inside the Linux AppImage: WebKitGTK, GStreamer and the other libraries of Ubuntu 24.04
 
 The AppImage (never the `.deb`, which uses the system's) carries the libraries Linea needs and does not find in every
-Linux: WebKitGTK, GTK, GStreamer with its plugins, FFmpeg, and what those need. They are the packages of Ubuntu 24.04,
-unmodified. Each one's copyright notice and license are inside the AppImage, in `usr/share/doc/<package>/copyright`
+Linux: WebKitGTK, GTK, GStreamer with the plugins it plays with, and what those need. They are the packages of Ubuntu 24.04,
+unmodified, but for FFmpeg, below. Each one's copyright notice and license are inside the AppImage, in `usr/share/doc/<package>/copyright`
 (`./Linea_*.AppImage --appimage-extract` unpacks it). `libgsttauriasset.so` alone is not Ubuntu's: it is
 [tauri-gstreamer-plugin](https://github.com/tauri-apps/tauri-gstreamer-plugin) (Apache-2.0), put there by Tauri's bundler.
 
-Most are under the GNU LGPL. FFmpeg, as Ubuntu builds it, is under the GNU GPL, version 2 or later
-(https://www.gnu.org/licenses/old-licenses/gpl-2.0.html), as are x264, x265, Xvid, Rubber Band, vid.stab and others it is
-built with. They are separate libraries, loaded by GStreamer; Linea's own code stays under the MIT license, and nobody
-is kept from replacing any of them in the unpacked AppImage.
+[FFmpeg](https://ffmpeg.org) (`libavcodec`, `libavfilter`, `libavformat` and `libavutil`), which decodes H.264, is made from the
+source of Ubuntu's own package, with no change to it, by `scripts/release/build-h264.sh`: with the H.264 decoder alone, and none
+of its parts that are under the GNU GPL. It is under the GNU LGPL, version 2.1 or later
+(https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html).
+
+Most are under the GNU LGPL. FAAD2, which decodes AAC, is under the GNU GPL, version 2 or later
+(https://www.gnu.org/licenses/old-licenses/gpl-2.0.html): code from FAAD2 is copyright (c) Nero AG, www.nero.com. They are
+separate libraries, loaded by GStreamer; Linea's own code stays under the MIT license, and nobody is kept from replacing any
+of them in the unpacked AppImage.
 
 **Source code:** every release has, next to the AppImage, a file that ends in `.packages.txt` with the name and the exact
 version of each Ubuntu package it was built from. The complete source of each is at
