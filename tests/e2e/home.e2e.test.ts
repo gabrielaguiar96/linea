@@ -958,6 +958,22 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(log()).toContain("YouTube asks for the person's consent first");
   }, 120_000);
 
+  test("a_companys_account_from_the_question_is_told_so_too_and_leads_back_to_the_question", async () => {
+    const before = ytmusic.answered().length;
+    await untilAsked();
+    await ctlOk("click", "[data-action=retryHome]");
+    await questionOpens();
+    await goes("/signin/away");
+    await until("told so", async () => (await signIn()) === "company", 10_000);
+    expect(await says("companyAccount")).toBe(true);
+    await until("nothing of Google's over it", noSheet, 5_000);
+    await ctlOk("click", "[data-action=signInRetry]");
+    await questionOpens();
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    expect(ytmusic.answered()).toHaveLength(before);
+  }, 120_000);
+
   test("a_song_chosen_brings_the_question_and_closed_the_song_says_how_to_come_back_to_it", async () => {
     await untilAsked();
     const [before, sounds] = [ytmusic.answered().length, ytmusic.sounds().length];
@@ -1009,6 +1025,35 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(await bar("the bar again")).toBe(before);
     await ctlOk("click", "[data-action=expand]");
     await until("a tall form", async () => (await surface()) !== "bar");
+  }, 120_000);
+
+  test("from_the_mini_player_the_window_makes_room_for_the_question_and_is_the_mini_player_again", async () => {
+    const mini = (what: string) =>
+      until(what, async () => {
+        const { width, height } = (await ctlOk("window")) as { width: number; height: number };
+        return (await surface()) === "nolyrics" && `${width}x${height}` === "320x488";
+      }, 15_000);
+    await untilAsked();
+    await ctlOk("player", "choose", "--id", "lineasyncfx", "--title", "zzqx linea sem letra", "--channel", "Linea E2E", "--duration", "44000", "--song");
+    await questionOpens();
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await ctlOk("click", "[data-action=oneColumn]");
+    await mini("the mini-player");
+    await ctlOk("click", "[data-action=retryPlayer]");
+    await questionOpens();
+    expect(await surface()).toBe("home");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await closes();
+    await mini("the mini-player again, with no answer");
+    if (shares) {
+      await ctlOk("click", "[data-action=retryPlayer]");
+      await questionOpens();
+      await answers("yes");
+      await closes();
+      await plays("lineasyncfx");
+      await mini("the mini-player again, with the song playing");
+    }
   }, 120_000);
 
   test.if(shares)("a_list_pressed_waits_for_the_answer_and_one_that_does_not_stay_is_said", async () => {

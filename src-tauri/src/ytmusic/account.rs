@@ -93,7 +93,8 @@ pub enum Happens {
     Late,
     /// Google sent the sheet on to YouTube Music.
     Through,
-    /// It went to a site that is neither Google's nor YouTube's, and was refused.
+    /// It went to a site that is neither Google's nor YouTube's, and was refused. From YouTube's question too, which has a
+    /// way to sign in.
     Elsewhere,
     /// Whether the page is as the sheet was to leave it: with an account, or only there at all, after the question.
     Checked(bool),
@@ -379,7 +380,6 @@ impl Worker {
             Of::Account => Url::parse(&starts(&self.site.origin)).map_err(tauri::Error::InvalidUrl)?,
             Of::Consent(page) => page.clone(),
         };
-        let signs_in = self.sheet.of == Of::Account;
         let says = {
             let orders = self.engine.orders.clone();
             move |happens| drop(orders.send(Order::Sheet(Some(number), happens)))
@@ -397,9 +397,7 @@ impl Worker {
                 }
                 Goes::Elsewhere => {
                     tracing::warn!("the sign-in went to a page that is not Google's: refused");
-                    if signs_in {
-                        went(Happens::Elsewhere);
-                    }
+                    went(Happens::Elsewhere);
                     false
                 }
                 Goes::Nowhere => {
