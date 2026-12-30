@@ -10,9 +10,7 @@ import { trackKey } from "./state";
 
 const wire = (over: Partial<WireState> = {}): WireState => ({
   nowPlaying: { source: "mpris", title: "the cure", artist: "Olivia Rodrigo" },
-  positionMs: 0,
   lyrics: { status: "found", origin: "lrclib", document: { synced: true, lines: [{ id: "l0", text: "a", timestampMs: 1000 }] } },
-  activeLine: 0,
   ...over,
 });
 
@@ -83,7 +81,7 @@ describe("review fixes", () => {
 
   test("F8: the track key changes with the track, not with the clock", () => {
     const a = applyState(initialView, wire());
-    const later = applyState(a, wire({ positionMs: 5000 }));
+    const later = applyState(a, wire({ nowPlaying: { source: "mpris", title: "the cure", artist: "Olivia Rodrigo", positionMs: 5000, positionAtMs: 0 } }));
     const b = applyState(a, wire({ nowPlaying: { source: "mpris", title: "vampire", artist: "Olivia Rodrigo" } }));
     expect(trackKey(later)).toBe(trackKey(a));
     expect(trackKey(b)).not.toBe(trackKey(a));
@@ -94,9 +92,7 @@ describe("review fixes", () => {
     expect(progressAccessibilityValue(84000, 190000, "de")).toBe("1:24 de 3:10");
   });
 
-  test("F10: unsynced lyrics never mark an active line; new words replace the lines", () => {
-    const unsynced = applyState(initialView, wire({ lyrics: { status: "found", origin: "lrclib", document: { synced: false, lines: [{ id: "l0", text: "a" }] } }, activeLine: 0 }));
-    expect(unsynced.activeIndex).toBeNull();
+  test("F10: new words replace the lines", () => {
     const plain = applyState(initialView, wire());
     const withWords = applyState(plain, wire({
       lyrics: { status: "found", origin: "lrclib", document: { synced: true, lines: [{ id: "l0", text: "a", timestampMs: 1000, words: [{ text: "a", startMs: 1000, endMs: 1200 }] }] } },

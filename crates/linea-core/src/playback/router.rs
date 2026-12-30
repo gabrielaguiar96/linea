@@ -77,6 +77,12 @@ impl NowPlayingSource for SourceRouter {
         self.system.as_ref().is_some_and(|system| system.release())
     }
 
+    fn watched(&self, seen: bool) {
+        if let Some(system) = &self.system {
+            system.watched(seen);
+        }
+    }
+
     fn with_volume(&self) -> (Option<NowPlaying>, Option<Loudness>) {
         self.owner().map_or((None, None), |owner| (owner.track, owner.volume))
     }

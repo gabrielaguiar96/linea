@@ -1,7 +1,9 @@
-// How loud whoever plays is, as the window shows it (0 is a mute), and the way it is asked to change. The state says it
-// 4 times a second; what the person just asked for is shown at once, and stays until the state agrees (`hold.ts`).
+// How loud whoever plays is, as the window shows it (0 is a mute), and the way it is asked to change. What the person just
+// asked for is shown at once, and stays until the state agrees (`hold.ts`), which says nothing while nothing changes: what
+// was last heard is heard again, at the state's own pace, for as long as something else is shown.
 // A player whose level the system only tells once the person lets Linea read it is "unasked": what the person first does
 // with the volume brings the system's question, waits for the answer, and is then done over the level it was at.
+import { STATE_TICK_MS } from "./autoCompact";
 import { type Hold, armHold, consumeHold } from "./hold";
 import type { WireVolume } from "./state";
 import { clampVolumePercent, muteTapTargetPercent } from "./transport";
@@ -22,6 +24,8 @@ export function volumeShortcut(event: KeyboardEvent, mac: boolean): number {
 
 export class VolumeControl {
   #shown: WireVolume | null = null;
+  #heard: WireVolume | null = null;
+  #again: ReturnType<typeof setTimeout> | undefined;
   /** The last level that was heard: what a mute goes back to. */
   #kept: number | null = null;
   #source: string | null = null;
@@ -45,6 +49,11 @@ export class VolumeControl {
 
   /** What the state says, of the player it is about; `null`: it has no volume to change. */
   hears(percent: WireVolume | null, source: string | null) {
+    this.#heard = percent;
+    this.#hearsIt(percent, source);
+    this.#listens();
+  }
+  #hearsIt(percent: WireVolume | null, source: string | null) {
     if (source !== this.#source || percent === null) {
       this.#source = source;
       clearTimeout(this.#gesture);
@@ -120,6 +129,7 @@ export class VolumeControl {
       if (this.#waiting !== waiting) return;
       this.#waiting = null;
       if (level === null) return;
+      this.#heard = level;
       this.#show(level);
       this.#keep();
       for (const { act } of waiting) act();
@@ -138,14 +148,21 @@ export class VolumeControl {
     this.#shown = percent;
     this.shows(percent);
   }
+  #listens() {
+    clearTimeout(this.#again);
+    if (this.#hold === null && this.#shown === this.#heard) return;
+    this.#again = setTimeout(() => this.hears(this.#heard, this.#source), STATE_TICK_MS);
+  }
   #keep() {
     if (typeof this.#shown === "number" && this.#shown > 0) this.#kept = this.#shown;
   }
   #asks(asked: number) {
     const percent = clampVolumePercent(asked);
     this.#hold = armHold(percent);
-    if (percent === this.#shown) return;
+    const same = percent === this.#shown;
     this.#show(percent);
+    this.#listens();
+    if (same) return;
     this.#next = percent;
     if (!this.#sending) void this.#sends();
   }

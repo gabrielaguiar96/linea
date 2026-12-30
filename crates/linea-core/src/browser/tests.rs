@@ -216,6 +216,19 @@ fn an_ad_never_takes_the_position_back() {
     waits_at(&ahead.settle(Some(stopped), &cell.fresh(NOW + 1_000), NOW + 1_000).now_playing.unwrap(), 60_800);
 }
 
+/// An ad takes the video's own player: the system may tell its place, and that it stopped, before its names.
+#[test]
+fn the_ads_place_told_before_the_ad_never_moves_the_song() {
+    let (mut ahead, seen) = agreed();
+    let stopped = NowPlaying { playing: false, position_ms: 0, position_at_ms: NOW + 100, ..system() };
+    for after_ms in [100, 180] {
+        waits_at(&ahead.settle(Some(stopped.clone()), &seen, NOW + after_ms).now_playing.unwrap(), 60_400);
+    }
+    let cell = BrowserCell::default();
+    [report(7), ad_report(200)].into_iter().for_each(|report| cell.accept(report));
+    waits_at(&ahead.settle(Some(stopped), &cell.fresh(NOW + 200), NOW + 200).now_playing.unwrap(), 60_500);
+}
+
 #[test]
 fn an_ad_moves_only_a_video_that_played_and_no_more_than_a_tab_may_be_silent() {
     let paused = BrowserReport { playing: false, ..report(7) };

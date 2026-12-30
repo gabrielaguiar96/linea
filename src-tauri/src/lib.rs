@@ -26,7 +26,7 @@ mod ytmusic;
 #[cfg(feature = "control")]
 mod control;
 
-use app_state::{start_ticker, AppContext};
+use app_state::{start_ticker, state_now, AppContext};
 use attached::{strip_enter, strip_home, strip_leave};
 use media_commands::{artwork_data_url, ask_volume, control_media, retry_lyrics, set_volume};
 use bridge::invite::{extension_offer, open_extension_page};
@@ -67,6 +67,7 @@ pub fn run() {
     let builder = builder.activate_ignoring_other_apps(!window::out_of_sight());
     let builder = builder.invoke_handler(tauri::generate_handler![
         first_state,
+        state_now,
         window_ready,
         control_media,
         set_volume,

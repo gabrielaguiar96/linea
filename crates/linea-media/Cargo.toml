@@ -22,6 +22,8 @@ libc = "0.2"
 dbus = "0.9"
 
 [target.'cfg(windows)'.dependencies]
+# What `windows::core::implement` writes names it.
+windows-core = "0.62"
 windows = { version = "0.62", features = [
   "Media_Control",
   "Foundation",

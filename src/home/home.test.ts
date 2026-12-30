@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TOP_BAR } from "../lib/look";
-import { accountOf, adBox, appItems, arrowTo, begins, fieldAt, footOf, gridOf, HOME, HOME_MIN, type HomeState, homeShows, invitation, retryAfterMs, rowsOf, rowsOver, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
+import { accountOf, adBox, appItems, arrowTo, begins, fieldAt, footOf, gridOf, HOME, HOME_MIN, type HomeState, homeShows, invitation, newest, retryAfterMs, rowsOf, rowsOver, SHEET, sheetBox, SHELF, spanOf, WORDS } from "./home";
 
 test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
   const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
@@ -149,6 +149,18 @@ test("what_there_was_stays_whatever_failed", () => {
     "shelves",
     "shelves",
   ]);
+});
+
+test("an_answer_that_comes_after_newer_news_changes_nothing", () => {
+  const shown: unknown[] = [];
+  const takes = newest(({ error }) => shown.push(error));
+  const news = { shelves: [], parts: [], signedIn: false, fresh: false, more: false, error: null, stillIn: false, outdated: false };
+  takes({ ...news, seq: 7 });
+  takes({ ...news, seq: 9, error: "consent" });
+  takes({ ...news, seq: 8 }); // asked for before that one, and here after it
+  expect(shown).toEqual([null, "consent"]);
+  takes({ ...news, seq: 10 });
+  expect(shown).toEqual([null, "consent", null]);
 });
 
 test("the_pill_says_only_the_new_version", () => {

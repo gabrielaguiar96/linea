@@ -62,6 +62,16 @@ pub struct HomeState {
     pub outdated: bool,
 }
 
+/// The Home as the page is told of it, by the event or as the answer to its ask: the two go by ways of their own, and one
+/// that was made first may come last. The number says which is the newest.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeNews {
+    seq: u64,
+    #[serde(flatten)]
+    state: HomeState,
+}
+
 /// Some shelves, as the page answered.
 #[derive(Debug, Clone, PartialEq)]
 struct Came {
@@ -114,6 +124,8 @@ impl Shelves {
 
 #[derive(Default)]
 struct Inner {
+    /// The last number the page was given ([`HomeNews`]).
+    seq: u64,
     /// What shows, but for its shelves, which are `shown`'s.
     state: HomeState,
     shown: Shelves,
@@ -132,6 +144,12 @@ struct Inner {
     /// How many times in a row the next shelves did not come, and when they may be asked for again.
     failures: u32,
     more_from_ms: u64,
+}
+
+impl Inner {
+    fn whole(&self) -> HomeState {
+        HomeState { shelves: self.shown.shelves.clone(), parts: self.shown.parts.clone(), ..self.state.clone() }
+    }
 }
 
 pub struct Home {
@@ -162,9 +180,14 @@ impl Home {
         self.lists.load(Ordering::SeqCst) == list
     }
 
+    fn news(&self) -> HomeNews {
+        let mut inner = self.inner();
+        inner.seq += 1;
+        HomeNews { seq: inner.seq, state: inner.whole() }
+    }
+
     pub fn state(&self) -> HomeState {
-        let Inner { state, shown, .. } = &*self.inner();
-        HomeState { shelves: shown.shelves.clone(), parts: shown.parts.clone(), ..state.clone() }
+        self.inner().whole()
     }
 
     /// What the Home is made of, in types and counts: `linea-ctl home`.
@@ -340,12 +363,12 @@ impl Home {
 /// screen shows it from nothing, or may change all of it: with the newest there is. `pressed`: the person asks for it, and
 /// did not only open the screen.
 #[tauri::command]
-pub fn music_home(app: AppHandle, opens: bool, pressed: bool) -> HomeState {
+pub fn music_home(app: AppHandle, opens: bool, pressed: bool) -> HomeNews {
     if opens {
         app.state::<AppContext>().home.shows_next();
     }
     asks(&app, pressed);
-    app.state::<AppContext>().home.state()
+    app.state::<AppContext>().home.news()
 }
 
 /// The account may be another now: the Home is asked for again.
@@ -409,9 +432,9 @@ pub fn music_home_more(app: AppHandle) {
 }
 
 fn told(app: &AppHandle) {
-    let state = app.state::<AppContext>().home.state();
-    crate::window::tray_account(app, state.signed_in);
-    let _ = app.emit_to("main", HOME_EVENT, state);
+    let news = app.state::<AppContext>().home.news();
+    crate::window::tray_account(app, news.state.signed_in);
+    let _ = app.emit_to("main", HOME_EVENT, news);
 }
 
 /// The songs of an album, a playlist or a mix, by [`linea_core::youtube::home::Opens::Collection`]'s id.
@@ -592,6 +615,22 @@ mod tests {
     }
     fn titles(home: &Home) -> Vec<String> {
         home.state().shelves.into_iter().map(|shelf| shelf.title).collect()
+    }
+
+    /// Whatever happens between two of them: the page goes by the number alone.
+    #[test]
+    fn each_news_of_the_home_has_the_next_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path().join("home.json"));
+        let turn = home.opens(0).unwrap();
+        let mut seen = vec![home.news()];
+        home.came(turn, Err("consent"), 1);
+        seen.push(home.news());
+        home.forget();
+        seen.push(home.news());
+        assert_eq!(seen.iter().map(|news| (news.seq, news.state.error)).collect::<Vec<_>>(), [(1, None), (2, Some("consent")), (3, None)]);
+        let json = serde_json::to_value(&seen[1]).unwrap();
+        assert_eq!((&json["seq"], &json["error"], &json["signedIn"]), (&2.into(), &"consent".into(), &false.into()));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-// View model for the floating window, derived from the `linea://state` event (Rust `AppState`).
+// View model for the floating window, derived from the state Rust tells (`stateFeed.ts`).
 // One source of truth: the old multi-event contract (session, lyrics document, prepared lines)
 // does not come back.
 import { type AuxLines, auxLines } from "./auxLines";
@@ -140,11 +140,9 @@ export type WireVolume = number | "unasked";
 
 export interface WireState {
   nowPlaying: WireNowPlaying | null;
-  positionMs: number | null;
   /** `sync` is absent or null while no sync session runs for this track; `romanization`, how each line reads by its id,
    *  when no line needs it or the person has it off; `language`, when nothing says it. */
   lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null; sync?: SyncStatus | null; romanization?: Record<string, string> | null; language?: string | null };
-  activeLine: number | null;
   artwork?: { status: ArtworkStatus; url: string | null };
   /** Absent or null when the app has no player of its own. */
   player?: WirePlayer | null;
@@ -172,7 +170,6 @@ export interface ViewState {
   aux: AuxLines | null;
   /** The lyrics' language (`ja`), when it is known. */
   language: string | null;
-  activeIndex: number | null;
   synced: boolean;
   calibrationOffsetMs: number;
   clock: Clock | null;
@@ -192,7 +189,6 @@ export const initialView: ViewState = {
   lines: [],
   aux: null,
   language: null,
-  activeIndex: null,
   synced: false,
   calibrationOffsetMs: 0,
   clock: null,
@@ -203,15 +199,16 @@ export const initialView: ViewState = {
 };
 
 const sameLines = (a: LyricLine[], b: LyricLine[]) =>
-  a.length === b.length &&
-  a.every(
-    (line, i) =>
-      line.id === b[i].id &&
-      line.text === b[i].text &&
-      line.timestampMs === b[i].timestampMs &&
-      (line.words?.length ?? 0) === (b[i].words?.length ?? 0) &&
-      (line.isInstrumental ?? false) === (b[i].isInstrumental ?? false),
-  );
+  a === b ||
+  (a.length === b.length &&
+    a.every(
+      (line, i) =>
+        line.id === b[i].id &&
+        line.text === b[i].text &&
+        line.timestampMs === b[i].timestampMs &&
+        (line.words?.length ?? 0) === (b[i].words?.length ?? 0) &&
+        (line.isInstrumental ?? false) === (b[i].isInstrumental ?? false),
+    ));
 
 function clockFrom(np: WireNowPlaying | null): Clock | null {
   if (!np || np.positionMs === undefined || np.positionAtMs === undefined) return null;
@@ -223,9 +220,8 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
   const found = next.lyrics.status === "found";
   const document = found ? next.lyrics.document : null;
   const incoming = document?.lines ?? [];
-  // Keep the array identity when the document did not change, so the list does not re-render each tick.
+  // Keep the array identity when the document did not change, so the list does not re-render at each state.
   const lines = sameLines(prev.lines, incoming) ? prev.lines : incoming;
-  const active = next.activeLine;
   const artwork = next.artwork ?? initialView.artwork;
   return {
     status: next.lyrics.status,
@@ -235,15 +231,13 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     lines,
     aux: auxLines(prev.aux, found ? next.lyrics.romanization : null),
     language: (found && next.lyrics.language) || null,
-    // Unsynced lyrics never have an active line, whatever the core sent.
-    activeIndex: (document?.synced ?? false) && active !== null && active >= 0 && active < lines.length ? active : null,
     synced: document?.synced ?? false,
     calibrationOffsetMs: document?.calibrationOffsetMs ?? 0,
     clock: clockFrom(next.nowPlaying),
     artwork: prev.artwork.status === artwork.status && prev.artwork.url === artwork.url ? prev.artwork : artwork,
     sync: next.lyrics.sync ?? null,
     videoId: next.nowPlaying?.source.startsWith("linea:") ? (next.nowPlaying.videoId ?? null) : null,
-    // The same player keeps its identity between ticks, so the queue does not re-render at 4 Hz.
+    // The same player keeps its identity between states, so the queue does not re-render at each state.
     player: samePlayer(prev.player, next.player ?? null) ? prev.player : (next.player ?? null),
   };
 }
