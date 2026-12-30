@@ -916,7 +916,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         let pressed = false;
         const began = performance.now();
         const step = () => { if (!window.__recording) return;
-          if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), ${soon ? 0 : `everyMs - ${earlyMs}`});
+          if (!pressed && line() !== first) { pressed = true; setTimeout(() => { window.__asked = performance.now() - began; document.querySelector("[data-action=${click}]").click(); }, ${soon ? 0 : `everyMs - ${earlyMs}`});
             // As on a slow machine, where they are not over by the way's first frame.
             if (${soon}) for (const one of document.querySelectorAll(".caption .line")) for (const animation of one.getAnimations()) animation.playbackRate = 0.1; }
           const list = seen(document.querySelector("[data-line][data-active=true] > .row"), document.querySelector(".lyrics"));
@@ -948,18 +948,18 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
             const [one, two] = [rows(other), rows(clip)];
             const whole = other.textContent.trim() === clip.textContent.trim() && one.length === 1 && two.length === 1;
             const by = (row) => [row.left, row.right, row.top + row.height / 2];
-            if (whole) both.push({ line: line(), whole, at: [...by(one[0]), ...by(two[0])] });
+            if (whole) both.push({ line: line(), ms: performance.now() - began, whole, at: [...by(one[0]), ...by(two[0])] });
             else twice.push([list ? "the list's" : "the bar's", line(), other.textContent.trim()]);
           } else if (document.querySelector("[data-form-moving]") && list && bar) {
             // The right ends are the same only with the whole line in one row.
             const [row, all] = [list.textContent.trim(), bar.textContent.trim()];
-            if (row !== "" && all.startsWith(row)) both.push({ line: line(), at: [...at(list), ...at(bar)].with(4, row === all ? at(bar)[1] : at(list)[1]) });
+            if (row !== "" && all.startsWith(row)) both.push({ line: line(), ms: performance.now() - began, at: [...at(list), ...at(bar)].with(4, row === all ? at(bar)[1] : at(list)[1]) });
           }
           // Asked for after the way's own step has asked for its: this one reads what that one leaves to be drawn.
           setTimeout(() => requestAnimationFrame(step)); };
         requestAnimationFrame(step); return "on"; })()`);
       expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
-      const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as { line: string; whole?: boolean; at: number[] }[];
+      const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as { line: string; ms: number; whole?: boolean; at: number[] }[];
       expect(JSON.parse(await evaluate("JSON.stringify(window.__twice)"))).toEqual([]);
       const apart = both.map(({ at: [left, right, top, barLeft, barRight, barTop] }) => [barLeft - left, barRight - right, barTop - top]);
       const most = Math.max(0, ...apart.flat().map(Math.abs));
@@ -970,18 +970,31 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       const said = JSON.parse(await evaluate("JSON.stringify(window.__lines)")) as { line: string; by: string; ms: number; until: number }[];
       const inOrder = said.every(({ line }, i) => numberOf(line) > 0 && (i === 0 || numberOf(line) === numberOf(said[i - 1].line) + 1));
       expect(inOrder ? [] : said.map(({ line, by, ms, until }) => `${ms}-${until} ms, ${by}: ${line}`)).toEqual([]);
-      return { lines: onClip ? said.length : new Set(both.map(({ line }) => line)).size, turned: !onClip || both.some((by) => by.whole) };
+      const asked = Number(await evaluate("String(window.__asked)"));
+      const [begins, ends] = onClip ? [said[0]?.ms, said.at(-1)?.until] : [both[0]?.ms, both.at(-1)?.ms];
+      return {
+        lines: onClip ? said.length : new Set(both.map(({ line }) => line)).size,
+        turned: !onClip || both.some((by) => by.whole),
+        // How long after it is asked for is the middle of what is counted; none, when none was.
+        middleMs: begins === undefined || ends === undefined ? null : (begins + ends) / 2 - asked,
+      };
     };
     /** `apart`: no line goes from one to the other. */
     const thereAndBack = async (there: readonly [string, string], back: readonly [string, string], apart = false) => {
-      // A slow machine may begin the way after the other line did: there and back again, each time asked for earlier, until each has had two.
+      // There and back again until each has had two, each way asked for so that the next line begins in the middle of the one before it,
+      // as this machine drew that: a slow one begins it later than the line, and a quick one has it over by then.
       // And on the clip some of the lines wrap as elsewhere, and others do not.
-      let [went, came] = [{ lines: 0, turned: apart }, { lines: 0, turned: apart }];
-      const more = (one: typeof went, other: typeof went) => ({ lines: Math.max(one.lines, other.lines), turned: one.turned || other.turned });
+      type Had = { lines: number; turned: boolean; earlyMs: number };
+      const none: Had = { lines: 0, turned: apart, earlyMs: 450 };
+      const again = async (had: Had, [click, to]: readonly [string, string]): Promise<Had> => {
+        const { lines, turned, middleMs } = await way(click, to, false, had.earlyMs);
+        return { lines: Math.max(had.lines, lines), turned: had.turned || turned, earlyMs: Math.round(Math.min(1_900, Math.max(100, middleMs ?? had.earlyMs + 200))) };
+      };
+      let [went, came] = [none, none];
       for (let tries = 0; tries < 6 && !(Math.min(went.lines, came.lines) >= 2 && went.turned && came.turned); tries++) {
-        const earlyMs = 450 + 200 * tries;
-        went = more(went, await way(...there, false, earlyMs));
-        came = more(came, await way(...back, false, earlyMs));
+        went = await again(went, there);
+        came = await again(came, back);
+        console.log(`MEASURE lines on the way ${process.platform} ${there[1]} and ${back[1]}, try ${tries + 1}: ${went.lines} and ${came.lines}, the middle ${went.earlyMs} and ${came.earlyMs} ms after it is asked for`);
       }
       // Never fewer than two, and a way of over 2 s has a third in it. On GitHub's Linux the one to the lyrics under the clip takes 2 s.
       expect([went, came].map(({ lines, turned }) => ({ lines: Math.min(lines, 2), turned }))).toEqual([{ lines: 2, turned: true }, { lines: 2, turned: true }]);
