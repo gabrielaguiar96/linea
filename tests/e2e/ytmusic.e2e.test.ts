@@ -2064,18 +2064,19 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(given.filter(([, values]) => values > 13)).toEqual([]);
   }, TEST_LIMIT);
 
-  // What all of it is for, in the memory itself, as Linux counts it: a list of 480 lines for each song weighs what tells it
-  // from the noise. Warm first, and rested, so that what the engine gives back is back.
+  // What all of it is for, in the memory itself, as Linux counts it. Warm first, and rested, so that what the engine gives back
+  // is back. A list of 480 lines for each song weighs what tells it from the noise.
+  const rested = async () => (await Bun.sleep(10_000), screenMemory());
   test.if(process.platform === "linux")("song_after_song_the_memory_of_the_window_stays", async () => {
     await reset();
     const songs = async (count: number) => {
       for (let i = 0; i < count; i++) await elsewhere(`Linea many lines ${(i % 3) + 1}`, 960);
-      await Bun.sleep(10_000);
-      return screenMemory();
+      return rested();
     };
-    const at = [await songs(12), await songs(24), await songs(24)];
-    console.log(`MEASURE memory songs ${process.platform}: ${at.map(Math.round).join(" -> ")} MB, warm and after each 24 songs of 480 lines`);
-    expect(at[2] - at[0]).toBeLessThan(1000);
+    const [warm, after] = [await songs(12), await songs(48)];
+    console.log(`MEASURE memory songs ${process.platform}: ${Math.round(warm)} -> ${Math.round(after)} MB, warm and after 48 songs of 480 lines`);
+    // GitHub's Ubuntu 24.04, two runs: 142 and 164 MB when each song left its list behind, 32 and 38 when none does.
+    expect(after - warm).toBeLessThan(80);
   }, TEST_LIMIT);
 
   test.if(process.platform === "linux")("form_after_form_the_memory_of_the_window_stays", async () => {
@@ -2084,11 +2085,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await tallForm();
     const laps = async (count: number) => {
       for (let i = 0; i < count; i++) await lapOfForms();
-      await Bun.sleep(10_000);
-      return screenMemory();
+      return rested();
     };
-    const at = [await laps(3), await laps(8), await laps(8)];
-    console.log(`MEASURE memory forms ${process.platform}: ${at.map(Math.round).join(" -> ")} MB, warm and after each 8 laps`);
-    expect(at[2] - at[0]).toBeLessThan(1000);
-  }, TEST_LIMIT);
+    const [warm, after] = [await laps(2), await laps(10)];
+    console.log(`MEASURE memory forms ${process.platform}: ${Math.round(warm)} -> ${Math.round(after)} MB, warm and after 10 laps of the three forms`);
+    // The same machines: 85 MB when every frame had a font and a style of its own, 0 when none has.
+    expect(after - warm).toBeLessThan(40);
+  }, 2 * TEST_LIMIT);
 });
