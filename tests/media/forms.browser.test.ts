@@ -188,7 +188,7 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
         const began = Date.now();
         const frames = await fly(from, to, turn);
         console.log(`MEASURE ${fixture} ${from} to ${to}${turn ? `, then ${turn.then}` : ""}: ${frames.length} frames in ${Date.now() - began} ms`);
-        wrong.push(...faults(frames, turn !== undefined).map((fault) => `${from} ${to}${turn ? ` ${turn.then}` : ""}: ${fault}`));
+        wrong.push(...faults(frames, turn !== undefined, [from, to, turn?.then].includes("bar")).map((fault) => `${from} ${to}${turn ? ` ${turn.then}` : ""}: ${fault}`));
       }
     } finally {
       await close();
@@ -199,8 +199,8 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
 
 /** Some of it in the window. */
 const inside = ({ size }: Frame, [x, y, width, height]: Rect | Row) => x + width > 0 && y + height > 0 && x < size[0] && y < size[1];
-/** What a person would see wrong in a flight. */
-function faults(frames: Frame[], turned: boolean): string[] {
+/** What a person would see wrong in a flight: `turned` midway, or `withBar` at an end of it. */
+function faults(frames: Frame[], turned: boolean, withBar: boolean): string[] {
   const wrong = new Map<string, string>();
   const say = (what: string, detail: string) => wrong.has(what) || wrong.set(what, `${what}: ${detail}`);
   const middle = ([x, y, width, height]: Rect | Row) => [x + width / 2, y + height / 2] as const;
@@ -249,8 +249,10 @@ function faults(frames: Frame[], turned: boolean): string[] {
         if (jump > gathers(name)) say(`${name} jumps`, `frame ${n}: ${jump.toFixed(1)}, ${JSON.stringify([two.at, one.at, here.get(name)!.at])}`);
       }
     }
-    // Like and dislike are there all the way, and no text is under them.
-    if (frame.hands.length !== 2 || frame.hands.some((hand) => hand.seen < 0.99)) say("like and dislike go", `frame ${n}: ${JSON.stringify(frame.hands)}`);
+    // Like and dislike are there all the way, but to the bar and from it, where the transport would go over them
+    // (`crossing.ts`): there, whole at both ends. And no text is under them.
+    const whole = !withBar || n === 0 || n === frames.length - 1;
+    if (whole && (frame.hands.length !== 2 || frame.hands.some((hand) => hand.seen < 0.99))) say("like and dislike go", `frame ${n}: ${JSON.stringify(frame.hands)}`);
     for (const { name, box: [x, y, width, height] } of frame.hands)
       for (const word of [...frame.words, ...frame.bar.flatMap((line) => line.rows.map((row) => ({ seen: line.seen, box: row })))])
         if (word.seen > 0.05 && word.box[0] < x + width && word.box[0] + word.box[2] > x && word.box[1] < y + height && word.box[1] + word.box[3] > y) say(`${name} is over a text`, `frame ${n}: ${JSON.stringify([[x, y, width, height], word])}`);

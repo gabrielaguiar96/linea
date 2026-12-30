@@ -897,7 +897,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true]'))")) === "true")).toBe(true);
     // Every two of the list's line, the bar's and the clip's that are seen, one over the other: where the ink of each is at every frame both are seen, with another
     // line that begins on the way, which the list slides to and which is not as wide: in the middle it starts elsewhere. On the clip
-    // it wraps by its own width: there only how high it is, by its first row, is always the list's.
+    // it wraps by its own width: there, on two rows, only how high it is, by its first one, is the list's.
     /** The way by `click`; how many lines were the current one on it. */
     const way = async (click: string, to: string) => {
       await evaluate(`(() => { const both = window.__both = []; window.__recording = true;
@@ -913,9 +913,12 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           const captions = document.querySelectorAll("[data-caption=current]");
           const clip = seen(captions[captions.length - 1], document.querySelector(".caption-place"));
           if (document.querySelector("[data-form-moving]") && clip && (list || bar)) {
-            const top = (el) => { const range = document.createRange(); range.selectNodeContents(el); const rows = range.getClientRects(); const box = rows[0]; return box.top + box.height / 2; };
+            const rows = (el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getClientRects(); };
             const other = list ?? bar;
-            if (clip.textContent.trim().startsWith(other.textContent.trim())) both.push({ line: line(), at: [0, 0, top(other), 0, 0, top(clip)] });
+            const [one, two] = [rows(other), rows(clip)];
+            const whole = other.textContent.trim() === clip.textContent.trim() && one.length === 1 && two.length === 1;
+            const by = (row) => [...(whole ? [row.left, row.right] : [0, 0]), row.top + row.height / 2];
+            if (clip.textContent.trim().startsWith(other.textContent.trim())) both.push({ line: line(), whole, at: [...by(one[0]), ...by(two[0])] });
           } else if (document.querySelector("[data-form-moving]") && list && bar) {
             // The right ends are the same only with the whole line in one row.
             const [row, all] = [list.textContent.trim(), bar.textContent.trim()];
@@ -925,7 +928,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           setTimeout(() => requestAnimationFrame(step)); };
         requestAnimationFrame(step); return "on"; })()`);
       expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
-      const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as { line: string; at: number[] }[];
+      const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as { line: string; whole?: boolean; at: number[] }[];
+      // Its ends were looked at too, where there was a clip.
+      if (to === "immersive" || to === "clipColumn") expect(both.some((by) => by.whole)).toBe(true);
       const apart = both.map(({ at: [left, right, top, barLeft, barRight, barTop] }) => [barLeft - left, barRight - right, barTop - top]);
       const most = Math.max(...apart.flat().map(Math.abs));
       console.log(`MEASURE the line by ${click} ${process.platform} to ${to}: at most ${most.toFixed(1)} px apart in ${both.length} frames (left/right/top: ${apart.map((by) => by.map((d) => d.toFixed(1)).join("/")).join(" ")})`);

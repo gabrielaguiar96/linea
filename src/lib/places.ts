@@ -132,6 +132,9 @@ const transport = (x: number, y: number, height: number, size: { play: number; s
   transportX: x,
   transportY: y,
   transportH: height,
+  // The queue's button and the speaker are in its row.
+  queueY: y,
+  speakerY: y,
   play: size.play,
   skip: size.skip,
   gap: size.gap,
@@ -698,3 +701,5 @@ export const barLineAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar));
 export const lyricsBesideHome = (bar: number, home: number) => (home > 0 ? chromeAlpha(bar + home) : 1);
 export const homeAlpha = (home: number) => Math.min(1, Math.max(0, 2 * home - 1));
 export const barOnlyAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar - 1));
+/** The bar's own button is there only as the bar is about to be, so that no other goes by over it. */
+export const expandAlpha = (bar: number) => Math.min(1, Math.max(0, (bar - 0.95) / 0.048));
