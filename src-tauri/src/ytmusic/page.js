@@ -236,8 +236,7 @@ const SCREENS = "ytmusic-browse-response, ytmusic-search-page, ytmusic-nav-bar, 
 const CSS = `
   html.linea-video, html.linea-video body { background: transparent !important; overflow: hidden !important; }
   html.linea-video body * { visibility: hidden !important; }
-  /* The page's own screens are not even laid out: unseen, it does not build their cards, thousands of elements that each
-     change of its goes through (measured: 9,158 with a whole Home, 2,162 so). The queue's is beside the player, in its page. */
+  /* The page's own screens are not even laid out (their cards: CARDS). The queue's is beside the player, in its page. */
   html.linea-video :is(${SCREENS}):not(:has(.linea-player)) { display: none !important; }
   html.linea-video :has(.linea-player) { display: block !important; content-visibility: visible !important; }
   html.linea-video .linea-player { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; border: 0 !important; padding: 0 !important; background: transparent !important; }
@@ -284,6 +283,29 @@ const keepOnly = () => {
 // Nobody sees the page before its video: from its first moment it draws nothing of its own, which on Linux is the
 // processor's work, just as Linea opens.
 if (root()) dress(), root().classList.add("linea-video");
+
+/**
+ * The page's own cards: of its Home, of its queue, of its guide. Signed in, it builds all of them as it opens, unseen or
+ * not (`SCREENS` only spares their layout): 9,000 elements of the Home in 4 s, then 11,000 of the queue at once, and the
+ * song asked for meanwhile waited for them all (measured: 3 to 3.8 s; with none of them, 0.8 to 1 s). Each is an element
+ * of the page's own making; here it makes empty ones, which take what they are given (`data`) and draw nothing. The lists
+ * they are in, the page's store and its player stay as they are.
+ */
+const CARDS = new Set([
+  "ytmusic-carousel-shelf-renderer",
+  "ytmusic-immersive-carousel-shelf-renderer",
+  "ytmusic-grid-carousel-shelf",
+  "ytmusic-two-row-item-renderer",
+  "ytmusic-responsive-list-item-renderer",
+  "ytmusic-multi-row-list-item-renderer",
+  "ytmusic-player-queue-item",
+  "ytmusic-playlist-panel-video-wrapper-renderer",
+  "ytmusic-guide-entry-renderer",
+]);
+const { define } = customElements;
+customElements.define = function (name, its, options) {
+  return define.call(this, name, CARDS.has(name) ? class extends HTMLElement {} : its, options);
+};
 
 // ---- what only the page can ask for ----
 

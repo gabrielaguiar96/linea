@@ -219,6 +219,21 @@ Uma rodada de cada, com o computador ocupado por outros trabalhos. Tirar o `:has
 mudou nada. Esvaziar a fila da página (`CLEAR` na `store` dela) para a música que toca, e trocar a classe das prateleiras
 quebra a página: nenhum dos dois serve.
 
+**Com a conta, no Linux com placa de vídeo, `display: none` não bastou:** a página montou os cartões mesmo sem lugar, 9 mil elementos do
+Início dela em 4 s e, ao pôr a última fila da conta, 11 mil de uma vez (trava de 1,25 s). A primeira música esperava por isso. Com
+os cartões dela feitos vazios (`CARDS` em `page.js`), app de teste, sem outra carga, do clique ao som:
+
+| Play depois de a página ficar pronta | Antes | Cartões vazios |
+|---|---|---|
+| logo ao abrir, antes de estar pronta | 5,2 s | 1,7 s |
+| 0,3 a 0,5 s | 3,8 s | 0,8 a 1,0 s |
+| 1 s | 2,9 e 4,1 s | 0,8 e 1,0 s |
+| 2 s | 3,0 s | 0,8 s |
+| Elementos na página, tocando | 11.181 | 2.164 |
+| Maior trava depois de pronta | 1,3 s | 0,25 s |
+
+Uma ou duas rodadas de cada. Seguiram iguais a próxima, o fim natural, o clipe, o Início de novo e um mix. Esvaziar só a lista do Início levou a 1,7 a 3,3 s: a fila continuava a ser montada.
+
 ## Repetir
 
 - **macOS, com alguém usando o Mac:** `LINEA_PROBE_ACCOUNT=1 MEDIAREMOTE=<pasta> bash scripts/ytm-probe/mac.sh
