@@ -1,0 +1,44 @@
+# The GStreamer plugins the AppImage carries, and no other: what WebKitGTK plays YouTube Music with. Each brings its own
+# libraries, so one that nobody needs costs every person megabytes, at every update.
+#   <plugin>  <what asks for it>
+# scripts/release/stage-linux.sh takes them from the machine that builds; scripts/release/verify-appimage.sh fails a package
+# that lacks one or has one more. "By name" is WebKitGTK 2.52's own code (Source/WebCore/platform/**/gstreamer).
+
+# The pipeline.
+coreelements        by name: queue, tee, identity, capsfilter, typefind, input-selector, concat
+app                 by name: appsrc and appsink, how WebKit gives the media in and takes the picture out
+playback            by name: playbin3, uridecodebin3, decodebin3, parsebin
+typefindfunctions   what a stream is, for typefind and parsebin
+
+# What YouTube Music's media comes in.
+isomp4              MP4: AAC, H.264, AV1
+matroska            WebM: Opus, VP9
+audioparsers        by name: aacparse
+opusparse           by name: opusparse
+videoparsersbad     h264parse, vp9parse, av1parse
+
+# What decodes it. The FFmpeg of gstreamer1.0-libav would do too, and with all that Ubuntu links it to is 58 MB of the package.
+opus                Opus, every song
+faad                AAC, a song that has no Opus
+vpx                 VP9, a clip
+aom                 AV1, a clip
+openh264            H.264, a clip that has no other
+va                  the same clips, on an Intel or AMD card (no test: GitHub's machines have none)
+nvcodec             the same clips, on an NVIDIA card (no test, as above)
+
+# The sound's way out.
+audioconvert        by name
+audioresample       by name
+volume              playbin3's own
+audiofx             by name: scaletempo, the voice kept as it is at another speed
+autodetect          by name: autoaudiosink, which takes the first of the next two that there is
+pulseaudio          PulseAudio, and PipeWire by its pipewire-pulse
+alsa                a machine with neither
+interleave          by name: deinterleave, for the page's Web Audio
+gio                 by name: giostreamsrc, a sound the page decodes by Web Audio
+
+# The picture's way out.
+videoconvertscale   by name: videoconvert, videoscale, videoconvertscale
+deinterlace         playbin3's own
+opengl              by name: glupload, glcolorconvert, gldownload (no test: the tests draw with no graphics card)
+debugutilsbad       by name: fakevideosink, where an <audio> has a picture
