@@ -125,6 +125,9 @@ Com o vídeo conhecido, o texto do YouTube Music também não pode dizer outra c
 - **Até a letra**, simulado com 0,26 s por pergunta ao LRCLIB e ao YouTube Music e 0,85 s por pergunta ao NetEase (a conexão por
   abrir), 262 faixas com letra: mediana de 1804 ms antes e de 576 a 789 ms depois, em três rodadas; em menos de 1 s, 29
   antes e de 153 a 158 depois. `textMs` é quando o texto aparece, `elapsedMs` quando a busca acaba.
+- **A busca do LRCLIB** traz os outros textos, em geral 300 a 400 ms depois da letra. Sem ela não se sabe se o texto é um só, e a letra
+  espera o NetEase: por isso é esperada por até 1 s (`OTHER_WAIT`), e não mais 0,5. Com a busca chegando 590 ms depois, a mediana
+  simulada é de 1720 ms com o limite de 0,5 s e 1084 com o de 1 s.
 - **A troca na tela**: 36 faixas mostram o texto antes dos tempos, e em 4 delas o do NetEase toma o lugar (239, 326, 465 e 466). Lidas: as
   mesmas palavras, com outras quebras de linha e grafias ("because" e "cause"). Um texto com mais de uma palavra diferente em cada
   cinco não entra (`UNSEEN`). Nessas 4 a sincronia recomeça com o texto novo.
