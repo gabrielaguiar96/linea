@@ -8,7 +8,7 @@ use super::guards::{artist_verdict, evidence, is_another_artists, Verdict};
 use super::lrclib::likeliest_name;
 use super::provider::ProviderHit;
 use super::{parse_lrc_lines, LyricDocument, LyricLine, LyricsTrackRequest};
-use crate::http::{read_json, ReadError};
+use crate::http::{client_builder, read_json, ReadError};
 use crate::text::{names_overlap, words};
 use crate::track_normalization::{clean_youtube_title, same_title, song_of, split_brackets, strip_all_parenthetical, without_recording};
 use crate::types::strip_parenthetical_feature;
@@ -17,7 +17,7 @@ static NETEASE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub(super) fn netease_client() -> &'static reqwest::Client {
     NETEASE_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        client_builder()
             .timeout(Duration::from_secs(10))
             .build()
             .expect("reqwest client builder should not fail")

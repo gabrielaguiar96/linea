@@ -1,0 +1,5 @@
+disallowed-methods = [
+  { path = "reqwest::Client::new", reason = "reads the system's certificates again: linea_core::http::client_builder" },
+  { path = "reqwest::Client::builder", reason = "reads the system's certificates again: linea_core::http::client_builder" },
+  { path = "reqwest::ClientBuilder::new", reason = "reads the system's certificates again: linea_core::http::client_builder" },
+]

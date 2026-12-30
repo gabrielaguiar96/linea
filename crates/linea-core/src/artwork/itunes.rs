@@ -3,7 +3,7 @@
 //! iTunes Search: the cover of a song by artist and title. A title with a video label
 //! ("(Official Video)") is searched without it; a result by another artist is discarded.
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -275,18 +275,22 @@ fn candidates_from_payload(payload: ItunesSearchResponse) -> Vec<ItunesCandidate
         .collect()
 }
 
+/// Made at the first search: the catalog itself is made while the app opens.
+fn itunes_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| crate::http::client_builder().user_agent("Linea/0.1.0").timeout(ITUNES_TIMEOUT).build().expect("the iTunes client builds"))
+}
+
 /// The iTunes catalog at `base_url` (production by default). Definitive answers (a cover, or no
 /// match) are kept for the process; a failed lookup is not, so it can be tried again.
 pub struct ItunesArtwork {
     base_url: String,
-    client: reqwest::Client,
     known: Mutex<HashMap<String, Option<String>>>,
 }
 
 impl ItunesArtwork {
     pub fn with_base_url(base_url: impl Into<String>) -> Self {
-        let client = reqwest::Client::builder().user_agent("Linea/0.1.0").timeout(ITUNES_TIMEOUT).build().unwrap_or_default();
-        Self { base_url: base_url.into(), client, known: Mutex::default() }
+        Self { base_url: base_url.into(), known: Mutex::default() }
     }
 }
 
@@ -308,8 +312,7 @@ impl ArtworkProvider for ItunesArtwork {
             return Ok(known);
         }
         let Some(term) = itunes_search_term(title, artist) else { return Ok(None) };
-        let response = self
-            .client
+        let response = itunes_client()
             .get(&self.base_url)
             .query(&[("term", term.as_str()), ("entity", "song"), ("limit", ITUNES_RESULT_LIMIT)])
             .send()
