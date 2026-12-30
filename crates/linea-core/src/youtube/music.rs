@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use super::recording::other_of;
-use super::{language_and_region, largest, length_ms, network, text_of, within, Pair, ResultKind, SearchError, SearchResult, Searcher, Segment, MAX_RESULTS, SEARCH_DEADLINE};
+use super::{client, language_and_region, largest, length_ms, network, text_of, within, Pair, ResultKind, SearchError, SearchResult, Searcher, Segment, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const YOUTUBE_MUSIC_BASE_URL: &str = "https://music.youtube.com";
 /// The WEB_REMIX client version, fixed (the one music.youtube.com sent on 2026-12-15). The capture
@@ -20,13 +20,11 @@ pub const YOUTUBE_MUSIC_CLIENT_VERSION: &str = "1.20261213.16.00";
 /// YouTube Music answers its own origin; the header is fixed, whatever the base URL.
 const ORIGIN: &str = "https://music.youtube.com";
 
-/// Cheap to clone: the clones share one connection pool.
 #[derive(Clone)]
 pub struct YouTubeMusic {
     base_url: String,
     hl: Option<String>,
     gl: Option<String>,
-    client: reqwest::Client,
     deadline: Duration,
 }
 
@@ -35,7 +33,7 @@ impl YouTubeMusic {
     /// has a region, `gl` (`language_and_region`).
     pub fn new(base_url: String, locale: Option<String>) -> Self {
         let (hl, gl) = locale.as_deref().map(language_and_region).unwrap_or_default();
-        YouTubeMusic { base_url, hl, gl, client: reqwest::Client::new(), deadline: SEARCH_DEADLINE }
+        YouTubeMusic { base_url, hl, gl, deadline: SEARCH_DEADLINE }
     }
 
     /// The test seam for the search deadline.
@@ -64,7 +62,7 @@ impl YouTubeMusic {
     /// One call to `youtubei/v1/<endpoint>`, as JSON.
     pub(crate) async fn call(&self, endpoint: &str, fields: Value) -> Result<Value, SearchError> {
         let url = format!("{}/youtubei/v1/{endpoint}?prettyPrint=false", self.base_url.trim_end_matches('/'));
-        let response = self.client.post(url).header("origin", ORIGIN).json(&self.body(fields)).send().await.map_err(network)?;
+        let response = client().post(url).header("origin", ORIGIN).json(&self.body(fields)).send().await.map_err(network)?;
         let status = response.status();
         if !status.is_success() {
             return Err(SearchError::Network(format!("status {status}")));

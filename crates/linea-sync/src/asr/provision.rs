@@ -157,7 +157,7 @@ struct Target {
 /// - a 206 that does not start at that byte: the part cannot be continued from this server, so it
 ///   is deleted and the next call starts over.
 async fn request_rest(url: &str, part: &Path, have: u64) -> Result<Option<(reqwest::Response, u64)>, AsrError> {
-    let client = reqwest::Client::builder()
+    let client = linea_core::http::client_builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
         .build()

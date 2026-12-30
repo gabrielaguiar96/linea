@@ -215,7 +215,7 @@ impl CrispServer {
     pub async fn start(bin: PathBuf, model: PathBuf) -> Result<Self, AsrError> {
         check_windows_runtime()?;
         // Local only: never through a proxy from the environment.
-        let client = reqwest::Client::builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))?;
+        let client = linea_core::http::client_builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))?;
         let room = Room::default();
         let running = launch(&bin, &model, &client, &room).await?;
         let state = State { running: Some(running), backoff: Backoff::default() };
