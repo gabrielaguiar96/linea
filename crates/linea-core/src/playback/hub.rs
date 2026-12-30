@@ -48,7 +48,7 @@ pub struct LyricsState {
     pub romanization: Option<Romanization>,
     /// `Loading`, but the track has lyrics: a source has them, and not all answered yet (`Resolver::resolve_foreseen`).
     #[serde(skip)]
-    foreseen: bool,
+    pub(super) foreseen: bool,
 }
 
 impl LyricsState {

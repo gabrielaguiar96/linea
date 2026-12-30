@@ -5,7 +5,7 @@
 //! so that who lost one knows, and asks for the whole ([`Told::whole`]), as who has just come does.
 use serde::Serialize;
 
-use super::{AppState, ArtworkState, Loudness, LyricsStatus, NowPlaying, SyncStatus};
+use super::{AppState, ArtworkState, Loudness, LyricsState, LyricsStatus, NowPlaying, SyncStatus};
 use crate::lang::romanize::Romanization;
 use crate::lyrics::ResolutionOrigin;
 use crate::player::{PlayerState, QueueItem};
@@ -70,13 +70,15 @@ struct Parts {
 
 impl Parts {
     fn of(state: AppState) -> Self {
-        let AppState { now_playing, volume, lyrics, artwork, mut player, .. } = state;
+        // Every field by its name: a new one does not build until it is said here whether the window hears of it.
+        let AppState { now_playing, position_ms: _, volume, lyrics, active_line: _, artwork, mut player, browser: _ } = state;
+        let LyricsState { status, origin, document, sync, romanization, foreseen: _ } = lyrics;
         let queue = player.as_mut().map(|player| std::mem::take(&mut player.queue)).unwrap_or_default();
         Self {
             now_playing,
             volume,
-            lyrics: LyricsNews { status: lyrics.status, origin: lyrics.origin, sync: lyrics.sync },
-            text: LyricsText { document: lyrics.document, romanization: lyrics.romanization },
+            lyrics: LyricsNews { status, origin, sync },
+            text: LyricsText { document, romanization },
             artwork,
             player,
             queue,
