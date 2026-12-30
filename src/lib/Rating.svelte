@@ -13,6 +13,7 @@
 </script>
 
 <script lang="ts">
+  import { letGo } from "./animations";
   import { type StringKey, t } from "./i18n";
   import { RATE } from "./look";
   import { TRANSPORT_METRICS } from "./transport";
@@ -34,12 +35,13 @@
     // Lit, the hand jumps to its own side; put out, it only settles.
     const tilt = id === "like" ? -12 : 12;
     const [out, back] = ["cubic-bezier(.3,.7,.4,1)", "ease-in-out"];
-    icons[id]?.animate(
+    const jump = icons[id]?.animate(
       on
         ? [{ transform: "scale(.84)", easing: out }, { transform: `scale(1.2) rotate(${tilt}deg)`, offset: 0.4, easing: back }, { transform: "scale(.97)", offset: 0.75, easing: back }, { transform: "none" }]
         : [{ transform: "scale(.86)", easing: out }, { transform: "none" }],
       { duration: on ? 420 : 200 },
     );
+    if (jump) jump.onfinish = () => letGo(jump);
   }
 </script>
 

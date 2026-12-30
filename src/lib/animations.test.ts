@@ -56,6 +56,22 @@ describe("the interface's animations", () => {
     expect(found).toBeGreaterThan(0);
   });
 
+  test("who_animates_in_script_lets_go_of_it", async () => {
+    const without: string[] = [];
+    let found = 0;
+    for (const path of new Bun.Glob("src/**/*.{svelte,ts}").scanSync({ cwd: `${import.meta.dir}/../..`, absolute: true })) {
+      if (path.endsWith(".test.ts") || path.endsWith("/lib/animations.ts")) continue;
+      const source = await Bun.file(path).text();
+      const made = source.match(/\.animate\(/g)?.length ?? 0;
+      found += made;
+      // The `letGo` of animations.ts, once for each animation it makes.
+      const ended = /import \{[^}]*\bletGo\b[^}]*\} from "[^"]*\/animations"/.test(source) ? (source.match(/\bletGo\(/g)?.length ?? 0) : 0;
+      if (ended < made) without.push(path);
+    }
+    expect(without).toEqual([]);
+    expect(found).toBeGreaterThan(0);
+  });
+
   test("nobody_takes_the_transitions_of_the_css_in_script", async () => {
     const taken: string[] = [];
     for (const path of new Bun.Glob("src/**/*.{svelte,ts}").scanSync({ cwd: `${import.meta.dir}/../..`, absolute: true }))
