@@ -2749,6 +2749,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       console.log(`MEASURE animations on the clip ${process.platform}: ${gone} of what left the page, ${holding.length} still hold it`);
       expect(gone).toBeGreaterThanOrEqual(20);
       expect(holding).toEqual([]);
+      // The search stays open from one song to the next: closed here, the next test has its lyrics.
+      await ctlOk("click", "[data-player-tab=search]");
+      expect(await until(async () => (await evaluate("String(!!document.querySelector('.caption-place'))")) === "true")).toBe(true);
     } finally {
       await evaluate("(window.__noteNoMore?.(), 'off')");
     }
