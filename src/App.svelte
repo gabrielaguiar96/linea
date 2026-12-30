@@ -387,9 +387,11 @@
     still = true;
     const mine = turn;
     inWindow(async () => {
+      const had = size;
       const now = await windowNow().catch(() => null);
       if (!still || mine !== turn) return;
-      if (now !== null && !near(size, now.size, 1)) size = now.size;
+      // One heard meanwhile is newer than this answer.
+      if (now !== null && size === had && !near(size, now.size, 1)) size = now.size;
       if (now === null || now.drag !== null) await look();
     });
   }
