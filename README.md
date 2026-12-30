@@ -49,14 +49,16 @@ From the [latest release](https://github.com/gabrielaguiar96/linea/releases/late
 |---|---|---|
 | **macOS** 15 or later, Apple Silicon | `.dmg` | Open it and drag Linea to Applications. |
 | **Windows** 10 or 11, x64 | `-setup.exe` | Run it. See below about the warning. |
-| **Ubuntu** 24.04 or later, **Debian** 13 or later, x64 | `.deb` | `sudo apt install ./Linea_*_amd64.deb` |
-| **Other Linux** with glibc 2.39 or later, x64 | `.AppImage` | `chmod +x Linea_*.AppImage`, and run it. |
+| **Ubuntu** 24.04 or later, **Debian** 13 or later, and systems made from them, such as Linux Mint 22, x64 | `.deb` | Open a terminal in the folder it was downloaded to, and type `sudo apt install ./Linea_*_amd64.deb` |
+| **Any other Linux** of mid-2024 or later (glibc 2.39), such as Fedora, Arch or openSUSE, x64 | `.AppImage` | There is nothing to install: in the file's properties, allow it to run as a program, and open it. In a terminal: `chmod +x Linea_*.AppImage`, and run it. |
 
+- **On Linux, take the `.deb` if your system is in its row**, and the AppImage if not. The `.deb` is six times smaller, since it
+  uses what your system already has; the AppImage brings with it all that it needs to play, so that it runs on any other.
 - **Windows may show "Windows protected your PC".** SmartScreen says that of new programs with no Windows code-signing
   certificate, and Linea has none. Press "More info", then "Run anyway".
 - Windows asks for the administrator only when the machine lacks Microsoft's Visual C++ runtime, which the audio sync needs.
   The "N" editions also need Microsoft's Media Feature Pack.
-- If the AppImage asks for FUSE, install your system's `libfuse2`, or run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
+- If the AppImage says it needs FUSE or `fusermount`, install your system's `fuse3`, or run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 **Updates.** Linea looks for a new version on GitHub, downloads it, and installs it when you quit from the tray; "Restart now"
 does it at once (on a desktop with no tray, it is on Linea's Home). Installed from the `.deb`, or in a folder you cannot write to, it only tells you there is one. "Check for
