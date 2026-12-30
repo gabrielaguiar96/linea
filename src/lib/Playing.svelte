@@ -13,6 +13,7 @@
   import { PagePlace } from "../player/pagePlace.svelte";
   import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead, shownText } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
+  import { letGoOnLeaving } from "./animations";
   import { artworkFor } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
   import { HEIGHT_DOCK } from "./design";
@@ -589,7 +590,7 @@
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
+        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} {@attach letGoOnLeaving} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}

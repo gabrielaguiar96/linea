@@ -6,6 +6,7 @@
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
+  import { letGoOnLeaving } from "./lib/animations";
   import AttachedStrip from "./lib/AttachedStrip.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
@@ -1215,7 +1216,7 @@
     />
   {:else if isPlaying(surface)}
     <!-- The demonstration goes as Home comes under it. -->
-    <div class="song" class:song--leaves={demoLeaves} inert={covered} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }}>
+    <div class="song" class:song--leaves={demoLeaves} inert={covered} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }} {@attach letGoOnLeaving}>
     <Playing
       bind:this={screen}
       {surface}

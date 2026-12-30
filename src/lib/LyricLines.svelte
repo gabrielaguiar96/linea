@@ -11,6 +11,7 @@
   import { tick, untrack } from "svelte";
   import { lineRole } from "./design";
   import { t } from "./i18n";
+  import { letGo } from "./animations";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type Fade, LINE_STEP, NO_STAGE, type Stage, type Straight, fadeAlong, straight } from "./lineStep";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
@@ -434,7 +435,7 @@
     stopSlide();
     stepping = false;
     // WebKit lets a transition under way run to its end though nothing asks for it any more (measured).
-    for (const one of scroller?.getAnimations({ subtree: true }) ?? []) if (one instanceof CSSTransition) one.cancel();
+    for (const one of scroller?.getAnimations({ subtree: true }) ?? []) if (one instanceof CSSTransition) letGo(one);
   }
 
   function stopSlide() {
@@ -442,7 +443,7 @@
     const { slide, frame } = step;
     step = null;
     cancelAnimationFrame(frame);
-    slide.cancel();
+    letGo(slide);
   }
 
   /** The person's own scroll: it goes on from where the list is drawn. */
