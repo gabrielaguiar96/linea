@@ -868,7 +868,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const was = await rating();
     if (was !== "none") expect((await rate("lineasong02", was === "liked" ? "like" : "dislike")).code).toBe(0);
     await ctlOk("player", "add", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
-    await until("heard at 40, with no rating", async () => (await rating()) === "none" && (await pageVolume()) === 40);
+    // The file is written by a thread of its own, at the disk's pace.
+    await until("heard at 40, and kept, with no rating", async () => (await rating()) === "none" && (await pageVolume()) === 40 && kept() === 40);
     await until("the two hands", async () => (await hands()).length === 2);
     await ctlOk("action", "seek", "1000"); // it is 20 s long
     expect((await state()).nowPlaying?.videoId).toBe("lineasong02");

@@ -308,7 +308,8 @@
   let clock = $state(0);
   /** Where the current line's top rests in the lyrics as laid out: what is kept in its place on the way. */
   let lineIn = $state(0);
-  /** How far under its place the list still is on the way, as it slides to a new line (`slides`). */
+  /** How far under that the current line is drawn in the lyrics on the way: another one began, which the list slides to, and
+   *  which rests elsewhere if it wraps in more rows or fewer (`slides`). */
   let slide = $state(0);
   /** What the form left shows of the lyrics above and below what the next one does (`LyricLines`' `above`, `below`). */
   let beyond = $state.raw({ above: 0, below: 0 });
@@ -343,7 +344,8 @@
   export function depart() {
     const now = performance.now();
     const top = listShown ? (lyricLines?.lineTop() ?? 0) : 0;
-    const lineY = !listShown ? at.lineY : at.lyricsY + drawn.y + top * drawn.scale;
+    const slid = listShown ? (lyricLines?.slid() ?? 0) : 0;
+    const lineY = !listShown ? at.lineY : flight === null ? at.lyricsY + top : at.lineY + slides - slid * drawn.scale * listAlpha(at.bar);
     const speed = flight === null ? {} : speeds(flight, to, clock);
     // From the bar the lyrics come out of nothing, melted as where they go.
     const melts = !listShown || lyricLines === null ? {} : flight === null ? lyricLines.ends() : ends;
@@ -357,7 +359,7 @@
     // The lines as rows from here on, each on its own way: the next form's own alignment is never drawn on it.
     if (listShown) cutRows();
     lineIn = top;
-    slide = listShown ? (lyricLines?.slid() ?? 0) : 0;
+    slide = slid;
   }
   /** The first row of each line near the current one: the bar's line is over the current one's as they turn into each other. */
   let firstRows = $state.raw<ReadonlyMap<string, FirstRow>>(new Map());
@@ -420,7 +422,7 @@
       const passed = Math.min(LATE_FRAME_MS, now - last);
       clock += passed;
       last = now;
-      slide = lyricLines?.slideOn(passed) ?? 0;
+      slide = lyricLines ? lyricLines.slideOn(passed) + lyricLines.lineTop() - lineIn : 0;
       const over = landed(flight, clock);
       if (goes) {
         const share = over ? 1 : 1 - away(flight, clock);
@@ -488,9 +490,9 @@
     onSeek?.(lyricSeekFraction(line.timestampMs, durationMs, offsetMs));
   }
 
-  /** How far from its place the current line is drawn on the way: as far as the list slides, and the less of the list there is
-   *  the less, since the bar's line rests in its place. The list and the bar's line both go by it: each by its own, a line
-   *  that began on the way to the bar was seen twice, up to 50 px apart. */
+  /** How far from its place the current line is drawn on the way: as far as it is in the list (`slide`), and the less of the
+   *  list there is the less, since the bar's line rests in its place. The list and the bar's line both go by it: each by its
+   *  own, a line that began on the way to the bar was seen twice, up to 50 px apart. */
   const slides = $derived(flight === null ? 0 : slide * drawn.scale * listAlpha(at.bar));
   /** Where the bar's line is: on the way, over the current one, and it starts where that one's first row does, in the middle
    *  in one column. */

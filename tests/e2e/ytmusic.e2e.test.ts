@@ -36,6 +36,9 @@ const test = partedTest();
 /** One line wide, the next one not. */
 const LONG_SONG = lineaE2ELyrics("Linea long song", 120, "Linea Long");
 LONG_SONG.lrc = LONG_SONG.lrc.replace(/linea long song (line \d*[02468])$/gm, "$1");
+/** One line in two rows, the next one in one. */
+const WRAPPED_SONG = lineaE2ELyrics("Linea wrapped song", 120);
+WRAPPED_SONG.lrc = WRAPPED_SONG.lrc.replace(/linea wrapped song (line \d*[02468])$/gm, "$1").replace(/(linea wrapped song line \d+)$/gm, "$1 has more words than a row holds");
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -224,7 +227,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
     if (!innertubeUrl || !ytmusicUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_YTMUSIC_URL must name the local fakes (AGENTS.md)");
     const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one", "Linea player long", "Linea long ad"];
-    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG, LONG_SONG, lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long"), [1, 2, 3].map((n) => lineaE2ELyrics(`Linea many lines ${n}`, 960))));
+    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG, LONG_SONG, WRAPPED_SONG, lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long"), [1, 2, 3].map((n) => lineaE2ELyrics(`Linea many lines ${n}`, 960))));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
     // Every test of the forms goes with the motion whole, whatever the machine asks for; less of it is a test's own.
@@ -713,7 +716,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         const step = () => { if (!window.__recording) return;
           if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), everyMs - 450); }
           const [list, bar] = [document.querySelector("[data-line][data-active=true] > .row"), document.querySelector(".bar-line")];
-          if (document.querySelector("[data-form-moving]") && list && bar && Number(getComputedStyle(bar).opacity) > 0.05 && Number(getComputedStyle(document.querySelector(".lyrics")).opacity) > 0.05 && list.textContent.trim() === bar.textContent.trim()) both.push({ line: line(), at: [...at(list), ...at(bar)] });
+          if (document.querySelector("[data-form-moving]") && list && bar && Number(getComputedStyle(bar).opacity) > 0.05 && Number(getComputedStyle(document.querySelector(".lyrics")).opacity) > 0.05) {
+            // The right ends are the same only with the whole line in one row.
+            const [row, all] = [list.textContent.trim(), bar.textContent.trim()];
+            if (row !== "" && all.startsWith(row)) both.push({ line: line(), at: [...at(list), ...at(bar)].with(4, row === all ? at(bar)[1] : at(list)[1]) });
+          }
           // Asked for after the way's own step has asked for its: this one reads what that one leaves to be drawn.
           setTimeout(() => requestAnimationFrame(step)); };
         requestAnimationFrame(step); return "on"; })()`);
@@ -725,8 +732,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(most).toBeLessThan(2);
       return new Set(both.map(({ line }) => line)).size;
     };
-    for (const [form, to] of [["oneColumn", "column"], ["twoColumns", "wide"]] as const) {
-      await ctlOk("click", `[data-action=${form}]`);
+    for (const [form, to, wrapped] of [["oneColumn", "column"], ["twoColumns", "wide"], ["twoColumns", "wide", true], ["oneColumn", "column", true]] as const) {
+      // In more rows or fewer than the one before, a line rests elsewhere in the list.
+      if (wrapped) {
+        await reset();
+        await elsewhere("Linea wrapped song", 120);
+      }
+      if ((await surface()) !== to) await ctlOk("click", `[data-action=${form}]`);
       expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
       // A slow machine may begin the way after the other line did: there and back again, until each has had two.
       let [there, back] = [0, 0];
