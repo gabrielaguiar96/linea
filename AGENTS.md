@@ -458,6 +458,21 @@ person wrote for the video, only correct their timing.
 - **The `.dmg`'s window** is `scripts/release/dmg/`: `background.html` drawn by `draw.sh`, and written into the image by
   `make-dmg.sh`, with no Finder.
 
+## What the window is told, and when the players are read
+
+- **The window hears only what changed, and nothing while nothing does** (`Told`, `crates/linea-core/src/playback/told.rs`): the ticker still
+  looks 4 times a second, and `linea://state` has the parts of the state that are not as they were last told. A new field of
+  `AppState` that the window needs goes in one of its parts. The control CLI's `state` is the whole state, as ever.
+- **The clock is an anchor**: where the song was, when, and how fast it goes. It is told again only when a reading is more than 30 ms from
+  what the last one says (`DRIFT_MS`): a pause, a jump, another speed, a computer that slept.
+- **Every message has the next number** (`src/lib/stateFeed.ts`): a page that has just come, lost one or is on the screen again asks for the
+  whole (`state_now`). So nothing in the page may count on a message coming by itself: what waits for a player to do as
+  it was asked looks again by a timer of its own.
+- **A player is read as the system tells of a change** (`crates/linea-media/src/wake.rs`), and at a pace of its own only for what the system does not
+  tell, by one function of each system, only while the window is on the screen: on Linux the position of what plays (250 ms); on
+  Windows the event that a manager may miss (2 s, `RENEW_MS`); on the Mac the volume of Spotify and Apple Music, which no notice tells
+  (1 s, 5 s while paused). Windows' mixer tells of its own.
+
 ## What is kept on the disk
 
 - **What the person chose or left** (the settings, the queue, what goes under the lyrics, the extension's preference) is in the

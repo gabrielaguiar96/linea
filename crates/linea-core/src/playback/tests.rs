@@ -1,6 +1,7 @@
 mod ahead;
 mod news;
 mod romanization;
+mod told;
 
 use super::hub::ARTIST_WAIT;
 use super::*;

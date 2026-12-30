@@ -16,7 +16,7 @@
   import Playing from "./lib/Playing.svelte";
   import { activeLineId, steadyLineId } from "./lib/activeLine";
   import { artworkFor } from "./lib/artwork";
-  import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
+  import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid, STATE_TICK_MS } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
   import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type Turning, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./lib/forms";
@@ -30,6 +30,7 @@
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
   import { applyState, type Clock, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState, type WireVolume } from "./lib/state";
+  import { StateFeed, type StateNews } from "./lib/stateFeed";
   import { createTicker } from "./lib/ticker";
   import {
     compactFor,
@@ -93,21 +94,31 @@
   let settingsLoaded = $state(false);
   /** The window is on screen, with its first screen at its size: only `openFirst` sizes it before that. */
   let opened = $state(false);
+  /** What Rust tells of the state, put together. */
+  const feed = new StateFeed(
+    () => invoke<StateNews | null>("state_now"),
+    (state) => {
+      // Before the first one worth deciding from (`first_state`, `settingsLoaded`), "no track" may only mean that it is
+      // not known yet.
+      if (opened) onState(state);
+      else if (settingsLoaded) held = state;
+    },
+  );
   /** The last state that came while it opens: `openFirst` takes it when it can still size the window for it. */
   let held: WireState | null = null;
   /** Nobody can see the window. */
   let hidden = $state(document.hidden);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
-  /** After play/pause, show the asked state until the player reports it: the state arrives at 4 Hz,
+  /** After play/pause, show the asked state until the player reports it: the state has it a moment later,
    *  and a second click before it would otherwise send the same action again. */
   let playHold = $state<Hold<boolean> | null>(null);
   let seekShownAt = $state<{ positionMs: number; atMs: number } | null>(null);
 
   const hasTrack = $derived(fixture ? (fixture.hasTrack ?? true) : view.title !== null);
   const lyrics = $derived(fixture ? { phase: fixture.lyricsPhase ?? "found", cause: fixture.noLyricsCause ?? "track" } : lyricsPhaseFor(view.status));
-  // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
-  // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
+  // Strings, so they only notify when they change: `lyrics` is a new object at every state, and an effect keyed on it
+  // would restart before its debounce ever fired.
   const lyricsPhase = $derived(lyrics.phase);
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const RIG_PLAYER: WirePlayer = { queue: [], current: null, status: { status: "idle" }, shown: true, visible: true, frameReady: true, session: 0, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false };
@@ -961,7 +972,7 @@
       const [saved, first] = await Promise.all([
         // Unreadable, they are the defaults (unlocked).
         invoke<Settings>("get_settings").catch(() => settings),
-        invoke<WireState>("first_state").catch(() => null),
+        invoke<StateNews | null>("first_state").then((news) => news && feed.all(news)).catch(() => null),
       ]);
       // The size as the window has it: a page never shown may have none.
       const now = await windowNow();
@@ -1103,8 +1114,8 @@
 
   function onState(next: WireState) {
     const before = trackKey(heard);
-    // Open with nothing in it is away too: the state comes 4 times a second, and a player that closes, opens and plays
-    // between two of them is never seen closed.
+    // Open with nothing in it is away too: Rust looks 4 times a second, and a player that closes, opens and plays
+    // between two of its looks is never seen closed.
     const [silent, away] = [!began, !heard.player?.shown || heard.player.current === null];
     heard = applyState(heard, next);
     loud.hears(next.volume ?? null, next.nowPlaying?.source ?? null);
@@ -1120,6 +1131,11 @@
       clearHolds();
       forgetReading();
     }
+    settleAsked();
+  }
+
+  /** What the person asked for and the players do not say yet: over once they do, or after a few looks at what they say. */
+  function settleAsked() {
     if (turning !== null) turning = stillTurning(turning, { item: playerItem, current: player?.current ?? null, hasTrack });
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(heard)).hold;
     if (seekHold !== null) {
@@ -1130,6 +1146,13 @@
       if (apply) seekShownAt = null;
     }
   }
+  const awaited = $derived(playHold !== null || seekHold !== null || (turning?.mayPass ?? 0) > 0);
+  // The state says nothing while nothing changes, as when a player does not do what it was asked: it is looked at again.
+  $effect(() => {
+    if (!awaited) return;
+    const again = setInterval(settleAsked, STATE_TICK_MS);
+    return () => clearInterval(again);
+  });
 
   // The playhead's frame loop: only while visible and playing. Hidden or paused, nothing moves;
   // back, it is on the right spot at once (`onVisibility`).
@@ -1145,12 +1168,9 @@
       // Nothing sizes the window, nor saves over the settings, before this.
       inWindow(openFirst);
     }
-    const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => {
-          // Before the first one worth deciding from (`first_state`, `settingsLoaded`), "no track" may only mean that it is
-          // not known yet.
-          if (opened) onState(event.payload);
-          else if (settingsLoaded) held = event.payload;
-        });
+    const stop = fixture ? Promise.resolve(() => {}) : listen<StateNews>("linea://state", (event) => feed.news(event.payload));
+    // What was told before anyone listened.
+    if (!fixture) void stop.then(() => feed.ask());
     const onResize = () => {
       if (!still || attached) return; // the window's, on the way or on the video: not a size of anyone's
       const has = { width: window.innerWidth, height: window.innerHeight };
@@ -1170,6 +1190,7 @@
       if (hidden && !document.hidden) {
         now = Date.now();
         flushSync();
+        if (!fixture) void feed.ask();
       }
       hidden = document.hidden;
     };
