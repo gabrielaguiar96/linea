@@ -255,6 +255,7 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
     expect(lrclibUrl).toBeTruthy();
     // A video (and a title) of its own: neither its words nor its lyrics are in the cache yet, so the
     // lyrics come without timing and the whole sync runs cold.
+    // A song and not a clip, whose lyrics are the list: the pill has its band over it.
     const VIDEO = "lineasyncpl";
     const PLAIN = songOf(VIDEO);
     const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...PLAIN, lrc: LRC, plain: true });

@@ -640,6 +640,16 @@ describe("one after the other", () => {
     const again = run(...waits, [{}, of("P", CUED), 1_000], [{}, of("P", CUED), 250], [{ again: { loadId: 1 } }, of("P", CUED), 0], ...plays);
     expect([again.song.play, again.asks]).toEqual([false, ["load", "load", "pause", "pause"]]);
   });
+  // The player's own seek plays a song that only waits. It is put to wait at the new place, and there it is played from.
+  test("a_seek_in_a_song_that_waits_does_not_play_it", () => {
+    const waits: Step[] = [[load(false), of("X", PLAYING), 0], [{ state: CUED }, of("A", CUED), 250]];
+    for (const state of [CUED, UNSTARTED]) {
+      const sought = run(...waits, [{ seek: { atS: 9 } }, of("A", state), 1_000]);
+      expect([sought.asks, sought.song.play, sought.last.song.timeS]).toEqual([["load", "load"], false, 9]);
+    }
+    const there = run(...waits, [{ seek: { atS: 9 } }, of("A", CUED), 1_000], [{ state: CUED }, of("A", CUED), 250], [{ play: {} }, of("A", CUED), 1_000]);
+    expect([there.song.play, there.song.atS, there.asks.at(-1)]).toEqual([true, 9, "play"]);
+  });
   test("an_ad_by_the_songs_id_is_the_songs_with_no_answer_yet", () => {
     const { asks, last } = run(...start, [{}, { ...ad({}, "A", null), opening: true }, 1_000]);
     expect([asks, last.song.ad]).toEqual([["load"], true]);

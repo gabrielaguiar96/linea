@@ -1006,6 +1006,17 @@ fn a_seek_while_cued_is_saved() {
 }
 
 #[test]
+fn a_seek_while_cued_shows_at_once() {
+    let rig = Rig::new(Queue { current: Some(0), ..queue_of(&["a"]) });
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    rig.player.report(report("a", ReportedState::Cued, 0, T));
+    assert!(rig.player.act(PlaybackAction::Seek(34_500), T + 100));
+    let np = rig.player.current().unwrap();
+    assert_eq!((np.playing, np.position_ms), (false, 34_500));
+}
+
+#[test]
 fn next_while_closed_keeps_a_paused_clock() {
     let rig = playing(&["a", "b"], 0);
     rig.player.leave();

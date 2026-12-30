@@ -413,7 +413,7 @@ impl Inner {
                     self.sought = Some((position_ms, fx.now));
                     self.restored_at_ms = None; // after a seek, a 0 is where the video is
                     self.leave_the_end(fx.now);
-                    if self.last.as_ref().is_some_and(|last| last.state == ReportedState::Paused) {
+                    if self.last.as_ref().is_some_and(|last| matches!(last.state, ReportedState::Paused | ReportedState::Cued)) {
                         self.stay_at(position_ms, fx); // it may be long until the player says it
                     }
                 }

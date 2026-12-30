@@ -165,7 +165,9 @@ const COMMANDS = {
   seek: (song, { atS }, now) => {
     if (song.ad) return [song, []]; // an ad is never skipped
     if (song.phase === "failed") return [{ ...song, atS }, []]; // only a play, or a load, tries it again
-    return song.phase === "on" ? [{ ...song, atS }, [["seek", atS]]] : askFor({ ...song, atS }, now);
+    // The player's own seek plays a song that only waits there: it is put to wait at the new place.
+    const waits = !song.play && isIdle(song.state);
+    return song.phase === "on" && !waits ? [{ ...song, atS }, [["seek", atS]]] : askFor({ ...song, atS }, now);
   },
   stop: () => [null, [["stop"]]],
 };
