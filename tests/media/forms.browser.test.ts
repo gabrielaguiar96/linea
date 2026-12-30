@@ -17,7 +17,7 @@ const SHOTS = process.env.LINEA_FORMS_SHOTS;
 const FRAME_MS = 1000 / 60;
 setDefaultTimeout(120_000);
 
-const FORMS = { column: [600, 600], wide: [960, 600], youtube: [960, 530], bar: [600, 80] } as const;
+const FORMS = { column: [600, 600], wide: [960, 600], clipColumn: [600, 741], youtube: [960, 530], bar: [600, 80] } as const;
 type Form = keyof typeof FORMS;
 
 /** The page's clock is the test's: `__step(ms)` is one frame, for the code's frames and for the CSS's transitions. */
@@ -40,6 +40,8 @@ const CLOCK = `(() => {
       if (animation.__at >= animation.effect.getComputedTiming().endTime) animation.finish(); else animation.currentTime = animation.__at;
     }
     await window.__painted();
+    // One that began as this frame was laid out (a ResizeObserver) ran by the browser's own clock since.
+    for (const animation of document.getAnimations()) if (animation.__at === undefined) { animation.pause(); animation.currentTime = animation.__at = 0; }
     return window.__read();
   };
   const seen = (el) => { let all = 1; for (let e = el; e instanceof Element; e = e.parentElement) all *= Number(getComputedStyle(e).opacity); return getComputedStyle(el).visibility === "hidden" ? 0 : all; };
@@ -154,6 +156,14 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
     ["column", "bar", { after: 12, then: "wide" }],
     ["wide", "column", { after: 12, then: "wide" }],
     ["wide", "column"],
+    // The clip in one column: from its cover and back, from two columns and back, and from the bar.
+    ["column", "clipColumn"],
+    ["clipColumn", "youtube"],
+    ["youtube", "clipColumn"],
+    ["clipColumn", "bar"],
+    ["bar", "clipColumn"],
+    ["clipColumn", "column", { after: 12, then: "clipColumn" }],
+    ["clipColumn", "column"],
   ];
 
   test.concurrent.each(["playing-words", "playing-instrumental", "playing-aux"])("%s", async (fixture) => {

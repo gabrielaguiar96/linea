@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { CLIP_COLUMN } from "../../src/player/columnClip";
 import {
   emptyBandFailures,
   type Box,
@@ -620,6 +621,25 @@ describe("nenhuma faixa vazia grande", () => {
     // A video off the bar, and a panel that ends before the window does.
     expect(emptyBandFailures({ ...whole, top: { ...whole.top, y: 60, height: 419 } }, 15)).toEqual(["empty band: the video starts at 60 (want the bar's foot, 48)"]);
     expect(emptyBandFailures({ ...whole, panel: { ...whole.panel, height: 100 } }, 15)).toEqual(["empty band: the panel ends at 651 (want the window's foot, 697)"]);
+  });
+
+  test("in_one_column_nothing_is_empty_between_the_video_the_lyrics_and_the_title", () => {
+    const column = {
+      ...hugging,
+      layout: "column" as const,
+      width: 600,
+      height: 741,
+      top: { x: 20, y: 48, width: 560, height: 315 },
+      foot: { x: 0, y: 606, width: 600, height: 135 },
+      panel: { x: 0, y: 363, width: 600, height: 243 },
+      scroller: null,
+      pill: null,
+    };
+    expect(emptyBandFailures(column, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, panel: { ...column.panel, height: column.panel.height - CLIP_COLUMN.end } }, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, panel: { ...column.panel, height: column.panel.height - 30 } }, 15)).toEqual(["empty band: 30 px between the lyrics and the block (at most 12)"]);
+    expect(emptyBandFailures({ ...column, height: 800 }, 15)).toEqual(["empty band: 59 px between the block and the window's foot (want 0)"]);
+    expect(emptyBandFailures({ ...column, top: { x: 60, y: 48, width: 480, height: 270 } }, 15)).toEqual(["empty band: 60 px at the video's left (at most 20)", "empty band: 60 px at the video's right (at most 20)", "empty band: 45 px between the video and the lyrics (want 0)"]);
   });
 
   test("beside_the_video_its_sides_are_the_drawn_margin_too", () => {

@@ -1,5 +1,5 @@
-//! What the owner chose for the window, kept across launches: the bar locked or not, the form it expands to, what two
-//! columns show of Linea's player, and each form's size (`src/lib/forms.ts`).
+//! What the owner chose for the window, kept across launches: the bar locked or not, the form it expands to, what the tall
+//! forms show of Linea's player, and each form's size (`src/lib/forms.ts`).
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppContext;
 
-/// What two columns show of Linea's player: the song's cover or its clip.
+/// What the tall forms show of Linea's player: the song's cover or its clip.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PlayerView {
@@ -31,6 +31,8 @@ pub struct Settings {
     pub last_wide_size: Option<[u32; 2]>,
     /// Two columns with the clip.
     pub last_player_size: Option<[u32; 2]>,
+    /// One column with it.
+    pub last_column_clip_size: Option<[u32; 2]>,
     /// The first opening was seen (`src/onboarding/`).
     pub onboarded: bool,
     /// New versions are looked for. The tray's, never the page's ([`set_settings`]).
@@ -39,7 +41,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { dock_locked: false, two_columns: false, player_view: PlayerView::default(), last_column_size: None, last_wide_size: None, last_player_size: None, onboarded: false, check_updates: true }
+        Self { dock_locked: false, two_columns: false, player_view: PlayerView::default(), last_column_size: None, last_wide_size: None, last_player_size: None, last_column_clip_size: None, onboarded: false, check_updates: true }
     }
 }
 
@@ -146,7 +148,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("settings.json");
         assert_eq!(next(&path), Settings::default(), "no file yet: defaults");
-        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]), onboarded: true, check_updates: false };
+        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]), last_column_clip_size: Some([600, 741]), onboarded: true, check_updates: false };
         let store = SettingsStore::open(path.clone());
         store.change(|now| *now = settings.clone());
         assert_eq!(*store.now(), settings, "at once");
@@ -202,6 +204,6 @@ mod tests {
         let parsed: Settings = serde_json::from_str(r#"{"dockLocked":true,"lastTallSize":[820,560]}"#).unwrap();
         assert_eq!(parsed, Settings { dock_locked: true, ..Settings::default() }, "a file of before the forms");
         let wire = serde_json::to_string(&parsed).unwrap();
-        assert!(wire.contains("lastColumnSize") && wire.contains(r#""playerView":"music""#), "{wire}");
+        assert!(wire.contains("lastColumnSize") && wire.contains("lastColumnClipSize") && wire.contains(r#""playerView":"music""#), "{wire}");
     }
 }

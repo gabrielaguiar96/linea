@@ -22,7 +22,7 @@ import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
 import { startYtmusicFake } from "../media/ytmusic-fake";
 import { SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
 import { preferMotion } from "./line-step";
-import { cornerAt, insets, placedOnScreen } from "./screen-place";
+import { clipColumnSize, cornerAt, insets, placedOnScreen } from "./screen-place";
 
 const chosen = process.env.LINEA_E2E === "1" && process.env.LINEA_E2E_OPENING === "1";
 /** Away from the runner's own app, and one for each app: a port just let go may not be taken again at once. */
@@ -301,7 +301,7 @@ describe.skipIf(!chosen)("the opening", () => {
     // What is in no other Home plays as ever; and by the house, the new one.
     expect((await app.ctl("click", "[data-home] [aria-label*='Kept, two']")).code).toBe(0);
     expect(await until(async () => ((await app.ctl("state")).output as { nowPlaying: { videoId?: string } | null } | null)?.nowPlaying?.videoId === "lineasyncfx")).toBe(true);
-    expect(await until(async () => (await surface(app)) === "column")).toBe(true);
+    expect(await until(async () => (await surface(app)) === "clipColumn")).toBe(true); // it is a clip
     expect((await app.ctl("click", "[data-action=home]")).code).toBe(0);
     expect(await until(async () => (await surface(app)) === "home" && (await titlesOf(app))[0] === "Vídeos em alta")).toBe(true);
     expect(await titlesOf(app)).not.toContain("Kept");
@@ -641,6 +641,26 @@ describe.skipIf(!chosen)("the opening", () => {
     for (const words of Object.values(STRINGS)) expect(first.text).not.toContain(words.nothingPlaying);
     expect(await surface(app)).toBe("youtube");
   }, 2 * HANG);
+
+  test("one_column_with_the_clip_opens_at_the_size_it_was_left_with", async () => {
+    const { title, artist, durationMs } = THE_CURE;
+    const item = { videoId: "lineaplay01", title, channel: artist, durationMs, from: "innertube", artists: [artist] };
+    // The size is the screen's to hold, so an app of its own says how big that is.
+    const looked = start();
+    expect(await looked.answers()).toBe(true);
+    const evaluate = async (expression: string) => ((await looked.ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
+    const [first, left] = [await clipColumnSize(evaluate), await clipColumnSize(evaluate, { width: 520, height: 600 })];
+    for (const [name, saved, size] of [
+      ["never dragged", {}, first],
+      ["as it was left", { lastColumnClipSize: [left.width, left.height], lastColumnSize: [420, 640] }, left],
+    ] as const) {
+      const app = start({ queue: { items: [item], current: 0, positionMs: 15_000 }, settings: { playerView: "video", ...saved } });
+      expect(await app.answers()).toBe(true);
+      expect((await app.ctl("player", "open")).code).toBe(0);
+      await opensAt(app, `one column with the clip, ${name}`, size);
+      expect(await surface(app)).toBe("clipColumn");
+    }
+  }, 3 * HANG);
 
   test("linea_s_player_opened_the_first_time_is_all_of_the_first_opening", async () => {
     const { title, artist, durationMs } = THE_CURE;

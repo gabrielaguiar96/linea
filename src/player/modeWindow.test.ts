@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { FIRST_SETTINGS, sizeOf } from "../lib/forms";
 import { playerSizeToKeep } from "../lib/surface";
+import { fitColumnClip } from "./columnClip";
 import { type Size, fitPlayer, near } from "./fit";
 import { besideHeight, playerMinSize } from "./layout";
 import { type WindowNow, looked, placeOf } from "./modeWindow";
@@ -139,6 +140,14 @@ function linea({ at = COLUMN, locked = false, remembered = null as [number, numb
   };
   return rig;
 }
+
+test("a_drag_of_the_clip_from_one_form_to_the_other_is_fitted_in_the_one_it_ends_in", () => {
+  const dragged = (from: Size, to: Size) => looked("mode", read(to, { drag: { from, over: true } }));
+  expect(dragged(OPEN, size(560, 530))).toEqual({ fit: fitColumnClip(size(560, 530), ROOM) });
+  expect(dragged(size(600, 741), size(1000, 741))).toEqual({ fit: size(1000, besideHeight(1000)) });
+  expect(dragged(size(600, 741), size(400, 741))).toEqual({ fit: size(480, 741) });
+  expect(dragged(size(600, 741), size(600, 800))).toEqual({ fit: null });
+});
 
 describe("one step after another", () => {
   test("a_drag_is_fitted_once_after_the_release_and_that_size_is_remembered", () => {

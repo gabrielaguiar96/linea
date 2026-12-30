@@ -20,8 +20,9 @@
   import { artworkFor } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
+  import { WIDTH_TWO_COLUMN_MIN } from "./lib/design";
   import { fixtureFor } from "./lib/fixtures";
-  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type Turning, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./lib/forms";
+  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type Picture, type TallForm, type Turning, type WindowSettings, formOf, kept, press, recordingOf, sizeOf, stillTurning, turnTo } from "./lib/forms";
   import { IDLE } from "./lib/look";
   import { locale, t } from "./lib/i18n";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
@@ -159,10 +160,12 @@
   let turning = $state.raw<Turning | null>(null);
   /** The recording that plays, or is to; `null` for another player's track. */
   const recording = $derived(playerItem === null ? null : turning?.ids.includes(playerItem.videoId) ? turning.view : recordingOf(playerItem, player?.clip));
-  /** What two columns show of this track. */
-  const two = $derived<TwoColumns>(recording === "video" ? "clip" : "cover");
-  /** What they show now: `two`, once its turn comes (`settleTwo`). */
-  let twoShown = $state<TwoColumns>("cover");
+  /** What the tall forms show of this track. */
+  const picture = $derived<Picture>(recording === "video" ? "clip" : "cover");
+  /** What they show now: `picture`, once its turn comes (`settlePicture`). */
+  let pictureShown = $state<Picture>("cover");
+  /** The window is the mini-player, until it has another form's size. */
+  let mini = $state(false);
   /** The way Home, in the top bar; in the rig, only over the Home itself and where it is asked for. */
   const onHome = !fixture || fixture.surface === "home" || fixture.withHome ? goHome : undefined;
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
@@ -182,14 +185,14 @@
     attached
       ? "attached"
       : fixture?.youtube
-      ? "youtube"
+      ? size.width < WIDTH_TWO_COLUMN_MIN ? "clipColumn" : "youtube"
       : fixture?.surface === "idle"
       ? "idle"
       : fixture?.surface === "dock"
       ? "bar"
       : fixture?.surface === "twoColumn"
         ? "wide"
-        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, clip: twoShown === "clip", home: atHome }),
+        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, clip: pictureShown === "clip", mini, home: atHome }),
   );
 
   /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
@@ -416,12 +419,12 @@
     stretched = way.size;
     if (screen !== from) {
       // What it showed is gone meanwhile (the track ended).
-      size = to;
+      [size, mini] = [to, false];
       mutate();
       return landOn(to, mine);
     }
     from.depart();
-    size = to;
+    [size, mini] = [to, false];
     mutate();
     flushSync();
     if (screen !== from) return landOn(to, mine);
@@ -432,7 +435,7 @@
     const mine = ++turn;
     still = false;
     screen?.rest();
-    size = to;
+    [size, mini] = [to, false];
     mutate();
     return landOn(to, mine, true);
   }
@@ -467,6 +470,8 @@
   /** The form of the window at `size`: the one the person had, under a mini-player or Home. */
   const formAt = (size: Size): Form => homeFrom?.form ?? compactForm ?? formOf(size, settings.dockLocked);
 
+  /** The recordings asked for, in the order they were pressed. */
+  let recorded: Promise<unknown> = Promise.resolve();
   /** A form's button, which never touches the player, or the other recording of the song (`press`'s table): that one plays
    *  from the same point, now and first in the next songs. */
   function pressed(button: FormButton) {
@@ -476,10 +481,13 @@
     if (button === "music" || button === "video") {
       const asked = playerItem && (turning = turnTo(playerItem, button, turning));
       if (settings.playerView !== button) saveSettings({ ...settings, playerView: button });
-      void invoke("player_recording", { view: button }).catch(() => {
-        if (turning === asked) turning = null; // and not what was pressed after it
-      });
-      if (button === "music") return; // the window stays in its form (`settleTwo`)
+      // The page leaves the clip's place first: as it turns to the song it is black.
+      recorded = Promise.all([recorded, button === "music" ? screen?.placedPage() : null])
+        .then(() => invoke("player_recording", { view: button }))
+        .catch(() => {
+          if (turning === asked) turning = null; // and not what was pressed after it
+        });
+      if (button === "music") return; // the window stays in its form (`settlePicture`)
     }
     inWindow(async () => {
       await look(); // a border let go of just now
@@ -492,9 +500,9 @@
       // The mini-player has no clip: from there it opens at once, also to the form it came from.
       const opens = fixed && button === "video" && hasTrack;
       if (form === from && !opens) return;
-      const shows = (from !== "two" || opens) && hasTrack ? two : twoShown;
+      const shows = hasTrack ? picture : pictureShown;
       if (form === "bar") {
-        const { width } = demo !== null ? { width: DEMO_SIZES.bar } : fixed ? sizeOf(from as TallForm, twoShown, away ?? settings, now.room) : at;
+        const { width } = demo !== null ? { width: DEMO_SIZES.bar } : fixed ? sizeOf(from as TallForm, pictureShown, away ?? settings, now.room) : at;
         away = null;
         await release();
         // Shown as a bar at once, locked: a resize event on the way never reads a tall locked bar (`still`).
@@ -513,13 +521,13 @@
 
   /** The window in a tall form that shows `shows`: at the person's size there, or the mini-player's when that is all its
    *  screen has. */
-  async function take(form: TallForm, shows: TwoColumns, room: Size) {
+  async function take(form: TallForm, shows: Picture, room: Size) {
     const taken = () => {
       leftHome();
-      twoShown = shows;
+      pictureShown = shows;
       saveSettings({ ...settings, dockLocked: false, twoColumns: form === "two" });
     };
-    const fixed = !hasTrack || (lyricsPhase === "none" && !(form === "two" && shows === "clip"));
+    const fixed = !hasTrack || (lyricsPhase === "none" && shows !== "clip");
     if (!fixed) {
       const to = sizeOf(form, shows, away ?? settings, room);
       away = null;
@@ -527,7 +535,7 @@
     }
     taken();
     stop();
-    compactForm = form;
+    [compactForm, mini] = [form, true];
     compactApplied = compactTarget();
     compactScreen = hasTrack ? "nolyrics" : "idle";
     await fixCompact(null, compactApplied);
@@ -552,7 +560,7 @@
       const now = await windowNow();
       const at = placeNow(now);
       const from = formAt(at);
-      if (compactForm === null) away = kept(settings, at, twoShown);
+      if (compactForm === null) away = kept(settings, at, pictureShown);
       await release();
       wentHome = true;
       await enterHome(from, at, now.room);
@@ -677,8 +685,8 @@
     if (form === "bar" && from !== "bar") return change({ width: DEMO_SIZES.bar, height: DOCK_DEFAULT_HEIGHT }, endDemo);
     endDemo();
     // Their own size too: the demonstration's is not it.
-    const to = form === "bar" ? null : sizeOf(form, two, settings, now.room);
-    if (to !== null && (form !== from || to.width !== at.width || to.height !== at.height)) await take(form as TallForm, two, now.room);
+    const to = form === "bar" ? null : sizeOf(form, picture, settings, now.room);
+    if (to !== null && (form !== from || to.width !== at.width || to.height !== at.height)) await take(form as TallForm, picture, now.room);
   }
 
   /** On to a song's own screen, once the state has it: nothing playing is never seen on the way. */
@@ -695,7 +703,7 @@
     const { form, width } = homeFrom;
     const now = await windowNow();
     await unfix();
-    await (form === "bar" ? change({ width, height: DOCK_DEFAULT_HEIGHT }, leftHome) : take(form, two, now.room));
+    await (form === "bar" ? change({ width, height: DOCK_DEFAULT_HEIGHT }, leftHome) : take(form, picture, now.room));
   }
   function leftHome() {
     sheetWindow = null; // the window has another screen's size, never again Home's from before the sheet
@@ -718,23 +726,24 @@
     await unfix();
   }
 
-  /** The cover and the clip change places in two columns, each with its window, as the recording that plays does. Between
-   *  two tracks nothing changes. */
-  async function settleTwo() {
-    if (!hasTrack || two === twoShown) return;
+  /** The cover and the clip change places in the form the window is in, each with its window, as the recording that plays
+   *  does. Between two tracks nothing changes. */
+  async function settlePicture() {
+    if (!hasTrack || picture === pictureShown) return;
     await look();
-    const next = two;
+    const next = picture;
     const now = await windowNow();
     const at = placeNow(now);
-    if (atHome || compactForm !== null || formAt(at) !== "two") {
-      twoShown = next; // out of sight
+    const form = formAt(at);
+    if (atHome || compactForm !== null || form === "bar") {
+      pictureShown = next; // out of sight
       return;
     }
-    await take("two", next, now.room);
+    await take(form, next, now.room);
   }
   $effect(() => {
-    void [two, hasTrack];
-    if (!fixture && opened) inWindow(settleTwo);
+    void [picture, hasTrack];
+    if (!fixture && opened) inWindow(settlePicture);
   });
 
   /** The gallery's buttons: drawn, nothing resizes. */
@@ -821,8 +830,8 @@
   }
 
   /** Whether the window should be the mini-player now; `null`, it keeps the size it has (`compactFor`). The clip has a
-   *  screen without lyrics too: back in two columns, it waits for none. */
-  const compactNow = () => (compactForm === "two" && hasTrack && twoShown === "clip" ? false : compactFor(surface, lyricsPhase, settingsLoaded));
+   *  screen without lyrics too: back in its form, it waits for none. */
+  const compactNow = () => (compactForm !== null && hasTrack && pictureShown === "clip" ? false : compactFor(surface, lyricsPhase, settingsLoaded));
 
   /** The window made the mini-player of the screen there is, or given back the size from before it: `compact`, as it was
    *  asked for. What came while this waited its turn (another form, a track with lyrics) has the last word. */
@@ -837,8 +846,8 @@
         await look();
         const at = placeNow(await windowNow());
         if (compactNow() !== true) return;
-        away = kept(settings, at, twoShown);
-        compactForm = away.twoColumns ? "two" : "one";
+        away = kept(settings, at, pictureShown);
+        [compactForm, mini] = [away.twoColumns ? "two" : "one", true];
       }
       stop();
       compactScreen = surface;
@@ -857,7 +866,8 @@
     await release();
     const sizes = away ?? settings;
     away = null;
-    if (back) await go(sizeOf(back, twoShown, sizes, now.room), () => {});
+    if (back) await go(sizeOf(back, pictureShown, sizes, now.room), () => {});
+    else mini = false;
   }
 
   $effect(() => {
@@ -1053,16 +1063,16 @@
       settingsLoaded = true;
       // As it was closed: the bar, or a tall form at its size. With nothing playing, at Home, which leads there.
       const form: Form = settings.dockLocked ? "bar" : settings.twoColumns ? "two" : "one";
-      const last = form === "bar" ? { width: tall.width, height: DOCK_DEFAULT_HEIGHT } : sizeOf(form, twoShown, settings, now.room);
+      const last = form === "bar" ? { width: tall.width, height: DOCK_DEFAULT_HEIGHT } : sizeOf(form, pictureShown, settings, now.room);
       if (home) await enterHome(form, last, now.room);
       else if (!near(last, tall, 1)) await resize(last);
       for (let sized = ""; ; ) {
         takeHeld();
         const compact = compactNow() === true;
-        const asked = [two, atHome, going !== null, compact, compact && compactHeight].join();
+        const asked = [picture, atHome, going !== null, compact, compact && compactHeight].join();
         if (asked === sized) break;
         sized = asked;
-        await settleTwo();
+        await settlePicture();
         await leaveHome();
         await settleCompact(compact);
         size = placeOf(await windowNow());
@@ -1096,21 +1106,23 @@
     if (!still || atHome || compactForm !== null) return;
     // The window keeps its drag until another size: a reading that failed is only asked again.
     const now = await windowNow().catch(() => null);
-    const asked = now && looked(surface === "youtube" ? "mode" : settings.dockLocked ? "bar" : "free", now);
+    const clip = surface === "youtube" || surface === "clipColumn";
+    const asked = now && looked(clip ? "mode" : settings.dockLocked ? "bar" : "free", now);
     if (now === null || asked === "again") lookAgain = setTimeout(() => inWindow(look), LOOK_AGAIN_MS);
     else if (asked === "unlock") {
       saveSettings({ ...settings, dockLocked: false });
       await look(); // the same drag gave the form it came to its size
     }
-    else if (asked !== null && surface !== "youtube") {
-      saveSettings(kept(settings, now.size, twoShown));
+    else if (asked !== null && !clip) {
+      saveSettings(kept(settings, now.size, pictureShown));
       // The form the person gave it by the border is theirs, as one picked: no verse takes it away.
       if (demo !== null) demo = { ...demo, picked: formOf(now.size, false) };
     }
     else if (asked !== null) {
-      // Left meanwhile, the window goes back instead. The size to remember is the one it really has.
-      const size = asked.fit !== null && surface === "youtube" ? await resize(asked.fit).catch(() => now.size) : now.size;
-      saveSettings({ ...settings, twoColumns: true, lastPlayerSize: playerSizeToKeep(size, playerMinSize(now.follows)) });
+      // The size to remember is the one it really has.
+      const size = asked.fit !== null ? await resize(asked.fit).catch(() => now.size) : now.size;
+      const [width, height] = playerSizeToKeep(size, formOf(size, false) === "two" ? playerMinSize(now.follows) : size);
+      saveSettings(kept(settings, { width, height }, "clip"));
     }
   }
 
@@ -1165,7 +1177,7 @@
     if (player?.status.status === "failed") {
       const page = PAGE_FAILURES[player.status.reason];
       // The page's own failures are said in the clip's place where there is one, empty then.
-      if (page === undefined || surface !== "youtube") return t(page ?? "playerFailed");
+      if (page === undefined || (surface !== "youtube" && surface !== "clipColumn")) return t(page ?? "playerFailed");
     }
     if (skipsTo !== null) return skipsTo;
     return playerItem.unplayable ? t(UNPLAYABLE_REASONS[playerItem.unplayable]) : null;
@@ -1179,8 +1191,7 @@
     const at = (surface === "home" && homeFrom?.form) || (surface === "youtube" || surface === "wide" ? "two" : "one");
     // The one recording a song has is no choice, and at Home there is no cover to change for the clip.
     const both = playerItem?.pair !== undefined && surface !== "home";
-    // Without lyrics, the clip still has its screen.
-    const shown: Form[] = surface !== "nolyrics" ? ["one", "two", "bar"] : two === "clip" && !both ? ["two", "bar"] : ["bar"];
+    const shown: Form[] = surface !== "nolyrics" ? ["one", "two", "bar"] : ["bar"];
     return { at, shown, view: both ? recording : null, onPress: pressed };
   });
 
@@ -1323,6 +1334,7 @@
       {surface}
       {size}
       {still}
+      leaving={hasTrack && pictureShown === "clip" && picture === "cover"}
       title={shown.title}
       detail={playerNote ?? shown.artist}
       {hasTrack}

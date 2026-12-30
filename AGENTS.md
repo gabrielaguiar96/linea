@@ -210,13 +210,17 @@ person wrote for the video, only correct their timing.
 
 - **The window has three forms for any player**: one column, two and the bar, each with its button (`src/lib/forms.ts`),
   and one tree draws them all while something plays (`src/lib/Playing.svelte`, `places.ts`, `morph.ts`). A form's button
-  never plays, pauses nor loads. The YouTube Music page plays out of sight and is only seen where the screen keeps a
-  place for it (`src/player/pagePlace.svelte.ts`): the clip's, in two columns with "Video", or an ad's, in every form but
-  the bar, which says there is one. Plan: `docs/plans/2026-12-24-modos-da-janela.md`.
+  never plays, pauses nor loads, and Music | Video never changes the form. The YouTube Music page plays out of sight and is
+  only seen where the screen keeps a place for it (`src/player/pagePlace.svelte.ts`): the clip's, in one column and in two
+  with "Video", or an ad's, in every form but the bar, which says there is one. Plan: `docs/plans/2026-12-24-modos-da-janela.md`.
+- **The clip in one column** (`clipColumn`, under 640 px wide) is on top, where the cover's picture was, with the lyrics under
+  it. `src/player/columnClip.ts` alone says where the video and the lyrics go there, and what size hugs them: 600 × 741 at
+  first, never under 480 wide, whatever the cover's column was; on a screen that does not hold it, narrower, and then the
+  type gives way. Its size is kept apart from the cover's (`lastColumnClipSize`), so "Music" gives that one back.
 - **With the clip**, every size the app itself gives the window has room for a 480 × 270 video, and nothing (glass,
-  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). It hugs its content: once
+  drag area, lyrics, search, queue, the top strip) is ever over it. In two columns (`src/player/layout.ts`) it hugs its content: once
   the border a person drags is released, it takes the height its width gives, or the width its height gives, never under
-  480 × 423 nor more than its screen holds (`src/player/fit.ts`). None of that is the window's own least size: a drag
+  640 × 423 nor more than its screen holds (`src/player/fit.ts`, both forms' one owner). None of that is the window's own least size: a drag
   goes on past it to one column or to the bar, and at every height on the way there (or on Wayland, which never says when
   the border is released, so the window is never fitted) the video, and an ad, are as big as they fit, never gone.
 - **Only a border drag that the person did and finished chooses a size**: it is what each form

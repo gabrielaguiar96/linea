@@ -1,4 +1,5 @@
-// Where the YouTube surface puts its pieces: the 48 px top bar across the window, the video under it,
+// Where the YouTube surface, two columns with the clip, puts its pieces (one column's are `columnClip.ts`'s, and under
+// 640 px wide this rule only draws the way between the two): the 48 px top bar across the window, the video under it,
 // the info strip (title, transport, progress) right under the video, and the panel (lyrics, queue,
 // search). One rule, with no empty space left over (spec 10.1): the window hugs its content
 // (`besideHeight`, `belowMinHeight`, applied by `fit.ts`), and a window that cannot change is filled.
@@ -42,7 +43,7 @@ export type PlayerLayout = {
  * `area` minus the video and the strip under it, top, bottom, left and right, only the non-empty ones: the
  * top and bottom bands span the area, the side ones the video's and the strip's height.
  */
-function bandsOf(area: Rect, video: Rect, strip: Rect): Rect[] {
+export function bandsOf(area: Rect, video: Rect, strip: Rect): Rect[] {
   const areaBottom = area.y + area.height;
   const areaRight = area.x + area.width;
   const stripBottom = strip.y + strip.height;
@@ -119,7 +120,7 @@ const PANEL_FLOOR = 248;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /** The largest 16:9 box that fits `width × height`, as whole pixels. */
-function fit16x9(width: number, height: number): { width: number; height: number } {
+export function fit16x9(width: number, height: number): { width: number; height: number } {
   const w = Math.max(0, Math.floor(width));
   const h = Math.max(0, Math.floor(height));
   const heightAtFullWidth = Math.round((w * 9) / 16);

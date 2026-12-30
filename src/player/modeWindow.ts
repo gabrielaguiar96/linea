@@ -34,7 +34,7 @@ export type Asked = "again" | "unlock" | { fit: Size | null } | null;
 /** How long until a drag that goes on is looked at again. */
 export const LOOK_AGAIN_MS = 150;
 
-/** `window`: two columns with the clip, the locked bar, or any other form. */
+/** `window`: a tall form with the clip, the locked bar, or any other form. */
 export function looked(window: "mode" | "bar" | "free", now: WindowNow): Asked {
   const { size, room, drag } = now;
   if (drag === null) return null;

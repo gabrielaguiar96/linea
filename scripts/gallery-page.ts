@@ -34,6 +34,7 @@ const RATING = { none: "gostei e não gostei estão no desenho aprovado em 2026-
 const ONBOARDING = { none: "a primeira abertura está no protótipo animado, não nas folhas" } as const;
 const NO_LYRICS = { sheet: "lote3-outras-telas", x: 372, y: 860, width: 304, height: 463 } as const;
 const VOLUME = { none: "o volume está no desenho aprovado em 2026-12-27 (abre no lugar), não nas folhas" } as const;
+const CLIP_COLUMN = { none: "o vídeo em uma coluna está no desenho aprovado em 2026-12-29 (letra embaixo), não nas folhas" } as const;
 /** The state line of its own and the 528 px window: lote 1's. */
 const NO_LYRICS_LINE = { sheet: "lote1", x: 295, y: 1213, width: 272, height: 449 } as const;
 const YT_BESIDE = { sheet: "lote3-youtube", x: 8, y: 58, width: 710, height: 355 } as const;
@@ -209,8 +210,12 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "volume-clip-row-open": VOLUME,
   "volume-clip-below": VOLUME,
   "volume-clip-below-open": VOLUME,
-  "volume-clip-below-480": VOLUME,
-  "volume-clip-below-480-open": VOLUME,
+  "volume-clip-below-640": VOLUME,
+  "volume-clip-below-640-open": VOLUME,
+  "volume-clip-column": VOLUME,
+  "volume-clip-column-open": VOLUME,
+  "volume-clip-column-480": VOLUME,
+  "volume-clip-column-480-open": VOLUME,
   "volume-nolyrics": VOLUME,
   "volume-nolyrics-open": VOLUME,
   "volume-home": VOLUME,
@@ -241,6 +246,8 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "rate-bar-liked": RATING,
   "rate-bar-leaving": RATING,
   "rate-bar-ad": RATING,
+  "rate-clip-column-liked": RATING,
+  "rate-clip-column-ad": RATING,
   "rate-column-320": RATING,
   "rate-wide-small": RATING,
   "rate-nolyrics": RATING,
@@ -301,6 +308,10 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-consent": YT_BLOCKED,
   "youtube-failed-960x600": YT_FIXED,
   "youtube-blocked": YT_BLOCKED,
+  ...Object.fromEntries(
+    ["lyrics", "lyrics-480", "lyrics-639", "lyrics-900", "lyrics-672", "five-rows", "lyrics-syncing", "loading", "failed", "blocked", "lyrics-resolving", "nolyrics", "nolyrics-alone", "lyrics-stalled", "long", "queue"].map((state) => [`clip-column-${state}`, CLIP_COLUMN]),
+  ),
+  "clip-column-search": SEARCH,
   "youtube-min": YT_BELOW,
   "youtube-min-tall": YT_BELOW,
   "youtube-lyrics-resolving": YT_BESIDE,

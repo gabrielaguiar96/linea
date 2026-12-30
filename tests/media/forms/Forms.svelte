@@ -33,7 +33,7 @@
 </script>
 
 <!-- As the window has it on the way: room for every form. -->
-<div style="position:fixed;inset:0 auto auto 0;width:{still ? size.width : 1200}px;height:{still ? size.height : 700}px">
+<div style="position:fixed;inset:0 auto auto 0;width:{still ? size.width : 1200}px;height:{still ? size.height : 760}px">
   <Playing
     bind:this={screen}
     {surface}

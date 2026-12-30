@@ -80,7 +80,7 @@ export const QUEUE_ROW = THUMB.song.height + 2 * LIST.rowPadY;
 export const QUEUE_LEAD_BELOW = 33;
 
 /** The room above the queue's first heading in a panel `panelHeight` tall, by the layout. */
-export function queueLead(mode: "beside" | "below", panelHeight: number): number {
+export function queueLead(mode: "beside" | "below" | "column", panelHeight: number): number {
   if (mode !== "below") return 0;
   return Math.max(0, Math.min(QUEUE_LEAD_BELOW, Math.floor(panelHeight - QUEUE_HEADING - QUEUE_ROW)));
 }

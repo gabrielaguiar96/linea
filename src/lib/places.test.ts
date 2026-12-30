@@ -24,6 +24,7 @@ const asked = (surface: PlayingSurface, width: number, height: number, more: Par
 const FORMS = {
   column: asked("column", 600, 600),
   wide: asked("wide", 820, 560),
+  clipColumn: asked("clipColumn", 600, 741),
   youtube: asked("youtube", 960, 530),
   bar: asked("bar", 600, DOCK_DEFAULT_HEIGHT),
 };
@@ -39,7 +40,7 @@ describe("where the pieces are", () => {
   });
 
   test("the lyrics are as wide in em in every form at its own size: no line wraps again on the way", () => {
-    for (const form of [FORMS.column, FORMS.wide, FORMS.youtube]) {
+    for (const form of [FORMS.column, FORMS.wide, FORMS.clipColumn, FORMS.youtube]) {
       const { lyrics } = placesOf(form);
       const text = lyrics!.width - lyrics!.padX - lyrics!.right;
       expect(text / lyrics!.fontPx).toBeCloseTo(LYRICS.em, 9);
@@ -83,6 +84,23 @@ describe("where the pieces are", () => {
     // Under the clip as under the cover: the title, the progress and the transport in the middle.
     expect([clip.progressX, clip.progressY]).toEqual([16, 445]);
     expect(clip.transportX).toBe(16 + 582 / 2);
+  });
+
+  test("in one column the clip changes only the picture and the lyrics: the rest goes down with the border", () => {
+    const [cover, clip] = [placesOf(FORMS.column), placesOf(FORMS.clipColumn)];
+    const lower = 741 - 600;
+    for (const [name, value] of Object.entries(cover.at)) {
+      if (/^(cover|shadow|sheet|clip$|ad|lyrics|text|line|pill|h$)/.test(name)) continue;
+      expect([name, clip.at[name]]).toEqual([name, value + (/Y$/.test(name) ? lower : 0)]);
+    }
+    expect(clip.pill).toEqual(cover.pill);
+    // The video on top, the lyrics right under it, in the middle as in the cover's column, and the ad in the video's place.
+    expect([clip.at.coverX, clip.at.coverY, clip.at.coverW, clip.at.coverH]).toEqual([20, 48, 560, 315]);
+    expect([clip.at.lyricsX, clip.at.lyricsY, clip.at.lyricsW, clip.at.lyricsH, clip.at.textPx, clip.at.centre]).toEqual([0, 363, 600, 243, 32, 1]);
+    expect(clip.ad).toEqual({ x: 20, y: 48, width: 560, height: 315 });
+    expect(clip.room).toEqual({ x: 0, y: 363, width: 600, height: 231 });
+    // What drags the window around the video is all there is but it.
+    expect(clip.player).toMatchObject({ mode: "column", strip: { x: 0, y: 606, width: 600, height: 135 }, bands: [{ x: 0, y: 48, width: 20, height: 315 }, { x: 580, y: 48, width: 20, height: 315 }] });
   });
 
   test("a wide window with no room for its cover is a column", () => {
@@ -140,7 +158,7 @@ describe("where the pieces are", () => {
   test("an ad is there at every height above the bar's, over a list too", () => {
     for (const panel of [false, true]) {
       for (let height = 221; height <= 700; height += 1) {
-        for (const form of [asked("column", 320, height), asked("column", 600, height), asked("wide", 900, height), asked("youtube", 960, height)]) {
+        for (const form of [asked("column", 320, height), asked("column", 600, height), asked("clipColumn", 600, height), asked("clipColumn", 320, height), asked("wide", 900, height), asked("youtube", 960, height)]) {
           const { ad, at } = placesOf({ ...form, ad: true, panel });
           expect(ad!.height).toBeGreaterThanOrEqual(35);
           expect(ad!.y + ad!.height).toBeLessThanOrEqual(at.titleY);
@@ -183,7 +201,8 @@ describe("the queue and the volume, at the ends of the transport's row", () => {
   const SIZES = {
     column: [320, 348, 400, 480, 639].flatMap((width) => [300, 360, 700].map((height) => [width, height])),
     wide: Array.from({ length: 60 }, (_, i) => 640 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 340 + 60 * i])),
-    youtube: Array.from({ length: 60 }, (_, i) => 480 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 423 + 50 * i])),
+    clipColumn: [320, 400, 480, 519, 520, 600, 639].flatMap((width) => Array.from({ length: 14 }, (_, i) => [width, 300 + 50 * i])),
+    youtube: Array.from({ length: 60 }, (_, i) => 640 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 423 + 50 * i])),
     bar: [320, 360, 420, 600, 712, 1200].flatMap((width) => [54, 70, 90].map((height) => [width, height])),
   };
   test("an ad is under no pill, with the clip's place or none", () => {
@@ -211,7 +230,7 @@ describe("the queue and the volume, at the ends of the transport's row", () => {
         const clear = {
           apart: pieces.every((piece, i) => i === 0 || piece[0] - pieces[i - 1][1] >= 10 - 1e-9),
           inside: pieces[0][0] >= 0 && pieces.at(-1)![1] <= width && pill.right <= width && pill.bottom <= height,
-          title: placed.shown === "column" || placed.at.titleY + 20 < pill.top || placed.at.titleX + placed.at.titleW <= pieces[0][0],
+          title: placed.shown === "column" || surface === "clipColumn" || placed.at.titleY + 20 < pill.top || placed.at.titleX + placed.at.titleW <= pieces[0][0],
           pause: pill.right <= pause[0] || pill.left - pause[1] >= 14 - 1e-9 || (placed.pill.covers === "play" && placed.at.progressW < 236 && pill.left > transport[0] + placed.at.skip),
           wideEnough: placed.pill.width >= 104 - 1e-9,
           video: placed.player === null || pill.top >= placed.player.video.y + placed.player.video.height || pill.left >= placed.player.video.x + placed.player.video.width,
@@ -252,6 +271,8 @@ describe("like and dislike", () => {
   test("as in the approved drawing, in every form", () => {
     // Where the text ends, and the middle of the two: measured in the drawing (2026-12-29).
     close([...inks(rated("column", 600, 600)).slice(3), rated("column", 600, 600).at.titleW], [580, 485, 491.5]);
+    // The clip in one column has them where the cover's has, at the end of the title's row.
+    close([...inks(rated("clipColumn", 600, 741)).slice(3), rated("clipColumn", 600, 741).at.titleW], [580, 626, 491.5]);
     close([...inks(rated("wide", 820, 560)).slice(3), rated("wide", 820, 560).at.titleW], [348, 406, 231.5]);
     close([...inks(rated("youtube", 960, 530)).slice(3), rated("youtube", 960, 530).at.titleW], [598, 412, 513.5]);
     close([...inks(rated("youtube", 799, 423)).slice(3), rated("youtube", 799, 423).at.titleW], [251.1, 353, 169.8]);

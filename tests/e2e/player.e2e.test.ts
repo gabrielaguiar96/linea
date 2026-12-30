@@ -33,7 +33,7 @@ import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { PAGE_CATALOG, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { okWith } from "./ctl-ok";
-import { cornerAt, insets, placedOnScreen } from "./screen-place";
+import { clipColumnSize, cornerAt, insets, placedOnScreen, screenRoom } from "./screen-place";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -114,29 +114,28 @@ const windowIs = async (size: Size) => {
   throw new Error(`the window is not at ${size.width}x${size.height}: ${JSON.stringify(await windowInfo())}`);
 };
 
-/** The biggest window the screen holds, in whole pixels of the page. */
-async function screenRoom(): Promise<Size> {
-  const { window, area } = await placedOnScreen(evaluate);
-  // Windows lays its screens out in real pixels, over the window's own scale in the page.
-  const scale = process.platform === "win32" ? window.scale : area.scale;
-  return { width: Math.floor(area.width / scale), height: Math.floor(area.height / scale) };
-}
 /** How far each side of the window is inside the work area, in the desktop's own units. */
 async function onScreen() {
   const { window, area } = await placedOnScreen(evaluate);
   return insets(window, area, process.platform);
 }
 
-const FORMS = { one: { screen: "column", action: "oneColumn", size: { width: 600, height: 600 } }, two: { screen: "youtube", action: "twoColumns", size: { width: 960, height: 530 } } } as const;
-/** One column, or two with the clip, at that form's first size. */
+/** The tall forms with the clip that plays, or one column with the cover of a song that has none (`cover`). */
+const FORMS = {
+  one: { screen: "clipColumn", action: "oneColumn", size: () => clipColumnSize(evaluate) },
+  two: { screen: "youtube", action: "twoColumns", size: async () => ({ width: 960, height: 530 }) },
+  cover: { screen: "column", action: "oneColumn", size: async () => ({ width: 600, height: 600 }) },
+} as const;
+/** The window in that form, at its first size. */
 async function inForm(form: keyof typeof FORMS) {
-  const { screen, action, size } = FORMS[form];
+  const { screen, action } = FORMS[form];
   expect(await until(() => there(`[data-action=${action}]`))).toBe(true);
   await ctlOk("click", `[data-action=${action}]`);
   // Out of the mini-player the window takes the form's size a moment after its screen: a size asked for before that is lost.
   expect(await until(async () => (await windowInfo()).width > COMPACT_SIZES.idle.width)).toBe(true);
   expect(await showing(screen)).toBe(true);
-  await sized(size.width, size.height);
+  const { width, height } = await FORMS[form].size();
+  await sized(width, height);
 }
 
 /** Every test starts here: nobody plays, an empty queue, and the window shown as the mini-player of nothing playing. */
@@ -482,7 +481,8 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await over("pointerleave");
       expect(await until(async () => !(await there("[data-volume-open]")))).toBe(true);
       expect((await underPill()).leaves).toBe(0);
-      await sized(FORMS.one.size.width, FORMS.one.size.height);
+      const one = await FORMS.one.size();
+      await sized(one.width, one.height);
       // From anywhere in the window.
       await key("body", "ArrowDown", process.platform === "darwin" ? "{ metaKey: true }" : "{ ctrlKey: true }");
       await is(40);
@@ -678,7 +678,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await reset();
     await openPlaying("lineaplong1");
     await inForm("two");
-    const room = await screenRoom();
+    const room = await screenRoom(evaluate);
     await ctlOk("window", "--drag", `${room.width + 60}x480`);
     expect(await windowIs({ width: room.width, height: besideHeight(room.width) })).toBe(true);
     // As the other tests find it.
@@ -691,18 +691,18 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await openPlaying("lineaplong1");
     await inForm("two");
     await inForm("one");
-    const sizes = [kept("lastColumnSize"), kept("lastPlayerSize")];
+    const sizes = [kept("lastColumnSize"), kept("lastColumnClipSize"), kept("lastPlayerSize")];
     await ctlOk("click", "[data-action=twoColumns]");
     await ctlOk("window", "--hide");
     await Bun.sleep(QUIET_MS);
-    expect([kept("lastColumnSize"), kept("lastPlayerSize")]).toEqual(sizes);
+    expect([kept("lastColumnSize"), kept("lastColumnClipSize"), kept("lastPlayerSize")]).toEqual(sizes);
     await ctlOk("window", "--show");
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     expect(await showing("youtube")).toBe(true);
     expect(await windowIs({ width: 960, height: besideHeight(960) })).toBe(true);
     await inForm("one");
-    expect([kept("lastColumnSize"), kept("lastPlayerSize")]).toEqual(sizes);
+    expect([kept("lastColumnSize"), kept("lastColumnClipSize"), kept("lastPlayerSize")]).toEqual(sizes);
   }, TEST_LIMIT);
 
   test("closed_as_the_window_makes_room_for_another_form_it_opens_in_that_form", async () => {
@@ -713,7 +713,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     const held = async () => ((await ctlOk("hold")) as { resizeHeld: boolean }).resizeHeld;
     const hidden = async () => (await evaluate("String(document.hidden)")) === "true";
     // The window is asked for the room, and only answers once it is closed; and once it is open again too.
-    for (const [button, form, reopened] of [["twoColumns", "youtube", false], ["oneColumn", "column", false], ["twoColumns", "youtube", true], ["oneColumn", "column", true]] as const) {
+    for (const [button, form, reopened] of [["twoColumns", "youtube", false], ["oneColumn", "clipColumn", false], ["twoColumns", "youtube", true], ["oneColumn", "clipColumn", true]] as const) {
       await ctlOk("hold", "--after");
       await ctlOk("click", `[data-action=${button}]`);
       expect(await until(held)).toBe(true);
@@ -728,8 +728,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       await ctlOk("player", "play", "0");
       expect(await playerIs("playing", "lineaplong1")).toBe(true);
       expect([button, reopened, await until(async () => (await surface()) === form, 5_000), await showing(form)]).toEqual([button, reopened, true, true]);
-      const [width, height] = (JSON.parse(kept("lastColumnSize")) as [number, number] | null) ?? [600, 600];
-      expect(await windowIs(form === "youtube" ? { width: 960, height: besideHeight(960) } : { width, height })).toBe(true);
+      expect(await windowIs(form === "youtube" ? { width: 960, height: besideHeight(960) } : await FORMS.one.size())).toBe(true);
     }
   }, TEST_LIMIT);
 
@@ -752,7 +751,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await minimize();
     await ctlOk("window", "--show");
     expect(await until(async () => !(await windowInfo()).minimized)).toBe(true);
-    expect(await windowIs(FORMS.two.size)).toBe(true);
+    expect(await windowIs(await FORMS.two.size())).toBe(true);
     expect([kept("lastColumnSize"), kept("lastWideSize"), kept("lastPlayerSize")]).toEqual(sizes);
     await minimize();
     await ctlOk("window", "--show");
@@ -856,7 +855,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
         expect(await until(async () => ((now) => now?.source.startsWith("mpris:") === true && now.playing === true)((await state()).nowPlaying))).toBe(true);
         await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
         expect(await until(async () => (await surface()) !== "idle")).toBe(true);
-        await inForm("one");
+        await inForm("cover");
         await body(async () => (await browser.media())?.paused);
       } finally {
         await browser.close();
@@ -883,7 +882,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
         expect(chosen.nowPlaying?.source).toBe("linea:youtube");
         // Next in the queue, before the one the ＋ added; and the window stays in its form.
         expect(chosen.player?.queue.map((item) => item.videoId)).toEqual(["lineaplay01", "lineaplay02"]);
-        expect(await showing("column")).toBe(true);
+        expect(await showing("clipColumn")).toBe(true);
       });
     }, TEST_LIMIT);
 

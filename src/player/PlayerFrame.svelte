@@ -8,7 +8,8 @@
   /**
    * The video's place. What plays in it is the YouTube Music page, a webview that Rust puts over this rectangle while
    * it has a picture to show (`player_place`, `linea://video-seen`), and under it is what shows while it has none: the
-   * song's cover, or `failure` with its "Try again".
+   * clip's still, or the song's cover, or `failure` with its "Try again". The picture stays there under the page: as that one
+   * leaves, a frame or two before anyone here is told, there is no black.
    *
    * Its rounded corners and its shadow, as drawn (lote 2, frames 5 and 6): the box at the rectangle casts the shadow
    * outside itself, and inside it a clip rounds what it holds by `VIDEO_RADIUS`. The clip sits inside the shadow's box:
@@ -21,12 +22,15 @@
     rect,
     placeholder = false,
     thumbnail = null,
+    fills = false,
     failure = null,
     still = true,
   }: {
     rect: Rect;
     placeholder?: boolean;
     thumbnail?: string | null;
+    /** It is the video's own still, which is the place's whole picture also on the way there; a cover is whole in it. */
+    fills?: boolean;
     failure?: { text: string; retry: string; onRetry: () => void } | null;
     /** The video's place is where it stays; on its way between two forms the picture is there, and no page over it. */
     still?: boolean;
@@ -71,11 +75,11 @@
 >
   <div class="frame__clip">
     <!-- Black only where the video is: a cover of any shape is whole, on the window's own background. -->
-    <div class="frame__video" class:frame__cover={!filled} data-yt-place data-tauri-drag-region>
+    <div class="frame__video" class:frame__cover={!filled} data-yt-place data-filled={filled ? "" : undefined} data-tauri-drag-region>
       {#if failure}
         <StateMessage title={failure.text} action={{ label: failure.retry, onClick: failure.onRetry, name: "retryPlayer" }} size="panel" />
-      {:else if thumbnail && (placeholder || !filled)}
-        <img class="frame__thumbnail" src={thumbnail} alt="" data-tauri-drag-region />
+      {:else if thumbnail}
+        <img class="frame__thumbnail" class:is-whole={!fills && !filled} src={thumbnail} alt="" data-tauri-drag-region />
       {/if}
     </div>
   </div>
@@ -108,13 +112,13 @@
   .frame__cover {
     background: rgba(0, 0, 0, 0.22);
   }
-  .frame__cover .frame__thumbnail {
-    object-fit: contain;
-  }
   .frame__thumbnail {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  .frame__thumbnail.is-whole {
+    object-fit: contain;
   }
 </style>
