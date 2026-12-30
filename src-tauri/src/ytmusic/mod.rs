@@ -58,6 +58,16 @@ const SNAPSHOT_BYTES: usize = 64 * 1024;
 /// The same of any other answer: the longest one measured, a Home, had 55 KB.
 const ANSWER_BYTES: usize = 2 * 1024 * 1024;
 
+/// When the page was last put anywhere, by the clock of every process: an event tells the window of it once its thread is
+/// free, which on a busy machine is after what comes next.
+#[cfg(feature = "control")]
+pub static MOVED_AT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(feature = "control")]
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
+}
+
 /// `call` of the page's script, as a string of JSON, whatever the webview makes of an object. `null`: the page has no
 /// script of ours, as a document that is only starting.
 fn of_the_page(call: &str) -> String {
@@ -428,6 +438,8 @@ impl Worker {
                 if let Some(Err(error)) = self.page.as_ref().map(|page| page.set_bounds(self.rect_at(bounds))) {
                     tracing::warn!(%error, "the YouTube Music page did not move");
                 }
+                #[cfg(feature = "control")]
+                MOVED_AT_MS.store(now_ms(), Ordering::SeqCst);
             }
             #[cfg(target_os = "linux")]
             Effect::Corners(corners) => {

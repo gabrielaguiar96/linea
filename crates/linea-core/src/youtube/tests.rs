@@ -1061,7 +1061,8 @@ fn a_video_that_may_be_another_recording_is_no_clip() {
 #[test]
 fn of_25_songs_only_the_ones_whose_clip_is_for_sure_have_it() {
     let mut pairs = Vec::new();
-    let songs: Vec<&str> = include_str!("fixtures/ytm-other-recordings.tsv").split("\n= ").skip(1).collect();
+    let found = include_str!("fixtures/ytm-other-recordings.tsv").replace("\r\n", "\n"); // as Git gives it on Windows
+    let songs: Vec<&str> = found.split("\n= ").skip(1).collect();
     assert_eq!(songs.len(), 25);
     for answer in songs {
         let (song, videos) = answer.split_once('\n').unwrap();

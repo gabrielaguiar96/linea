@@ -84,6 +84,15 @@ async fn an_unreadable_choice_is_made_again() {
     assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
 }
 
+/// (A folder with its name is what no system replaces with a file.)
+#[tokio::test]
+async fn a_choice_the_disk_does_not_take_serves_all_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("backend.json")).unwrap();
+    let calls = AtomicUsize::new(0);
+    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
+}
+
 #[tokio::test]
 async fn a_failed_probe_is_not_remembered() {
     let dir = tempfile::tempdir().unwrap();

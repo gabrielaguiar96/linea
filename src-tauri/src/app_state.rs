@@ -170,10 +170,10 @@ impl AppContext {
     ) -> Self {
         let queue_path = store::queue_path(config);
         store::drop_legacy_key(&store::legacy_key_path(config));
-        let queue = store::load_queue(&queue_path);
-        let queue_file = Arc::new(store::QueueFile::new(queue_path));
+        let (queue, queue_file) = store::open_queue(queue_path);
+        let queue_file = Arc::new(queue_file);
         let file = queue_file.clone();
-        let persist = Arc::new(move |queue: &Queue| file.keep(queue));
+        let persist = Arc::new(move |queue: &Queue| file.keep(queue.clone()));
         let player = Arc::new(YouTubePlayer::new(queue, sink, persist).whose_wait_is_told_to(waits));
         let locale = sys_locale::get_locale();
         #[cfg(feature = "control")]
@@ -933,7 +933,7 @@ mod tests {
         context.player.report(report(59_750));
         context.player.report(report(60_000));
         save_on_exit(&context);
-        let saved = store::load_queue(&dir.path().join("queue.json"));
+        let saved = store::tests::load_queue(&dir.path().join("queue.json"));
         assert_eq!(saved.current, Some(0));
         assert!((60_000..61_000).contains(&saved.position_ms), "saved at {} ms", saved.position_ms);
         // The next start cues the video there.
