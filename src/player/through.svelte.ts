@@ -16,18 +16,19 @@ export function painted(): Promise<void> {
 /** How long the window's new height has to reach the page. */
 const LANDS_MS = 400;
 
-/** The page is at least `height` tall, and painted so. */
+/** The page is `height` tall, and painted so. */
 export async function paintedAt(height: number): Promise<void> {
-  if (!document.hidden && innerHeight < height - 1) {
+  const is = () => Math.abs(innerHeight - height) <= 1;
+  if (!document.hidden && !is()) {
     await new Promise<void>((resolve) => {
       const over = () => {
         clearTimeout(late);
-        removeEventListener("resize", grows);
+        removeEventListener("resize", changes);
         resolve();
       };
-      const grows = () => innerHeight >= height - 1 && over();
+      const changes = () => is() && over();
       const late = setTimeout(over, LANDS_MS);
-      addEventListener("resize", grows);
+      addEventListener("resize", changes);
     });
   }
   await painted();

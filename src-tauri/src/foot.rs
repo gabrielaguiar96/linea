@@ -1,33 +1,37 @@
-//! What is under the clip stays where it is on the screen as the window's top goes up for an ad (`window_size::ad_room`). A webview
-//! draws its last picture from its own top left corner until it has one of its new size, and that corner has gone up with the
-//! window's: for 1 to 6 frames all that Linea's page shows was that much higher, and the desktop showed under it (measured, Linux
-//! and Windows). Each system has one way to it, on the main thread:
+//! What is under the clip stays where it is on the screen as the window's top goes up for an ad, and down as it ends
+//! (`window_size::ad_room`). A webview draws its last picture from its own top left corner until it has one of its new size, and that
+//! corner has gone with the window's: for 1 to 6 frames all that Linea's page shows was that much higher, with the desktop under it, or
+//! as the ad ended that much lower (measured, Linux and Windows). Each system has one way to it, on the main thread:
 //! - Linux: the app draws the page's picture itself, and draws the late one lower (`ytmusic::native::lowers`);
 //! - Windows: the browser draws straight to the screen, so what was there is held over it in a window of its own ([`still`]);
 //! - macOS: nothing is done, and nobody measured whether it needs it.
 use tauri::Window;
 
-/// The window's top is about to go `up`, and it is `height` tall: both in Linea's own pixels.
-pub fn stays(window: &Window, up: f64, height: f64) {
+use crate::window_size::Frame;
+
+/// The window is about to go from `before` to `after`; `unit` is a pixel of Linea's own in the space of both.
+pub fn stays(window: &Window, before: &Frame, after: &Frame, unit: f64) {
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::WidgetExt;
-        crate::ytmusic::native::lowers(up, height);
+        crate::ytmusic::native::lowers((before.y - after.y) / unit, before.height.min(after.height) / unit);
         if let Ok(window) = window.gtk_window() {
             window.queue_draw();
         }
     }
     #[cfg(windows)]
     {
-        let _ = (up, height);
-        if let Err(error) = still::shows(window) {
-            tracing::warn!(%error, "what is under the clip is not held as the window grows for an ad");
+        let _ = unit;
+        // What the window leaves is none of it.
+        let left = (before.y + before.height - after.y - after.height).max(0.0).round() as i32;
+        if let Err(error) = still::shows(window, left) {
+            tracing::warn!(%error, "what is under the clip is not held as the window goes for an ad");
             #[cfg(feature = "control")]
             crate::control::seen::note_foot(false);
         }
     }
     #[cfg(target_os = "macos")]
-    let _ = (window, up, height);
+    let _ = (window, before, after, unit);
 }
 
 /// The window did not go, or goes elsewhere.
@@ -40,18 +44,27 @@ pub fn lets_go() {
 
 /// The page says that it is painted at its new size. On Linux its picture itself says it, as it comes.
 pub fn painted(window: &Window) -> tauri::Result<()> {
+    on_the_screen();
     #[cfg(windows)]
-    {
-        // What the page painted is on the screen some frames after it says so.
-        for _ in 0..still::FRAMES {
-            // SAFETY: it takes nothing, and only waits.
-            unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() };
-        }
-        window.run_on_main_thread(still::goes)?;
-    }
+    window.run_on_main_thread(still::goes)?;
     let _ = window;
     Ok(())
 }
+
+/// What Linea's page has just said that it painted is on the screen as this ends. On Windows that is some of the screen's frames after
+/// the page's own two: until then the clip under it was seen gone for one of them (measured, 3 of 120 ends of an ad), or the desktop in its
+/// place (19 of 240 songs that took the clip's; with the wait, 0 of 180 of each).
+pub fn on_the_screen() {
+    #[cfg(windows)]
+    for _ in 0..FRAMES {
+        // SAFETY: it takes nothing, and only waits.
+        unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() };
+    }
+}
+
+/// The screen's frames from the page's word to its picture.
+#[cfg(windows)]
+const FRAMES: u32 = 2;
 
 /// The part of the window under the clip, as it is on the screen, in a window of its own right over it. It takes no press and no focus,
 /// and goes by itself if nobody says that the page is painted.
@@ -70,8 +83,6 @@ mod still {
     };
     use windows_sys::core::w;
 
-    /// The screen's frames from the page's word to its picture.
-    pub const FRAMES: u32 = 2;
     /// More than a page takes to be painted, on a busy computer too.
     const AT_MOST: Duration = Duration::from_secs(1);
 
@@ -89,11 +100,12 @@ mod still {
         }
     }
 
-    pub fn shows(window: &Window) -> tauri::Result<()> {
+    /// All that the window has under the clip, but for its last `left` px.
+    pub fn shows(window: &Window, left: i32) -> tauri::Result<()> {
         goes();
         let (corner, size) = (window.inner_position()?, window.inner_size()?);
         let Some(top) = crate::ytmusic::seen_until(window) else { return Ok(()) };
-        let (width, height) = (size.width as i32, size.height as i32 - top);
+        let (width, height) = (size.width as i32, size.height as i32 - left - top);
         if top < 0 || width <= 0 || height <= 0 {
             return Ok(());
         }

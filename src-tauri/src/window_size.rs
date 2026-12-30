@@ -352,8 +352,8 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
             return Err(std::io::Error::other("the border is in the person's hand").into());
         }
         crate::pointer::program_asks(inner_now(&main)?, to);
-        if before.y - after.y > 0.5 {
-            crate::foot::stays(&main, (before.y - after.y) / unit, before.height / unit);
+        if (before.y - after.y).abs() > 0.5 {
+            crate::foot::stays(&main, &before, &after, unit);
         }
         // The window and the page in it go by two calls: from the start of one of the screen's frames, both are in the next.
         #[cfg(windows)]

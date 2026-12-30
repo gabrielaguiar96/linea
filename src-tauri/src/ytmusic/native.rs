@@ -74,15 +74,31 @@ unsafe extern "C" fn soften(_: *mut gobject_ffi::GSignalInvocationHint, _: u32, 
 /// The radii of a webview's corners, from the top left one and clockwise, which its owner may change.
 pub type Corners = Arc<[AtomicU32; 4]>;
 
-/// The window's top goes up by `by` for an ad, and with it the corner Linea's page is drawn from: what it showed is drawn as much lower,
-/// where it was on the screen, while WebKit has no picture of a page taller than `from`. From the moment the window is asked to go, as the
-/// clip is: GTK may draw once more before it hears that the window went, and what it draws is then on the one that did (measured, 2 of 40
-/// ways, when it waited for the page's new size). It is over by itself in the time a picture may take ([`Settled::WITHIN`]).
+/// The window's top goes up by `by` for an ad (down, under 0, as it ends), and with it the corner Linea's page is drawn from: what it
+/// showed is drawn as much lower, where it was on the screen, until WebKit has a picture of the page as it is then. From the moment
+/// the window is asked to go, as the clip is: GTK may draw once more before it hears that the window went, and what it draws is then on
+/// the one that did (measured, 2 of 40 ways, when it waited for the page's new size). It is over by itself in the time a picture may take
+/// ([`Settled::WITHIN`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Lowered {
     by: i32,
-    from: i32,
+    /// How tall what the page shows is, with an ad and without: in the window with the room of one it begins `by` px down.
+    rest: i32,
     since: Instant,
+}
+
+impl Lowered {
+    /// Whether a picture whose last painted row is the `foot`th is still the one from before: what the page shows begins at its top there as
+    /// the ad comes, and `by` px down as it ends.
+    fn is_late(&self, foot: i32) -> bool {
+        (foot <= self.rest) == (self.by > 0)
+    }
+
+    /// Where the last row is while nothing moved on the screen, whichever picture it is of.
+    #[cfg(any(test, feature = "control"))]
+    fn foot(&self) -> i32 {
+        self.rest + self.by.max(0)
+    }
 }
 
 thread_local! {
@@ -90,9 +106,10 @@ thread_local! {
     static LOWERED: Cell<Option<Lowered>> = const { Cell::new(None) };
 }
 
-/// Linea's page, `from` px tall, shows its last picture `by` px lower until it has one of the size it is about to take.
-pub fn lowers(by: f64, from: f64) {
-    LOWERED.set(Some(Lowered { by: by.round() as i32, from: from.round() as i32, since: Instant::now() }));
+/// Linea's page, which shows what is `rest` px tall, has its last picture `by` px lower (higher, under 0) until there is one of the size
+/// it is about to take.
+pub fn lowers(by: f64, rest: f64) {
+    LOWERED.set(Some(Lowered { by: by.round() as i32, rest: rest.round() as i32, since: Instant::now() }));
 }
 
 /// It is drawn from its corner again.
@@ -205,12 +222,14 @@ fn shares(view: &webkit2gtk::WebView) -> bool {
     parent.children().iter().any(|other| other != view.upcast_ref::<gtk::Widget>() && other.is_mapped() && here.intersect(&other.allocation()).is_some())
 }
 
-/// Whether the middle of this row of the picture is painted. Linea's background goes from edge to edge: with nothing in its last row,
-/// the picture is of a page that was shorter.
-fn painted(surface: &ImageSurface, row: i32) -> bool {
-    let (at, mut alpha) = ((row * surface.stride() + surface.width() / 2 * 4) as usize, 0);
-    let read = surface.with_data(|data| alpha = data.get(at..at + 4).map_or(0, |pixel| u32::from_ne_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]) >> 24));
-    read.is_ok() && alpha > 0
+/// How many rows of the picture there are down to the last one painted, by the middle of each: Linea's background goes from edge to edge.
+fn foot(surface: &ImageSurface) -> i32 {
+    let (stride, middle, mut rows) = (surface.stride() as usize, surface.width() as usize / 2 * 4, 0);
+    let read = surface.with_data(|data| {
+        let painted = |row: &[u8]| row.get(middle..middle + 4).is_some_and(|pixel| u32::from_ne_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]) >> 24 > 0);
+        rows = data.chunks(stride).rposition(painted).map_or(0, |last| last as i32 + 1);
+    });
+    if read.is_ok() { rows } else { 0 }
 }
 
 /// `tall` is the surface's height, the view's own or more ([`Settled`]): what is past the view is not painted.
@@ -230,7 +249,8 @@ fn draw(view: &webkit2gtk::WebView, context: &Context, radii: [f64; 4], tall: i3
     }
     drop(own);
     surface.flush();
-    let late = lowered.filter(|lowered| height <= lowered.from || !painted(&surface, height * scale - 1));
+    let foot = lowered.map_or(0, |_| foot(&surface) / scale);
+    let late = lowered.filter(|lowered| lowered.is_late(foot));
     if lowered.is_some() && late.is_none() {
         lowers_no_more();
         // All of it: WebKit may have asked only for what is new in its picture.
@@ -238,8 +258,8 @@ fn draw(view: &webkit2gtk::WebView, context: &Context, radii: [f64; 4], tall: i3
     }
     let down = late.map_or(0, |late| late.by);
     #[cfg(feature = "control")]
-    if let Some(Lowered { by, from, .. }) = lowered.filter(|lowered| height > lowered.from) {
-        crate::control::seen::note_foot(painted(&surface, (by + from - down) * scale - 1));
+    if let Some(lowered) = lowered {
+        crate::control::seen::note_foot((foot + down - lowered.foot()).abs() <= 1);
     }
     if radii.iter().any(|&radius| radius > 0.0) {
         round(context, f64::from(width), f64::from(height), radii);
@@ -279,14 +299,28 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_of_a_shorter_page_has_nothing_in_the_last_row() {
+    fn a_picture_ends_at_its_last_painted_row() {
         let surface = ImageSurface::create(Format::ARgb32, 6, 8).unwrap();
+        assert_eq!(foot(&surface), 0);
         let own = Context::new(&surface).unwrap();
-        own.rectangle(0.0, 0.0, 6.0, 5.0);
+        own.rectangle(0.0, 2.0, 6.0, 3.0);
         own.fill().unwrap();
         drop(own);
         surface.flush();
-        assert_eq!([0, 4, 5, 7, 8, -1].map(|row| painted(&surface, row)), [true, true, false, false, false, false]);
+        assert_eq!(foot(&surface), 5);
+    }
+
+    #[test]
+    fn a_picture_is_late_until_what_it_shows_is_where_the_page_has_it_now() {
+        let of = |by| Lowered { by, rest: 716, since: Instant::now() };
+        // All the room over the window, and only some of it: the window grows down by the rest.
+        for up in [48, 20] {
+            let (comes, ends) = (of(up), of(-up));
+            assert!(comes.is_late(716) && !comes.is_late(716 + up));
+            assert!(ends.is_late(716 + up) && !ends.is_late(716));
+            assert_eq!([716 + comes.by, 716 + up], [comes.foot(); 2], "as an ad comes, the picture from before and the new one");
+            assert_eq!([716 + up + ends.by, 716], [ends.foot(); 2], "and as it ends");
+        }
     }
 
     #[test]

@@ -481,6 +481,7 @@ impl Worker {
         if tokio::time::timeout(PAINTS, covered.wait_for(|last| *last >= turn)).await.is_err() {
             tracing::info!("Linea's page did not say that its background is painted");
         }
+        crate::foot::on_the_screen();
     }
 
     fn act(&mut self, effect: Effect, context: &AppContext) {

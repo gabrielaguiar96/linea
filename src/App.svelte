@@ -896,9 +896,7 @@
       }
       lifted = by;
       from.asideFor({ by, up, grown: true });
-      // Until then what is under the clip is held where it was (`foot.rs`), and nothing begins that nobody would see.
-      await paintedAt(to.height);
-      await invoke("ad_drawn").catch(() => {});
+      await drawnAt(to);
     }
     stretched = ad === null ? { ...size } : to;
     const goes = !framed && !calm();
@@ -917,10 +915,18 @@
     if (ad === null) {
       lifted = 0;
       from.asideFor({ by: 0, up, grown: false });
+      if (!theirs) await drawnAt(to);
     }
     // Until the window is at rest: before it, the page would be put away for a moment, and its still seen in the video's place.
     await landOn(to, mine, ad === null && !theirs);
     from.asideFor(null);
+  }
+
+  /** Until the page is painted at the size `ad_room` gave it, what is under the clip is held where it was (`foot.rs`), and nothing begins
+   *  that nobody would see. */
+  async function drawnAt(to: Size) {
+    await paintedAt(to.height);
+    await invoke("ad_drawn").catch(() => {});
   }
 
   /** The lyrics on the clip, or under it. */

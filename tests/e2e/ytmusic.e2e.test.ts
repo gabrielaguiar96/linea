@@ -1531,7 +1531,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
 
   // On Linux what is drawn says it, each time Linea's page is drawn before it has its new size; on Windows only that the still was there
   // for it: the browser draws there, and its pixels are the screen's alone. On a Mac the app does nothing for it.
-  test.if(process.platform !== "darwin")("as_an_ad_comes_what_is_under_the_clip_stays_and_the_desktop_never_shows_there", async () => {
+  test.if(process.platform !== "darwin")("as_an_ad_comes_and_as_it_ends_what_is_under_the_clip_stays_where_it_is", async () => {
     await reset();
     await play("lineaplong1", "lineaadlong", "lineaplay01");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
@@ -1541,21 +1541,30 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await clipColumnIs();
     const { window, area } = await placedOnScreen(evaluate);
     const by = process.platform === "win32" ? window.scale : area.scale;
-    await ctlOk("window", "--at", `${Math.round(area.x / by) + 10},${Math.round(area.y / by) + 60}`);
-    const feet = async () => ((await ctl("window")).output as { seenFeet: [looked: number, bare: number] }).seenFeet;
-    for (let time = 0; time < 3; time++) {
-      expect(await until(inPlace)).toBe(true);
+    const feet = async () => ((await ctl("window")).output as { seenFeet: [looked: number, off: number] }).seenFeet;
+    const stays = async (what: string, goes: () => Promise<unknown>) => {
       const before = await feet();
-      await ctlOk("player", "play", "1");
-      await clipColumnIs(undefined, true);
+      await goes();
       expect(await until(inPlace)).toBe(true);
-      const [looked, bare] = (await feet()).map((times, i) => times - before[i]);
-      console.log(`MEASURE under the clip as an ad comes ${process.platform}: ${JSON.stringify({ looked, bare })}`);
-      expect(looked).toBeGreaterThan(0);
-      expect(bare).toBe(0);
-      await ctlOk("player", "play", "0");
-      expect(await playerIs("playing", "lineaplong1")).toBe(true);
-      await clipColumnIs();
+      const [looked, off] = (await feet()).map((times, i) => times - before[i]);
+      console.log(`MEASURE under the clip ${what} ${process.platform}: ${JSON.stringify({ looked, off })}`);
+      expect([what, looked > 0, off]).toEqual([what, true, 0]);
+    };
+    // With all the room there is to have over the window, and with less: then it grows up by that, and down by the rest.
+    for (const gap of [60, 20]) {
+      await ctlOk("window", "--at", `${Math.round(area.x / by) + 10},${Math.round(area.y / by) + gap}`);
+      expect(await until(inPlace)).toBe(true);
+      for (let time = 0; time < 2; time++) {
+        await stays(`as an ad comes, ${gap} px from the top`, async () => {
+          await ctlOk("player", "play", "1");
+          await clipColumnIs(undefined, true);
+        });
+        await stays(`as it ends, ${gap} px from the top`, async () => {
+          await ctlOk("player", "play", "0");
+          expect(await playerIs("playing", "lineaplong1")).toBe(true);
+          await clipColumnIs();
+        });
+      }
     }
     await lyricsGo("on");
     await immersiveIs();

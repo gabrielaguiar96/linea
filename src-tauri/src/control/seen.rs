@@ -53,8 +53,9 @@ pub fn note_frame(window: &Window) {
     }
 }
 
-/// How often what is under the clip was looked at as the window's top went up for an ad, and how often it was not there: on Linux at each
-/// time Linea's page is drawn until it has its new size, on Windows once, as what holds it is put up (`crate::foot`).
+/// How often what is under the clip was looked at as the window's top went for an ad, or back, and how often it was not where it was on the
+/// screen: on Linux at each time Linea's page is drawn until it has its new size, on Windows once, as what holds it is put up
+/// (`crate::foot`).
 static FEET: Mutex<(u32, u32)> = Mutex::new((0, 0));
 
 /// Nothing holds it on a Mac.
