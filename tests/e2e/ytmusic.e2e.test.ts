@@ -2717,6 +2717,38 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     }
   }, TEST_LIMIT);
 
+  test("no_animation_holds_the_lines_of_the_clip_that_went", async () => {
+    await reset();
+    await play("lineaplong1");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await showTheClip();
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await until(async () => (await surface()) === "immersive" && (await settled()))).toBe(true);
+    const sung = () => evaluate("[...document.querySelectorAll('[data-caption=current]')].at(-1)?.textContent ?? ''");
+    await evaluate(NOTE_ANIMATIONS);
+    try {
+      for (let lines = 0; lines < 3; lines++) {
+        const line = await sung();
+        expect(await until(async () => ![line, ""].includes(await sung()))).toBe(true);
+      }
+      // The bar takes them all, in the middle of a line's change; and so does the search.
+      const line = await sung();
+      expect(await until(async () => ![line, ""].includes(await sung()))).toBe(true);
+      await ctlOk("click", "[data-action=dock]");
+      expect(await until(async () => (await surface()) === "bar" && (await settled()))).toBe(true);
+      await ctlOk("click", "[data-action=expand]");
+      expect(await until(async () => (await surface()) === "immersive" && (await settled()))).toBe(true);
+      await ctlOk("click", "[data-player-tab=search]");
+      expect(await until(async () => (await evaluate("String(!document.querySelector('.caption-place'))")) === "true")).toBe(true);
+      const { gone, holding } = JSON.parse(await evaluate(LEFT_BEHIND)) as { gone: number; holding: string[] };
+      console.log(`MEASURE animations on the clip ${process.platform}: ${gone} of what left the page, ${holding.length} still hold it`);
+      expect(gone).toBeGreaterThanOrEqual(20);
+      expect(holding).toEqual([]);
+    } finally {
+      await evaluate("(window.__noteNoMore?.(), 'off')");
+    }
+  }, TEST_LIMIT);
+
   test("on_the_way_between_two_forms_no_font_nor_inherited_value_is_of_a_single_frame", async () => {
     await reset();
     await elsewhere("Linea player long", 120);

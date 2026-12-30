@@ -13,10 +13,11 @@ export const NOTE_ANIMATIONS = `(() => {
   window.__noteNoMore = () => { Object.assign(Element.prototype, { animate, getAnimations }); delete window.__noted; delete window.__noteNoMore; };
   return "on";
 })()`;
-/** Of those: how many are of an element that has left the page, and which of these still hold it. */
+/** Of those: how many are of an element that has left the page, and which of these still hold it. Svelte ends its own once more
+ *  as the element goes, and leaves a function that does nothing in the place of who waited: that one reaches nothing. */
 export const LEFT_BEHIND = `JSON.stringify((() => {
   const gone = window.__noted.filter(([, element]) => element && !element.isConnected);
-  return { gone: gone.length, holding: gone.filter(([animation]) => animation.effect !== null || animation.onfinish !== null).map(([, element]) => element.className) };
+  return { gone: gone.length, holding: gone.filter(([animation]) => animation.effect !== null || !/^(null|\\(\\)\\s*=>\\s*\\{\\s*\\})$/.test(String(animation.onfinish))).map(([, element]) => element.className) };
 })())`;
 
 /** Notes, from here on, the values each piece is given inline: its font's weight and size, and the custom properties of what
