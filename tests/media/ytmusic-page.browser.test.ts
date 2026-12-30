@@ -114,7 +114,18 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
     expect(await browser.evaluate<string[]>(DRAWN)).toEqual(["html5-video-container", "video"]);
   });
 
-  // Unseen, the real page does not build their cards (docs/spikes/ytmusic/results.md).
+  test("the_pages_own_cards_are_empty_and_keep_what_they_are_given_and_no_other_element_is_touched", async () => {
+    const made = await browser.evaluate<unknown[]>(`["ytmusic-player-queue-item", "ytmusic-two-row-item-renderer", "ytmusic-player-queue"].map((name) => {
+      customElements.define(name, class extends HTMLElement { connectedCallback() { this.append("built"); } });
+      const one = Object.assign(document.createElement(name), { data: { of: name } });
+      document.body.append(one);
+      const got = [one.textContent, one.data.of, one.matches(":defined")];
+      one.remove();
+      return got;
+    })`);
+    expect(made).toEqual([["", "ytmusic-player-queue-item", true], ["", "ytmusic-two-row-item-renderer", true], ["built", "ytmusic-player-queue", true]]);
+  });
+
   test("the_pages_own_screens_have_no_place_and_the_player_has_wherever_it_is", async () => {
     const places = `["ytmusic-browse-response", "ytmusic-carousel-shelf-renderer", "nav", "#movie_player"].map((of) => document.querySelector(of).getClientRects().length)`;
     expect(await browser.evaluate(places)).toEqual([0, 0, 1, 1]);

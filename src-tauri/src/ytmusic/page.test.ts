@@ -1481,6 +1481,26 @@ describe("what the page gives", () => {
     expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
   });
 
+  test("more_comes_from_the_pages_client_even_when_it_asks_nothing_of_the_window", async () => {
+    const [page, other] = [await openPage(), await openPage()];
+    await asked(page, (l) => l.home(false));
+    const clientOf = (of: Page) => of.window.document.querySelector("ytmusic-app").networkManager;
+    const client = clientOf(page);
+    const { fetch } = client;
+    // The client has the answer already: the window's `fetch`, where Linea listens, hears of nothing.
+    const has = await clientOf(other).fetch("/browse?continuation=token-of-part-2", {});
+    const calls = page.requests.length;
+    client.fetch = async () => has;
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
+    expect(page.requests).toHaveLength(calls);
+    client.fetch = async () => Promise.reject(new Error("offline"));
+    const n = page.eval((l) => l.more());
+    await page.run(POLL_MS);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+    client.fetch = fetch;
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[1]);
+  });
+
   test("more_fails_at_once_in_a_page_with_no_client_of_the_network", async () => {
     const page = await openPage();
     await asked(page, (l) => l.home(false));
