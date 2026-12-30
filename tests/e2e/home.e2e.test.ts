@@ -1210,7 +1210,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect([(await sheet()).value.includes("Antes de continuar"), await says("consentTitle")]).toEqual([true, true]);
   }
   const answers = (answer: "yes" | "no") => ctlOk("player", "sheet", `(document.querySelector('form').requestSubmit(document.querySelector('button[value=${answer}]')), '')`);
-  const chooses = () => ctlOk("player", "choose", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
+  const choosesAsked = () => ctlOk("player", "choose", "--id", "lineasong01", "--title", "Linea song one", "--channel", "Linea E2E", "--duration", "20000", "--song");
   const heldBy = async () => (await state()).player?.status.reason;
   const closes = () => until("closed", async () => (await signIn()) === "closed");
 
@@ -1262,7 +1262,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test("a_song_chosen_brings_the_question_and_closed_the_song_says_how_to_come_back_to_it", async () => {
     await untilAsked();
     const [before, sounds] = [ytmusic.answered().length, ytmusic.sounds().length];
-    await chooses();
+    await choosesAsked();
     await questionOpens();
     expect([await heldBy(), await surface() === "home"]).toEqual(["ytmusic-consent", false]);
     expect(log()).toContain('reason="ytmusic-consent"');
