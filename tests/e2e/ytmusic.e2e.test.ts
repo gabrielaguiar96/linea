@@ -1529,9 +1529,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await keeps("lastImmersiveSize", first)).toBe(true);
   }, TEST_LIMIT);
 
-  // On Linux what is drawn says it, each time Linea's page is drawn before it has its new size; on Windows only that the still was there
-  // for it: the browser draws there, and its pixels are the screen's alone. On a Mac the app does nothing for it.
-  test.if(process.platform !== "darwin")("as_an_ad_comes_and_as_it_ends_what_is_under_the_clip_stays_where_it_is", async () => {
+  // On Linux what is drawn says it, each time Linea's page is drawn before it has its new size; on the other two only that the still was
+  // there for it: the browser draws there, and its pixels are the screen's alone.
+  test("as_an_ad_comes_and_as_it_ends_what_is_under_the_clip_stays_where_it_is", async () => {
     await reset();
     await play("lineaplong1", "lineaadlong", "lineaplay01");
     expect(await playerIs("playing", "lineaplong1")).toBe(true);

@@ -346,9 +346,22 @@ fn ad_way(window: &Window, to: Size, up: f64) -> tauri::Result<(Frame, Frame, f6
 
 async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
     let (before, after, unit) = ad_way(window, to, up)?;
+    #[cfg(target_os = "macos")]
+    let (before, after, unit) = if (before.y - after.y).abs() > 0.5 {
+        crate::foot::taken(window, &before, &after, unit).await;
+        let now = ad_way(window, to, up)?;
+        if now.0 != before {
+            // The person moved it meanwhile, and the picture is of where it was.
+            window.run_on_main_thread(crate::foot::lets_go)?;
+        }
+        now
+    } else {
+        (before, after, unit)
+    };
     let main = window.clone();
     crate::ytmusic::on_main(window, move || {
         if drag(&main).is_some_and(Drag::goes_on) {
+            crate::foot::lets_go();
             return Err(std::io::Error::other("the border is in the person's hand").into());
         }
         crate::pointer::program_asks(inner_now(&main)?, to);
@@ -367,6 +380,8 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
         if gone.is_err() {
             crate::foot::lets_go();
         }
+        #[cfg(target_os = "macos")]
+        crate::foot::gone();
         gone
     })?;
     let asked = Instant::now();

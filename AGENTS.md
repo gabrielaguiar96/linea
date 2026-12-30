@@ -244,11 +244,12 @@ person wrote for the video, only correct their timing.
   (`ad_room` in `src-tauri/src/window_size.rs`). With the queue or the search open the video is smaller, beside them (800 × 467). The
   room goes with the ad, and no size with it is remembered. The page asks the window which way it will grow (`ad_lift`) and paints that
   before it does, so that nothing jumps (on Linux the window's place and size are one request to the X server, `put_whole`: GTK's own two
-  show the video 48 px off for a frame, as window managers that put it inside a window of their own still do). Until Linea's page has a
-  picture of the new size, what is under the clip is held where it was on the screen (`src-tauri/src/foot.rs`), and the page says when
-  it has one (`ad_drawn`): the last picture goes up with the window's top, and the desktop would show under it. A panel that opens or closes meanwhile takes one step, with the ad never out of sight (`adSteps`
-  in `App.svelte`). Without an ad only the clip in one column has anything over it; in two
-  columns nothing ever is.
+  show the video 48 px off for a frame, as window managers that put it inside a window of their own still do). As the room
+  comes and as it goes, what is under the clip stays where it is on the screen (`src-tauri/src/foot.rs`, one way per system): the
+  window and the page's picture of the new size are seen one before the other, and all of it was that much off, with the desktop at the
+  foot. The page says when it is painted (`ad_drawn`); on Windows that is still not on the screen, and whatever goes over or away by
+  the page's word waits for that too (`on_the_screen`). A panel that opens or closes meanwhile takes one step, with the ad never out of sight
+  (`adSteps` in `App.svelte`). Without an ad only the clip in one column has anything over it; in two columns nothing ever is.
 - **With the clip**, every size the app itself gives the window has room for a 480 × 270 video. In two columns (`src/player/layout.ts`) it hugs its content: once
   the border a person drags is released, it takes the height its width gives, or the width its height gives, never under
   640 × 423 nor more than its screen holds (`src/player/fit.ts`; one column's are its own two files'). None of that is the window's own least size: a drag

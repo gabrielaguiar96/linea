@@ -681,7 +681,7 @@ fn seen_page(app: &AppHandle) -> Option<Webview> {
 }
 
 /// How far down the window the page that plays ends, in real pixels, if it is seen.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn seen_until(window: &tauri::Window) -> Option<i32> {
     let page = seen_page(window.app_handle())?;
     Some(page.position().ok()?.y + page.size().ok()?.height as i32)
