@@ -11,6 +11,7 @@
   import IdleScreen from "./lib/IdleScreen.svelte";
   import { forgetReading } from "./lib/LyricLines.svelte";
   import type { VolumeFace } from "./lib/Volume.svelte";
+  import type { RatingFace } from "./lib/Rating.svelte";
   import { VolumeControl, volumeShortcut } from "./lib/volume";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
@@ -74,6 +75,24 @@
   /** `&volume=open`: the rig sees the pill, which opens under the pointer or with the focus alone. */
   const volumeHeld = fixture !== null && new URLSearchParams(location.search).get("volume") === "open";
 
+  /** `&rating=`: the rig's song can be liked and disliked, and was, or is on its way out, or has an ad over it. */
+  const ratingHeld = ((): Partial<WirePlayer> => {
+    const held = fixture === null ? null : new URLSearchParams(location.search).get("rating");
+    const after = ((fixture?.youtube ?? fixture?.regular?.queue)?.current ?? 0) + 1;
+    switch (held) {
+      case "none":
+      case "liked":
+      case "disliked":
+        return { rates: true, rating: held };
+      case "leaving":
+        return { rates: true, rating: "disliked", leavingTo: after };
+      case "ad":
+        return { rates: true, rating: "liked", ad: true };
+      default:
+        return {};
+    }
+  })();
+
   /** What the players say. */
   let heard = $state(initialView);
   /** The first opening's own song (`onboarding/`), which the window shows as it would any player's: its clock, whether the
@@ -114,11 +133,12 @@
   const rigQueue = fixture?.regular?.queue;
   const player = $derived<WirePlayer | null>(
     rigQueue
-      ? { ...RIG_PLAYER, ...rigQueue.radio, queue: rigQueue.items, current: rigQueue.current }
+      ? { ...RIG_PLAYER, ...rigQueue.radio, ...ratingHeld, queue: rigQueue.items, current: rigQueue.current }
       : fixture?.youtube
       ? {
           ...RIG_PLAYER,
           ...fixture.youtube.radio,
+          ...ratingHeld,
           queue: fixture.youtube.queue,
           current: fixture.youtube.current,
           status: fixture.youtube.status,
@@ -1068,7 +1088,26 @@
     return invoke<WirePlayer>("player_add", { result, next: play, play });
   }
 
-  /** What Linea's player has to say of its song, where the artist goes: an ad plays, it failed, or this one cannot play. */
+  /** Like and dislike, for a song of Linea's own player: none for another player's, nor with no account. */
+  const rating = $derived.by((): RatingFace | null => {
+    if (playerItem === null || !player?.rates) return null;
+    const { videoId } = playerItem;
+    return {
+      at: player.rating ?? "none",
+      locked: player.shown && player.ad,
+      leaving: player.leavingTo !== undefined,
+      // The state says at once what the press did, and takes it back if YouTube Music does not take it.
+      onPress: (button) => void (fixture || invoke("player_rate", { videoId, button }).catch(() => {})),
+    };
+  });
+  /** The song that comes in the place of the one just disliked. */
+  const skipsTo = $derived.by(() => {
+    const next = playerItem === null || player?.leavingTo === undefined ? null : (player.queue[player.leavingTo] ?? null);
+    return next === null ? null : t("skippingTo").replace("{title}", () => shownText(next, next.title) ?? t("youtubeVideo"));
+  });
+
+  /** What Linea's player has to say of its song, where the artist goes: an ad plays, it failed, another comes in its place,
+   *  or this one cannot play. */
   const playerNote = $derived.by(() => {
     if (playerItem === null) return null;
     if (player?.shown && player.ad) return t("playerAd");
@@ -1077,6 +1116,7 @@
       // The page's own failures are said in the clip's place where there is one, empty then.
       if (page === undefined || surface !== "youtube") return t(page ?? "playerFailed");
     }
+    if (skipsTo !== null) return skipsTo;
     return playerItem.unplayable ? t(UNPLAYABLE_REASONS[playerItem.unplayable]) : null;
   });
 
@@ -1192,6 +1232,8 @@
   });
 </script>
 
+<!-- Who does not see the artist's line hears it, and can still keep the song. -->
+<p class="told" role="status">{skipsTo ?? ""}</p>
 <main
   id="linea"
   class:veiled
@@ -1246,6 +1288,7 @@
       player={queued}
       fixture={fixture !== null}
       {volume}
+      {rating}
       {forms}
       expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
       {panels}
@@ -1333,6 +1376,7 @@
               {panel}
               queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }}
               {volume}
+              {rating}
             />
           {/if}
         {/snippet}
@@ -1368,6 +1412,15 @@
 {/snippet}
 
 <style>
+  .told {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   #linea {
     position: fixed;
     inset: 0;

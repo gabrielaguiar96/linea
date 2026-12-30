@@ -2,7 +2,7 @@
 //! the person pressed, and the page asks YouTube Music with its session.
 use std::time::Duration;
 
-use linea_core::player::{PlayerState, Rating, RatingButton, RatingRequest, YouTubePlayer};
+use linea_core::player::{PlayerState, Rating, RatingButton, RatingRequest, YouTubePlayer, LEAVES_AFTER_MS};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
@@ -57,10 +57,18 @@ fn said_of(answer: &Value, video_id: &str) -> Result<Option<Rating>, ()> {
 }
 
 /// The person pressed `button` with `video_id` in front of them. It is shown at once, and here is what came of it: the
-/// error is a code, `unknown` or `failed` (`player_rate`). One request, never made again by itself.
+/// error is a code, `unknown` or `failed` (`player_rate`). One request, never made again by itself. What plays and was disliked
+/// has its time to leave from the press on, whatever YouTube Music takes to answer.
 pub async fn change(context: &AppContext, video_id: &str, button: RatingButton) -> Result<PlayerState, &'static str> {
     let player = &context.player;
     let change = player.press_rating(video_id, button).ok_or("unknown")?;
+    if player.leaves(&change) {
+        let (player, change) = (player.clone(), change.clone());
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(LEAVES_AFTER_MS)).await;
+            player.leave_song(&change);
+        });
+    }
     let makes = async {
         let engine = context.engine.as_ref()?;
         let _turn = engine.rates.lock().await;

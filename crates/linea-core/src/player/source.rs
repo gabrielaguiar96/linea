@@ -49,6 +49,9 @@ pub const MARKS_IN_A_ROW: usize = 5;
 /// The reason of the failure for [`MARKS_IN_A_ROW`].
 const UNPLAYABLE_RUN: &str = "unplayable-run";
 
+/// How long a song just disliked still plays, fading out, for the person to keep it after all.
+pub const LEAVES_AFTER_MS: u64 = 2_000;
+
 /// A song's other recording, when it is shorter than where the song is, starts this far from its end.
 pub const END_ROOM_MS: u64 = 2_000;
 
@@ -168,10 +171,18 @@ struct Inner {
     /// The `id` of the last [`PairSearch`] (0 before any).
     searches: u64,
     ratings: Ratings,
+    leaving: Option<Leaving>,
     /// The lines of a song heard in both of its recordings ([`YouTubePlayer::heard`]).
     heard: Option<HeardLines>,
     /// How loud it plays, 0 (mute) to 100. The queue keeps the last one that was heard ([`Queue::volume`]).
     volume: u8,
+}
+
+/// The song that plays was disliked, by the change `id`, and is on its way out ([`Inner::leaves_to`]).
+struct Leaving {
+    id: u64,
+    /// The `load_id` it had.
+    load: u64,
 }
 
 /// What a step decided at `now`: the commands in order, then the save.
@@ -186,14 +197,34 @@ impl Inner {
         self.shown && self.window_visible
     }
 
-    /// Changes with the song it is on, with whether it is on any, and with what the account thinks of it.
-    fn on(&self) -> (u64, bool, Option<Rating>) {
-        (self.orders, self.last.is_some(), self.rating())
+    /// Changes with the song it is on, with whether it is on any, with what the account thinks of it and with its leaving.
+    fn on(&self) -> (u64, bool, Option<Rating>, bool, Option<usize>) {
+        (self.orders, self.last.is_some(), self.rating(), self.rates(), self.leaves_to())
     }
 
     fn rating(&self) -> Option<Rating> {
         let item = self.queue.items.get(self.queue.current?)?;
         self.ratings.of(&item.video_id).filter(|_| self.shown && self.frame_ready)
+    }
+
+    fn rates(&self) -> bool {
+        self.shown && self.frame_ready && self.current_id().is_some_and(|id| self.ratings.takes(&id))
+    }
+
+    /// Where the queue goes from a song that is leaving. The one owner of whether it still leaves: not once it is disliked no
+    /// more, whoever says so, nor with another load, an end, a failure, an ad (its buttons wait, so nobody could keep the
+    /// song), the mode closed, or nothing after it. A pause is no reason: the next one comes paused.
+    fn leaves_to(&self) -> Option<usize> {
+        let leaving = self.leaving.as_ref()?;
+        let over = self.ad || leaving.load != self.loads || matches!(self.status, PlayerStatus::Ended | PlayerStatus::Failed { .. });
+        self.queue.next_playable().filter(|_| !over && self.rating() == Some(Rating::Disliked))
+    }
+
+    /// At the end of every step: a song that does not leave any more is heard in full again. Another load is by itself.
+    fn keeps_or_leaves(&mut self, fx: &mut Effects) {
+        if self.leaves_to().is_none() && self.leaving.take().is_some_and(|leaving| leaving.load == self.loads) {
+            self.send(PlayerCommand::Fade { ms: 0 }, fx);
+        }
     }
 
     fn current_id(&self) -> Option<String> {
@@ -360,6 +391,7 @@ impl Inner {
                 self.turn_up_to(percent, fx);
                 fx.commands.push(command);
             }
+            PlayerCommand::Fade { .. } => fx.commands.push(command),
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
                 if !matches!(command, PlayerCommand::Seek { .. }) {
                     // A `Load` still waiting for the engine becomes a cue: the pause (or stop) holds once
@@ -662,6 +694,8 @@ impl Inner {
             ad: self.ad,
             clip: self.clip.as_ref().filter(|(id, _)| self.current_id().as_ref() == Some(id)).map(|&(_, clip)| clip),
             rating: self.rating(),
+            rates: self.rates(),
+            leaving_to: self.leaves_to(),
         }
     }
 }
@@ -785,6 +819,7 @@ impl YouTubePlayer {
             search: None,
             searches: 0,
             ratings: Ratings::default(),
+            leaving: None,
             heard: None,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), bell: OnceLock::new(), clock: Arc::new(now_ms) }
@@ -798,7 +833,7 @@ impl YouTubePlayer {
     }
 
     /// `bell` is rung from now on whenever a song is asked for, or the mode opens or closes: what plays is another. And when
-    /// the rating shown changes.
+    /// the rating shown changes, or the song it is of leaves or stays after all.
     pub(crate) fn rings(&self, bell: Bell) {
         let _ = self.bell.set(bell);
     }
@@ -818,6 +853,7 @@ impl YouTubePlayer {
             let mut inner = lock(&self.inner);
             let before = inner.on();
             let result = f(&mut inner, &mut fx);
+            inner.keeps_or_leaves(&mut fx);
             if let Some(bell) = self.bell.get().filter(|_| inner.on() != before) {
                 bell.ring();
             }
@@ -1192,6 +1228,11 @@ impl YouTubePlayer {
         self.step(|inner, fx| inner.ratings.answered(id, answer, fx.now));
     }
 
+    /// The page that is there has an account: its songs can be rated.
+    pub fn signed_in(&self) {
+        self.step(|inner, _| inner.ratings.signed_in());
+    }
+
     /// The page is gone, or its session is over: no song has a rating.
     pub fn forget_ratings(&self) {
         self.step(|inner, _| inner.ratings.forget());
@@ -1199,10 +1240,40 @@ impl YouTubePlayer {
 
     /// The person pressed `button` with `video_id` in front of them, which may not be what plays by now: its rating is shown
     /// changed at once, and the app has YouTube Music make the change and says what came of it
-    /// ([`rating_changed`](Self::rating_changed)). `None`: its rating is not known, and nothing changes. What plays goes on: to
-    /// go to the next song is another order.
+    /// ([`rating_changed`](Self::rating_changed)). `None`: it takes no rating, and nothing changes. What plays and was just
+    /// disliked fades out, with a song after it to go to ([`leaves`](Self::leaves)).
     pub fn press_rating(&self, video_id: &str, button: RatingButton) -> Option<RatingChange> {
-        self.step(|inner, _| inner.ratings.press(video_id, button))
+        self.step(|inner, fx| {
+            let plays = inner.current_id().as_deref() == Some(video_id);
+            let change = inner.ratings.press(video_id, button, plays)?;
+            if plays && change.rating == Rating::Disliked {
+                inner.leaving = Some(Leaving { id: change.id, load: inner.loads });
+                if inner.leaves_to().is_some() {
+                    inner.send(PlayerCommand::Fade { ms: LEAVES_AFTER_MS }, fx);
+                } else {
+                    inner.leaving = None;
+                }
+            }
+            Some(change)
+        })
+    }
+
+    /// Whether what plays leaves for `change`: the app calls [`leave_song`](Self::leave_song) in [`LEAVES_AFTER_MS`].
+    pub fn leaves(&self, change: &RatingChange) -> bool {
+        self.step(|inner, _| inner.leaving.as_ref().is_some_and(|leaving| leaving.id == change.id))
+    }
+
+    /// The song that `change` disliked had its time: the next one comes in its place, playing if this one was wanted
+    /// playing. Nothing, if the person kept it, or it went by itself meanwhile.
+    pub fn leave_song(&self, change: &RatingChange) {
+        self.step(|inner, fx| {
+            if inner.leaving.as_ref().is_none_or(|leaving| leaving.id != change.id) {
+                return;
+            }
+            if let Some(next) = inner.leaves_to() {
+                inner.by_itself(|inner| inner.load(next, inner.intent.goes_on(), fx));
+            }
+        });
     }
 
     /// Whether `change` is still what the person wants: a later press on the same song takes its place.

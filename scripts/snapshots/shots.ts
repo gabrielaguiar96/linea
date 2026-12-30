@@ -37,6 +37,8 @@ export type Shot = {
   first?: FirstLine;
   /** The volume's pill, open, as under the pointer. */
   volume?: "open";
+  /** Like and dislike are there: what the account thinks of the song, or that it is on its way out, or under an ad. */
+  rating?: "none" | "liked" | "disliked" | "leaving" | "ad";
 };
 
 const BOTH: Shot["tones"] = ["dark", "light"];
@@ -133,6 +135,37 @@ const VOLUMES: Shot[] = [
   { fixture: "playing-volume-unasked", width: 348, height: 360, group: "volume", tones: BOTH, check: true, optics: BAR_AND_BLOCK, name: "playing-volume-unasked-open", volume: "open" },
   { fixture: "playing-no-volume", width: 348, height: 360, group: "volume", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: [{ selector: "[data-volume]", count: 0 }] },
 ];
+/** Like and dislike, at the sizes of the approved drawing (2026-12-29), and at the least ones. */
+const RATE_AT: (Omit<Shot, "tones" | "group" | "check" | "rating">)[] = [
+  { fixture: "playing-rated", width: 600, height: 600, name: "rate-column", optics: BAR_AND_BLOCK },
+  { fixture: "playing-wide-rated", width: 820, height: 560, name: "rate-wide", optics: BAR },
+  { fixture: "youtube-beside-lyrics", width: 960, height: 530, name: "rate-clip", optics: BAR },
+  { fixture: "youtube-beside-lyrics", width: 799, height: 423, name: "rate-clip-row", optics: BAR },
+  { fixture: "dock-rated", width: 712, height: 70, name: "rate-bar", optics: NONE },
+];
+/** There, and pressed or not as `rating` says. */
+const pressed = (like: boolean, dislike: boolean): DomFact[] => [
+  { selector: "[data-rate=like]", count: 1, attrs: { "aria-pressed": String(like), "aria-label": "Gostei", title: like ? "Tirar o gostei" : "Gostei" } },
+  { selector: "[data-rate=dislike]", count: 1, attrs: { "aria-pressed": String(dislike), "aria-label": "Não gostei", title: dislike ? "Tirar o não gostei" : "Não gostei" } },
+];
+const NO_RATES: DomFact[] = [{ selector: "[data-rate]", count: 0 }];
+const RATES: Shot[] = [
+  ...RATE_AT.flatMap((shot): Shot[] => [
+    { ...shot, group: "rating", tones: ["dark"], check: true, name: `${shot.name}-none`, rating: "none", dom: pressed(false, false) },
+    { ...shot, group: "rating", tones: BOTH, check: true, name: `${shot.name}-liked`, rating: "liked", dom: pressed(true, false) },
+    { ...shot, group: "rating", tones: ["dark"], check: true, name: `${shot.name}-leaving`, rating: "leaving", dom: pressed(false, true) },
+    // In one column the ad has the lyrics' place, whose checks then find none.
+    { ...shot, group: "rating", tones: ["dark"], check: shot.name !== "rate-column", name: `${shot.name}-ad`, rating: "ad", dom: [{ selector: "[data-rate]:disabled", count: 2 }] },
+  ]),
+  { fixture: "playing-rated", width: 320, height: 420, group: "rating", tones: ["dark"], check: true, name: "rate-column-320", rating: "liked", optics: BAR_AND_BLOCK, dom: pressed(true, false) },
+  { fixture: "playing-wide-rated", width: 700, height: 390, group: "rating", tones: ["dark"], check: true, name: "rate-wide-small", rating: "liked", optics: BAR, dom: pressed(true, false) },
+  { fixture: "nolyrics-clip-choice", width: 320, height: 488, group: "rating", tones: BOTH, check: true, name: "rate-nolyrics", rating: "liked", optics: BAR_AND_BLOCK, dom: pressed(true, false) },
+  { fixture: "dock-rated", width: 430, height: 70, group: "rating", tones: ["dark"], check: true, name: "rate-bar-430", rating: "liked", optics: NONE, dom: pressed(true, false) },
+  { fixture: "dock-rated", width: 429, height: 70, group: "rating", tones: ["dark"], check: true, name: "rate-bar-429", rating: "liked", optics: NONE, dom: NO_RATES },
+  // The pill opens over them where they are in the speaker's row, and they leave it to it.
+  { fixture: "dock-rated", width: 712, height: 70, group: "rating", tones: ["dark"], check: true, name: "rate-bar-volume", rating: "liked", volume: "open", optics: NONE, dom: [{ selector: ".rates[inert]", count: 1 }] },
+  { fixture: "playing-rated", width: 600, height: 600, group: "rating", tones: ["dark"], check: true, name: "rate-column-volume", rating: "liked", volume: "open", optics: BAR_AND_BLOCK, dom: [{ selector: ".rates[inert]", count: 0 }] },
+];
 
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
@@ -181,6 +214,7 @@ export const SHOTS: Shot[] = [
   // The volume, open and with none to change, in every form: at the sizes of its drawing (direction A), the least ones, and
   // where the drawing has none: under a small cover, by the clip, with no lyrics, in Home's bar and with an ad.
   ...VOLUMES,
+  ...RATES,
   // The surface by the width: the column up to 639 px, side by side from 640.
   { fixture: "playing-auto", width: 600, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-600", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 640, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-640", optics: BAR },

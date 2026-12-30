@@ -270,10 +270,15 @@ person wrote for the video, only correct their timing.
     two, the song stays alone; a clip finds its song by the same
     rule. It is asked for the current song and the 3 after it, one at a time, once each, never while a song is on its way; no
     answer is not "there is none", and is asked again later.
-  - What the account thinks of the song that plays (`PlayerState::rating`: none, liked, disliked; absent with no account) is of the
+  - What the account thinks of the song that plays (`PlayerState::rating`: none, liked, disliked; absent with no account, or not known yet) is of the
     recording that plays, since YouTube Music keeps it by `videoId` and a song and its clip have each their own. The page asks for it
     once each time a song comes to play, and makes the change with its session (`ytmusic/rating.rs`). `player_rate` shows a press at
-    once and takes it back if YouTube Music refuses it, never tries again by itself, and never goes to the next song: that is "next".
+    once and takes it back if YouTube Music refuses it, and never tries again by itself. The two buttons (`src/lib/Rating.svelte`) are there
+    while `PlayerState::rates` says so, which no change of song makes blink: an account, and a song that takes a rating.
+  - A song disliked as it plays leaves in 2 s for the next one, if there is one (`PlayerState::leaving_to`), which waits paused
+    if this one was. `Inner::leaves_to` alone says whether it still leaves: not once the dislike is taken back, by whoever it is. Its sound goes
+    down by a factor of the page's own (`fade` in `page.js`), never by the volume, which stays what it was in the state, in `queue.json`
+    and in what the page is told: nothing has to be put back, and a page with nobody to end its fade ends it by itself.
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **The volume is of whoever plays, by one fixed table** (`NowPlayingSource::volume`): Linea's own player on the three systems, and

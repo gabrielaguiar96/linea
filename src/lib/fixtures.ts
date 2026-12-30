@@ -384,6 +384,7 @@ const AUTOMATIC_QUEUE: QueueItem[] = [
 const automaticQueue = (radio: Partial<Radio>) => ({ panel: "queue" as const, queue: { items: AUTOMATIC_QUEUE.slice(0, 3 + (radio.automatic ?? 0)), current: 1, radio } });
 /** A música que toca, com o clipe dela: a barra tem "Música | Vídeo". */
 const WITH_CLIP = { panel: "lyrics" as const, queue: { items: [YT_ITEM("lineasong01", "Gravity", 20_000, { thumbnailUrl: songArt(COVERS.dark), pair: { videoId: "lineaplay01", kind: "video" } })], current: 0 } };
+const WITH_NEXT = { ...WITH_CLIP, queue: { ...WITH_CLIP.queue, items: [...WITH_CLIP.queue.items, YT_ITEM("lineaadvid1", "Space Camp", 252_000, { thumbnailUrl: COVERS.perAspera })] } };
 
 /** Sem letra no modo YouTube (lote3-outras-telas.png): a atual e as três a seguir. */
 const YT_NO_LYRICS: YouTubeFixture = {
@@ -979,6 +980,10 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-muted": { ...VOLUME_BASE, name: "playing-muted", ...volumeAt(3), volume: 0 },
   "playing-volume-unasked": { ...VOLUME_BASE, name: "playing-volume-unasked", ...volumeAt(3), volume: "unasked" },
   "playing-no-volume": { ...VOLUME_BASE, name: "playing-no-volume", ...volumeAt(3), volume: null },
+  /** Com uma música depois dela, para a que não agradou ter para onde ir. */
+  "playing-rated": { ...VOLUME_BASE, name: "playing-rated", ...volumeAt(3), regular: WITH_NEXT },
+  "playing-wide-rated": { ...VOLUME_BASE, name: "playing-wide-rated", surface: "twoColumn", ...volumeAt(5), regular: WITH_NEXT },
+  "dock-rated": { ...VOLUME_BASE, name: "dock-rated", surface: "dock", ...volumeAt(5), regular: WITH_NEXT },
   /** A mesma escolha com a casa ao lado, como o app a tem: a barra com todos os botões. */
   "playing-all-buttons": { ...BASE, name: "playing-all-buttons", cover: COVERS.dark, coverIsImage: true, regular: WITH_CLIP, withHome: true },
   "playing-no-choice": { ...BASE, name: "playing-no-choice", cover: COVERS.dark, coverIsImage: true, withHome: true },

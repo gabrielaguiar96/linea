@@ -37,6 +37,7 @@
   import Transport from "./Transport.svelte";
   import { lyricSeekFraction } from "./transport";
   import QueueButton from "./QueueButton.svelte";
+  import Rating, { type RatingFace } from "./Rating.svelte";
   import Volume, { type VolumeFace } from "./Volume.svelte";
   import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
 
@@ -106,6 +107,7 @@
     onMinimize,
     onHome,
     volume = null,
+    rating = null,
     tour = null,
   }: {
     surface: PlayingSurface;
@@ -174,6 +176,8 @@
     onHome?: () => void;
     /** Whoever plays has a volume to change; without one there is no speaker, and all the rest stays where it is. */
     volume?: VolumeFace | null;
+    /** Like and dislike, for a song of Linea's own player with an account; with none, the text has their room. */
+    rating?: RatingFace | null;
     /** The first opening (`onboarding/`): its way past the song, and what it has in the lyrics' place after that. */
     tour?: { onSkip?: () => void; instead?: Snippet } | null;
   } = $props();
@@ -196,7 +200,7 @@
     return null;
   });
   const shownTitle = $derived(clip ? ((!fixture && title) || (item ? (shownText(item, item.title) ?? t("youtubeVideo")) : t("nothingPlaying"))) : title);
-  const shownDetail = $derived(note?.text ?? (clip && fixture && item ? (shownText(item, item.channel) ?? "") : detail));
+  const shownDetail = $derived(note?.text ?? (clip && fixture && item && !rating?.leaving && !rating?.locked ? (shownText(item, item.channel) ?? "") : detail));
 
   const adTold = $derived(player?.shown === true && player.ad);
   // svelte-ignore state_referenced_locally
@@ -208,7 +212,7 @@
   /** The bar's middle: the current line, the title with none, or that nothing plays. What the player has to say goes there too,
    *  and stays as the bar leaves for another form. */
   let barSaid: string | null = null;
-  const barNote = $derived(surface === "bar" ? (barSaid = item !== null && (item.unplayable || status.status === "failed" || adTold) ? detail : null) : flight === null ? null : barSaid);
+  const barNote = $derived(surface === "bar" ? (barSaid = item !== null && (item.unplayable || status.status === "failed" || adTold || rating?.leaving) ? detail : null) : flight === null ? null : barSaid);
   const center = $derived(dockCenter({ hasTrack, title, currentLine: barNote ?? currentLine?.text ?? null }));
   const barLine = $derived(barNote === null && center === "line" ? currentLine : null);
   const barNext = $derived(barNote === null ? nextLine : null);
@@ -219,7 +223,7 @@
   // the frame is painted. It goes by the text and that room alone, so it stays the same for as long as the line is sung,
   // and on the way to another form, whose room is not the bar's.
   let barRoom = 0;
-  const barWidth = $derived(surface === "bar" ? (barRoom = barTextWidth(size.width, hasTrack, volume !== null)) : barRoom);
+  const barWidth = $derived(surface === "bar" ? (barRoom = barTextWidth(size.width, hasTrack, volume !== null, rating !== null)) : barRoom);
   const barKey = $derived(`${barWidth} ${barText}`);
   let barMeasure = $state<HTMLElement | null>(null);
   let fontsLoaded = $state(0);
@@ -254,6 +258,7 @@
       panel: panels.panel !== "lyrics",
       ad: page.ad,
       volume: volume !== null,
+      rate: rating !== null,
       queue: tour === null,
     }),
   );
@@ -269,6 +274,8 @@
   /** Only where the speaker is: a bar that got too narrow for it, or a player with no volume, leaves `volumeOpen` as it was. */
   const over = $derived(flight === null && volume !== null && placed.at.speaker > 0.001 && (volumeOpen || volume.held) ? placed.pill : null);
   const covered = $derived(over?.covers ?? null);
+  /** The pill opens over like and dislike where they are in the speaker's row. */
+  const rateCovered = $derived(over !== null && (shown === "bar" || placed.player?.stripShape === "row"));
   const textLeaves = $derived(over?.text ?? false);
 
   // --- The way between two forms ---
@@ -755,6 +762,11 @@
   {#if at.queue > 0.001}
     <div class="row-end" style="left:{at.queueX}px;top:{at.transportY}px" style:opacity={at.queue < 1 ? at.queue : undefined}>
       <QueueButton queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }} size={at.queueSize} covered={covered === "queue"} />
+    </div>
+  {/if}
+  {#if rating && at.rate > 0.001}
+    <div class="row-end" style="left:{at.rateX}px;top:{at.rateY}px" style:opacity={at.rate < 1 ? at.rate : undefined}>
+      <Rating {rating} size={at.rateSize} apart={at.rateApart} covered={rateCovered} />
     </div>
   {/if}
   {#if volume && at.speaker > 0.001}

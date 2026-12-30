@@ -124,8 +124,8 @@ pub fn player_recording(context: State<'_, AppContext>, view: PlayerView) {
 
 /// Like or dislike is pressed with `video_id` in front of the person: the same one again takes it back. It answers once
 /// YouTube Music did, and the state has the new rating (`PlayerState::rating`) from the press on. The error is a code:
-/// `unknown`, the song has no rating to change; `failed`, it was not made, and the rating is again the one there was. It
-/// never goes to the next song: that is `control_media`'s "next", for who presses to say.
+/// `unknown`, the song has no rating to change; `failed`, it was not made, and the rating is again the one there was.
+/// What plays and was disliked goes, 2 s later, unless the person takes it back (`PlayerState::leaving_to`).
 #[tauri::command]
 pub async fn player_rate(context: State<'_, AppContext>, video_id: String, button: RatingButton) -> Result<PlayerState, String> {
     rating::change(&context, &video_id, button).await.map_err(str::to_string)

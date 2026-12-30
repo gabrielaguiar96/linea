@@ -5,9 +5,10 @@
   import Backdrop from "./Backdrop.svelte";
   import { fittedRow } from "./places";
   import QueueButton, { type QueueFace } from "./QueueButton.svelte";
+  import Rating, { type RatingFace } from "./Rating.svelte";
   import Volume, { type VolumeFace } from "./Volume.svelte";
   import { t } from "./i18n";
-  import { BOTTOM_BLOCK, EMPTY_COVER, ENDS, NO_LYRICS, SWITCH_MS, TOP_BAR, TOP_SCRIM } from "./look";
+  import { BOTTOM_BLOCK, EMPTY_COVER, ENDS, NO_LYRICS, RATE, SWITCH_MS, TOP_BAR, TOP_SCRIM, rateInk } from "./look";
   import type { NoLyricsCause } from "./lyricsPhase";
   import ProgressBar from "./ProgressBar.svelte";
   import { type Stamp, stamped } from "./stamp";
@@ -58,6 +59,7 @@
     panel = undefined,
     queue = null,
     volume = null,
+    rating = null,
   }: {
     title: string;
     artist: string;
@@ -86,6 +88,8 @@
     /** The queue's button and the volume, at the ends of the transport's row; no volume, no speaker. */
     queue?: QueueFace | null;
     volume?: VolumeFace | null;
+    /** Like and dislike, at the end of the title's row; with none, the text goes to that end. */
+    rating?: RatingFace | null;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -93,6 +97,8 @@
   /** As wide as the window is: it is this form's own a moment after the song, and a tiling desktop keeps its own. */
   let width = $state<number>(NO_LYRICS.cover);
   const row = $derived(fittedRow(width - 2 * BOTTOM_BLOCK.marginX));
+  const rateSize = $derived(row.size * RATE.share);
+  const rateRoom = $derived(rating ? rateInk(rateSize, RATE.apart) + RATE.text : 0);
   let volumeOpen = $state(false);
   const adPlace = $derived({ x: 0, y: TOP_BAR.height, width, height: panel ? (NO_LYRICS.cover * 9) / 16 : NO_LYRICS.cover - TOP_BAR.height });
   $effect(() => page.keep(adPlace, false));
@@ -183,8 +189,10 @@
 
 <!-- The text, the state line, the pill, the progress and the transport: one block, placed by the branch above. -->
 {#snippet block()}
+  {#if rating}<div class="nls__rate" style:top="{(n.titleRow + n.artistGap + n.artistRow) / 2}px"><Rating {rating} size={rateSize} apart={RATE.apart} /></div>{/if}
   <span
     class="nls__line"
+    style:margin-right="{rateRoom}px"
     style:font-size="{n.titlePx}px"
     style:line-height="{n.titleRow}px"
     style:font-weight={BOTTOM_BLOCK.titleWeight}
@@ -196,6 +204,7 @@
   {#if status === null}
     <p
       class="nls__artist"
+      style:margin-right="{rateRoom}px"
       style:margin-top="{n.artistGap}px"
       style:font-size="{n.artistPx}px"
       style:line-height="{n.artistRow}px"
@@ -213,6 +222,7 @@
   {:else if artist}
     <span
       class="nls__line"
+      style:margin-right="{rateRoom}px"
       style:margin-top="{n.artistGap}px"
       style:font-size="{n.artistPx}px"
       style:line-height="{n.artistRow}px"
@@ -292,6 +302,7 @@
     flex-direction: column;
   }
   .nls__stack > .nls__block {
+    position: relative;
     flex: none;
   }
   .nls__ad {
@@ -331,6 +342,11 @@
     flex: 1;
     min-height: 0;
   }
+  .nls__rate {
+    position: absolute;
+    right: 0;
+    width: 0;
+  }
   .nls__block {
     display: flex;
     flex-direction: column;
@@ -347,7 +363,6 @@
   }
   .nls__artist {
     display: flex;
-    margin-right: 0;
     margin-bottom: 0;
     margin-left: 0;
   }

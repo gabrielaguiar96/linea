@@ -11,6 +11,8 @@
 //   renew()                          the song is loaded again, from where it is, playing or paused: what it had is gone
 //   volume(percent)                  how loud whatever it plays is, 0 (mute) to 100, from now on; `snapshot().volume` says
 //                                    `{ told, now }`: another `now` is of somebody who changed it here
+//   fade(ms)                         what plays fades out in that long, and `volume` stays what it was, for `snapshot` too; 0:
+//                                    it is heard in full again. A `load` is always heard in full
 //   prepare(id)                      the song that comes next: its `load` then finds it ready. Nothing is heard nor seen of it
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
@@ -93,10 +95,23 @@ const see = () => {
  *  is of somebody who changed it. Until then it is the player's own, which a song, an ad and a new player may each bring. */
 const loud = { told: null, heard: false, of: null };
 const volumeNow = () => (ask("isMuted") ? 0 : Math.round(number(ask("getVolume"))));
+/** What plays on its way out, since `at` and in `ms`: under the volume it was told, which nobody is told of. Never down to
+ *  silence, which is a mute. */
+let fading = null;
+const FADE_STEP_MS = 40;
+/** One that nobody ended by then is over: the song is still there, and is heard. */
+const FADED_FOR_MS = 1500;
+const loudNow = () => (fading && loud.told > 0 ? Math.max(1, Math.round(loud.told * (1 - (Date.now() - fading.at) / fading.ms))) : loud.told);
 const sound = () => {
   loud.heard = false;
-  if (loud.told > 0) ask("setVolume", loud.told), ask("unMute");
+  if (loud.told > 0) ask("setVolume", loudNow()), ask("unMute");
   else ask("mute");
+};
+const fade = (one) => {
+  if (fading !== one) return;
+  if (Date.now() - one.at >= one.ms + FADED_FOR_MS) fading = null;
+  else setTimeout(() => fade(one), FADE_STEP_MS);
+  keepLoud();
 };
 const keepLoud = () => {
   if (loud.told === null || !listened) return;
@@ -106,8 +121,9 @@ const keepLoud = () => {
   const of = [listened, song && song.loadId, ad, there];
   if (loud.of?.some((one, i) => one !== of[i]) ?? true) loud.heard = false;
   loud.of = of;
+  if (fading) loud.heard = false;
   if (loud.heard) return;
-  if (volumeNow() === loud.told) loud.heard = there;
+  if (volumeNow() === loudNow()) loud.heard = there && !fading;
   else sound();
 };
 
@@ -590,6 +606,7 @@ window.__linea = {
 
   load(id, play, startMs, loadId) {
     if (asks.open) asks.open.loaded = true;
+    fading = null;
     tick({ load: { id, play, atS: startMs / 1000, loadId } });
     seePicture();
     if (play) answerThere();
@@ -613,6 +630,12 @@ window.__linea = {
     loud.told = percent;
     sound();
     keepLoud();
+  },
+  fade(ms) {
+    if (loud.told === null) return;
+    fading = ms > 0 ? { at: Date.now(), ms } : null;
+    if (fading) fade(fading);
+    else keepLoud();
   },
   /** As the page itself does for who subscribes. With the id alone, as `load` asks for it: the player knows by all it was
    *  given which one it has ready. */
