@@ -29,12 +29,12 @@
   import { retryLyrics, retryShown } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import type { Stage } from "./lib/lineStep";
+  import { nextChange } from "./lib/nextChange";
   import { isPlaying } from "./lib/places";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
   import { applyState, type Clock, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState, type WireVolume } from "./lib/state";
   import { StateFeed, type StateNews } from "./lib/stateFeed";
-  import { createTicker } from "./lib/ticker";
   import {
     compactFor,
     fixWindowAt,
@@ -1211,6 +1211,7 @@
     // between two of its looks is never seen closed.
     const [silent, away] = [!began, !heard.player?.shown || heard.player.current === null];
     heard = applyState(heard, next);
+    now = Date.now();
     loud.hears(next.volume ?? null, next.nowPlaying?.source ?? null);
     began = begins(began, heard);
     // Linea's player takes over, from a cover or the tray: on to its own song, which the state may not have yet, never to
@@ -1247,14 +1248,35 @@
     return () => clearInterval(again);
   });
 
-  // The playhead's frame loop: only while visible and playing. Hidden or paused, nothing moves;
-  // back, it is on the right spot at once (`onVisibility`).
-  const ticker = createTicker({
-    request: (frame) => requestAnimationFrame(frame),
-    cancel: (handle) => cancelAnimationFrame(handle as number),
-    onFrame: () => (now = Date.now()),
+  // The playhead goes on only at the moments when something on the screen changes (`nextChange`), and only while visible and
+  // playing. Hidden or paused, nothing moves; back, it is on the right spot at once (`onVisibility`).
+  const songMoves = $derived(fixture === null && !hidden && clockMoves);
+  $effect(() => {
+    if (songMoves) now = Date.now();
   });
-  $effect(() => ticker.setActive(fixture === null && !hidden && clockMoves));
+  /** Every waking, for the next one: the clock may say the same moment twice. */
+  let wakes = $state(0);
+  $effect(() => {
+    void wakes;
+    const rate = view.clock?.rate ?? 1;
+    if (!songMoves || rate <= 0) return;
+    const next = nextChange({
+      positionMs,
+      durationMs,
+      pixels: size.width * devicePixelRatio,
+      scale: devicePixelRatio,
+      lines: synced ? displayLines : [],
+      current: currentIndex,
+      offsetMs,
+      marks: demo === null ? [] : [SUNG_MS],
+    });
+    if (next === null) return;
+    const timer = setTimeout(() => {
+      now = Date.now();
+      wakes++;
+    }, Math.max(1, Math.ceil((next - positionMs) / rate - (Date.now() - now))));
+    return () => clearTimeout(timer);
+  });
 
   onMount(() => {
     if (!fixture) {
@@ -1302,7 +1324,6 @@
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(lookAgain);
-      ticker.setActive(false);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKey);

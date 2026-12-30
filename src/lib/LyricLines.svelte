@@ -824,6 +824,8 @@
     flex-direction: column;
     box-sizing: border-box;
     overflow-y: auto;
+    /* The follow alone scrolls: the browser, holding a line in its place by itself, took the list 49 px away in the middle of a step (macOS). */
+    overflow-anchor: none;
     scrollbar-width: none;
     color: #fff;
     text-align: start;

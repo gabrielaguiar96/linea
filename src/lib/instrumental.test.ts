@@ -8,7 +8,6 @@ import {
   INSTRUMENTAL_DOT_SIZE,
   INSTRUMENTAL_LYRIC_DOTS,
   INSTRUMENTAL_ROW_WIDTH,
-  INSTRUMENTAL_SMOOTHING_MS,
   instrumentalDisplayLines,
   instrumentalEndsAtMs,
   instrumentalFillProgress,
@@ -55,7 +54,6 @@ describe("tokens portados do Swift", () => {
     expect(INSTRUMENTAL_DOT_GAP).toBe(5);
     expect(INSTRUMENTAL_ROW_WIDTH).toBe(40);
     expect(instrumentalRowWidth(INSTRUMENTAL_DOT_SIZE, INSTRUMENTAL_DOT_GAP)).toBe(INSTRUMENTAL_ROW_WIDTH);
-    expect(INSTRUMENTAL_SMOOTHING_MS).toBe(500);
     expect(DEFAULT_INSTRUMENTAL_THRESHOLD_MS).toBe(9000);
   });
 });
