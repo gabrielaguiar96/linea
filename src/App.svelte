@@ -28,6 +28,7 @@
   import { retryLyrics, retryShown } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import type { Stage } from "./lib/lineStep";
+  import { newest } from "./lib/newest";
   import { isPlaying } from "./lib/places";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
@@ -1004,8 +1005,9 @@
   // The places to listen say it too, and the Home they lead to is there by then.
   $effect(() => {
     if (!demoing || fixture) return;
-    const told = listen<HomeState>("linea://music-home", ({ payload }) => (account = accountOf(payload)));
-    void told.then(() => invoke<HomeState>("music_home", { opens: false, pressed: false })).then((home) => (account = accountOf(home)), () => {});
+    const latest = newest<HomeState>((home) => (account = accountOf(home)));
+    const told = listen<HomeState>("linea://music-home", ({ payload }) => latest.told(payload));
+    void told.then(() => latest.asked(invoke<HomeState>("music_home", { opens: false, pressed: false })), () => {});
     return () => void told.then((unlisten) => unlisten());
   });
   /** The account's menu is open: an ad would be over it. */

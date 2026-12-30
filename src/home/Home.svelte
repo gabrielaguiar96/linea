@@ -5,6 +5,7 @@
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
   import { ENDS, TOP_BAR, TRANSPORT } from "../lib/look";
+  import { newest } from "../lib/newest";
   import { pillOver, transportWidth } from "../lib/places";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import StateMessage from "../lib/StateMessage.svelte";
@@ -168,9 +169,10 @@
 
   /** The person asked again: it is being looked for, until there is an answer. */
   let again = $state(false);
+  const latest = newest<HomeState>((now) => (home = now));
   /** `opens`: with the newest there is, whatever showed. `pressed`: by the person, who is then asked YouTube's question. */
   async function ask(opens = false, pressed = false) {
-    if (!offline) home = await invoke<HomeState>("music_home", { opens, pressed }).catch(() => home);
+    if (!offline) await latest.asked(invoke<HomeState>("music_home", { opens, pressed }));
   }
   const askAgain = () => void ask();
 
@@ -206,7 +208,7 @@
     if (offline) return;
     // Listening first: what comes meanwhile is not lost.
     const heard = listen<HomeState>("linea://music-home", ({ payload }) => {
-      home = payload;
+      latest.told(payload);
       again = false;
       // YouTube's question waits for the person, not for another try.
       failures = payload.error && payload.error !== "consent" ? failures + 1 : 0;
