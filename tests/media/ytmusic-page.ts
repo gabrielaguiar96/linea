@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeEvent, FakeDom, type FakeElement } from "./fake-dom";
-import { innertubeAnswer, innertubeBody, PAGE_DEFAULTS, pageConfig, pageData, type PageOptions, type Sound } from "./ytmusic-fake";
+import { innertubeAnswer, innertubeBody, isSilentAtFirst, PAGE_DEFAULTS, pageConfig, pageData, type PageOptions, type Ratings, type Sound } from "./ytmusic-fake";
 
 const sourceOf = (name: string) => readFileSync(join(import.meta.dir, "../../src-tauri/src/ytmusic", name), "utf8");
 /** Linea's script as the app injects it (`SCRIPT` in src-tauri/src/ytmusic/mod.rs). */
@@ -106,6 +106,9 @@ export interface Linea {
   more: () => number;
   radio: (id: string) => number;
   open: (id: string) => number;
+  pairs: (ids: string[]) => number;
+  rating: (id: string) => number;
+  rate: (id: string, rating: string) => number;
   answers: (n: number) => Answer;
 }
 
@@ -145,6 +148,8 @@ export interface Page {
   shown: (Shown | null)[];
   /** Every reading of the last `run`s. */
   read: Snapshot[];
+  /** What the account thinks of each video, as YouTube Music has it. */
+  ratings: Ratings;
   /** The InnerTube calls: what for, and with the cookies or not. */
   requests: { path: string; body: any; token: string | null; credentials: string }[];
   /** What the page's own `fetch` was called with, as it was, and whether its body was still to be read. */
@@ -180,6 +185,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
   const sent: Page["sent"] = [];
   const openedAt = dom.now;
   const homeMs = [...given.homeMs];
+  const ratings: Ratings = new Map();
   /** A request that is called off is over at once. */
   const orCalledOff = <T,>(signal: AbortSignal | null | undefined, work: T | Promise<T>) =>
     new Promise<T>((resolve, reject) => {
@@ -255,8 +261,8 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     requests.push({ path: pathname, body: request.credentials === "omit" ? { context, ...asked } : asked, token, credentials: request.credentials });
     if (window.ytmusicFakeAnswer) return () => window.ytmusicFakeAnswer;
     const signedIn = given.signedIn && request.credentials !== "omit";
-    if (signedIn && /\/(browse|get_queue)$/.test(pathname) && dom.now - openedAt < given.silentMs) return () => new Promise(() => {});
-    const answer = innertubeAnswer(pathname, asked, signedIn, origin, token);
+    if (signedIn && isSilentAtFirst(pathname, asked) && dom.now - openedAt < given.silentMs) return () => new Promise(() => {});
+    const answer = innertubeAnswer(pathname, asked, signedIn, origin, token, ratings);
     const ms = pathname.endsWith("/browse") && token === null ? (homeMs.shift() ?? 0) : 0;
     return async () => {
       if (ms > 0) await new Promise<void>((resolve) => dom.globals(true).setTimeout(resolve, ms));
@@ -304,6 +310,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     sounds: fake.sounds,
     shown,
     read,
+    ratings,
     requests,
     sent,
     network,

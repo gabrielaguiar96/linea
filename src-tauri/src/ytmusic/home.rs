@@ -489,7 +489,7 @@ mod tests {
     /// whom, with how many shelves; `None`: never. As the real one, it knows only of the last ask. With it, what was asked for.
     fn page_that(answers: Vec<Option<(u64, bool, usize)>>) -> (Engine, std::sync::Arc<Mutex<Vec<String>>>) {
         let (orders, mut inbox) = tokio::sync::mpsc::unbounded_channel();
-        let engine = Engine { orders, video_seen: Default::default(), gave_home: Default::default() };
+        let engine = Engine { orders, video_seen: Default::default(), gave_home: Default::default(), describes: Default::default(), rates: Default::default() };
         let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
         let asks = asked.clone();
         tokio::spawn(async move {

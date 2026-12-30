@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACCOUNT_NAME, CLIP_OPENING_MS, CLIPS, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
+import { ACCOUNT_NAME, CLIP_OPENING_MS, CLIPS, homeSections, moreShelves, PAGE_CATALOG } from "../../../tests/media/ytmusic-fake";
 import { FakeStorage, openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
@@ -1903,6 +1903,70 @@ describe("what the page gives", () => {
     for (const body of [null, {}, { queueDatas: "no" }]) {
       odd.window.ytmusicFakeAnswer = { ok: true, json: async () => body };
       expect(await answer(odd, odd.eval((l) => l.pairs([ONE])), 1_000)).toEqual({ state: "failed" });
+    }
+  });
+
+  test("what_the_account_thinks_of_a_song_is_read_and_changed_and_the_music_goes_on", async () => {
+    const page = await settled({ silentMs: 0 });
+    page.ratings.set(ONE, "LIKE").set(CLIPS.lineasong02, "DISLIKE");
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    const [asked, calls] = [page.requests.length, page.calls.length];
+    const says = async (id: string) => (await answer(page, page.eval((l) => l.rating(id)))).answer;
+    expect(await says(ONE)).toEqual({ videoId: ONE, rating: "liked" });
+    // A song and its clip have each its own.
+    expect(await says("lineasong02")).toEqual({ videoId: "lineasong02", rating: "none" });
+    expect(await says(CLIPS.lineasong02)).toEqual({ videoId: CLIPS.lineasong02, rating: "disliked" });
+    for (const [rating, path] of [["disliked", "dislike"], ["none", "removelike"], ["liked", "like"]] as const) {
+      expect(await answer(page, page.eval((l) => l.rate("lineasong02", rating)))).toEqual({ state: "done", signedIn: true, answer: { videoId: "lineasong02", rating } });
+      expect(page.requests.at(-1)).toMatchObject({ path: `/youtubei/v1/like/${path}`, credentials: "same-origin", body: { target: { videoId: "lineasong02" } } });
+      expect(await says("lineasong02")).toEqual({ videoId: "lineasong02", rating });
+    }
+    expect([page.ratings.get(ONE), page.ratings.get(CLIPS.lineasong02)]).toEqual(["LIKE", "DISLIKE"]);
+    expect(page.requests[asked]).toMatchObject({ path: "/youtubei/v1/next", credentials: "same-origin", body: { videoId: ONE } });
+    await page.run(3_000);
+    expect(heard(page)).toEqual([ONE]);
+    expect(page.calls).toHaveLength(calls);
+    expect(playing(page.last())).toBe(true);
+  });
+
+  test("a_rating_asked_with_a_radio_and_a_list_on_their_way_is_no_answer_of_theirs", async () => {
+    const page = await settled({ silentMs: 0 });
+    page.ratings.set(ONE, "LIKE");
+    const asks = page.eval((l) => ({ radio: l.radio(ONE), open: l.open("RDlineamix"), rating: l.rating(ONE) }));
+    const [radio, open, rating] = [await answer(page, asks.radio), await answer(page, asks.open), await answer(page, asks.rating)];
+    expect(rating.answer).toEqual({ videoId: ONE, rating: "liked" });
+    const panelOf = (got: any) => got.answer.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0].tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer;
+    const ids = (got: any) => panelOf(got).contents.flatMap((entry: any) => entry.playlistPanelVideoRenderer?.videoId ?? entry.playlistPanelVideoWrapperRenderer?.primaryRenderer.playlistPanelVideoRenderer.videoId ?? []);
+    expect(ids(open)).toEqual([...PAGE_CATALOG.lists.find((list) => list.id === "RDlineamix")!.videoIds]);
+    expect(ids(radio).length).toBeGreaterThan(1);
+  });
+
+  test("a_rating_that_cannot_be_read_or_changed_says_it_failed", async () => {
+    const nobodys = await openPage();
+    await nobodys.run(1_000);
+    const changed = await settled({ silentMs: 0 });
+    changed.window.document.querySelector("ytmusic-app").networkManager = undefined;
+    for (const page of [nobodys, changed]) {
+      const asked = page.requests.length;
+      expect(page.eval((l) => l.answers(l.rating(ONE)))).toEqual({ state: "failed" });
+      expect(page.eval((l) => l.answers(l.rate(ONE, "liked")))).toEqual({ state: "failed" });
+      expect(page.requests).toHaveLength(asked);
+    }
+    const page = await settled({ silentMs: 0 });
+    const gives = (body: unknown) => void (page.window.ytmusicFakeAnswer = { ok: true, json: async () => body });
+    const button = (given: object) => ({ playerOverlays: { playerOverlayRenderer: { actions: [{ likeButtonRenderer: { target: { videoId: ONE }, likeStatus: "LIKE", ...given } }] } } });
+    const read = () => page.eval((l) => l.rating(ONE));
+    for (const body of [null, {}, button({ target: { videoId: TWO } }), button({ likeStatus: "SOMETHING" }), button({ likeStatus: undefined })]) {
+      gives(body);
+      expect(await answer(page, read(), 1_000)).toEqual({ state: "failed" });
+    }
+    gives(button({ likesAllowed: false }));
+    expect((await answer(page, read(), 1_000)).answer).toEqual({ videoId: ONE, rating: null });
+    // A refusal that comes as any other answer is one too.
+    for (const body of [null, {}, { error: { code: 401 } }, { responseContext: {}, error: { code: 400 } }]) {
+      gives(body);
+      expect(await answer(page, page.eval((l) => l.rate(ONE, "liked")), 1_000)).toEqual({ state: "failed" });
     }
   });
 

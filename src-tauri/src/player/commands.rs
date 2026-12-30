@@ -1,7 +1,7 @@
 //! The YouTube mode's commands, all called by the `main` window's page. None needs a new
 //! permission: the page is local and the app declares no ACL manifest of its own.
 use linea_core::playback::now_ms;
-use linea_core::player::{PlayerState, QueueOp};
+use linea_core::player::{PlayerState, QueueOp, RatingButton};
 use linea_core::youtube::home::HomeItem;
 use linea_core::youtube::{SearchResult, Searcher};
 use tauri::{AppHandle, State};
@@ -10,7 +10,7 @@ use super::window;
 use crate::app_state::AppContext;
 use crate::settings::PlayerView;
 use crate::ytmusic::home::songs_of;
-use crate::ytmusic::Kept;
+use crate::ytmusic::{rating, Kept};
 
 /// Opens (`true`) or leaves (`false`) the YouTube mode.
 #[tauri::command]
@@ -120,6 +120,15 @@ pub fn choose(context: &AppContext, result: SearchResult) -> PlayerState {
 #[tauri::command]
 pub fn player_recording(context: State<'_, AppContext>, view: PlayerView) {
     context.player.press_recording(view.recording());
+}
+
+/// Like or dislike is pressed with `video_id` in front of the person: the same one again takes it back. It answers once
+/// YouTube Music did, and the state has the new rating (`PlayerState::rating`) from the press on. The error is a code:
+/// `unknown`, the song has no rating to change; `failed`, it was not made, and the rating is again the one there was. It
+/// never goes to the next song: that is `control_media`'s "next", for who presses to say.
+#[tauri::command]
+pub async fn player_rate(context: State<'_, AppContext>, video_id: String, button: RatingButton) -> Result<PlayerState, String> {
+    rating::change(&context, &video_id, button).await.map_err(str::to_string)
 }
 
 /// A card of the Home is pressed: its song, or every song of its album, playlist or mix, plays in the YouTube mode. The

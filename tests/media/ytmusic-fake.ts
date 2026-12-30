@@ -75,7 +75,7 @@ export interface PageOptions {
   reloadsAtMs: number | null;
   /** When the Home is on the page. */
   drawsAtMs: number;
-  /** Signed in, for how long after the page opens a Home, or a description of songs, that it asks for gets no answer. */
+  /** Signed in, for how long after the page opens a Home, or a description of songs or of one, that it asks for gets no answer. */
   silentMs: number;
   /** Every video gets YouTube's anti-bot screen. */
   antiBot: boolean;
@@ -321,6 +321,29 @@ function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unkn
   };
 }
 
+/** What the account thinks of each video, in YouTube Music's words; of one that is not here, nothing. */
+export type Ratings = Map<string, "LIKE" | "DISLIKE">;
+const RATES: Record<string, "LIKE" | "DISLIKE" | null> = { like: "LIKE", dislike: "DISLIKE", removelike: null };
+
+/** `next`'s answer for a video alone: itself, and the button of the page's player with its rating. With no account it has the
+ *  same words, "INDIFFERENT" (seen in public answers). */
+function songAnswer(id: string, signedIn: boolean, origin: string, ratings: Ratings): unknown {
+  const contents = [...entriesOf([id], signedIn, origin, {}), { automixPreviewVideoRenderer: {} }];
+  const tabs = [{ tabRenderer: { title: "A seguir", content: { musicQueueRenderer: { content: { playlistPanelRenderer: { contents } } } } } }];
+  const target = { videoId: id };
+  const likeStatus = (signedIn && ratings.get(id)) || "INDIFFERENT";
+  const serviceEndpoints = ["LIKE", "DISLIKE", "INDIFFERENT"].map((status) => ({ likeEndpoint: { status, target } }));
+  return {
+    responseContext: contextOf(signedIn),
+    contents: { singleColumnMusicWatchNextResultsRenderer: { tabbedRenderer: { watchNextTabbedResultsRenderer: { tabs } } } },
+    currentVideoEndpoint: { watchEndpoint: target },
+    playerOverlays: { playerOverlayRenderer: { actions: [{ likeButtonRenderer: { target, likeStatus, trackingParams: "tracking", likesAllowed: true, serviceEndpoints } }] } },
+  };
+}
+
+/** Of a page opened a moment ago, whether this call of an account's is left with no answer (`silentMs`). */
+export const isSilentAtFirst = (path: string, body: { videoId?: unknown }) => /\/(browse|get_queue)$/.test(path) || (path.endsWith("/next") && body?.videoId !== undefined);
+
 /** The body of one InnerTube call: the page's own are compressed. */
 export async function innertubeBody(request: Request): Promise<any> {
   const sent = new Uint8Array(await request.arrayBuffer());
@@ -329,10 +352,20 @@ export async function innertubeBody(request: Request): Promise<any> {
 }
 
 /** The answer to one InnerTube call; `null` for one it does not know. `token`: what its address asks to go on with. */
-export function innertubeAnswer(path: string, body: { browseId?: unknown; playlistId?: unknown; videoIds?: unknown }, signedIn: boolean, origin: string, token: string | null = null): unknown {
+export function innertubeAnswer(path: string, body: { browseId?: unknown; playlistId?: unknown; videoId?: unknown; videoIds?: unknown; target?: { videoId?: unknown } }, signedIn: boolean, origin: string, token: string | null = null, ratings: Ratings = new Map()): unknown {
   if (path === "/youtubei/v1/browse" && token !== null) return token in MORE_HOME ? moreAnswer(token, signedIn, origin) : null;
   if (path === "/youtubei/v1/browse" && body.browseId === "FEmusic_home") return homeAnswer(signedIn, origin);
   if (path === "/youtubei/v1/next" && typeof body.playlistId === "string") return nextAnswer(body.playlistId, signedIn, origin);
+  if (path === "/youtubei/v1/next" && typeof body.videoId === "string" && byId(body.videoId)) return songAnswer(body.videoId, signedIn, origin, ratings);
+  const rate = /^\/youtubei\/v1\/like\/(\w+)$/.exec(path)?.[1] ?? "";
+  const rated = body.target?.videoId;
+  if (rate in RATES && typeof rated === "string") {
+    if (!signedIn) return { error: { code: 401, status: "UNAUTHENTICATED" } };
+    const to = RATES[rate];
+    if (to) ratings.set(rated, to);
+    else ratings.delete(rated);
+    return { responseContext: contextOf(signedIn) };
+  }
   if (path === "/youtubei/v1/music/get_queue" && Array.isArray(body.videoIds)) {
     const ids = body.videoIds.filter((id) => byId(id));
     return { responseContext: contextOf(signedIn), queueDatas: entriesOf(ids, signedIn, origin, {}).map((content) => ({ content })) };
@@ -392,12 +425,17 @@ export interface YtmusicFake {
   url: string;
   /** What the next page to open is like; `signedIn` is the cookie's, not this. `signInLost`: the sign-in leaves no cookie.
    *  `documentMs`, `listMs`, `signInMs`: how long the page's document, the songs of a list, and Google's page take to be
-   *  answered. `signInGone`: Google's page is somewhere nothing answers. `signInRefuses`: it comes as a 403. `noMore`: the Home's next part never is. */
-  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; signInMs: number; signInGone: boolean; signInRefuses: boolean; noMore: boolean };
+   *  answered. `signInGone`: Google's page is somewhere nothing answers. `signInRefuses`: it comes as a 403. `noMore`: the Home's next part never is.
+   *  `rateMs`: how long a change of a rating takes to be answered. `rateRefused`: it is not made, and the answer says so. */
+  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean; documentMs: number; listMs: number; signInMs: number; signInGone: boolean; signInRefuses: boolean; noMore: boolean; rateMs: number; rateRefused: boolean };
   /** Every sound the page made, in order. */
   sounds: () => Sound[];
   /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
   calls: () => { endpoint: string; id: string; signedIn: boolean }[];
+  /** How many calls of the page that is there were left with no answer (`silentMs`): each keeps a connection. */
+  unanswered: () => number;
+  /** What the account thinks of each video, as YouTube Music has it. */
+  ratings: Ratings;
   /** The account's session ends: the next page to open is signed out. */
   expire: () => void;
   /** The network goes, or comes back: media, and the page itself. What it says it sounded still arrives. */
@@ -410,7 +448,8 @@ export interface YtmusicFake {
 /** `pictures`: where the thumbnails come from, when the app only takes them from there; else from this page. */
 export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}, pictures: string | null = null): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
-  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, signInMs: 0, signInGone: false, signInRefuses: false, noMore: false, ...given };
+  const options = { ...defaults, needsConsent: false, signInLost: false, documentMs: 0, listMs: 0, signInMs: 0, signInGone: false, signInRefuses: false, noMore: false, rateMs: 0, rateRefused: false, ...given };
+  const ratings: Ratings = new Map();
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
   const said: { now: { videoId: string; ad: boolean } | null; atMs: number; nth: number }[] = [];
   const sounds = (): Sound[] => {
@@ -419,6 +458,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
   };
   const calls: ReturnType<YtmusicFake["calls"]> = [];
   let openedAt = 0;
+  let unanswered = 0;
   let homeMs: number[] = []; // of the page open now
   let expired = false;
   let down = false;
@@ -467,6 +507,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
           await Bun.sleep(options.documentMs);
           if (options.needsConsent && !cookies.includes(COOKIES.consent)) return Response.redirect(`${google}/consent`, 303);
           openedAt = Date.now();
+          unanswered = 0;
           said.push({ now: null, atMs: openedAt, nth: Infinity }); // the page before this one is gone, and said no goodbye
           homeMs = [...options.homeMs];
           const data = inScript(pageData({ ...options, signedIn }, pictures ?? url.origin, true));
@@ -485,16 +526,21 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (body !== null) said.push(body); // cut short: its page is going, and the next one says so (above)
         return new Response(null, { status: 204 });
       }
-      const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, pictures ?? url.origin, url.searchParams.get("continuation"));
+      if (url.pathname.startsWith("/youtubei/v1/like/") && options.rateRefused) {
+        await Bun.sleep(options.rateMs);
+        return Response.json({ error: { code: 400, status: "FAILED_PRECONDITION" } }, { status: 400 });
+      }
+      const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, pictures ?? url.origin, url.searchParams.get("continuation"), ratings);
       if (!answer) return new Response("not found", { status: 404 });
       const endpoint = url.pathname.split("/").at(-1)!;
-      calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId ?? body.videoIds), signedIn });
-      if ((endpoint === "browse" || endpoint === "get_queue") && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
+      calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId ?? body.videoIds ?? body.videoId ?? body.target?.videoId), signedIn });
+      if (isSilentAtFirst(url.pathname, body) && signedIn && Date.now() - openedAt < options.silentMs) return (unanswered += 1), new Promise<Response>(() => {});
       if (endpoint === "browse" && options.noMore && url.searchParams.has("continuation")) return new Promise<Response>(() => {});
       if (endpoint === "browse" && !url.searchParams.has("continuation")) await Bun.sleep(homeMs.shift() ?? 0);
-      if (endpoint === "next" && !String(body.playlistId).startsWith("RDAMVM")) await Bun.sleep(options.listMs);
+      if (url.pathname.startsWith("/youtubei/v1/like/")) await Bun.sleep(options.rateMs);
+      if (endpoint === "next" && body.playlistId !== undefined && !String(body.playlistId).startsWith("RDAMVM")) await Bun.sleep(options.listMs);
       return Response.json(answer);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, stop: () => (server.stop(true), between.stop(true)) };
+  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], unanswered: () => unanswered, ratings, expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, stop: () => (server.stop(true), between.stop(true)) };
 }

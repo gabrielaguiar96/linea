@@ -270,6 +270,10 @@ person wrote for the video, only correct their timing.
     two, the song stays alone; a clip finds its song by the same
     rule. It is asked for the current song and the 3 after it, one at a time, once each, never while a song is on its way; no
     answer is not "there is none", and is asked again later.
+  - What the account thinks of the song that plays (`PlayerState::rating`: none, liked, disliked; absent with no account) is of the
+    recording that plays, since YouTube Music keeps it by `videoId` and a song and its clip have each their own. The page asks for it
+    once each time a song comes to play, and makes the change with its session (`ytmusic/rating.rs`). `player_rate` shows a press at
+    once and takes it back if YouTube Music refuses it, never tries again by itself, and never goes to the next song: that is "next".
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **The volume is of whoever plays, by one fixed table** (`NowPlayingSource::volume`): Linea's own player on the three systems, and
@@ -322,7 +326,7 @@ person wrote for the video, only correct their timing.
   only what is an image), `crates/linea-core/src/artwork/data_url.rs`. A control build logs to stderr (`src-tauri/src/log.rs`: the track's pipeline
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
-  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | sheet | look | crash | audio`,
+  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | rate | page | sheet | look | crash | audio`,
   `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`; `volume N` is what the window's speaker asks for, and
   `fake --volume N [--asks allow|deny]` gives the fake player one (with `--asks`, one the person is yet to be asked about). `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which

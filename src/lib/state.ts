@@ -100,6 +100,9 @@ export type PlayerStatus =
 /** Rust `RadioStatus`: the search for songs similar to the one the queue ends with. */
 export type RadioStatus = "idle" | "loading" | "empty" | "failed";
 
+/** Rust `Rating`. */
+export type Rating = "none" | "liked" | "disliked";
+
 /** Rust `PlayerState`: Linea's YouTube player. */
 export interface WirePlayer {
   queue: QueueItem[];
@@ -122,6 +125,8 @@ export interface WirePlayer {
   ad: boolean;
   /** The page says whether the current item has a clip, or only its art; absent until it does. */
   clip?: boolean;
+  /** What the account thinks of the recording that plays, changed by `player_rate`; absent with no account, or not known yet. */
+  rating?: Rating;
 }
 
 /** 0 (mute) to 100, or "unasked": it can be changed, and the system tells it once the person, using it, lets it. */

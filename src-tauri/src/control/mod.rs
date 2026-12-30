@@ -168,8 +168,12 @@ mod tests {
         assert!(matches!(route("POST", "/__linea_control/captions", r#"{"videoId":"lineaextcc1","file":"/x.json3"}"#), Err(RouteError::BadRequest(_))));
         assert_eq!(route("POST", "/__linea_control/player/crash", ""), Ok(ControlRequest::PlayerCrash));
         assert_eq!(route("POST", "/__linea_control/player/autoplay", r#"{"on":false}"#), Ok(ControlRequest::PlayerAutoplay(false)));
+        assert_eq!(
+            route("POST", "/__linea_control/player/rate", r#"{"videoId":"lineaplay01","button":"dislike"}"#),
+            Ok(ControlRequest::PlayerRate { video_id: "lineaplay01".into(), button: linea_core::player::RatingButton::Dislike })
+        );
         assert_eq!(route("POST", "/__linea_control/player/page", r#"{"expression":"1 + 1"}"#), Ok(ControlRequest::PlayerPage("1 + 1".into())));
-        for bad in [("search", "{}"), ("page", "{}"), ("queue", r#"{"op":"dance"}"#), ("mode", "{}"), ("audio", r#"{"videoId":"x"}"#)] {
+        for bad in [("search", "{}"), ("page", "{}"), ("queue", r#"{"op":"dance"}"#), ("mode", "{}"), ("rate", r#"{"videoId":"x","button":"love"}"#), ("audio", r#"{"videoId":"x"}"#)] {
             assert!(matches!(route("POST", &format!("/__linea_control/player/{}", bad.0), bad.1), Err(RouteError::BadRequest(_))), "{bad:?}");
         }
     }

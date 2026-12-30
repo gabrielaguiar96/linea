@@ -294,6 +294,28 @@ describe("its server", () => {
     expect(await songs("PLnot-a-list")).toBeUndefined();
   });
 
+  test("a_rating_is_the_accounts_and_of_one_video_and_a_refused_change_is_not_made", async () => {
+    await open({ cookie });
+    await Bun.sleep(700); // past its first moments
+    const rated = async (videoId: string, headers = { cookie }) => {
+      const answer = await (await post("/youtubei/v1/next", { videoId }, headers)).json();
+      return answer.playerOverlays.playerOverlayRenderer.actions[0].likeButtonRenderer;
+    };
+    const rate = (what: string, headers: Record<string, string> = { cookie }) => post(`/youtubei/v1/like/${what}`, { target: { videoId: "lineasong02" } }, headers).then((r) => r.json());
+    expect(await rated("lineasong02")).toMatchObject({ target: { videoId: "lineasong02" }, likeStatus: "INDIFFERENT", likesAllowed: true });
+    expect((await rate("dislike")).responseContext).toBeDefined();
+    expect((await rated("lineasong02")).likeStatus).toBe("DISLIKE");
+    expect((await rated("lineasong01")).likeStatus).toBe("INDIFFERENT");
+    expect((await rated("lineasong02", {} as { cookie: string })).likeStatus).toBe("INDIFFERENT");
+    expect((await rate("like", {})).error.code).toBe(401);
+    fake.options.rateRefused = true;
+    expect((await rate("like")).error.code).toBe(400);
+    fake.options.rateRefused = false;
+    expect(fake.ratings.get("lineasong02")).toBe("DISLIKE");
+    await rate("removelike");
+    expect(fake.ratings.size).toBe(0);
+  });
+
   test("consent_and_sign_in_are_on_another_origin_and_come_back_with_a_cookie", async () => {
     fake.options.needsConsent = true;
     const asked = await fetch(fake.url, { redirect: "manual" });
