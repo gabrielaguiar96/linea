@@ -15,7 +15,7 @@ use crate::types::strip_parenthetical_feature;
 
 static NETEASE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
-fn netease_client() -> &'static reqwest::Client {
+pub(super) fn netease_client() -> &'static reqwest::Client {
     NETEASE_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
