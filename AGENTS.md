@@ -429,7 +429,8 @@ person wrote for the video, only correct their timing.
   24.04 or Debian 13.
 - **What the AppImage plays with** is `scripts/release/gstreamer-plugins.txt`, the one list of its GStreamer plugins, each with
   who asks for it. Tauri's bundler takes the folder `GSTREAMER_PLUGINS_DIR` names, which `stage-linux.sh` fills from the list,
-  so every build of an AppImage gives both; without them it takes every plugin of the machine. `verify-appimage.sh` fails one
+  so every build of an AppImage gives both; without them it takes every plugin of the machine. H.264 is decoded by an FFmpeg with
+  that alone, which `build-h264.sh` makes from the source of Ubuntu's package. `verify-appimage.sh` fails one
   with a plugin more or less than the list, and `verify-linux.sh` a release over its most bytes. In the clean container the
   page plays each format of YouTube Music, and the test hears it (a sound server in a container beside it) or looks at its
   picture. A plugin that a new WebKitGTK asks for shows there, as an element that is not found.

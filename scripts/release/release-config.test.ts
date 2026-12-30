@@ -44,7 +44,7 @@ describe("bundle config", () => {
     const plugins = lines.map((line) => line.split(" ")[0]);
     expect(new Set(plugins).size).toBe(plugins.length);
     // One that decodes each format of a song or a clip, and what sounds it.
-    expect(plugins).toEqual(expect.arrayContaining(["opus", "faad", "vpx", "aom", "openh264", "pulseaudio"]));
+    expect(plugins).toEqual(expect.arrayContaining(["opus", "faad", "vpx", "aom", "libav", "pulseaudio"]));
     const makes = under(".github/workflows").flatMap((file) =>
       Object.values((Bun.YAML.parse(read(file)) as { jobs: Record<string, { "runs-on"?: string; steps?: { run?: string }[] }> }).jobs)
         .filter((job) => job["runs-on"]?.startsWith("ubuntu"))

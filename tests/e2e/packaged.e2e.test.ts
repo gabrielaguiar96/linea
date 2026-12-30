@@ -159,6 +159,9 @@ describe.if(process.env.LINEA_E2E_PACKAGED === "1")("a packaged app on a clean s
     }
     console.log(`GStreamer: elements ${made.join(" ")}\nplugins ${[...loaded].sort().join(" ")}`);
     expect(made).toContain("pulsesink");
+    // What decodes H.264 is FFmpeg's: the other one there may be is wrong in the B-frames (scripts/release/gstreamer-plugins.txt).
+    expect(made).toContain("avdec_h264");
+    expect(made).not.toContain("openh264dec");
     expect(log.match(/no such element factory "[^"]+"|GStreamer element \S+ not found/g) ?? []).toEqual([]);
   });
 });
