@@ -512,8 +512,18 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       // And an account of a company's is told of there all the same.
       await goes(ELSEWHERE);
       await until("told so", async () => (await signIn()) === "company", 10_000);
+      // The sign-in goes on to its end with them there. (With an account kept, below: a Mac's page here keeps none.)
+      ytmusic.options.signInLost = true;
+      await ctlOk("click", "[data-action=signInRetry]");
+      await until("Google's page again", async () => (await signIn()) === "open");
+      await framed();
+      await Bun.sleep(500);
+      await ctlOk("player", "sheet", "document.querySelector('form').submit()");
+      await until("it is over", async () => (await signIn()) === "failed");
+      expect(await says("signInFailed")).toBe(true);
     } finally {
       ytmusic.options.signInFrame = false;
+      ytmusic.options.signInLost = false;
     }
     await ctlOk("click", "[data-action=signInCancel]");
     await until("closed", async () => (await signIn()) === "closed");
