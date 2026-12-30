@@ -659,7 +659,8 @@
    *  width of each letter by the size of the type, and the same line laid out at the two sizes ended up to 6 px apart. The line on
    *  the clip and the list's too: that one is drawn as wide as this one for as long as both are seen. */
   const stretch = $derived.by(() => {
-    if (flight !== null && at.bar === 0 && listShown && captionEm > 0 && firstRow?.whole && firstRowEm > 0)
+    // The interlude's dots are no letters: each row's have a size of their own.
+    if (flight !== null && at.bar === 0 && listShown && !currentLine?.isInstrumental && captionEm > 0 && firstRow?.whole && firstRowEm > 0)
       return { list: 1, bar: 1, clip: 1 + (firstRowEm / captionEm - 1) * Math.min(1, Math.max(0, (1 - at.caption) / 0.025)) };
     const own = captionRow ? captionEm : firstRow?.whole ? firstRowEm : 0;
     if (flight === null || own === 0 || !cut?.em) return { list: 1, bar: 1, clip: 1 };

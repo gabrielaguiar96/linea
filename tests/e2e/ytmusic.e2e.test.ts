@@ -1525,6 +1525,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // The page that dies under Linea's leaves nothing to see through, and the one that comes in its place is under it again.
     await ctlOk("player", "crash");
     expect(await until(async () => (await isOpen()) === "false")).toBe(true);
+    // The new page has nobody to answer for it at first, and the song's state may still be the old one's.
+    expect(await until(async () => (await ctl("player", "page", "1")).code === 0)).toBe(true);
     expect(await playerIs("playing", "lineaplong1")).toBe(true);
     await lineaIsOver("another page", ON_CLIP);
   }, TEST_LIMIT);
