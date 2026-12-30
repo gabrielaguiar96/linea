@@ -1058,8 +1058,21 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await press("{ key: 'Escape' }");
       expect(await until(async () => !(await search()))).toBe(true);
     }
+    // In one column Linea's controls are over the clip, and its page has the presses there; the keyboard may be in either.
     await ctlOk("click", "[data-action=oneColumn]");
-    expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
+    await immersiveIs();
+    expect(await until(inPlace)).toBe(true);
+    await evaluate("(document.activeElement?.blur(), '')");
+    for (const press of [inPage, inLinea]) {
+      await press("{ key: ' ' }");
+      expect(await playerIs("paused")).toBe(true);
+      await press("{ key: ' ' }");
+      expect(await playerIs("playing")).toBe(true);
+      await press(F);
+      expect(await until(typing)).toBe(true);
+      await press("{ key: 'Escape' }");
+      expect(await until(async () => !(await search()))).toBe(true);
+    }
     await inLinea(F);
     expect(await until(typing)).toBe(true);
     await inLinea("{ key: ' ' }"); // a letter there
@@ -1074,13 +1087,15 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await inLinea("{ key: ' ' }");
     expect(await playerIs("paused")).toBe(true);
     await inLinea(F);
-    expect(await until(async () => (await surface()) === "column" && (await typing()))).toBe(true);
+    expect(await until(async () => (await surface()) === "immersive" && (await typing()))).toBe(true);
     await inLinea("{ key: 'Escape' }");
     expect(await until(async () => !(await search()))).toBe(true);
 
     await reset();
     await play("lineaadlong");
     await showTheClip();
+    await ctlOk("click", "[data-action=oneColumn]");
+    await immersiveIs({ panel: false });
     expect(await until(async () => sounds().some((sound) => sound.ad && sound.toMs === null))).toBe(true);
     expect(await until(inPlace)).toBe(true);
     const left = "(() => { const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }); document.body.dispatchEvent(event); return event.defaultPrevented; })()";

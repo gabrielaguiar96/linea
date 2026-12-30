@@ -176,6 +176,17 @@ const RATES: Shot[] = [
     // In one column the ad has the lyrics' place, whose checks then find none.
     { ...shot, group: "rating", tones: ["dark"], check: shot.name !== "rate-column", name: `${shot.name}-ad`, rating: "ad", dom: [{ selector: "[data-rate]:disabled", count: 2 }] },
   ]),
+  // The clip in one column: over it, where the cover's column has them, and under it; in an ad, in the room the window has for them.
+  ...(["immersive", "clipColumn"] as const).flatMap((form): Shot[] => {
+    const [width, height, tall] = form === "immersive" ? [800, 450, 647] : [600, 716, 764];
+    const shot = { fixture: "youtube-below-lyrics", width, form, group: "rating", check: true, optics: BAR_AND_BLOCK } as const;
+    return [
+      { ...shot, height, tones: BOTH, name: `rate-${form}-liked`, rating: "liked", dom: pressed(true, false) },
+      { ...shot, height, tones: ["dark"], name: `rate-${form}-leaving`, rating: "leaving", dom: pressed(false, true) },
+      { ...shot, height, tones: ["dark"], name: `rate-${form}-volume`, rating: "liked", volume: "open", dom: [{ selector: ".rates[inert]", count: 0 }] },
+      { ...shot, height: tall, tones: ["dark"], ad: true, name: `rate-${form}-ad`, rating: "ad", dom: [{ selector: "[data-rate]:disabled", count: 2 }] },
+    ];
+  }),
   { fixture: "playing-rated", width: 320, height: 420, group: "rating", tones: ["dark"], check: true, name: "rate-column-320", rating: "liked", optics: BAR_AND_BLOCK, dom: pressed(true, false) },
   { fixture: "playing-wide-rated", width: 700, height: 390, group: "rating", tones: ["dark"], check: true, name: "rate-wide-small", rating: "liked", optics: BAR, dom: pressed(true, false) },
   { fixture: "nolyrics-clip-choice", width: 320, height: 488, group: "rating", tones: BOTH, check: true, name: "rate-nolyrics", rating: "liked", optics: BAR_AND_BLOCK, dom: pressed(true, false) },

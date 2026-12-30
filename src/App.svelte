@@ -158,7 +158,7 @@
           queue: fixture.youtube.queue,
           current: fixture.youtube.current,
           status: fixture.youtube.status,
-          ad: rigAd,
+          ad: rigAd || ratingHeld.ad === true,
           loadingPlays: fixture.youtube.status.status === "loading" && fixture.isPlaying,
         }
       : view.player,

@@ -237,7 +237,9 @@ person wrote for the video, only correct their timing.
   With the clip in one column the window makes room for them and the video stays still on the screen: 48 px over it and what the
   title's block needs under it (800 × 647; 600 × 764 with the lyrics under it), all of it down where the screen has no room above
   (`ad_room` in `src-tauri/src/window_size.rs`). With the queue or the search open the video is smaller, beside them (800 × 467). The
-  room goes with the ad, and no size with it is remembered. Without an ad only the clip in one column has anything over it; in two
+  room goes with the ad, and no size with it is remembered. The page asks the window which way it will grow (`ad_lift`) and paints that
+  before it does, so that nothing jumps; a panel that opens or closes meanwhile takes one step, with the ad never out of sight (`adSteps`
+  in `App.svelte`). Without an ad only the clip in one column has anything over it; in two
   columns nothing ever is.
 - **With the clip**, every size the app itself gives the window has room for a 480 × 270 video. In two columns (`src/player/layout.ts`) it hugs its content: once
   the border a person drags is released, it takes the height its width gives, or the width its height gives, never under

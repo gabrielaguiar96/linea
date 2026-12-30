@@ -324,6 +324,9 @@ describe("like and dislike", () => {
   test("as in the approved drawing, in every form", () => {
     // Where the text ends, and the middle of the two: measured in the drawing (2026-12-29).
     close([...inks(rated("column", 600, 600)).slice(3), rated("column", 600, 600).at.titleW], [580, 485, 491.5]);
+    // The clip in one column has them where the cover's has: at the end of the title's row, over the clip or under it.
+    close([...inks(rated("immersive", 800, 450)).slice(3), rated("immersive", 800, 450).at.titleW], [780, 335, 691.5]);
+    close([...inks(rated("clipColumn", 600, 716)).slice(3), rated("clipColumn", 600, 716).at.titleW], [580, 601, 491.5]);
     close([...inks(rated("wide", 820, 560)).slice(3), rated("wide", 820, 560).at.titleW], [348, 406, 231.5]);
     close([...inks(rated("youtube", 960, 530)).slice(3), rated("youtube", 960, 530).at.titleW], [598, 412, 513.5]);
     close([...inks(rated("youtube", 799, 423)).slice(3), rated("youtube", 799, 423).at.titleW], [251.1, 353, 169.8]);
