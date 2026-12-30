@@ -495,11 +495,16 @@ person wrote for the video, only correct their timing.
 One model and one runtime, everywhere (decided 2026-12-07):
 - **Model:** Cohere Transcribe 2 Nano, GGUF Q8 (`cohere-transcribe-2-nano-q8_0.gguf`, 504 MB, Apache-2.0),
   revision and sha256 pinned in `crates/linea-sync/src/asr/provision.rs`. Downloaded on first use to
-  `$LINEA_CACHE_DIR/models`, never shipped in the installer.
+  `$LINEA_CACHE_DIR/models`, never shipped in the installer. No download fills the disk: each looks first at the room there is
+  for it and for what comes after it, and one that meets a full disk leaves nothing behind. The person is told (`no-space`), and the next song looks again.
 - **Runtime:** CrispASR v0.8.57 (MIT), a local server, started by the first session that needs it. It rests after 5 min
   with no session, unless the track that plays is in its last minute (`asr/rest.rs`), and the next session starts it again. Linux and Windows use the pinned release
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
+- **Vulkan is for a card that proved it works**, never one that is only listed: the Vulkan build loads the model and transcribes a
+  second of audio (`crisp::prove`), and by that alone `choose_backend` decides, in `models/backend.json`. The choice stands until the
+  card, its driver or the engine change (`machine`). A card that failed for something that passes, such as another program holding its memory, stays
+  out until then.
 - **The sync tries again by itself** while the track plays, never paused, when what failed may pass (`playback/sync.rs`, `Tries`): the
   search, the download or the model's download after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes, each with its
   own count. Nothing asks the person to.

@@ -2,9 +2,11 @@
 //! yt-dlp, the Mac media adapter).
 //! - Unix: a `sh` watchdog runs the child and kills it when Linea's end of the watchdog's stdin closes.
 //! - Windows: a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, whose only handle Linea holds.
+//!
+//! And what the speech server's provisioning asks of the system: the room on a disk, the graphics cards.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
@@ -69,6 +71,16 @@ pub fn spawn_guarded(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Res
 /// installed before starting it. `None` elsewhere.
 pub fn system_dir() -> Option<PathBuf> {
     platform::system_dir()
+}
+
+/// How many bytes this person may still write to the disk that holds `dir`, a folder that is there.
+pub fn free_space(dir: &Path) -> io::Result<u64> {
+    platform::free_space(dir)
+}
+
+/// Windows: each graphics card the machine has now, with the version of its driver. None elsewhere.
+pub fn display_adapters() -> Vec<String> {
+    platform::display_adapters()
 }
 
 /// Wait before restart `attempt` (0-based) of a dead child: 1, 2, 4, 8 s, then every 30 s.

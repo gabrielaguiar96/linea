@@ -2408,7 +2408,7 @@ fn a_failure_that_passes_is_tried_again_a_few_times() {
         assert_eq!(waits(&[reason; 5]), [Some(15), Some(60), Some(180), None, None], "{reason}");
     }
     assert_eq!(waits(&["robot"; 3]), [Some(1805), None, None], "after the pause of the downloads");
-    for reason in ["language", "too-long", "no-equivalent", "no-match", "windows-runtime", "install", "decode", "asr", "no-duration"] {
+    for reason in ["language", "too-long", "no-equivalent", "no-match", "windows-runtime", "no-space", "install", "decode", "asr", "no-duration"] {
         assert_eq!(waits(&[reason; 2]), [None, None], "{reason}");
     }
     // Each has its own count, and one never gives the other more.

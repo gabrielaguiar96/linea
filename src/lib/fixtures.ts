@@ -599,7 +599,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-column": { ...BASE, name: "playing-column", cover: COVERS.dark },
   /** Procurando a letra, dentro da coluna (tela 7): o anel e "Procurando a letra…", com o bloco de baixo. */
   "playing-resolving": { ...BASE, name: "playing-resolving", cover: COVERS.dark, lines: [], lyricsPhase: "resolving" },
-  /** Letra sem tempo (tela 7): o selo "Esta letra não tem tempo" e todas as linhas em 85%, nenhuma atual. */
+  /** Letra sem tempo (tela 7): o selo "Letra sem sincronia" e todas as linhas em 85%, nenhuma atual. */
   "playing-unsynced": {
     ...BASE,
     name: "playing-unsynced",
@@ -862,7 +862,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A fila em seções (tela 9), ao lado do vídeo e embaixo dele, e a fila vazia. */
   "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
   "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
-  /** Letra sem tempo (como a `playing-unsynced`): o selo "Esta letra não tem tempo" e todas as linhas, nenhuma destacada. */
+  /** Letra sem tempo (como a `playing-unsynced`): o selo "Letra sem sincronia" e todas as linhas, nenhuma destacada. */
   "youtube-lyrics-unsynced": {
     ...BASE,
     name: "youtube-lyrics-unsynced",

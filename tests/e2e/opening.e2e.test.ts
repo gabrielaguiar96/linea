@@ -450,6 +450,8 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await until(async () => (await onboarding(app)) === "over")).toBe(true);
     expect(await sizeIs(app, { width: 820, height: 520 })).toBe(true);
     expect(await surface(app)).toBe("wide");
+    // The app writes them on a thread of its own, a moment after the screen has them.
+    expect(await until(async () => settingsOf(app).onboarded, 5_000)).toBe(true);
     expect(settingsOf(app)).toMatchObject({ onboarded: true, twoColumns: true, lastWideSize: [820, 520] });
   }, 2 * HANG);
 
