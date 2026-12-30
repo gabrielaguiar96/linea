@@ -492,6 +492,16 @@ person wrote for the video, only correct their timing.
   to who replaces it: that is waited for, 300 ms at most, and never answered by writing in the file itself. `tempfile`'s `persist` is
   not for this: there, any program reading the file makes it fail.
 
+## What is kept in the memory
+
+- **An animation that script makes is let go** (`src/lib/animations.ts`): WebKit keeps each one for as long as the page is
+  there, ended or cancelled, with its element and what its `onfinish` reaches, which was a whole list of lyrics for every song. Svelte's
+  own too: an element with an `out:` transition has `{@attach letGoOnLeaving}`. A transition of the CSS's is never taken in script
+  (`getAnimations`): held by it, it stays; without its effect, WebKit ends the page. `transition: none` ends it.
+- **No font, nor custom property that others inherit, is of a single frame**: the engine keeps a font, and a style of all that is
+  under, for every value. On the way between two forms the fonts go in steps (`inSteps`) and each row wears its own `transform`.
+- `ytmusic.e2e.test.ts` holds both by what the page does on every system, and by the memory itself on Linux (`tests/e2e/kept-in-memory.ts`).
+
 ## Under each line of the lyrics
 
 - **How a line in Japanese, Chinese or Korean reads** (`crates/linea-core/src/lang/romanize/`): rules and dictionaries in the

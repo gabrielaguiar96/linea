@@ -44,6 +44,7 @@
     ad = false,
     covered = false,
     passing = false,
+    fill = undefined,
     given = null,
     panel = undefined,
     song,
@@ -66,6 +67,8 @@
     covered?: boolean;
     /** The window is on its way here, or back to the song's screen: the song's bar is drawn by what goes there (`Playing`). */
     passing?: boolean;
+    /** The background's `transform` there (`homeWay` in `App.svelte`): the shelves may be drawn smaller, and it fills the window. */
+    fill?: string;
     /** The gallery's, which asks for nothing. */
     given?: (HomeState & { search?: Partial<SearchView>; failed?: HomeItem; update?: UpdateNotice }) | null;
     /** The window's open panel, drawn in the shelves' place. */
@@ -297,7 +300,7 @@
 <svelte:window onpointermove={(event) => (event.movementX !== 0 || event.movementY !== 0) && touch()} onpointerdown={touch} onwheel={touch} onkeydown={touch} />
 
 {#if !panel}<SearchField {width} query={search.query} onQuery={session.setQuery} onRun={() => void session.run()} onClear={session.clear} />{/if}
-<HomeBackdrop src={song ? song.cover : (first?.cover ?? null)} waits={song?.coverComes} />
+<HomeBackdrop src={song ? song.cover : (first?.cover ?? null)} waits={song?.coverComes} {fill} />
 {#if panel}
   <div class="panel" style:top="{TOP_BAR.height}px" style:bottom="{listBottom}px" data-regular-panel>{@render panel()}</div>
 {:else if searched}

@@ -6,6 +6,7 @@
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
+  import { letGoOnLeaving } from "./lib/animations";
   import AttachedStrip from "./lib/AttachedStrip.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
@@ -212,7 +213,8 @@
     const fill = `translate(${-x / scale}px) scale(${content.width / homeSize.width / scale}, ${content.height / homeSize.height / scale})`;
     return {
       box: `width:${content.width}px;height:${content.height}px`,
-      room: `width:${homeSize.width}px;height:${homeSize.height}px;transform:translate(${x}px) scale(${scale});--home-fill:${fill}`,
+      room: `width:${homeSize.width}px;height:${homeSize.height}px;transform:translate(${x}px) scale(${scale})`,
+      fill,
     };
   });
 
@@ -1399,6 +1401,7 @@
               width={homeSize.width}
               height={homeSize.height}
               {passing}
+              fill={homeWay?.fill}
               ad={player?.shown === true && player.ad}
               covered={sheetShown || menuOpen}
               given={fixture?.home ?? null}
@@ -1448,7 +1451,7 @@
     {/if}
     {#if drawn !== null}
     <!-- The demonstration goes as Home comes under it. -->
-    <div class="song" class:song--leaves={demoLeaves} inert={covered} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }}>
+    <div class="song" class:song--leaves={demoLeaves} inert={covered} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }} {@attach letGoOnLeaving}>
     <Playing
       bind:this={screen}
       surface={drawn}

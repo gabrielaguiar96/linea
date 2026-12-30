@@ -14,6 +14,7 @@ import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { NOBODY, CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
+import { GIVEN, NOTE_VALUES } from "./kept-in-memory";
 import { preferMotion } from "./line-step";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
@@ -137,6 +138,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       expect(cut).toBeLessThan(1);
     };
     expect(await lit()).toBe("oneColumn");
+    await evaluate(NOTE_VALUES);
     const there = await way("[data-action=home]", atHome);
     oneWay("the way Home", there);
     expect(await lit()).toBe("");
@@ -146,6 +148,10 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const back = await way("[data-action=backToSong]", leftHome);
     oneWay("the way back", back);
     expect(near(back[0].cover, cover)).toBe(true);
+    // As between the other forms (`ytmusic.e2e.test.ts`): no font, nor value that all of Home inherits, is of a single frame.
+    const given = JSON.parse(await evaluate(GIVEN)) as [string, number][];
+    console.log(`MEASURE values home ${process.platform}: ${JSON.stringify(given.slice(0, 6))}`);
+    expect(given.filter(([, values]) => values > 13)).toEqual([]);
     expect(await lit()).toBe("oneColumn");
     // Turned back midway it is the same Home, that still knows whose it is.
     const account = () => evaluate("document.querySelector('[data-account]')?.dataset.account ?? ''");

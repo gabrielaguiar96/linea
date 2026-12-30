@@ -6,9 +6,9 @@
    * The Home's background: the window's (`Backdrop`), which passes from a cover to the next one. The next comes over the
    * one there is once it was read, so the bare window is never seen between them, and each keeps its own veil. One passage
    * at a time: what is asked for in the middle of one waits for its end. `waits`: the cover to come is not known yet, and
-   * the one there is stays.
+   * the one there is stays. `fill`: its `transform` on the way here.
    */
-  let { src, waits = false }: { src: string | null; waits?: boolean } = $props();
+  let { src, waits = false, fill }: { src: string | null; waits?: boolean; fill?: string } = $props();
 
   const PASSAGE_MS = 500;
   type Layer = { id: number; src: string | null };
@@ -31,7 +31,7 @@
 </script>
 
 {#each next ? [shown, next] : [shown] as layer (layer.id)}
-  <div class="layer" class:waits={layer === next && !passes} class:passes={layer === next && passes} style:--passage="{PASSAGE_MS}ms" data-home-backdrop>
+  <div class="layer" class:waits={layer === next && !passes} class:passes={layer === next && passes} style:--passage="{PASSAGE_MS}ms" style:transform={fill} data-home-backdrop>
     <Backdrop src={layer.src} aspect="square" bind:settled={() => settled === layer.id, (is) => is && (settled = Math.max(settled, layer.id))} />
   </div>
 {/each}
@@ -41,8 +41,6 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    /* On the way here the shelves are drawn smaller, and this fills the window all the same (`App.svelte`). */
-    transform: var(--home-fill, none);
     transform-origin: 0 0;
   }
   .waits {
