@@ -352,8 +352,7 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
         unsafe {
             windows_sys::Win32::Graphics::Dwm::DwmFlush();
         }
-        put_whole(&main, before, after)?;
-        crate::ytmusic::shift_page(&main, (before.x - after.x) / unit, (before.y - after.y) / unit)
+        crate::ytmusic::stays_as(&main, ((before.x - after.x) / unit, (before.y - after.y) / unit), || put_whole(&main, before, after))
     })?;
     let asked = Instant::now();
     while !inner(window)?.near(to) && asked.elapsed() < LANDS_WITHIN {

@@ -674,16 +674,23 @@ pub fn on_main<T: Send + 'static>(window: &tauri::Window, does: impl FnOnce() ->
     done.recv().map_err(|_| tauri::Error::FailedToReceiveMessage)?
 }
 
-/// The page moved by this much in the window, in Linea's own pixels, if it is seen: the window's corner goes the other way in
-/// the same turn (`window_size::ad_room`), and the clip stays on the screen. On the main thread. Linea's screen says the same
+/// The window goes (`window_goes`: its corner, by as much the other way) and the page moves by this much in it, in Linea's own
+/// pixels, if it is seen: the clip stays on the screen (`window_size::ad_room`). On the main thread. Linea's screen says the same
 /// place a moment later ([`Engine::place`]), and from then on it is that one's.
-pub fn shift_page(window: &tauri::Window, right: f64, down: f64) -> tauri::Result<()> {
+pub fn stays_as(window: &tauri::Window, (right, down): (f64, f64), window_goes: impl FnOnce() -> tauri::Result<()>) -> tauri::Result<()> {
     let app = window.app_handle();
     let seen = app.state::<AppContext>().engine.as_ref().is_some_and(Engine::video_seen);
-    let Some(page) = page(app).filter(|_| seen) else { return Ok(()) };
+    let Some(page) = page(app).filter(|_| seen) else { return window_goes() };
     let scale = window.scale_factor()?;
-    let at = page.position()?;
-    page.set_position(PhysicalPosition::new(at.x + (right * scale).round() as i32, at.y + (down * scale).round() as i32))
+    let from = page.position()?;
+    let to = PhysicalPosition::new(from.x + (right * scale).round() as i32, from.y + (down * scale).round() as i32);
+    // As it goes, the window waits for each webview to have its new size, with its own new place on the screen already: the page
+    // goes right before it, in one call that waits for nothing.
+    #[cfg(windows)]
+    page.with_webview(move |webview| crate::pointer::border::puts(&webview, to))?;
+    let gone = window_goes();
+    page.set_position(if gone.is_ok() { to } else { from })?;
+    gone
 }
 
 /// Where the clip goes before Linea's screen has had a place for it: the whole window it is seen in, at its last size or

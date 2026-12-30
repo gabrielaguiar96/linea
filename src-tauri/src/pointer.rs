@@ -191,7 +191,7 @@ pub mod border {
     use windows_sys::core::w;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_EXITSIZEMOVE, WM_SIZING};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_EXITSIZEMOVE, WM_SIZING};
 
     static SIZING: AtomicBool = AtomicBool::new(false);
 
@@ -222,6 +222,14 @@ pub mod border {
         match unsafe { webview.controller().ParentWindow(&mut own) } {
             Ok(()) => own.0 as isize,
             Err(_) => 0,
+        }
+    }
+
+    /// `webview` at this point of the window, at once: asked of the webview itself, it gives its size again first and goes later.
+    pub fn puts(webview: &tauri::webview::PlatformWebview, at: tauri::PhysicalPosition<i32>) {
+        // SAFETY: a handle of this thread's own window; of a null one it only says that it is none.
+        if unsafe { SetWindowPos(window_of(webview) as HWND, std::ptr::null_mut(), at.x, at.y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) } == 0 {
+            tracing::warn!("the page stays where it was in the window: {}", std::io::Error::last_os_error());
         }
     }
 
