@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** The image of each blurred picture, once decoded: while it is kept, an element given its `src` has it in that same turn. */
+  const images = new WeakMap<Blurred, HTMLImageElement>();
+</script>
+
 <script lang="ts">
   import { type Blurred, type CoverPicture, blurredOnce } from "./blurred";
   import { BACKDROP, BACKDROP_LOOKS, type BackdropLookName, backdropFilter, veilGradient } from "./look";
@@ -23,7 +28,10 @@
    * cover. A cover that cannot be read is shown with the darkest veil, which passes on any cover.
    *
    * The blur is a picture made once for the cover and the window's size (`blurredOnce`), never the page's own filter, which
-   * it would work out again at every change of anything over it (without a graphics card, most of what the window cost). The
+   * it would work out again at every change of anything over it (without a graphics card, most of what the window cost). A
+   * canvas shows it in the turn that makes it, and an image of the same pixels takes its place once decoded, some
+   * milliseconds later: Windows, with no graphics card, stretches a canvas anew at each frame of a change of form, and lost
+   * a frame in five for it. The
    * page's filter draws the sharp look, whose blur is next to nothing, and a cover no canvas can read.
    *
    * A change of look is direct: on the way between two forms the cover itself is over it (`Playing`), and a border dragged
@@ -80,10 +88,22 @@
 
   const drawn = $derived(BACKDROP_LOOKS[look]);
   const blurred = $derived(ready && (look === "blurred" || covered) && picture !== null && width > 0 && height > 0 ? blurredOnce(picture, width, height, BACKDROP) : null);
-  /** In the turn that gives it, before the page is drawn. */
-  const put = ({ cols, rows, data }: Blurred) => (canvas: HTMLCanvasElement) => {
-    [canvas.width, canvas.height] = [cols, rows];
-    canvas.getContext("2d", { willReadFrequently: true })?.putImageData(new ImageData(data, cols, rows), 0, 0);
+  /** The last one whose image came while it was shown (`images` tells the page nothing by itself). */
+  let decoded = $state.raw<Blurred | null>(null);
+  const image = $derived(blurred && (blurred === decoded || images.has(blurred)) ? images.get(blurred)!.src : null);
+  /** Drawn in the turn that gives it, before the page is; and its image asked for. One that does not come leaves the canvas. */
+  const put = (picture: Blurred) => (canvas: HTMLCanvasElement) => {
+    [canvas.width, canvas.height] = [picture.cols, picture.rows];
+    canvas.getContext("2d", { willReadFrequently: true })?.putImageData(new ImageData(picture.data, picture.cols, picture.rows), 0, 0);
+    const own = new Image();
+    own.src = canvas.toDataURL();
+    own.decode().then(
+      () => {
+        images.set(picture, own);
+        decoded = picture;
+      },
+      () => {},
+    );
   };
 </script>
 
@@ -98,7 +118,9 @@
 >
   <div class="backdrop__look">
     {#if ready && src}
-      {#if blurred}
+      {#if image}
+        <img class="backdrop__art" src={image} alt="" decoding="sync" style:transform="scale({BACKDROP.scale})" />
+      {:else if blurred}
         <canvas class="backdrop__art" style:transform="scale({BACKDROP.scale})" {@attach put(blurred)}></canvas>
       {:else}
         <img class="backdrop__art" {src} alt="" style:filter={backdropFilter(drawn)} style:transform="scale({drawn.scale})" />

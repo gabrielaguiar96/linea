@@ -496,7 +496,8 @@ person wrote for the video, only correct their timing.
   plays (a pixel of the bar, a second, a line, a word, the interlude's dots), and the page sleeps until then: no loop of frames for the
   clock. What newly moves with the song goes in there; what moves by itself for a while has a loop of its own, that ends.
 - **The blurred cover is a picture**, made once for a cover and a size (`src/lib/blurred.ts`), never a live `filter`: without a graphics
-  card, the page works a filter out again at each drawing of anything over it. The two tests are in `tests/e2e/ui.e2e.test.ts`.
+  card, the page works a filter out again at each drawing of anything over it. It rests as an `<img>`, never a canvas, which Windows
+  stretches anew at each frame (`Backdrop.svelte`). The two tests are in `tests/e2e/ui.e2e.test.ts`.
 
 ## Under each line of the lyrics
 

@@ -249,7 +249,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await windowAt(wide)).toBe(true);
     expect(await surfaceIs("wide")).toBe(true);
     const art = () => evaluate("(() => { const e = document.querySelector('.backdrop__art'); return e === null ? 'none' : e.tagName + ' ' + getComputedStyle(e).filter; })()");
-    expect(await until(async () => (await art()) === "CANVAS none", 10_000)).toBe(true);
+    expect(await until(async () => (await art()) === "IMG none", 10_000)).toBe(true);
     expect(await quiet()).toBe(true);
     await evaluate(`(() => {
       if (window.__puts === undefined) {
@@ -272,7 +272,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await ctlOk("action", "play");
     await Bun.sleep(3 * QUIET_MS);
     expect(await puts()).toBe(1);
-    expect(await art()).toBe("CANVAS none");
+    expect(await art()).toBe("IMG none");
   }, TEST_LIMIT);
 
   test("the_top_melts_at_every_frame_and_no_edge_cuts_a_letter", async () => {

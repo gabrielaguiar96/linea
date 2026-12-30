@@ -55,6 +55,6 @@ describe("Backdrop", () => {
   test("the_blurred_look_is_a_picture_and_the_pages_own_filter_only_where_there_is_none", () => {
     // A live blur is worked out again at every change of anything over it.
     expect(SOURCE.match(/backdropFilter\(/g)).toHaveLength(1);
-    expect(SOURCE).toMatch(/\{#if blurred\}\s*<canvas[\s\S]*\{:else\}\s*<img[^>]*backdropFilter\(drawn\)/);
+    expect(SOURCE).toMatch(/\{#if image\}\s*<img[\s\S]*\{:else if blurred\}\s*<canvas[\s\S]*\{:else\}\s*<img[^>]*backdropFilter\(drawn\)/);
   });
 });

@@ -134,10 +134,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   const covers = async (of: string) => {
     const { behind, cover } = JSON.parse(
       await evaluate(`JSON.stringify((() => {
+        const inked = (img, cols, rows) => { const ink = document.createElement('canvas'); [ink.width, ink.height] = [cols, rows]; ink.getContext('2d').drawImage(img, 0, 0, cols, rows); return ink; };
         const read = (canvas) => ({ cols: canvas.width, rows: canvas.height, data: [...canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data] });
-        const whole = (img) => { const ink = document.createElement('canvas'); [ink.width, ink.height] = [48, 48]; ink.getContext('2d').drawImage(img, 0, 0, 48, 48); return { ...read(ink), width: img.naturalWidth, height: img.naturalHeight }; };
+        const whole = (img) => ({ ...read(inked(img, 48, 48)), width: img.naturalWidth, height: img.naturalHeight });
         const img = document.querySelector(${JSON.stringify(of)});
-        const layers = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const art = layer.querySelector('canvas'); return art && { ...read(art), across: art.offsetWidth, down: art.offsetHeight }; });
+        const layers = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const art = layer.querySelector('.backdrop__art'); return art && { ...read(art.tagName === 'IMG' ? inked(art, art.naturalWidth, art.naturalHeight) : art), across: art.offsetWidth, down: art.offsetHeight }; });
         return { behind: layers, cover: img && img.complete && img.naturalWidth > 0 ? whole(img) : null };
       })())`),
     ) as { behind: (Blurred & { across: number; down: number } | null)[]; cover: CoverPicture | null };
@@ -170,7 +171,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     console.log(`MEASURE motion ${process.platform}: the machine asks for ${await preferMotion(evaluate, "full")}`);
     // Every frame from here on: how much there is of each background, and which cover it is.
     await evaluate(`(() => { const covers = []; const seen = window.__behind = []; const look = () => {
-      const now = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const src = layer.querySelector('canvas')?.toDataURL(); if (src && !covers.includes(src)) covers.push(src); return [src ? covers.indexOf(src) : -1, Number(getComputedStyle(layer).opacity)]; });
+      const now = [...document.querySelectorAll('[data-home-backdrop]')].map((layer) => { const art = layer.querySelector('.backdrop__art'); const src = art?.tagName === 'CANVAS' ? art.toDataURL() : art?.src; if (src && !covers.includes(src)) covers.push(src); return [src ? covers.indexOf(src) : -1, Number(getComputedStyle(layer).opacity)]; });
       if (document.querySelector('[data-home-backdrop]') && JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now); requestAnimationFrame(look); }; look(); return ''; })()`);
     const seen = async () => JSON.parse(await evaluate("JSON.stringify(window.__behind)")) as [cover: number, opacity: number][][];
     // A card under the pointer, or with the keyboard on it, is not the background's.
@@ -1024,7 +1025,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test("signed_out_the_accounts_cover_is_not_left_behind_the_empty_home", async () => {
     await nobody();
     await evaluate("(document.querySelector('[data-action=home]')?.click(), '')");
-    const covers = async () => Number(await evaluate("String(document.querySelectorAll('[data-home-backdrop] canvas').length)"));
+    const covers = async () => Number(await evaluate("String(document.querySelectorAll('[data-home-backdrop] .backdrop__art').length)"));
     await until("a cover behind", async () => (await surface()) === "home" && (await covers()) > 0);
     ytmusic.options.documentMs = 8_000; // the next Home takes a while
     try {
@@ -1271,6 +1272,11 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
         const { width, height } = (await ctlOk("window")) as { width: number; height: number };
         return (await surface()) === "nolyrics" && `${width}x${height}` === "320x488";
       }, 15_000);
+    // The failure comes in the app's next state, up to 250 ms after the sheet closed.
+    const again = async () => {
+      await until("a way to try again", async () => (await evaluate("String(!!document.querySelector('[data-action=retryPlayer]'))")) === "true");
+      await ctlOk("click", "[data-action=retryPlayer]");
+    };
     await untilAsked();
     await ctlOk("player", "choose", "--id", "lineasyncfx", "--title", "zzqx linea sem letra", "--channel", "Linea E2E", "--duration", "44000", "--song");
     await questionOpens();
@@ -1278,14 +1284,14 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await closes();
     await ctlOk("click", "[data-action=oneColumn]");
     await mini("the mini-player");
-    await ctlOk("click", "[data-action=retryPlayer]");
+    await again();
     await questionOpens();
     expect(await surface()).toBe("home");
     await ctlOk("click", "[data-action=signInCancel]");
     await closes();
     await mini("the mini-player again, with no answer");
     if (shares) {
-      await ctlOk("click", "[data-action=retryPlayer]");
+      await again();
       await questionOpens();
       await answers("yes");
       await closes();
