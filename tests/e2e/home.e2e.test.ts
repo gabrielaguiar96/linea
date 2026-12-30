@@ -176,6 +176,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     for (const card of ["Linea player two", "Linea album"]) {
       const cover = `[data-home] [aria-label*="${card}"]`;
       await until(`the cover of ${card}`, async () => (await evaluate(`(() => { const card = document.querySelector(${JSON.stringify(cover)}); card?.scrollIntoView(); return String(!!card?.querySelector('img')); })()`)) === "true");
+      // Another cover is far from the one behind: what tells them apart does.
+      await until(`the cover of ${card}, far from the one behind`, async () => ((await covers(`${cover} img`))[0] ?? 0) > 10);
       await evaluate(`(() => { const card = document.querySelector(${JSON.stringify(cover)}); card.dispatchEvent(new PointerEvent('pointerenter')); card.focus(); return ''; })()`);
       await Bun.sleep(300);
     }
