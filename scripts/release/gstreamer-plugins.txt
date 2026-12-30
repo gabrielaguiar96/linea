@@ -39,6 +39,7 @@ gio                 by name: giostreamsrc, a sound the page decodes by Web Audio
 
 # The picture's way out.
 videoconvertscale   by name: videoconvert, videoscale, videoconvertscale
+videofilter         playbin3's own: videobalance
 deinterlace         playbin3's own
 opengl              by name: glupload, glcolorconvert, gldownload (no test: the tests draw with no graphics card)
 debugutilsbad       by name: fakevideosink, where an <audio> has a picture
