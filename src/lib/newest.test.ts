@@ -4,10 +4,10 @@ import { newest } from "./newest";
 test("an_answer_that_comes_after_something_newer_was_told_changes_nothing", async () => {
   const shown: string[] = [];
   const home = newest<string>((value) => void shown.push(value));
-  const late = Promise.withResolvers<string>();
-  const asked = home.asked(late.promise);
+  let answer = (_: string) => {};
+  const asked = home.asked(new Promise((resolve) => (answer = resolve)));
   home.told("the question");
-  late.resolve("still loading");
+  answer("still loading");
   await asked;
   expect(shown).toEqual(["the question"]);
   // With nothing told meanwhile the answer is the newest; none, and what is there stays.
