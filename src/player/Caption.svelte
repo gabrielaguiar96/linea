@@ -36,7 +36,7 @@
     positionMs: number;
     endsAtMs: number | null;
     x: number;
-    /** The text's room, as drawn. */
+    /** The text's room, as laid out. */
     width: number;
     bottom: number;
     scale: number;
@@ -71,7 +71,7 @@
   const comes = (_: Element) => ({ duration: 240, delay: 110, css: (t: number) => `opacity:${t}` });
 
   type Room = { text: string; width: number; ready: boolean };
-  const room = $derived<Room>({ text: line?.text ?? "", width: width / scale, ready: fontsReady });
+  const room = $derived<Room>({ text: line?.text ?? "", width, ready: fontsReady });
 
   /** The biggest size that fits in two rows. `tells`: the line that is read, whose size the way from another form goes by. */
   function fits(node: HTMLElement, { tells }: { tells: boolean; room: Room }) {
@@ -156,7 +156,7 @@
 {/snippet}
 
 <!-- Three times: thick, black and blurred, both lines in one stain; tight around each stroke; and the ink. -->
-<div class="caption" style="left:{x}px;top:{bottom}px;width:{width / scale}px;transform:translateX({shift}px) scale({scale})">
+<div class="caption" style="left:{x}px;top:{bottom}px;width:{width}px;transform:translateX({shift}px) scale({scale})">
   <div class="halo" style="-webkit-text-stroke-width:{CAPTION.halo}px;filter:blur({CAPTION.soft}px);opacity:{CAPTION.dark}" aria-hidden="true">{@render lyrics(false)}</div>
   <div class="edge" style:text-shadow={CAPTION.edge} aria-hidden="true">{@render lyrics(false)}</div>
   {@render lyrics(true)}

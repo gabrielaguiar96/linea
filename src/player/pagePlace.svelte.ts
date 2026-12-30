@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Rect } from "./layout";
+import { type Rect, VIDEO_RADIUS } from "./layout";
 
 /** The place a screen keeps for the page (Rust `place.rs`, `Kept`). */
 export interface Kept {
@@ -10,6 +10,9 @@ export interface Kept {
   /** Its corners' radii, from the top left one and clockwise. */
   corners: [number, number, number, number];
 }
+
+/** The place of an ad alone, where the screen shows no clip. */
+export const onlyAd = (rect: Rect): Kept => ({ rect, clip: false, corners: [VIDEO_RADIUS, VIDEO_RADIUS, VIDEO_RADIUS, VIDEO_RADIUS] });
 
 /**
  * Where a screen keeps the YouTube Music page (`player_place`): the song's clip, or only an ad, which nothing of Linea

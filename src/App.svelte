@@ -44,6 +44,7 @@
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { currentWordIndex } from "./lib/wordHighlight";
+  import { type BeforeAd, windowForAd } from "./player/adWindow";
   import { near } from "./player/fit";
   import type { AdRoom } from "./player/immersive";
   import { PANEL_RADIUS, isOver } from "./player/layers";
@@ -747,11 +748,9 @@
   const adFor = (form: Form, shows: Picture): AdRoom | null => (form === "one" && shows === "clip" && adOn ? { panel: settings.lyricsOnVideo && panelOpen } : null);
   /** How far up the window's top went for it, which it gives back. */
   let lifted = 0;
-  /** The size the window had before it, and the one it was given for it. */
-  let beforeAd: { size: Size; given: Size } | null = null;
+  let beforeAd: BeforeAd | null = null;
 
-  /** The room for the ad there is, for the panel that opened or closed meanwhile, or none. A window whose size is not the
-   *  clip's (maximized, or on Wayland, where none is fitted) keeps it, and only grows. */
+  /** The room for the ad there is, for the panel that opened or closed meanwhile, or none (`windowForAd`). */
   async function settleAd() {
     if (!isOver(surface)) return;
     await look();
@@ -763,9 +762,8 @@
     const sizes = kept(settings, at, "one", "clip", adRoom);
     const asked = sizeOf("one", "clip", sizes, now.room, ad);
     const hugs = near(sizeOf("one", "clip", sizes, now.room, adRoom), at, 1);
-    const back = ad === null && beforeAd !== null && near(beforeAd.given, at, 1) ? beforeAd.size : null;
-    const to = back ?? (hugs ? asked : { width: at.width, height: Math.max(at.height, ad === null ? 0 : asked.height) });
-    beforeAd = ad === null ? null : { size: beforeAd?.size ?? at, given: to };
+    const { to, before } = windowForAd({ at, hugs, asked, had: adRoom, ad, before: beforeAd });
+    beforeAd = before;
     const aside = screen !== null && still && opened && !hidden && !framed && !calm() && ad?.panel !== true && adRoom?.panel !== true;
     if (aside) await adMoves(ad, to);
     else await change(to, () => {}, { ad });

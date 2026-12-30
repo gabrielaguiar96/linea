@@ -214,9 +214,9 @@ function faults(frames: Frame[], turned: boolean): string[] {
   };
   const before = frames.map(places);
   // How far each one goes: the spring gathers speed by it, under two hundredths of it more in each frame than in the last.
-  // Turned back, by more than it covered.
+  // Turned back, by more than it covered. The two lines on the clip are gone long before they get there: all of their way counts.
   const gathers = (name: string) => {
-    const at = before.flatMap((here) => (here.get(name)?.seen ?? 0) > 0.05 ? [here.get(name)!.at] : []);
+    const at = before.flatMap((here) => (here.get(name)?.seen ?? 0) > (name.startsWith("caption") ? -1 : 0.05) ? [here.get(name)!.at] : []);
     const wide = (axis: 0 | 1) => Math.max(...at.map((one) => one[axis])) - Math.min(...at.map((one) => one[axis]));
     return 1.5 + (turned ? 0.06 : 0.03) * Math.hypot(wide(0), wide(1));
   };

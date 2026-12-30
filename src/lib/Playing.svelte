@@ -9,7 +9,7 @@
   import { CAPTION } from "../player/caption";
   import { CLIP_COLUMN } from "../player/columnClip";
   import { type AdRoom, FOOT_SHADE, IMMERSIVE, TOP_SHADE } from "../player/immersive";
-  import { FRONT, PANEL_RADIUS, cornersAt, isOver } from "../player/layers";
+  import { FRONT, cornersAt, isOver } from "../player/layers";
   import PlayerChrome from "../player/PlayerChrome.svelte";
   import PlayerFrame from "../player/PlayerFrame.svelte";
   import PlayerLyrics from "../player/PlayerLyrics.svelte";
@@ -327,6 +327,9 @@
   /** The current one's own size, as laid out. */
   let captionH = $state(0);
   let captionW = $state(0);
+  let captionBefore = 0;
+  /** The text's room as laid out: the one it rests in, all the way there and back, or its rows would break anew on the way. */
+  const captionRoom = $derived(placed.caption === null ? captionBefore : (captionBefore = placed.at.textW));
   /** The bar and the lyrics on the clip have lines of their own, and no list. */
   const listless = $derived(placed.lyrics === null);
   /** The form left had the list: on the way it is that one's lines that go, and else there is none to draw. */
@@ -699,8 +702,8 @@
         {wordIndex}
         positionMs={positionMs - offsetMs}
         endsAtMs={lineEndsAtMs}
-        x={at.textX}
-        width={at.textW}
+        x={at.textX + (at.textW - captionRoom * captionScale) / 2}
+        width={captionRoom}
         bottom={at.lineY + captionH * captionScale}
         scale={captionScale}
         shift={(rowShare(at.centre, at.bar ?? 0, false) - 0.5) * (at.textW - captionW * captionScale)}

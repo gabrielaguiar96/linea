@@ -14,7 +14,7 @@
   import type { SearchResult, WirePlayer } from "../lib/state";
   import { createSearchSession, type SearchView } from "../player/search";
   import { VIDEO_RADIUS } from "../player/layout";
-  import { PagePlace } from "../player/pagePlace.svelte";
+  import { PagePlace, onlyAd } from "../player/pagePlace.svelte";
   import { pictureAt } from "../player/thumb";
   import SearchResults from "../player/SearchResults.svelte";
   import Card from "./Card.svelte";
@@ -113,7 +113,7 @@
   const said = $derived(panel === undefined && (failed !== null || home?.stillIn === true || invites !== null));
   const saidAt = $derived(footOf(song !== null, false) + 16);
   const adAt = $derived(adBox({ width, height }, footOf(true, said)));
-  $effect(() => page.keep(covered ? null : adAt, false));
+  $effect(() => page.keep(covered ? null : onlyAd(adAt)));
   /** A list, the search's or the queue, ends above the ad: its rows have buttons as far as the edge. */
   const listBottom = $derived(footOf(song !== null, said) + (page.ad && song ? adAt.height + 2 * HOME.ad.margin : 0));
   const step = $derived(grid.side + grid.gap);
