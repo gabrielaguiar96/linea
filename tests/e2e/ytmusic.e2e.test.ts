@@ -33,6 +33,10 @@ const ctl = (...argv: string[]) => run(argv, { port });
 const ctlOk = okWith(ctl);
 const test = partedTest();
 
+/** One line wide, the next one not. */
+const LONG_SONG = lineaE2ELyrics("Linea long song", 120, "Linea Long");
+LONG_SONG.lrc = LONG_SONG.lrc.replace(/linea long song (line \d*[02468])$/gm, "$1");
+
 type Box = { x: number; y: number; width: number; height: number };
 
 /** The most the spring between two forms goes in one frame, of a way of `way` px: 3.2 ways a second at its fastest. A frame
@@ -220,7 +224,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
     if (!innertubeUrl || !ytmusicUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_YTMUSIC_URL must name the local fakes (AGENTS.md)");
     const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one", "Linea player long", "Linea long ad"];
-    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG, lineaE2ELyrics("Linea long song", 120, "Linea Long"), lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long"), [1, 2, 3].map((n) => lineaE2ELyrics(`Linea many lines ${n}`, 960))));
+    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG, LONG_SONG, lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long"), [1, 2, 3].map((n) => lineaE2ELyrics(`Linea many lines ${n}`, 960))));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
     // Every test of the forms goes with the motion whole, whatever the machine asks for; less of it is a test's own.
@@ -692,6 +696,48 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("fake", "--clear");
   }, TEST_LIMIT);
 
+  test("the_current_line_is_one_on_the_way_to_the_bar_and_back", async () => {
+    await reset();
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true]'))")) === "true")).toBe(true);
+    // The list's line and the bar's, one over the other: where the ink of each is at every frame both are seen, with another
+    // line that begins on the way, which the list slides to and which is not as wide: in the middle it starts elsewhere.
+    /** The way by `click`; how many lines were the current one on it. */
+    const way = async (click: string, to: string) => {
+      await evaluate(`(() => { const both = window.__both = []; window.__recording = true;
+        const at = (el) => { const range = document.createRange(); range.selectNodeContents(el); const { left, right, top } = range.getBoundingClientRect(); return [left, right, top]; };
+        const line = () => (document.querySelector("[data-line][data-active=true]") ?? document.querySelector(".bar-line"))?.textContent.trim();
+        const [first, everyMs] = [line(), 2000];
+        let pressed = false;
+        const step = () => { if (!window.__recording) return;
+          if (!pressed && line() !== first) { pressed = true; setTimeout(() => document.querySelector("[data-action=${click}]").click(), everyMs - 450); }
+          const [list, bar] = [document.querySelector("[data-line][data-active=true] > .row"), document.querySelector(".bar-line")];
+          if (document.querySelector("[data-form-moving]") && list && bar && Number(getComputedStyle(bar).opacity) > 0.05 && Number(getComputedStyle(document.querySelector(".lyrics")).opacity) > 0.05 && list.textContent.trim() === bar.textContent.trim()) both.push({ line: line(), at: [...at(list), ...at(bar)] });
+          // Asked for after the way's own step has asked for its: this one reads what that one leaves to be drawn.
+          setTimeout(() => requestAnimationFrame(step)); };
+        requestAnimationFrame(step); return "on"; })()`);
+      expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
+      const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as { line: string; at: number[] }[];
+      const apart = both.map(({ at: [left, right, top, barLeft, barRight, barTop] }) => [barLeft - left, barRight - right, barTop - top]);
+      const most = Math.max(...apart.flat().map(Math.abs));
+      console.log(`MEASURE the line and the bar's ${process.platform} to ${to}: at most ${most.toFixed(1)} px apart in ${both.length} frames (left/right/top: ${apart.map((by) => by.map((d) => d.toFixed(1)).join("/")).join(" ")})`);
+      expect(most).toBeLessThan(2);
+      return new Set(both.map(({ line }) => line)).size;
+    };
+    for (const [form, to] of [["oneColumn", "column"], ["twoColumns", "wide"]] as const) {
+      await ctlOk("click", `[data-action=${form}]`);
+      expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
+      // A slow machine may begin the way after the other line did: there and back again, until each has had two.
+      let [there, back] = [0, 0];
+      for (let tries = 0; tries < 4 && Math.min(there, back) < 2; tries++) {
+        there = Math.max(there, await way("dock", "bar"));
+        back = Math.max(back, await way("expand", to));
+      }
+      expect([there, back]).toEqual([2, 2]);
+    }
+  }, TEST_LIMIT);
+
   test("the_bar_left_with_nothing_playing_says_so_and_opens_again", async () => {
     await reset();
     await play("lineaplay01");
@@ -790,6 +836,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
 
   test("the_next_song_is_ready_before_its_turn_and_asked_for_ahead_once", async () => {
     await reset();
+    // Another one first: loaded again, the same song has its next one asked for already, by whatever test played the two.
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    await ctlOk("player", "clear");
     const from = (await page<number>("window.ytmusicFake.calls.length")).value;
     /** What the page's player was asked for since then: the songs ahead, and the loads. */
     const asked = async (name: string) =>
@@ -1105,6 +1155,28 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await ctlOk("hold")).toMatchObject({ refuses: false });
     await ctlOk("window", "--size", "900x600");
     expect(await until(async () => (await evaluate("document.querySelector('[data-player-size]').dataset.playerSize")) === "900x600")).toBe(true);
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_size_given_as_the_forms_way_ends_is_the_one_drawn", async () => {
+    await reset();
+    await play("lineasonglg");
+    expect(await playerIs("playing", "lineasonglg")).toBe(true);
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    const drawn = () => evaluate("JSON.stringify([document.querySelector('[data-player-size]').dataset.playerSize, innerWidth, innerHeight])");
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
+    // The window has the form's own size, and the page is not told yet: then it is given another.
+    await ctlOk("hold", "--after");
+    expect(await until(async () => ((await ctl("hold")).output as { resizeHeld: boolean }).resizeHeld)).toBe(true);
+    await ctlOk("window", "--size", "760x423");
+    expect(await windowIs(760, 423)).toBe(true);
+    await ctlOk("hold", "--end");
+    expect(await until(settled)).toBe(true);
+    await Bun.sleep(300);
+    expect(await drawn()).toBe(JSON.stringify(["760x423", 760, 423]));
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 600, 600)).toBe(true);
   }, TEST_LIMIT);

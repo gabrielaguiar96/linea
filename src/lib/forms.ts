@@ -104,8 +104,8 @@ export function press(button: FormButton, at: { form: Form; twoColumns: boolean 
 
 /** The top bar's buttons for the forms, and what a press does. */
 export interface FormButtons {
-  /** The form the window is in, lit; at Home, the one it goes back to. */
-  at: Form;
+  /** The form the window is in, lit; none at Home, which is no form of the song's. */
+  at: Form | null;
   /** The ones there are here. */
   shown: readonly Form[];
   /** The lit half of "Music | Video", the recording that plays; `null` where the song has only that one. */

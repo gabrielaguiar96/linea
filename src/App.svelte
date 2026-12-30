@@ -179,6 +179,10 @@
   const onHome = !fixture || fixture.surface === "home" || fixture.withHome ? goHome : undefined;
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
+  /** On the way to Home or back: both are drawn, Home under the pieces of the song's screen (`Playing`). */
+  let passes = $state(false);
+  /** Home's size as the window left it. */
+  let homeLeft = $state.raw<Size | null>(null);
   /** The mark is over the window: the first opening's beginning. `sooner`: a song plays already, and is under it. */
   let ink = $state.raw<{ sooner: boolean } | null>(fixture?.onboarding?.ink === undefined ? null : { sooner: false });
   /** The places to listen are there. */
@@ -203,6 +207,26 @@
         ? "wide"
         : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, clip: twoShown === "clip", home: atHome }),
   );
+
+  /** Only between Home and a form of the song's: one that ends, or has no lyrics, on the way has a screen of its own at once. */
+  const passing = $derived(passes && (surface === "home" || isPlaying(surface)));
+  /** The song's screen as drawn: in one of its forms, or on the way to Home. */
+  const drawn = $derived(isPlaying(surface) ? surface : surface === "home" && passing ? "home" : null);
+  const homeSize = $derived(surface === "home" ? size : (homeLeft ?? size));
+  /** Home on the way: as big as the content is by then, its background filling that, and all of its shelves in it, smaller
+   *  where there is less room, so that none is cut. */
+  const homeWay = $derived.by(() => {
+    const content = passing ? screen?.content() : undefined;
+    if (!content) return null;
+    const scale = Math.min(content.width / homeSize.width, content.height / homeSize.height);
+    const x = (content.width - homeSize.width * scale) / 2;
+    const fill = `translate(${-x / scale}px) scale(${content.width / homeSize.width / scale}, ${content.height / homeSize.height / scale})`;
+    return {
+      box: `width:${content.width}px;height:${content.height}px`,
+      room: `width:${homeSize.width}px;height:${homeSize.height}px;transform:translate(${x}px) scale(${scale})`,
+      fill,
+    };
+  });
 
   /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
   const playing = $derived(fixture ? fixture.isPlaying : (playHold?.target ?? transportPlaying(view)));
@@ -393,18 +417,26 @@
     if (theirs && framed) await invoke("outline_window", { content: null }).catch(() => {});
     const has = theirs ? now.size : await resize(to, straight ? null : stretched).catch(() => to);
     await pageIs(has);
-    // Or as it landed, which nothing else says: until here the window's sizes are not heard (`onResize`).
+    // As it landed, whoever gave it that size: until here the window's sizes are not heard (`onResize`).
     const landed = await windowNow().catch(() => null);
     if (mine !== turn) return;
-    const dragged = landed !== null && landed.drag !== null;
-    size = dragged ? landed.size : has;
+    size = landed?.size ?? has;
+    passes = false;
+    hear();
+  }
+
+  /** The window's sizes are heard from here on (`onResize`), and it is asked for the one it has: one that came before told
+   *  nobody, nor did a border dragged by then. */
+  function hear() {
     still = true;
-    // Asked again with the window heard: a border dragged between that answer and here told nobody.
+    const mine = turn;
     inWindow(async () => {
+      const had = size;
       const now = await windowNow().catch(() => null);
-      if (!still || mine !== turn || (now !== null && now.drag === null)) return;
-      if (now !== null) size = now.size;
-      await look();
+      if (!still || mine !== turn) return;
+      // One heard meanwhile is newer than this answer.
+      if (now !== null && size === had && !near(size, now.size, 1)) size = now.size;
+      if (now === null || now.drag !== null) await look();
     });
   }
 
@@ -417,8 +449,14 @@
    * It answers once the way has begun, so another change can take its place.
    */
   async function change(to: Size, mutate: () => void) {
+    if (!opened || hidden || ink !== null || calm()) return straight(to, mutate);
+    if (atHome) {
+      // The song's screen comes over Home, with its pieces where Home has them.
+      [homeLeft, passes] = [{ ...size }, true];
+      flushSync();
+    }
     const from = screen;
-    if (from === null || !opened || hidden || ink !== null || calm()) return straight(to, mutate);
+    if (from === null) return straight(to, mutate);
     const mine = ++turn;
     // No page over the clip's place, nor the ad's, from the first step on.
     await from.uncover(() => (still = false));
@@ -435,6 +473,7 @@
     from.depart();
     size = to;
     mutate();
+    if (atHome) passes = true;
     flushSync();
     if (screen !== from) return landOn(to, mine);
     await from.arrive({ ...way, framed }, () => inWindow(() => landOn(to, mine)));
@@ -444,13 +483,14 @@
     const mine = ++turn;
     still = false;
     screen?.rest();
+    passes = false;
     size = to;
     mutate();
     return landOn(to, mine, true);
   }
   // Out of sight there are no frames to go by, and a screen that is no more goes nowhere: the window takes its size.
   $effect(() => {
-    const gone = opened && !still && (hidden || !isPlaying(surface));
+    const gone = opened && !still && (hidden || drawn === null);
     if (!gone || fixture) return;
     untrack(() => {
       screen?.rest();
@@ -503,10 +543,10 @@
       const fixed = compactForm !== null;
       // The mini-player has no clip: from there it opens at once, also to the form it came from.
       const opens = fixed && button === "video" && hasTrack;
-      if (form === from && !opens) return;
+      if (form === from && !opens && !atHome) return;
       const shows = (from !== "two" || opens) && hasTrack ? two : twoShown;
       if (form === "bar") {
-        const { width } = demo !== null ? { width: DEMO_SIZES.bar } : fixed ? sizeOf(from as TallForm, twoShown, away ?? settings, now.room) : at;
+        const { width } = demo !== null ? { width: DEMO_SIZES.bar } : fixed ? sizeOf(from as TallForm, twoShown, away ?? settings, now.room) : homeFrom?.form === "bar" ? homeFrom : at;
         away = null;
         await release();
         // Shown as a bar at once, locked: a resize event on the way never reads a tall locked bar (`still`).
@@ -574,7 +614,8 @@
   /** Home in the window at `at`: it grows to `HOME_SIZE` where it is smaller. */
   async function enterHome(from: Form, at: Size, room: Size, barWidth = at.width) {
     const side = (name: "width" | "height") => (at.width < HOME_SIZE.width || at.height < HOME_SIZE.height ? Math.min(room[name], HOME_SIZE[name]) : at[name]);
-    await straight({ width: side("width"), height: side("height") }, () => {
+    // The first opening's song has nothing to go to there: it goes as Home comes under it (`demoLeaves`).
+    await (demo !== null ? straight : change)({ width: side("width"), height: side("height") }, () => {
       homeFrom = { form: from, width: barWidth };
       atHome = true;
       if (demo !== null) endDemo();
@@ -719,7 +760,8 @@
   function stop() {
     turn++;
     screen?.rest();
-    still = true;
+    passes = false;
+    hear();
   }
 
   /** The mini-player's fixed size let go of, or Home's least: under it no smaller form has its size. */
@@ -936,6 +978,7 @@
       }
       attached = false;
       lent = false;
+      hear();
       await veil(false);
     }
   }
@@ -969,7 +1012,7 @@
   /** Whose Home is on the screen, once it says. */
   let account = $state<Account | null>(fixture?.onboarding?.account ?? null);
   $effect(() => {
-    if (surface !== "home" && !demoing && !fixture) account = null; // it may change meanwhile, from the tray
+    if (surface !== "home" && !passing && !demoing && !fixture) account = null; // it may change meanwhile, from the tray; on the way out Home is still there, and says it once
   });
   // The places to listen say it too, and the Home they lead to is there by then.
   $effect(() => {
@@ -1186,10 +1229,14 @@
 
   const tryAgain = $derived(playerItem !== null && !(player?.shown && player.ad) && player?.status.status === "failed" ? () => act({ kind: "play" }) : undefined);
 
+  /** The song's bar at Home. */
+  const homeSong = $derived(hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null);
+  const accountButton = $derived({ account, given: fixture?.menu ? { menu: fixture.menu } : undefined, onOpen: (open: boolean) => (menuOpen = open), onSignIn, onSignOut: signOut });
+
   /** The forms' buttons in the top bar: none with nothing playing, and without lyrics only the screens there are. */
   const forms = $derived.by((): FormButtons | null => {
     if (surface === "idle" || surface === "bar") return null;
-    const at = (surface === "home" && homeFrom?.form) || (surface === "youtube" || surface === "wide" ? "two" : "one");
+    const at = surface === "home" ? null : surface === "youtube" || surface === "wide" ? "two" : "one";
     // The one recording a song has is no choice, and at Home there is no cover to change for the clip.
     const both = playerItem?.pair !== undefined && surface !== "home";
     // Without lyrics, the clip still has its screen.
@@ -1359,12 +1406,96 @@
       wordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
       positionMs={positionMs - offsetMs}
     />
-  {:else if isPlaying(surface)}
+  {:else}
+    {#if drawn === null || passing}
+    {@const home = surface === "home" || passing}
+    <div class="under" style={homeWay?.box}>
+    <FloatingPanel background={surface === "idle" || home ? IDLE.background : undefined} inert={covered || passing}>
+      <div class="room" style={homeWay?.room} data-tauri-drag-region>
+      <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
+           the lyrics' place. -->
+      <RegularWindow
+        {panels}
+        width={home ? homeSize.width : size.width}
+        idle={surface === "idle"}
+        queueOnTop={surface !== "nolyrics"}
+        searches={!home}
+        onHome={home ? undefined : onHome}
+        onHide={hideWindow}
+        onMinimize={minimizeWindow}
+        {forms}
+        onChoose={choose}
+        onAddResult={(result) => addResult(result, false)}
+        queue={player?.queue ?? []}
+        current={player?.current ?? null}
+        radio={queued}
+        onQueue={queueOp}
+        onAutoplay={setAutoplay}
+        account={home ? accountButton : undefined}
+        bare={passing}
+      >
+        {#snippet content(panel)}
+          {#if surface === "idle"}
+            <IdleScreen onOpenHome={goHome} onOpenExtension={offer === "new" ? openExtension : undefined} />
+          {:else if home}
+            <Home
+              width={homeSize.width}
+              height={homeSize.height}
+              {passing}
+              fill={homeWay?.fill}
+              ad={player?.shown === true && player.ad}
+              covered={sheetShown || menuOpen}
+              given={fixture?.home ?? null}
+              {panel}
+              {volume}
+              song={homeSong}
+              onPlayed={goOn}
+              onSong={() => goOn(null)}
+              onSearch={(session) => (panels.home = session)}
+              onAccount={(is) => (account = fixture?.onboarding?.account ?? is)}
+              onSignOut={signOut}
+              onPlayPause={() => act({ kind: "playPause" })}
+              onPrevious={() => act({ kind: "previous" })}
+              onNext={() => act({ kind: "next" })}
+              onSeek={fixture ? undefined : seekToFraction}
+            />
+          {:else}
+            <NoLyricsScreen
+              title={shown.title}
+              artist={playerNote ?? shown.artist}
+              cover={shown.cover}
+              cause={lyrics.cause}
+              {positionMs}
+              {durationMs}
+              isPlaying={playing}
+              onPlayPause={() => act({ kind: "playPause" })}
+              onPrevious={() => act({ kind: "previous" })}
+              onNext={() => act({ kind: "next" })}
+              onSeek={fixture ? undefined : seekToFraction}
+              onRetry={fixture ? noop : retryNow}
+              {retrying}
+              onTryAgain={tryAgain}
+              againText={t(againKey(player?.status))}
+              ad={player?.shown === true && player.ad}
+              offline={fixture !== null}
+              {panel}
+              queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }}
+              {volume}
+              {rating}
+            />
+          {/if}
+        {/snippet}
+      </RegularWindow>
+      </div>
+    </FloatingPanel>
+    </div>
+    {/if}
+    {#if drawn !== null}
     <!-- The demonstration goes as Home comes under it. -->
     <div class="song" class:song--leaves={demoLeaves} inert={covered} out:fade={{ duration: demoLeaves && !calm() ? DEMO_LEAVES_MS : 0 }} {@attach letGoOnLeaving}>
     <Playing
       bind:this={screen}
-      {surface}
+      surface={drawn}
       {size}
       {still}
       title={shown.title}
@@ -1413,82 +1544,11 @@
       onMinimize={minimizeWindow}
       onHome={demoing || fixture?.onboarding ? undefined : onHome}
       {tour}
+      account={accountButton}
+      homeSong={homeSong !== null}
     />
     </div>
-  {:else}
-    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined} inert={covered}>
-      <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
-           the lyrics' place. -->
-      <RegularWindow
-        {panels}
-        width={size.width}
-        idle={surface === "idle"}
-        queueOnTop={surface !== "nolyrics"}
-        searches={surface !== "home"}
-        onHome={surface !== "home" ? onHome : undefined}
-        onHide={hideWindow}
-        onMinimize={minimizeWindow}
-        {forms}
-        onChoose={choose}
-        onAddResult={(result) => addResult(result, false)}
-        queue={player?.queue ?? []}
-        current={player?.current ?? null}
-        radio={queued}
-        onQueue={queueOp}
-        onAutoplay={setAutoplay}
-        account={surface === "home" ? { account, given: fixture?.menu ? { menu: fixture.menu } : undefined, onOpen: (open) => (menuOpen = open), onSignIn, onSignOut: signOut } : undefined}
-      >
-        {#snippet content(panel)}
-          {#if surface === "idle"}
-            <IdleScreen onOpenHome={goHome} onOpenExtension={offer === "new" ? openExtension : undefined} />
-          {:else if surface === "home"}
-            <Home
-              width={size.width}
-              height={size.height}
-              ad={player?.shown === true && player.ad}
-              covered={sheetShown || menuOpen}
-              given={fixture?.home ?? null}
-              {panel}
-              {volume}
-              song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, coverComes: !fixture && coverComes, isPlaying: playing, positionMs, durationMs } : null}
-              onPlayed={goOn}
-              onSong={() => goOn(null)}
-              onSearch={(session) => (panels.home = session)}
-              onAccount={(is) => (account = fixture?.onboarding?.account ?? is)}
-              onSignOut={signOut}
-              onPlayPause={() => act({ kind: "playPause" })}
-              onPrevious={() => act({ kind: "previous" })}
-              onNext={() => act({ kind: "next" })}
-              onSeek={fixture ? undefined : seekToFraction}
-            />
-          {:else}
-            <NoLyricsScreen
-              title={shown.title}
-              artist={playerNote ?? shown.artist}
-              cover={shown.cover}
-              cause={lyrics.cause}
-              {positionMs}
-              {durationMs}
-              isPlaying={playing}
-              onPlayPause={() => act({ kind: "playPause" })}
-              onPrevious={() => act({ kind: "previous" })}
-              onNext={() => act({ kind: "next" })}
-              onSeek={fixture ? undefined : seekToFraction}
-              onRetry={fixture ? noop : retryNow}
-              {retrying}
-              onTryAgain={tryAgain}
-              againText={t(againKey(player?.status))}
-              ad={player?.shown === true && player.ad}
-              offline={fixture !== null}
-              {panel}
-              queue={{ lit: panels.panel === "queue", onPress: () => panels.press("queue") }}
-              {volume}
-              {rating}
-            />
-          {/if}
-        {/snippet}
-      </RegularWindow>
-    </FloatingPanel>
+    {/if}
   {/if}
   <!-- Always here, and only its words change: a screen reader tells what comes into it, whichever screen shows it. -->
   <p class="unseen" role="status" data-lyrics-said>{lyricsSaid}</p>
@@ -1544,9 +1604,14 @@
       transition: none;
     }
   }
-  .song {
+  .song,
+  .under,
+  .room {
     position: absolute;
     inset: 0;
+  }
+  .room {
+    transform-origin: 0 0;
   }
   .song--leaves {
     z-index: 10;

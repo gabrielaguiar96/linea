@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { type Fade, LINE_STEP, atLeast, fadeAlong, fadeBetween, straight } from "./lineStep";
-import { fadeAlpha } from "./look";
+import { LYRICS, fadeAlpha, lyricFade, openHead } from "./look";
+import { COLUMN_ANCHOR, anchorScrollTop } from "./playingLayout";
+import { SYNC_PILL_BAND } from "./syncPill";
 
 describe("the step from one line to the next", () => {
   test("it_is_over_before_a_quick_line_is", () => {
@@ -99,4 +101,51 @@ describe("the step from one line to the next", () => {
       }
     });
   });
+});
+
+test("no_step_cuts_a_letter_at_the_top_in_any_window_there_or_back_with_the_pill_or_not", () => {
+  // The rests and the list are the lyrics' own rules (`LyricLines`); what is read is what the e2e reads (`cutAtTop`).
+  const wrong: string[] = [];
+  const PX = 24;
+  const box = PX * LYRICS.lineHeight;
+  for (const pill of [true, false]) {
+    for (let height = 200; height <= 420; height += 5) {
+      for (const wraps of [[1, 2, 2, 3, 2, 2], [2, 1, 1, 2, 1, 1], [1, 1, 1, 1, 1, 1]]) {
+        let y = height;
+        const lines = wraps.map((rows) => {
+          const line = { offsetTop: y, offsetHeight: rows * box, rows: Array.from({ length: rows }, (_, row) => y + row * box) };
+          y += rows * box + PX * LYRICS.gapEm;
+          return line;
+        });
+        const [over, edge] = [SYNC_PILL_BAND, pill ? SYNC_PILL_BAND : 0];
+        const area = height - over;
+        const anchor = (over + COLUMN_ANCHOR * area) / height;
+        const topOf = (line: number) => anchorScrollTop(lines[line], anchor, height, over + lyricFade(PX, area, COLUMN_ANCHOR).top, "middle", over) + edge;
+        const restOf = (line: number): Fade => {
+          const top = topOf(line);
+          const crossing = Math.max(0, ...lines.flatMap(({ rows }, of) => (of === line ? [] : rows.filter((row) => row < top - 0.5 && row + box > top + 0.5).map((row) => row + box - top))));
+          const above = lines[line - 1].rows.find((row) => row >= top - 0.5);
+          const own = lines[line - 1].rows.some((row) => row < top - 0.5 && row + box > top + 0.5);
+          return openHead({ crossing, melts: own ? box : 0, above: above === undefined ? Infinity : above - top, current: lines[line].offsetTop - top }, box, height - edge);
+        };
+        for (const [a, b] of [[4, 3], [3, 4]]) {
+          const [from, to, start, stop] = [restOf(a), restOf(b), topOf(a), topOf(b)];
+          let most = 0;
+          for (let at = 0; at <= 1; at += 0.005) {
+            const fade = fadeAlong(from, to, at, Math.abs(stop - start), PX);
+            const alpha = (d: number) => fadeAlpha(d, fade.length, fade.shape);
+            for (const row of lines.flatMap(({ rows }) => rows)) {
+              const middle = row + box / 2 - start - (stop - start) * at;
+              const [top, bottom] = [middle - 0.33 * box, middle + 0.33 * box];
+              if (bottom <= 0 || top >= height / 2) continue;
+              if (top < 0) most = Math.max(most, alpha(0));
+              for (let d = Math.max(0, top); d + 1 <= bottom; d++) most = Math.max(most, Math.abs(alpha(d + 1) - alpha(d)));
+            }
+          }
+          if (most > 0.08) wrong.push(`${height} px${pill ? " with the pill" : ""}, rows ${wraps}, line ${a} to ${b}: ${most.toFixed(3)}`);
+        }
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
 });

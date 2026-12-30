@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { flushSync, onDestroy, type Snippet, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
+  import { type AccountButton, HOME, SONG } from "../home/home";
   import type { QueueOp, SearchResult, WirePlayer } from "./state";
   import type { Panels } from "../player/panels.svelte";
   import PlayerChrome from "../player/PlayerChrome.svelte";
@@ -25,12 +26,12 @@
   import { type LyricLine, dotsBetween, instrumentalRowWidth } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
   import { BOTTOM_BLOCK, COLUMN_BLOCK, LIST, LYRICS, META_LINE, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
-  import LyricLines from "./LyricLines.svelte";
+  import LyricLines, { type FirstRow } from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds } from "./morph";
-  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, listAlpha, placesOf } from "./places";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, homeAlpha, listAlpha, lyricsBesideHome, placesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
   import { type RowsWay, breaksOf, cutAt, piecesAt, rowShare } from "./rows";
   import { pictureAt } from "../player/thumb";
@@ -59,6 +60,8 @@
    *   than the bar's room ends in the row under it, where the next line is for one that fits (`barTail`).
    * - An ad is never hidden: in the clip's place, in the cover's, or, in one column, where the lyrics wait. The bar, which
    *   has no room for one, says there is one, as the artist's line does everywhere.
+   * - Linea's Home is one more place to go to and come from (`surface` "home"), for the way alone: the song's pieces go to the
+   *   bar at its foot, and the shelves, which the App has under all this, are seen as the background goes.
    * - Nothing sits over the video: no glass, scrim, drag area or control. The rectangles never overlap it.
    *
    * The App asks for a flight around the change it makes: `depart`, the change, `arrive`.
@@ -113,6 +116,8 @@
     volume = null,
     rating = null,
     tour = null,
+    account = undefined,
+    homeSong = true,
   }: {
     surface: PlayingSurface;
     /** The window's size, or the one it is on its way to: this fills it. */
@@ -186,6 +191,10 @@
     rating?: RatingFace | null;
     /** The first opening (`onboarding/`): its way past the song, and what it has in the lyrics' place after that. */
     tour?: { onSkip?: () => void; instead?: Snippet } | null;
+    /** Home's, for its top bar on the way there (`PlayerChrome`). */
+    account?: AccountButton;
+    /** Home has the song's bar (`Asked`). */
+    homeSong?: boolean;
   } = $props();
 
   const queue = $derived(player?.queue ?? []);
@@ -233,7 +242,7 @@
   const barKey = $derived(`${barWidth} ${barText}`);
   let barMeasure = $state<HTMLElement | null>(null);
   let fontsLoaded = $state(0);
-  let barCut = $state.raw<Stamp<{ at: number | null; dir: "ltr" | "rtl" }>>(null);
+  let barCut = $state.raw<Stamp<{ at: number | null; dir: "ltr" | "rtl"; em: number | null }>>(null);
   $effect(() => {
     const count = () => (fontsLoaded += 1);
     document.fonts.addEventListener("loadingdone", count);
@@ -243,7 +252,12 @@
     void fontsLoaded;
     const text = barMeasure?.firstChild;
     if (!barMeasure || !(text instanceof Text)) return;
-    barCut = { key: barKey, value: { at: breaksOf([text])[0] ?? null, dir: getComputedStyle(barMeasure).direction === "rtl" ? "rtl" : "ltr" } };
+    const at = breaksOf([text])[0] ?? null;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    // How wide it is, whole in its row.
+    const em = at === null ? range.getBoundingClientRect().width / DOCK.linePx : null;
+    barCut = { key: barKey, value: { at, dir: getComputedStyle(barMeasure).direction === "rtl" ? "rtl" : "ltr", em } };
   });
   const cut = $derived(stamped(barCut, barKey));
   /** What of the bar's line has no room in its row. */
@@ -266,9 +280,12 @@
       volume: volume !== null,
       rate: rating !== null,
       queue: tour === null,
+      homeSong,
     }),
   );
   const shown = $derived(placed.shown);
+  /** A form with a list of lyrics, and not the bar's line nor Home. */
+  const tall = $derived(shown !== "bar" && shown !== "home");
   /** The bar's second row is there: as it was in the bar, on the way to another form, which has no such row. */
   let barHadNext = false;
   const barHasNext = $derived(surface === "bar" ? (barHadNext = placed.next) : barHadNext);
@@ -291,8 +308,7 @@
   let clock = $state(0);
   /** Where the current line's top rests in the lyrics as laid out: what is kept in its place on the way. */
   let lineIn = $state(0);
-  /** How far under its place the list still is on the way, as it slides to a new line: the bar's line goes with it for as
-   *  long as the list is seen, and both end in one place. */
+  /** How far under its place the list still is on the way, as it slides to a new line (`slides`). */
   let slide = $state(0);
   /** What the form left shows of the lyrics above and below what the next one does (`LyricLines`' `above`, `below`). */
   let beyond = $state.raw({ above: 0, below: 0 });
@@ -307,7 +323,7 @@
   /** The lyrics as laid out: the tall form's, and on the way to the bar still the one before it. */
   let before: LyricsLay | null = null;
   const lay = $derived(placed.lyrics === null ? before : (before = placed.lyrics));
-  const listShown = $derived(lay !== null && (shown !== "bar" || flight !== null));
+  const listShown = $derived(lay !== null && (tall || flight !== null));
   /** How the lyrics are drawn: at rest, as laid out. */
   const drawn = $derived.by(() => {
     if (lay === null || flight === null) return { scale: 1, x: 0, y: 0 };
@@ -343,13 +359,10 @@
     lineIn = top;
     slide = listShown ? (lyricLines?.slid() ?? 0) : 0;
   }
-  /** The current line's first row, in em: the bar's line is over it as they turn into each other. */
-  let firstRow = $state.raw({ em: 0, fromRight: false });
+  /** The first row of each line near the current one: the bar's line is over the current one's as they turn into each other. */
+  let firstRows = $state.raw<ReadonlyMap<string, FirstRow>>(new Map());
   function cutRows() {
-    if (lyricLines === null || lay === null) return;
-    lyricLines.cutRows();
-    const { width, fromRight } = lyricLines.firstRow();
-    firstRow = { em: width / lay.fontPx, fromRight };
+    if (lyricLines !== null) firstRows = lyricLines.cutRows();
   }
   /** The page off the clip's place, or the ad's, before the way there: `leave` says the window is no longer still. By the
    *  place itself (`PagePlace`), or the page put away would read as the ad's end, and its box would go for a moment. */
@@ -373,7 +386,7 @@
     flushSync();
     if (flight === null) return onLanded();
     lyricLines?.wholeRows();
-    if (shown !== "bar" && lyricLines !== null && lay !== null) {
+    if (tall && lyricLines !== null && lay !== null) {
       // The lines rest where the new form puts them, before the first frame of the way (`LyricLines`' follow ticks).
       const settle = async () => {
         lyricLines?.measure();
@@ -467,26 +480,42 @@
   /** The top bar's buttons, which the bar has none of: on the way there, the ones it had. */
   let lastForms: FormButtons | null = null;
   const chromeForms = $derived(surface === "bar" ? untrack(() => lastForms) : (lastForms = forms));
+  let wasHome = false;
+  const chromeHome = $derived(surface === "bar" ? untrack(() => wasHome) : (wasHome = surface === "home"));
   const canSeekLine = $derived(onSeek !== undefined && durationMs > 0 && (shown === "column" || shown === "wide"));
   function seekLine(line: LyricLine): void {
     if (line.timestampMs === null || line.timestampMs === undefined) return;
     onSeek?.(lyricSeekFraction(line.timestampMs, durationMs, offsetMs));
   }
 
+  /** How far from its place the current line is drawn on the way: as far as the list slides, and the less of the list there is
+   *  the less, since the bar's line rests in its place. The list and the bar's line both go by it: each by its own, a line
+   *  that began on the way to the bar was seen twice, up to 50 px apart. */
+  const slides = $derived(flight === null ? 0 : slide * drawn.scale * listAlpha(at.bar));
   /** Where the bar's line is: on the way, over the current one, and it starts where that one's first row does, in the middle
    *  in one column. */
-  const barLineY = $derived(at.lineY + (flight === null ? 0 : slide * drawn.scale * listAlpha(at.bar)));
+  const barLineY = $derived(at.lineY + slides);
   /** The instrumental's dots on the way, as drawn; and in what is drawn `scale` times as big. */
   const dots = $derived(dotsBetween(at.bar ?? 0, DOCK.linePx * BAR_LINE.line));
   const dotsIn = (scale: number) => ({ size: dots.size / scale, gap: dots.gap / scale, down: dots.down / scale });
-  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRow.em * at.textPx);
+  const firstRow = $derived(currentLineId === null ? undefined : firstRows.get(currentLineId));
+  const firstRowEm = $derived(firstRow === undefined || lay === null ? 0 : firstRow.width / lay.fontPx);
+  const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRowEm * at.textPx);
+  const barTextX = $derived(at.textX + (flight === null ? 0 : rowShare(at.centre, at.bar ?? 0, firstRow?.fromRight ?? false) * (at.textW - firstRowW)));
+  /** How much wider than laid out the list's row and the bar's line are drawn as they turn into each other: WebKitGTK rounds the
+   *  width of each letter by the size of the type, and the same line laid out at the two sizes ended up to 6 px apart. */
+  const stretch = $derived.by(() => {
+    if (flight === null || !firstRow?.whole || firstRowEm === 0 || !cut?.em) return { list: 1, bar: 1 };
+    const em = firstRowEm + (cut.em - firstRowEm) * (at.bar ?? 0);
+    return { list: em / firstRowEm, bar: em / cut.em };
+  });
   const rowsWay: RowsWay = $derived({
     left: rowShare(at.centre, at.bar ?? 0, false),
     right: rowShare(at.centre, at.bar ?? 0, true),
     measure: at.textW / drawn.scale,
     rest: 1 - barLineAlpha(at.bar ?? 0),
+    stretch: stretch.list,
   });
-  const barTextX = $derived(at.textX + (flight === null ? 0 : rowShare(at.centre, at.bar ?? 0, firstRow.fromRight) * (at.textW - firstRowW)));
 
   const px = (value: number) => `${value}px`;
   const boxOf = (x: number, y: number, width: number, height: number) => `left:${x}px;top:${y}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`;
@@ -500,7 +529,9 @@
   const looksSharp = $derived(shown === "column" && flight === null);
   const sheet = $derived(Math.min(1, Math.max(0, at.sheet)));
   const coverFilter = $derived(sheet > 0.001 ? `blur(${SHARP_BACKDROP.blurPx * sheet}px) brightness(${1 - (1 - SHARP_BACKDROP.brightness) * sheet})` : undefined);
-  const listOpacity = $derived(at.bar > 0 || at.lyrics < 1 ? listAlpha(at.bar ?? 0) * Math.max(0, at.lyrics) : undefined);
+  const listOpacity = $derived(at.bar > 0 || at.lyrics < 1 || at.home > 0 ? listAlpha(at.bar ?? 0) * Math.max(0, at.lyrics) * lyricsBesideHome(at.bar ?? 0, at.home) : undefined);
+  /** How much of Home's shelves is seen, under all this. */
+  const homeSeen = $derived(homeAlpha(at.home));
   /** Between the bar and one column the cover is on its way to be the whole window: its far edges melt, or they would cross
    *  the window as two hard lines. */
   const coverMask = $derived.by(() => {
@@ -536,9 +567,11 @@
   data-tauri-drag-region={drag}
 >
   <!-- The window's one background, behind everything, laid out for the size it goes to and stretched on the way. -->
-  <div class="playing__behind" style="width:{size.width}px;height:{size.height}px;{flight === null ? '' : `transform:scale(${at.w / Math.max(1, size.width)}, ${at.h / Math.max(1, size.height)})`}">
+  <div class="playing__behind" style="width:{size.width}px;height:{size.height}px;{flight === null ? '' : `transform:scale(${at.w / Math.max(1, size.width)}, ${at.h / Math.max(1, size.height)})`}" style:opacity={homeSeen > 0 ? 1 - homeSeen : undefined}>
     <Backdrop src={behind} aspect={cover !== null ? "square" : "16:9"} look={looksSharp ? "sharp" : "blurred"} covered={looksSharp && cover !== null} bind:cellsRead={behindRead} />
   </div>
+
+  {#if at.home > 0 && homeSong}<div class="home-bar" style:height="{HOME.bar}px" style:background={SONG.fill} style:opacity={homeSeen}></div>{/if}
 
   <!-- The cover: the column's whole background, the square of two columns, the bar's. Under the video, its picture. -->
   <div
@@ -547,6 +580,7 @@
     class:is-empty={cover === null}
     style={boxOf(at.coverX, at.coverY, at.coverW, at.coverH)}
     style:border-radius={px(Math.max(0, at.coverR))}
+    style:opacity={at.coverA < 1 ? Math.max(0, at.coverA) : undefined}
     style:box-shadow={at.shadow > 0.001 ? `0 ${at.shadowY}px ${Math.max(0, at.shadowBlur)}px rgba(0,0,0,${at.shadow})` : undefined}
     style:visibility={clip && flight === null ? "hidden" : undefined}
     style:mask-image={coverMask}
@@ -559,7 +593,7 @@
       {#if sheet > 0.001}<div class="cover__veil" style:background={veilGradient(SHARP_BACKDROP)} style:opacity={sheet} data-tauri-drag-region={drag}></div>{/if}
     {:else if sheet < 1}
       <!-- Decorative: it carries no contrast mark. -->
-      <span style:opacity={1 - sheet}><StrokeIcon name="note" size={Math.round(Math.min(at.coverW, at.coverH) / (shown === "bar" ? 2 : 4))} /></span>
+      <span style:opacity={1 - sheet}><StrokeIcon name="note" size={Math.round(Math.min(at.coverW, at.coverH) / (tall ? 4 : 2))} /></span>
     {/if}
   </div>
 
@@ -609,7 +643,7 @@
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} {@attach letGoOnLeaving} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale})`}">
+        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} {@attach letGoOnLeaving} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y + slides - slide * drawn.scale}px) scale(${drawn.scale})`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
@@ -715,8 +749,8 @@
         class:rests={flight === null}
         dir={cut?.dir ?? "auto"}
         lang={barLine === null ? undefined : lineLanguage(language, barLine.text)}
-        style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
-        style:opacity={flight === null ? undefined : barLineAlpha(at.bar)}
+        style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale * stretch.bar},${scale})`}"
+        style:opacity={flight === null ? undefined : barLineAlpha(at.bar) * chromeAlpha(at.home)}
         data-contrast={textLeaves || pieces.length > 0 ? undefined : "current"}
         data-content
         data-tauri-drag-region
@@ -797,7 +831,7 @@
   {#if shown !== "bar" || chromeShown > 0.001}
     <!-- Across the window, above the lyrics, whose rectangle starts under it, and never over the video. -->
     <div class="chrome" class:yt__top={clip} style="width:{at.w}px;height:{TOP_BAR.height}px" style:opacity={chromeShown < 1 ? chromeShown : undefined} style:pointer-events={shown === "bar" ? "none" : undefined} data-regular-chrome={clip ? undefined : ""}>
-      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} {onHome} forms={chromeForms} panels={tour === null} queue={false} onSkip={tour?.onSkip} />
+      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} onHome={chromeHome ? undefined : onHome} forms={chromeForms} panels={tour === null} searches={!chromeHome} queue={chromeHome} account={chromeHome ? account : undefined} onSkip={tour?.onSkip} />
     </div>
   {/if}
 </div>
@@ -818,6 +852,7 @@
     pointer-events: none;
   }
   .cover,
+  .home-bar,
   .lyrics,
   .lyrics__pill,
   .block,
@@ -826,6 +861,11 @@
   .yt__band {
     position: absolute;
     box-sizing: border-box;
+  }
+  .home-bar {
+    right: 0;
+    bottom: 0;
+    left: 0;
   }
   .cover {
     display: grid;

@@ -1,5 +1,5 @@
 // The Home's rules: what Rust sends (`ytmusic/home.rs`), how many shelves and covers fit, and where the arrows go.
-import { TOP_BAR } from "../lib/look";
+import { TOP_BAR, TRANSPORT } from "../lib/look";
 import type { StringKey } from "../lib/i18n";
 import type { SearchView } from "../player/search";
 import { type ResultKind, transportPlaying, type ViewState } from "../lib/state";
@@ -59,6 +59,11 @@ export const HOME = {
   /** Within this much of the end, the next shelves are asked for. */
   near: 600,
 } as const;
+
+/** The song's bar across a Home `width` wide, with what is `between` the transport's buttons: a narrow one keeps its room for the words. */
+export const songBar = (width: number) => (width < 440 ? { left: 10, gap: 8, between: 18, right: 10 } : { left: 12, gap: 16, between: TRANSPORT.compact.gap, right: 20 });
+/** Its cover, how far the words are from it, and how far under the bar's top edge, which has the progress, its row begins. */
+export const SONG = { cover: 44, radius: 7, apart: 11, inset: 4, artistAlpha: 0.68, fill: "rgba(0,0,0,0.28)" } as const;
 
 /** How long after the Home failed for the `failures`th time in a row it is asked for again: a page or two open for each
  *  ask, so a computer long without a network is left alone, for a minute at most. */

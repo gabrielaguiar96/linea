@@ -209,7 +209,9 @@ person wrote for the video, only correct their timing.
 ## YouTube Music
 
 - **The window has three forms for any player**: one column, two and the bar, each with its button (`src/lib/forms.ts`),
-  and one tree draws them all while something plays (`src/lib/Playing.svelte`, `places.ts`, `morph.ts`). A form's button
+  and one tree draws them all while something plays (`src/lib/Playing.svelte`, `places.ts`, `morph.ts`). Home is no form, and lights
+  no button, but the way there and back is the same: for that way alone the tree goes to the song's bar at its foot, over the shelves
+  (`passing` in `App.svelte`). A form's button
   never plays, pauses nor loads. The YouTube Music page plays out of sight and is only seen where the screen keeps a
   place for it (`src/player/pagePlace.svelte.ts`): the clip's, in two columns with "Video", or an ad's, in every form but
   the bar, which says there is one. Plan: `docs/plans/2026-12-24-modos-da-janela.md`.

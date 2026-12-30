@@ -5,6 +5,9 @@
   const reading: { key: string; line: string | null; part: number } = { key: "", line: null, part: 0 };
   /** Another song plays: the same one, when it comes again, begins at the top too. */
   export const forgetReading = () => void (reading.key = "");
+  /** Of a line on the way between two forms: how wide its first row is, at the lyrics' own size, whether it is all there is of
+   *  the line, and whether it starts at the right. */
+  export type FirstRow = { width: number; whole: boolean; fromRight: boolean };
 </script>
 
 <script lang="ts">
@@ -238,15 +241,19 @@
   let fromRight = $state.raw<ReadonlySet<string>>(new Set());
   const keyOf = (id: string, text: string) => `${id} ${text.trimEnd()}`;
   const breaksIn = (id: string, text: string): readonly number[] | null => rows?.get(keyOf(id, text)) ?? null;
-  const shiftOf = (line: LyricLine) => (way === null || rows === null ? undefined : rowShift(way, fromRight.has(line.id)));
+  /** `turns`: the row that turns into the bar's line. */
+  const shiftOf = (line: LyricLine, turns = false) => (way === null || rows === null ? undefined : rowShift(way, fromRight.has(line.id), turns));
   /** To the bar the current line becomes the bar's, which is one row and has the next line under it: the other rows go as
    *  that one comes, or both would be read at once. */
   const restOf = (first: boolean) => (first || rows === null ? undefined : way?.rest);
-  /** The lines as rows, from how they wrap now; those far out of sight stay as they are. */
-  export function cutRows() {
-    if (scroller === null) return;
+  /** The lines as rows, from how they wrap now; those far out of sight stay as they are. It gives the first row of each, by
+   *  the line: any of them may be the current one before the way is over. */
+  export function cutRows(): ReadonlyMap<string, FirstRow> {
+    if (scroller === null) return new Map();
     const cuts = new Map<string, readonly number[]>();
     const right = new Set<string>();
+    const first = new Map<string, FirstRow>();
+    const scale = scaleOf(scroller);
     const [from, to] = [scroller.scrollTop - scroller.clientHeight, scroller.scrollTop + 2 * scroller.clientHeight];
     for (const line of scroller.querySelectorAll<HTMLElement>("[data-line]")) {
       if (line.offsetTop + line.offsetHeight < from || line.offsetTop > to) continue;
@@ -256,29 +263,30 @@
         for (let node = walker.nextNode(); node; node = walker.nextNode()) if (within !== line || node.parentElement?.closest("[data-aux]") === null) nodes.push(node as Text);
         return nodes;
       };
-      const add = (id: string, nodes: Text[]) => cuts.set(keyOf(id, nodes.map((node) => node.data).join("")), breaksOf(nodes));
-      add(line.dataset.line ?? "", texts(line));
-      if (getComputedStyle(line).direction === "rtl") right.add(line.dataset.line ?? "");
+      const add = (id: string, nodes: Text[]) => {
+        const breaks = breaksOf(nodes);
+        cuts.set(keyOf(id, nodes.map((node) => node.data).join("")), breaks);
+        return breaks;
+      };
+      const id = line.dataset.line ?? "";
+      const whole = add(id, texts(line)).length === 0;
+      const fromRight = getComputedStyle(line).direction === "rtl";
+      if (fromRight) right.add(id);
+      first.set(id, { width: widthOfFirstRow(line) / scale, whole, fromRight });
       line.querySelectorAll("[data-aux]").forEach((span, index) => add(`${line.dataset.line}/${index}`, texts(span)));
     }
     rows = cuts;
     fromRight = right;
-    firstRowPx = widthOfFirstRow(scroller);
+    return first;
   }
-  let firstRowPx = 0;
-  /** How wide the current line's first row was when the rows were cut, at the lyrics' own size, and whether it starts at the
-   *  right: where the bar's line starts from. */
-  export const firstRow = () => ({ width: firstRowPx, fromRight: currentLineId !== null && fromRight.has(currentLineId) });
-  function widthOfFirstRow(scroller: HTMLElement): number {
-    const line = scroller.querySelector("[data-line][data-active=true]");
-    if (line === null) return 0;
+  function widthOfFirstRow(line: HTMLElement): number {
     const dots = line.querySelector(".instr");
     const range = document.createRange();
     range.selectNodeContents(line);
     const boxes = (dots ? [dots.getBoundingClientRect()] : Array.from(range.getClientRects())).filter((box) => box.width > 0);
     const top = boxes.reduce((least, box) => (box.top < least.top ? box : least), boxes[0]);
     const row = boxes.filter((box) => box.top < top.top + top.height / 2);
-    return row.length === 0 ? 0 : (Math.max(...row.map((box) => box.right)) - Math.min(...row.map((box) => box.left))) / scaleOf(scroller);
+    return row.length === 0 ? 0 : Math.max(...row.map((box) => box.right)) - Math.min(...row.map((box) => box.left));
   }
   /** The lines as plain text again: at rest, and before they are cut anew. */
   export function wholeRows() {
@@ -659,7 +667,7 @@
   }
 </script>
 
-{#snippet inRows(text: string, breaks: readonly number[] | null, seekable: boolean, line: LyricLine, current: boolean)}{#if breaks === null}{text}{:else}{#each cutAt(text, breaks) as row, index (index)}<span class="row" style:transform={shiftOf(line)} style:opacity={restOf(current && index === 0)} data-tauri-drag-region={dragRegion(seekable)}>{row}</span>{/each}{/if}{/snippet}
+{#snippet inRows(text: string, breaks: readonly number[] | null, seekable: boolean, line: LyricLine, current: boolean)}{#if breaks === null}{text}{:else}{#each cutAt(text, breaks) as row, index (index)}<span class="row" style:transform={shiftOf(line, current && index === 0)} style:opacity={restOf(current && index === 0)} data-tauri-drag-region={dragRegion(seekable)}>{row}</span>{/each}{/if}{/snippet}
 
 <div class="ll">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions: the wheel, the touch and the keys only note a hand scroll, which quiets the follow -->
@@ -776,7 +784,7 @@
                 data-contrast={wordMark(look.role, piece.tone)}
                 data-tauri-drag-region={dragRegion(seekable)}>{text}</span
               >{/snippet}
-            {#if breaks === null}{#each pieces as piece, wordIndex (wordIndex)}{@render word(piece, piece.text)}{/each}{:else}{#each piecesAt(pieces, breaks) as row, rowIndex (rowIndex)}<span class="row" style:transform={shiftOf(line)} style:opacity={restOf(look.role === "current" && rowIndex === 0)} data-tauri-drag-region={dragRegion(seekable)}
+            {#if breaks === null}{#each pieces as piece, wordIndex (wordIndex)}{@render word(piece, piece.text)}{/each}{:else}{#each piecesAt(pieces, breaks) as row, rowIndex (rowIndex)}<span class="row" style:transform={shiftOf(line, look.role === "current" && rowIndex === 0)} style:opacity={restOf(look.role === "current" && rowIndex === 0)} data-tauri-drag-region={dragRegion(seekable)}
                   >{#each row as part (part.index)}{@render word(part.piece, part.text)}{/each}</span
                 >{/each}{/if}
           {:else}
@@ -922,6 +930,7 @@
   .ll [data-rows] .line :global(.instr) {
     width: max-content;
     margin-inline: 0;
+    transform-origin: 0 0;
   }
   .row {
     display: block;

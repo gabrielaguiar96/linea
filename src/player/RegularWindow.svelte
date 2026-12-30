@@ -38,6 +38,7 @@
     onQueue,
     onAutoplay,
     account,
+    bare = false,
     content,
   }: {
     panels: Panels;
@@ -67,6 +68,8 @@
     onAutoplay: (on: boolean) => void;
     /** Home's (`PlayerChrome`). */
     account?: AccountButton;
+    /** Its bar is not seen: the one of what goes over it is (`Playing`), on the way to Home and back. */
+    bare?: boolean;
     /** The window's surface, given the panel to show in the lyrics' place (`undefined`: the lyrics). */
     content: Snippet<[Snippet | undefined]>;
   } = $props();
@@ -80,7 +83,7 @@
   {@render content(panel === "lyrics" ? undefined : body)}
 {/if}
 <!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
-<div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
+<div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" style:visibility={bare ? "hidden" : undefined} data-regular-chrome={bare ? undefined : ""}>
   <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} queue={queueOnTop} {account} />
 </div>
 

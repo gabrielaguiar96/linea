@@ -65,10 +65,12 @@ describe("where a row is between two forms", () => {
   });
   test("a_row_is_moved_from_the_start_it_is_laid_out_at", () => {
     // In one column, in the middle of 400 px: half the room is on its left, whichever its start is.
-    const middle = { left: 0.5, right: 0.5, measure: 400, rest: 1 };
+    const middle = { left: 0.5, right: 0.5, measure: 400, rest: 1, stretch: 1.02 };
     expect([rowShift(middle, false), rowShift(middle, true)]).toEqual(["translateX(calc(0.5 * (400px - 100%)))", "translateX(calc(-0.5 * (400px - 100%)))"]);
     // In two columns it is where it was laid out.
-    const start = { left: 0, right: 1, measure: 400, rest: 1 };
+    const start = { left: 0, right: 1, measure: 400, rest: 1, stretch: 1.02 };
     expect([rowShift(start, false), rowShift(start, true)]).toEqual(["translateX(calc(0 * (400px - 100%)))", "translateX(calc(0 * (400px - 100%)))"]);
+    // The one that turns into the bar's line has that one's width there.
+    expect(rowShift(start, false, true)).toBe("translateX(calc(0 * (400px - 100%))) scaleX(1.02)");
   });
 });
