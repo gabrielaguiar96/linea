@@ -319,7 +319,14 @@ pub async fn ad_room(window: Window, to: Size, up: f64) -> Result<f64, String> {
     room_for_ad(&window, to, up).await.map_err(|error| error.to_string())
 }
 
-async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
+/// How far up [`ad_room`] would take the window's top now: Linea's page draws by it as the window grows, before it is told.
+#[tauri::command]
+pub fn ad_lift(window: Window, to: Size, up: f64) -> Result<f64, String> {
+    ad_way(&window, to, up).map(|(before, after, unit)| (before.y - after.y) / unit).map_err(|error| error.to_string())
+}
+
+/// Where the window is, where it goes for an ad, and the unit of both.
+fn ad_way(window: &Window, to: Size, up: f64) -> tauri::Result<(Frame, Frame, f64)> {
     let unit = page_unit(window)?;
     let on = kept_in(window)?;
     let before = window_frame(window)?;
@@ -328,12 +335,23 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
         Some((x, y)) => Frame { x, y, ..after },
         None => after,
     };
+    Ok((before, after, unit))
+}
+
+async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
+    let (before, after, unit) = ad_way(window, to, up)?;
     let main = window.clone();
     crate::ytmusic::on_main(window, move || {
         if drag(&main).is_some_and(Drag::goes_on) {
             return Err(std::io::Error::other("the border is in the person's hand").into());
         }
         crate::pointer::program_asks(inner_now(&main)?, to);
+        // The window and the page in it go by two calls: from the start of one of the screen's frames, both are in the next.
+        #[cfg(windows)]
+        // SAFETY: it takes nothing, and only waits.
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmFlush();
+        }
         put_whole(&main, before, after)?;
         crate::ytmusic::shift_page(&main, (before.x - after.x) / unit, (before.y - after.y) / unit)
     })?;

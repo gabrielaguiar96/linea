@@ -45,7 +45,7 @@
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { currentWordIndex } from "./lib/wordHighlight";
   import { type BeforeAd, windowForAd } from "./player/adWindow";
-  import { through } from "./player/through.svelte";
+  import { painted, through } from "./player/through.svelte";
   import { near } from "./player/fit";
   import type { AdRoom } from "./player/immersive";
   import { PANEL_RADIUS, isOver } from "./player/layers";
@@ -799,17 +799,22 @@
   async function adMoves(ad: AdRoom | null, to: Size, had: WindowNow["drag"]) {
     const from = screen!;
     const mine = ++turn;
-    from.asideFor({ by: ad === null ? lifted : 0, up: TOP_BAR.height, grown: ad === null });
+    const up = TOP_BAR.height;
+    from.asideFor({ by: ad === null ? lifted : 0, up, grown: ad === null });
     still = false;
     flushSync();
     if (ad !== null) {
-      const by = await invoke<number>("ad_room", { to, up: TOP_BAR.height }).catch(() => null);
+      // What the window shows goes down in it as its top goes up, by the window's own height: told of it, it would be some frames late.
+      const lift = await invoke<number>("ad_lift", { to, up }).catch(() => 0);
+      from.asideFor({ by: 0, up, grown: false, turns: { height: size.height, by: lift } });
+      await painted();
+      const by = await invoke<number>("ad_room", { to, up }).catch(() => null);
       if (by === null) {
         from.asideFor(null);
         return straight(to, () => (adRoom = ad));
       }
       lifted = by;
-      from.asideFor({ by, up: TOP_BAR.height, grown: true });
+      from.asideFor({ by, up, grown: true });
     }
     stretched = ad === null ? { ...size } : to;
     const goes = !framed && !calm();
@@ -820,10 +825,14 @@
     // The border taken on the way: the size is the person's (`landOn`). One let go before it, which the window tells of until
     // it has another size, is not that.
     const theirs = ad === null && (await windowNow().then(({ drag }) => drag !== null && !(had?.over && drag.over && near(had.from, drag.from, 0)), () => false));
-    if (ad === null && !theirs) await invoke("ad_room", { to, up: -lifted }).catch(() => {});
+    if (ad === null && !theirs) {
+      from.asideFor({ by: lifted, up, grown: true, turns: { height: to.height, by: lifted } });
+      await painted();
+      await invoke("ad_room", { to, up: -lifted }).catch(() => {});
+    }
     if (ad === null) {
       lifted = 0;
-      from.asideFor({ by: 0, up: TOP_BAR.height, grown: false });
+      from.asideFor({ by: 0, up, grown: false });
     }
     // Until the window is at rest: before it, the page would be put away for a moment, and its still seen in the video's place.
     await landOn(to, mine, ad === null && !theirs);

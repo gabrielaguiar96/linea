@@ -509,11 +509,14 @@
   // --- The clip, and the ad wherever it goes ---
   /** The window makes room for an ad in one column, or takes it back: the page is seen all the way (`App.adMoves`, `App.adSteps`), and in the first
    *  still on the screen, and what the window shows slides from behind it. `by`: how far up the window's own top went for it, and
-   *  so how far down in it the content begins; `grown`, that the window has the room now. */
-  type Aside = { by: number; up: number; grown: boolean };
+   *  so how far down in it the content begins; `grown`, that the window has the room now. `turns`: the window goes any moment between
+   *  `height` and the size with the room, its top by `by`, and what it shows follows its height by itself, before anyone tells of it. */
+  type Aside = { by: number; up: number; grown: boolean; turns?: { height: number; by: number } };
   let aside = $state.raw<Aside | null>(null);
   /** How far down the window what it shows is drawn. */
   const lowered = $derived(aside === null ? 0 : aside.by * (1 - at.up / Math.max(1, aside.up)));
+  /** The same as the window's own height says it. */
+  const follows = $derived(aside?.turns && aside.turns.by > 0 ? `clamp(0px, 100vh - ${aside.turns.height}px, ${aside.turns.by}px)` : null);
   /** The clip is over all the rest: while an ad is on, until the window has taken its room back. */
   const front = $derived(isOver(surface) && (page.ad || adRoom !== null || aside !== null));
   $effect(() => {
@@ -639,7 +642,8 @@
   class:dock={shown === "bar"}
   class:returns
   class:under={surface === "clipColumn"}
-  style:transform={lowered > 0.01 ? `translateY(${lowered}px)` : undefined}
+  style:transform={follows !== null ? `translateY(${follows})` : lowered > 0.01 ? `translateY(${lowered}px)` : undefined}
+  style:clip-path={follows !== null && aside?.grown === false ? `inset(${aside.up}px 0 0 0)` : undefined}
   style:width={flight === null ? undefined : px(at.w)}
   style:height={flight === null ? undefined : px(at.h)}
   data-floors={shown === "column" ? "sharp" : "blurred"}

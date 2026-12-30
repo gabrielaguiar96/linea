@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 const FRAMES_MS = 100;
 
 /** What was last changed on the screen is painted. */
-function painted(): Promise<void> {
+export function painted(): Promise<void> {
   if (document.hidden) return Promise.resolve();
   return new Promise((resolve) => {
     setTimeout(resolve, FRAMES_MS);
