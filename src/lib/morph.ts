@@ -80,6 +80,15 @@ function coverWay(flight: Flight, to: Measures, r: ReturnType<typeof response>) 
 /** What of the cover goes with the rest whatever its size, from its top: its foot, at Home, whose bar is the window's; its middle, elsewhere. */
 const held = (flight: Flight, to: Measures) => (Math.max(flight.from.home ?? 0, to.home ?? 0) > 0.5 ? 1 : 0.5);
 
+/** Where the lines of the lyrics are, and their size. */
+const LINES: ReadonlySet<string> = new Set(["textX", "textW", "textPx", "centre", "lineY"]);
+/** From the lyrics on the clip to the ones beside it, or back, none is seen here (`captionSeen`, `listSeen` in `places.ts`): before it the
+ *  lines are where one form has them, and after it where the other does, and in between they go nowhere. */
+const TURN = 0.3;
+const onClip = (at: Measures) => (at.caption ?? 0) >= TURN;
+/** Not on a way that begins past half of that one: some of them is seen already. */
+export const turns = ({ from }: Flight, to: Measures) => ["beside", "caption"].every((name) => Math.abs((from[name] ?? 0) - (to[name] ?? 0)) > 0.5) && onClip(from) !== onClip(to);
+
 /** Every measure of `to`, on its way there. One the flight did not start with is already where it goes. */
 export function during(flight: Flight, to: Measures, atMs: number): Measures {
   const r = response(Math.max(0, atMs - flight.startedAtMs) / 1000);
@@ -88,6 +97,7 @@ export function during(flight: Flight, to: Measures, atMs: number): Measures {
   const at = (name: string, { away }: { away: number }) => (name in flight.from ? to[name] + (flight.from[name] - to[name]) * away + (flight.speed[name] ?? 0) * r.push : to[name]);
   for (const name in to) now[name] = at(name, COVER.has(name) ? cover : r);
   if ("coverY" in to) now.coverY += held(flight, to) * (at("coverH", r) - now.coverH);
+  if (turns(flight, to)) for (const name of LINES) now[name] = (onClip(now) === onClip(to) ? to : flight.from)[name];
   const passed = 1 - r.away;
   const [here, seen] = passed < 0.5 ? [flight.from, share(1 - passed / LEAVES)] : [to, share((passed - RETURNS.from) / (RETURNS.to - RETURNS.from))];
   const leaps = flight.leaps ?? [];
@@ -108,6 +118,7 @@ export function speeds(flight: Flight, to: Measures, atMs: number): Measures {
   const at = (name: string, { awayRate }: { awayRate: number }) => (name in flight.from ? (flight.from[name] - to[name]) * awayRate + (flight.speed[name] ?? 0) * r.pushRate : 0);
   for (const name in to) now[name] = at(name, COVER.has(name) ? cover : r);
   if ("coverY" in to) now.coverY += held(flight, to) * (at("coverH", r) - now.coverH);
+  if (turns(flight, to)) for (const name of LINES) now[name] = 0;
   for (const { place, alpha } of flight.leaps ?? []) for (const name of [...place, ...alpha]) now[name] = name.endsWith("X") ? now.transportX : name.endsWith("Y") ? now.transportY : 0;
   return now;
 }

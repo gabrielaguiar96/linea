@@ -37,8 +37,8 @@
   import LyricsStates from "./LyricsStates.svelte";
   import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
-  import { type Flight, type Measures, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds } from "./morph";
-  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, expandAlpha, homeAlpha, linesByClip, listAlpha, lyricsBesideHome, meltOf, placesOf, shadesOf } from "./places";
+  import { type Flight, type Measures, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds, turns } from "./morph";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, asideBy, barSeen, barTextWidth, captionAside, captionFit, captionSeen, chromeAlpha, expandAlpha, homeAlpha, linesByClip, listAlpha, listSeen, lyricsBesideHome, meltOf, placesOf, shadesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
   import { type RowsWay, breaksOf, cutAt, piecesAt, rowShare } from "./rows";
   import { pictureAt } from "../player/thumb";
@@ -397,6 +397,11 @@
   const listShown = $derived(lay !== null && (!listless || (flight !== null && leftList)));
   /** The search or the queue is over the clip, which has no list in their place. */
   const panelOver = $derived(panelOpen && (placed.caption !== null || (flight !== null && leftPanel)));
+  /** The form with the list beside the clip, at rest: where the list is on the way from the lyrics on the clip, or to them. */
+  let lastBeside: Measures | null = null;
+  const besideRest = $derived(placed.at.beside > 0 ? (lastBeside = placed.at) : flight !== null && at.beside > 0 ? untrack(() => lastBeside) : null);
+  /** The lyrics' own rectangle: on that way, where the list rests. */
+  const box = $derived(flight !== null && besideRest !== null && !panelOver && turns(flight, to) ? besideRest : at);
   /** How the lyrics are drawn: at rest, as laid out. */
   const drawn = $derived.by(() => {
     if (lay === null || flight === null) return { scale: 1, x: 0, y: 0, measure: 0 };
@@ -404,7 +409,7 @@
     // The text on the clip is wider than the list's: the list's lines keep the same middle, in the width they were laid out in.
     const measure = at.caption > 0 ? Math.min(at.textW, (lay.width - lay.padX - lay.right) * scale) : at.textW;
     const shift = rowShare(at.centre, at.bar ?? 0, false) * (at.textW - measure);
-    return { scale, measure: measure / scale, x: at.textX + shift - lay.padX * scale - at.lyricsX, y: at.lineY - lineIn * scale - at.lyricsY };
+    return { scale, measure: measure / scale, x: at.textX + shift - lay.padX * scale - box.lyricsX, y: at.lineY - lineIn * scale - box.lyricsY };
   });
 
   /** The lyrics' ends on the way, from their rectangle's. */
@@ -635,8 +640,7 @@
   }
 
   /** The lines on the clip, as drawn: none where the page says that it failed, with its "Try again"; of the size the way gives them, coming as the list's own goes. */
-  const captionScale = $derived(at.textPx / CAPTION.sizes[0]);
-  const captionAlpha = $derived(Math.min(1, Math.max(0, 2 * at.caption)) * linesByClip(at.home));
+  const captionScale = $derived((at.textPx / CAPTION.sizes[0]) * captionFit(at));
   const captionShown = $derived(at.caption > 0.001 && !page.ad && !panelOpen && pageFailure === null && lines.length > 0 && synced);
 
   /** How far from its place the current line is drawn on the way: as far as it is in the list (`slide`), and the less of the
@@ -652,16 +656,19 @@
   const dotsIn = (scale: number) => ({ size: dots.size / scale, gap: dots.gap / scale, down: dots.down / scale });
   const firstRow = $derived(currentLineId === null ? undefined : firstRows.get(currentLineId));
   const firstRowEm = $derived(firstRow === undefined || lay === null ? 0 : firstRow.width / lay.fontPx);
+  /** The line on the clip is the same drawing as the one it turns into, the bar's or the list's: whole in one row, both of them. */
+  const captionOne = $derived(captionWhole && (at.bar > 0 ? barBreaks.length === 0 : (firstRow?.whole ?? false)));
+  const captionAlpha = $derived(captionSeen(at, captionOne) * linesByClip(at.home));
   /** The line on the clip, as a row: it turns into the bar's as the list's does. */
   const captionRow = $derived(!leftList && at.caption > 0);
   const captionEm = $derived(captionWhole ? captionW / CAPTION.sizes[0] : 0);
   /** How much wider than laid out the list's row and the bar's line are drawn as they turn into each other: WebKitGTK rounds the
    *  width of each letter by the size of the type, and the same line laid out at the two sizes ended up to 6 px apart. The line on
-   *  the clip and the list's too: that one is drawn as wide as this one for as long as both are seen. */
+   *  the clip and the list's too: that one is as wide as this one by the time both are seen. */
   const stretch = $derived.by(() => {
     // The interlude's dots are no letters: each row's have a size of their own.
     if (flight !== null && at.bar === 0 && listShown && !currentLine?.isInstrumental && captionEm > 0 && firstRow?.whole && firstRowEm > 0)
-      return { list: 1, bar: 1, clip: 1 + (firstRowEm / captionEm - 1) * Math.min(1, Math.max(0, (1 - at.caption) / 0.025)) };
+      return { list: 1, bar: 1, clip: 1 + (firstRowEm / captionEm - 1) * Math.min(1, Math.max(0, (1 - at.caption) / 0.2)) };
     const own = captionRow ? captionEm : firstRow?.whole ? firstRowEm : 0;
     if (flight === null || own === 0 || !cut?.em) return { list: 1, bar: 1, clip: 1 };
     const em = own + (cut.em - own) * (at.bar ?? 0);
@@ -689,7 +696,7 @@
   const looksSharp = $derived(shown === "column" && flight === null);
   const sheet = $derived(Math.min(1, Math.max(0, at.sheet)));
   const coverFilter = $derived(sheet > 0.001 ? `blur(${SHARP_BACKDROP.blurPx * sheet}px) brightness(${1 - (1 - SHARP_BACKDROP.brightness) * sheet})` : undefined);
-  const listOpacity = $derived(panelOver ? (placed.caption !== null ? undefined : listAlpha(at.bar ?? 0) * lyricsBesideHome(at.bar ?? 0, at.home)) : at.bar > 0 || at.lyrics < 1 || at.caption > 0 || at.home > 0 ? listAlpha(at.bar ?? 0) * Math.max(0, at.lyrics) * listAlpha(at.caption) * lyricsBesideHome(at.bar ?? 0, at.home) * (at.topShade > 0 ? linesByClip(at.home) : 1) : undefined);
+  const listOpacity = $derived(panelOver ? (placed.caption !== null ? undefined : listAlpha(at.bar ?? 0) * lyricsBesideHome(at.bar ?? 0, at.home)) : at.bar > 0 || at.lyrics < 1 || at.caption > 0 || at.home > 0 ? listAlpha(at.bar ?? 0) * Math.max(0, at.lyrics) * listSeen(at, besideRest) * lyricsBesideHome(at.bar ?? 0, at.home) * (at.topShade > 0 ? linesByClip(at.home) : 1) : undefined);
   const shades = $derived(shadesOf(at));
   /** How much of Home's shelves is seen, under all this. */
   const homeSeen = $derived(homeAlpha(at.home));
@@ -808,13 +815,13 @@
         {wordIndex}
         positionMs={positionMs - offsetMs}
         endsAtMs={lineEndsAtMs}
-        x={at.textX + (at.textW - captionRoom * captionScale * stretch.clip) / 2}
+        x={at.textX + captionAside(at) + (at.textW - captionRoom * captionScale * stretch.clip) / 2}
         width={captionRoom}
         bottom={barLineY + captionH * captionScale}
         scale={captionScale}
         stretch={stretch.clip}
-        shift={(rowShare(at.centre, at.bar ?? 0, false) - 0.5) * (at.textW - captionW * captionScale * stretch.clip)}
-        nextAlpha={Math.max(0, 4 * at.caption - 3)}
+        shift={(rowShare(asideBy(at) > 0 ? 1 : at.centre, at.bar ?? 0, false) - 0.5) * (at.textW - captionW * captionScale * stretch.clip)}
+        nextAlpha={captionSeen(at, false)}
         onTheWay={flight !== null}
         bind:height={captionH}
         bind:wide={captionW}
@@ -830,7 +837,7 @@
   <!-- The lyrics, their states, the queue or the search, in the form's own rectangle. -->
   {#if panelOver || (listShown && lay !== null)}
     {@const lay = laid}
-    {@const room = (panelOver && placed.caption !== null) || (panelOpen && flight === null) ? placed.room : { x: at.lyricsX, y: at.lyricsY, width: at.lyricsW, height: at.lyricsH }}
+    {@const room = (panelOver && placed.caption !== null) || (panelOpen && flight === null) ? placed.room : { x: box.lyricsX, y: box.lyricsY, width: box.lyricsW, height: box.lyricsH }}
     <div
       class="lyrics"
       class:ptc__body={!clip || panelOver}
@@ -968,7 +975,7 @@
         dir={cut?.dir ?? "auto"}
         lang={barLine === null ? undefined : lineLanguage(language, barLine.text)}
         style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale * stretch.bar},${scale})`}"
-        style:opacity={flight === null ? undefined : barLineAlpha(at.bar) * chromeAlpha(at.home)}
+        style:opacity={flight === null ? undefined : barLineAlpha(at.bar) * barSeen(at, captionOne) * chromeAlpha(at.home)}
         data-contrast={textLeaves || pieces.length > 0 ? undefined : "current"}
         data-content
         data-tauri-drag-region

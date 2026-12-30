@@ -897,10 +897,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true]'))")) === "true")).toBe(true);
     // Every two of the list's line, the bar's and the clip's that are seen, one over the other: where the ink of each is at every frame both are seen, with another
     // line that begins on the way, which the list slides to and which is not as wide: in the middle it starts elsewhere. On the clip
-    // it wraps by its own width: there, on two rows, only how high it is, by its first one, is the list's.
-    /** The way by `click`; how many lines were the current one on it. */
+    // it wraps by its own width: one that does not wrap alike is never seen twice, and beside the clip none is, nor over it.
+    /** The way by `click`; how many lines were the current one on it, and whether one of the clip's was seen turning into the other. */
     const way = async (click: string, to: string) => {
-      await evaluate(`(() => { const both = window.__both = []; window.__recording = true;
+      const from = await surface();
+      await evaluate(`(() => { const [both, twice, lines] = [window.__both = [], window.__twice = [], window.__lines = new Set()]; window.__recording = true;
         const at = (el) => { const range = document.createRange(); range.selectNodeContents(el); const { left, right, top } = range.getBoundingClientRect(); return [left, right, top]; };
         const line = () => (document.querySelector("[data-line][data-active=true]") ?? document.querySelector("[data-caption=current]") ?? document.querySelector(".bar-line"))?.textContent.trim();
         const seen = (el, place) => el && Number(getComputedStyle(place).opacity) > 0.05 ? el : null;
@@ -912,13 +913,22 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           const bar = seen(document.querySelector(".bar-line"), document.querySelector(".bar-line"));
           const captions = document.querySelectorAll("[data-caption=current]");
           const clip = seen(captions[captions.length - 1], document.querySelector(".caption-place"));
+          const place = document.querySelector(".cover").getBoundingClientRect();
+          if (document.querySelector("[data-form-moving]")) lines.add(line());
+          // Beside the clip: faint first letters are all that may be over its edge.
+          if (document.querySelector("[data-form-moving]") && ${[from, to].includes("youtube")} && list) {
+            const row = list.getBoundingClientRect();
+            const [seenBy, deep] = [Number(getComputedStyle(document.querySelector(".lyrics")).opacity), Math.min(place.right - row.left, place.bottom - row.top)];
+            if (deep * seenBy > 8) twice.push(["over the clip", line(), seenBy, deep]);
+          }
           if (document.querySelector("[data-form-moving]") && clip && (list || bar)) {
             const rows = (el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getClientRects(); };
             const other = list ?? bar;
             const [one, two] = [rows(other), rows(clip)];
             const whole = other.textContent.trim() === clip.textContent.trim() && one.length === 1 && two.length === 1;
-            const by = (row) => [...(whole ? [row.left, row.right] : [0, 0]), row.top + row.height / 2];
-            if (clip.textContent.trim().startsWith(other.textContent.trim())) both.push({ line: line(), whole, at: [...by(one[0]), ...by(two[0])] });
+            const by = (row) => [row.left, row.right, row.top + row.height / 2];
+            if (whole) both.push({ line: line(), whole, at: [...by(one[0]), ...by(two[0])] });
+            else twice.push([list ? "the list's" : "the bar's", line(), other.textContent.trim()]);
           } else if (document.querySelector("[data-form-moving]") && list && bar) {
             // The right ends are the same only with the whole line in one row.
             const [row, all] = [list.textContent.trim(), bar.textContent.trim()];
@@ -929,22 +939,25 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         requestAnimationFrame(step); return "on"; })()`);
       expect(await until(async () => (await surface()) === to && (await settled()))).toBe(true);
       const both = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__both))")) as { line: string; whole?: boolean; at: number[] }[];
-      // Its ends were looked at too, where there was a clip.
-      if (to === "immersive" || to === "clipColumn") expect(both.some((by) => by.whole)).toBe(true);
+      expect(JSON.parse(await evaluate("JSON.stringify(window.__twice)"))).toEqual([]);
       const apart = both.map(({ at: [left, right, top, barLeft, barRight, barTop] }) => [barLeft - left, barRight - right, barTop - top]);
-      const most = Math.max(...apart.flat().map(Math.abs));
+      const most = Math.max(0, ...apart.flat().map(Math.abs));
       console.log(`MEASURE the line by ${click} ${process.platform} to ${to}: at most ${most.toFixed(1)} px apart in ${both.length} frames (left/right/top: ${apart.map((by) => by.map((d) => d.toFixed(1)).join("/")).join(" ")})`);
       expect(most).toBeLessThan(2);
-      return new Set(both.map(({ line }) => line)).size;
+      const onClip = [from, to].includes("immersive");
+      return { lines: onClip ? Number(await evaluate("String(window.__lines.size)")) : new Set(both.map(({ line }) => line)).size, turned: !onClip || both.some((by) => by.whole) };
     };
-    const thereAndBack = async (there: readonly [string, string], back: readonly [string, string]) => {
+    /** `apart`: no line goes from one to the other. */
+    const thereAndBack = async (there: readonly [string, string], back: readonly [string, string], apart = false) => {
       // A slow machine may begin the way after the other line did: there and back again, until each has had two.
-      let [went, came] = [0, 0];
-      for (let tries = 0; tries < 4 && Math.min(went, came) < 2; tries++) {
-        went = Math.max(went, await way(...there));
-        came = Math.max(came, await way(...back));
+      // And on the clip some of the lines wrap as elsewhere, and others do not.
+      let [went, came] = [{ lines: 0, turned: apart }, { lines: 0, turned: apart }];
+      const more = (one: typeof went, other: typeof went) => ({ lines: Math.max(one.lines, other.lines), turned: one.turned || other.turned });
+      for (let tries = 0; tries < 6 && !(Math.min(went.lines, came.lines) >= 2 && went.turned && came.turned); tries++) {
+        went = more(went, await way(...there));
+        came = more(came, await way(...back));
       }
-      expect([went, came]).toEqual([2, 2]);
+      expect([went, came]).toEqual([{ lines: 2, turned: true }, { lines: 2, turned: true }]);
     };
     for (const [form, to, wrapped] of [["oneColumn", "column"], ["twoColumns", "wide"], ["twoColumns", "wide", true], ["oneColumn", "column", true]] as const) {
       // In more rows or fewer than the one before, a line rests elsewhere in the list.
@@ -965,7 +978,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await until(async () => (await surface()) === "immersive" && (await settled()))).toBe(true);
     await thereAndBack(["dock", "bar"], ["expand", "immersive"]);
     await thereAndBack(["lyricsOnVideo", "clipColumn"], ["lyricsOnVideo", "immersive"]);
-  }, TEST_LIMIT);
+    await thereAndBack(["twoColumns", "youtube"], ["oneColumn", "immersive"], true);
+  }, 2 * TEST_LIMIT);
 
   test("the_bar_left_with_nothing_playing_says_so_and_opens_again", async () => {
     await reset();

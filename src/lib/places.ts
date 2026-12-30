@@ -237,8 +237,8 @@ export function columnAd(room: Rect, marginX: number, panel: boolean): { ad: Rec
 }
 
 /** What only the clip in one column has: the shades over it, with how far past its picture they go at each side, and its foot that
- *  melts, the two lines of the lyrics on it, their button, and how far down an ad puts the video. */
-const PLAIN: Measures = { topShade: 0, footShade: 0, shadeL: 0, shadeT: 0, shadeR: 0, shadeB: 0, melt: 0, caption: 0, captionButton: 0, up: 0 };
+ *  melts, the two lines of the lyrics on it, their button, and how far down an ad puts the video; and what it has not: a list beside it. */
+const PLAIN: Measures = { beside: 0, topShade: 0, footShade: 0, shadeL: 0, shadeT: 0, shadeR: 0, shadeB: 0, melt: 0, caption: 0, captionButton: 0, up: 0 };
 /** Whole measures a tall form shares: the bar's line is nowhere, and everything of the window is there. */
 const TALL: Measures = { ...PLAIN, bar: 0, home: 0, title: 1, progress: 1, times: 1, transport: 1 };
 
@@ -424,6 +424,7 @@ function clipPlaces(asked: Asked): Placed {
       ...under,
       artist: asked.alert ? 1 : (under.artist ?? 1),
       ...lyricsAt(panel, lyrics, pillTopOf(player)),
+      beside: 1,
       ...adAt(video, VIDEO_RADIUS, 1),
     },
     lyrics,
@@ -708,6 +709,30 @@ export const lyricsBesideHome = (bar: number, home: number) => (home > 0 ? chrom
 /** The clip's own lines, on it or under it, leave for Home before it does, which goes down through where they are, and come back
  *  once it is almost as big as it was: they are never over its edge. */
 export const linesByClip = (home: number) => Math.min(1, Math.max(0, 1 - home / 0.18));
+/** 0 at `from`, 1 at `to`. */
+const ramp = (value: number, from: number, to: number) => Math.min(1, Math.max(0, (value - from) / (to - from)));
+/** The way is between the lyrics on the clip and those beside it: no line goes from one to the other, over the clip's edge and its
+ *  buttons. The clip's own go with it (`captionAside`), and the list is seen only where it rests, with the clip past it. */
+export const asideBy = (at: Measures) => ramp(at.beside, 0, 0.2);
+const by = (share: number, one: number, other: number) => one + (other - one) * share;
+/** How much is seen of the current line on the clip as it turns into another form's: all of it until that one is there, where the
+ *  two are the same letters in the same place (`one`); and where they wrap each in its own way, nothing by the time the other comes. */
+export const captionSeen = (at: Measures, one: boolean) => by(asideBy(at), one ? ramp(at.caption, 0, 0.4) : ramp(at.caption, 0.75, 1), ramp(at.caption, 0.4, 0.65));
+/** And of the list or the bar's line, by the lines on the clip. */
+const otherSeen = (at: Measures) => by(asideBy(at), ramp(at.caption, 0.75, 0.4), ramp(at.caption, 0.24, 0));
+export const barSeen = (at: Measures, one: boolean) => (one ? by(asideBy(at), 1, otherSeen(at)) : otherSeen(at));
+/** The list beside the clip, `rest` with both where they rest, comes as the clip's edge goes past where it begins. */
+export function listSeen(at: Measures, rest: Measures | null): number {
+  if (rest === null) return otherSeen(at);
+  const past = [[at.coverX + at.coverW, rest.coverX + rest.coverW, rest.textX], [at.coverY + at.coverH, rest.coverY + rest.coverH, rest.lyricsY]]
+    .filter(([, edge, list]) => list > edge)
+    .map(([now, edge, list]) => (now - edge) / (list - edge));
+  return Math.min(otherSeen(at), by(asideBy(at), 1, Math.max(ramp(at.caption, 0.03, 0), ramp(Math.min(...past, 1.5), 1.5, 0))));
+}
+/** How far from where the text is laid out the clip's lines are drawn: on the way to the list beside it, in the clip's own middle. */
+export const captionAside = (at: Measures) => asideBy(at) * (at.coverX + at.coverW / 2 - (at.textX + at.textW / 2));
+/** And how much smaller, as the clip and its shades are. */
+export const captionFit = (at: Measures) => by(asideBy(at), 1, Math.min(1, shadesOf(at).width / Math.max(1, at.textW + 2 * at.textX)));
 /** The clip's shades are of the clip, and go with it: the window, at rest, and what the clip has of it on the way; and lower, with
  *  their whole fall, over a clip that is lower than any at rest. */
 export function shadesOf(at: Measures): Rect & { scale: number } {

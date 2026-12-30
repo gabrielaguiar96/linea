@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { SEEN, inksOf, leapersOf, leapsOf, met } from "./crossing";
 import { META_LINE } from "./look";
 import { FLIGHT_S, type Flight, type Measures, away, during, speeds } from "./morph";
-import { type Asked, type PlayingSurface, linesByClip, meltOf, placesOf, shadesOf } from "./places";
+import { type Asked, type PlayingSurface, barLineAlpha, barSeen, captionFit, captionSeen, linesByClip, listSeen, meltOf, placesOf, shadesOf } from "./places";
 
 /** Each form as small as it goes, at its own size and big. */
 const SIZES: Record<PlayingSurface, [number, number][]> = {
@@ -148,6 +148,90 @@ describe("no piece goes over another between two forms", () => {
         const { x, y, width, height } = shadesOf(at);
         if (at.topShade > 0.001 && [x - at.coverX, y - at.coverY, width - at.coverW, height - at.coverH].some((past) => Math.abs(past) > 0.5)) wrong.push(`${name}: the shades at ${ms.toFixed(0)} ms`);
         if (clips.length === 1 && [from, to].some(({ surface }) => surface === "home") && at.coverW < 0.7 * whole && linesByClip(at.home) > 0) wrong.push(`${name}: its lines at ${ms.toFixed(0)} ms`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  /** Every frame of each way between the lyrics on the clip and another form, and of the ways left at any moment for another. */
+  function* clipWays(): Generator<{ name: string; at: Measures; last: Measures | null; whole: boolean; beside: Measures | null }> {
+    const frames = function* (name: string, flight: Flight, to: Measures, untilMs: number, whole: boolean, beside: Measures | null) {
+      let last: Measures | null = null;
+      for (let ms = 0; ms <= untilMs; ms += 1000 / 60) {
+        const at = during(flight, to, ms);
+        yield { name: `${name} at ${ms.toFixed(0)} ms`, at, last, whole, beside };
+        last = at;
+      }
+    };
+    const besideOf = (...forms: Measures[]) => forms.find((at) => at.beside > 0) ?? null;
+    for (const { from, to, name } of WAYS) {
+      if (from.surface !== "immersive" && to.surface !== "immersive") continue;
+      const there = placed(to);
+      yield* frames(name, flown(placed(from), there), there, FLIGHT_S * 1000, true, besideOf(there, placed(from)));
+      if (from.size !== SIZES[from.surface][1] || to.size !== SIZES[to.surface][1]) continue;
+      for (const turn of [80, 160, 240, 320, 420])
+        for (const next of FORMS) {
+          if (next === to.surface) continue;
+          const then = placed({ surface: next, size: SIZES[next][1] });
+          const first = flown(placed(from), there);
+          const left = during(first, there, turn);
+          const flight = flown(left, then, speeds(first, there, turn));
+          yield { name: `${name} left at ${turn} ms for ${next}`, at: during(flight, then, 0), last: during(first, there, turn - 1000 / 60), whole: false, beside: besideOf(then, there, placed(from)) };
+          yield* frames(`${name}, ${next} from ${turn} ms`, flight, then, FLIGHT_S * 1000, false, besideOf(then, there, placed(from)));
+        }
+    }
+  }
+
+  test("a_line_that_does_not_wrap_alike_on_the_clip_and_off_it_is_never_seen_twice", () => {
+    const twice: string[] = [];
+    for (const { name, at, whole, beside } of clipWays()) {
+      if (!whole) continue;
+      const other = Math.max(listSeen(at, beside), barSeen(at, false) * barLineAlpha(at.bar));
+      if (captionSeen(at, false) > SEEN && other > SEEN) twice.push(`${name}: ${captionSeen(at, false).toFixed(2)} and ${other.toFixed(2)}`);
+    }
+    expect(twice).toEqual([]);
+  });
+
+  test("one_that_does_is_there_all_the_way_but_to_the_list_beside_the_clip", () => {
+    const gone: string[] = [];
+    for (const { name, at, whole } of clipWays()) {
+      if (!whole || at.beside > 0 || at.home > 0) continue;
+      if (Math.max(captionSeen(at, true), listSeen(at, null), barSeen(at, true) * barLineAlpha(at.bar)) < 0.99) gone.push(name);
+    }
+    expect(gone).toEqual([]);
+  });
+
+  test("the_list_beside_the_clip_is_seen_only_past_it_and_the_clips_own_lines_only_on_it", () => {
+    const over: string[] = [];
+    const seen = { list: 0, caption: 0 };
+    for (const { name, at, whole, beside } of clipWays()) {
+      if (!whole || beside === null) continue;
+      if (listSeen(at, beside) > SEEN) {
+        seen.list += 1;
+        const deep = Math.min(at.coverX + at.coverW - at.textX, at.coverY + at.coverH - beside.lyricsY);
+        // Its first letters, faint, as the edge goes by.
+        if (deep > 0 && listSeen(at, beside) * deep > 6) over.push(`${name}: the list by ${deep.toFixed(1)} px`);
+      }
+      if (captionSeen(at, true) > SEEN) {
+        seen.caption += 1;
+        // As wide as they may be, in the middle of the clip.
+        if (at.textW * captionFit(at) > at.coverW) over.push(`${name}: the lines`);
+      }
+    }
+    expect(over).toEqual([]);
+    expect(Math.min(seen.list, seen.caption)).toBeGreaterThan(50);
+  });
+
+  test("and_none_of_them_comes_nor_goes_at_once_nor_jumps_while_it_is_seen", () => {
+    const wrong: string[] = [];
+    for (const { name, at, last, beside, whole } of clipWays()) {
+      if (last === null) continue;
+      for (const [what, seen] of Object.entries({ list: (at: Measures) => listSeen(at, beside), caption: (at: Measures) => captionSeen(at, true), wrapped: (at: Measures) => captionSeen(at, false), bar: (at: Measures) => barSeen(at, false) * barLineAlpha(at.bar) })) {
+        const [is, was] = [seen(at), seen(last)];
+        // Sooner only where the way itself is: turned back at once, or a clip so big that its edge goes by like that.
+        if (Math.abs(is - was) > (whole && !name.includes("1200,675") ? 0.25 : 0.4)) wrong.push(`${name}: ${what} from ${was.toFixed(2)} to ${is.toFixed(2)}`);
+        // The bar's line is there from its first moment, over the other one: how it goes is that one's.
+        if (what !== "bar" && Math.min(is, was) > SEEN && Math.abs(at.textX - last.textX) > 70) wrong.push(`${name}: ${what} jumps by ${(at.textX - last.textX).toFixed(0)} px`);
       }
     }
     expect(wrong).toEqual([]);
