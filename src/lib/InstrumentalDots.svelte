@@ -62,6 +62,8 @@
     track = null,
     /** A fileira arrasta a janela; numa linha que busca, o toque é dela. */
     drag = true,
+    /** Onde a fileira está a caminho de outra forma da janela (`rowShift`): um `transform`; ausente, parada. */
+    shift = undefined,
   }: {
     startMs: number;
     endsAtMs?: number | null;
@@ -71,6 +73,7 @@
     gap?: number;
     track?: number | null;
     drag?: boolean;
+    shift?: string;
   } = $props();
 
   /** A fileira inteira: derivada, para a máscara nunca desencontrar das bolinhas. */
@@ -118,6 +121,7 @@
   data-tauri-drag-region={drag ? "" : undefined}
   style:width="{rowWidth}px"
   style:height="{size}px"
+  style:transform={shift}
   style:--dot="{size}px"
   style:--gap="{gap}px"
   style:--row="{rowWidth}px"

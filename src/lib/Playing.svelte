@@ -27,10 +27,10 @@
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
-  import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
+  import { type Flight, type Measures, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds } from "./morph";
   import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, listAlpha, placesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
-  import { breaksOf, cutAt, piecesAt, rowShare } from "./rows";
+  import { type RowsWay, breaksOf, cutAt, piecesAt, rowShare } from "./rows";
   import { pictureAt } from "../player/thumb";
   import { type Stamp, stamped } from "./stamp";
   import StrokeIcon from "./StrokeIcon.svelte";
@@ -468,6 +468,12 @@
   const dots = $derived(dotsBetween(at.bar ?? 0, DOCK.linePx * BAR_LINE.line));
   const dotsIn = (scale: number) => ({ size: dots.size / scale, gap: dots.gap / scale, down: dots.down / scale });
   const firstRowW = $derived(currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRow.em * at.textPx);
+  const rowsWay: RowsWay = $derived({
+    left: rowShare(at.centre, at.bar ?? 0, false),
+    right: rowShare(at.centre, at.bar ?? 0, true),
+    measure: at.textW / drawn.scale,
+    rest: 1 - barLineAlpha(at.bar ?? 0),
+  });
   const barTextX = $derived(at.textX + (flight === null ? 0 : rowShare(at.centre, at.bar ?? 0, firstRow.fromRight) * (at.textW - firstRowW)));
 
   const px = (value: number) => `${value}px`;
@@ -590,7 +596,7 @@
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} {@attach letGoOnLeaving} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--from-left:${rowShare(at.centre, at.bar ?? 0, false)};--from-right:${rowShare(at.centre, at.bar ?? 0, true)};--measure:${at.textW / drawn.scale}px;--rest:${1 - barLineAlpha(at.bar ?? 0)}`}">
+        <div class="lyrics__body" out:fade={{ duration: tour ? TOUR_FADE_MS : 0 }} {@attach letGoOnLeaving} style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale})`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
@@ -611,6 +617,7 @@
             below={beyond.below}
             {moving}
             dots={flight === null ? null : dotsIn(drawn.scale)}
+            way={flight === null ? null : rowsWay}
             bare={flight !== null}
             end={lay.end}
             {aux}
@@ -641,7 +648,7 @@
 
   <!-- The title and the artist: in the bar, the title only while there is no line, nor the dots, in its place. -->
   {#if shown !== "bar" || flight !== null || (center !== "line" && !currentLine?.isInstrumental)}
-    <span class="text" class:leaves={textLeaves} class:rests={flight === null} dir="auto" style={text(at.titleX, at.titleY, at.titleW, at.titlePx, placed.at.titlePx)} style:font-weight={at.titleWeight} style:opacity={at.title < 1 ? Math.max(0, at.title) : undefined} data-contrast={textLeaves ? undefined : shown === "bar" ? "current" : "meta"} data-content data-tauri-drag-region
+    <span class="text" class:leaves={textLeaves} class:rests={flight === null} dir="auto" style={text(at.titleX, at.titleY, at.titleW, at.titlePx, placed.at.titlePx)} style:font-weight={flight === null ? at.titleWeight : inSteps(at.titleWeight, WEIGHT_STEP)} style:opacity={at.title < 1 ? Math.max(0, at.title) : undefined} data-contrast={textLeaves ? undefined : shown === "bar" ? "current" : "meta"} data-content data-tauri-drag-region
       >{shown === "bar" && center === "idle" ? t("nothingPlaying") : shownTitle}</span
     >
   {/if}
@@ -667,7 +674,7 @@
 
   {#if at.progress > 0.001}
     <div class="progress-place" class:is-bar={shown === "bar"} style="left:{at.progressX}px;top:{at.progressY}px;width:{Math.max(0, at.progressW)}px" style:opacity={at.progress < 1 ? at.progress : undefined} data-tauri-drag-region>
-      <ProgressBar song={stage.track} {positionMs} {durationMs} onSeek={shown === "column" || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={at.timesPx / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
+      <ProgressBar song={stage.track} {positionMs} {durationMs} onSeek={shown === "column" || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={(flight === null ? at.timesPx : inSteps(at.timesPx, SIZE_STEP)) / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
     </div>
   {/if}
 

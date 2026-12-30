@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FLIGHT_S, type Flight, away, during, landed, speeds } from "./morph";
+import { FLIGHT_S, type Flight, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds } from "./morph";
 
 const at = (s: number) => s * 1000;
 const rest = (from: Record<string, number>): Flight => ({ from, speed: {}, startedAtMs: 0 });
@@ -40,5 +40,19 @@ describe("the forms' spring", () => {
   test("never passes the place by a pixel anyone sees", () => {
     const flight = rest({ x: 0 });
     for (let ms = 0; ms < 1_200; ms += 8) expect(during(flight, { x: 960 }, ms).x).toBeLessThan(961);
+  });
+});
+
+describe("the fonts on the way", () => {
+  test("are_a_few_in_a_whole_flight_and_not_one_for_every_frame", () => {
+    const flight = rest({ weight: 650, size: 10.5 });
+    const seen = { weights: new Set<number>(), sizes: new Set<number>() };
+    for (let frame = 0; frame <= FLIGHT_S * 120; frame += 1) {
+      const now = during(flight, { weight: 700, size: 11 }, at(frame / 120));
+      seen.weights.add(inSteps(now.weight, WEIGHT_STEP));
+      seen.sizes.add(inSteps(now.size, SIZE_STEP));
+    }
+    expect([...seen.weights].sort()).toEqual([650, 660, 670, 680, 690, 700]);
+    expect([...seen.sizes].sort((a, b) => a - b)).toEqual([10.5, 10.75, 11]);
   });
 });

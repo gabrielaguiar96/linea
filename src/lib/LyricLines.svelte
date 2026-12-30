@@ -17,7 +17,7 @@
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
   import { type BackdropLookName, LYRICS, EVEN, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, openEnd, openHead, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
-  import { breaksOf, cutAt, piecesAt } from "./rows";
+  import { type RowsWay, breaksOf, cutAt, piecesAt, rowShift } from "./rows";
   import { textRows } from "./textRows";
   import { type AnchorEdge, anchorScrollTop, leadBlank, middleAnchor } from "./playingLayout";
   import { SYNC_PILL_BAND } from "./syncPill";
@@ -69,6 +69,7 @@
     below = 0,
     moving = false,
     dots = null,
+    way = null,
     bare = false,
     end = 0,
     aux = null,
@@ -106,6 +107,8 @@
     moving?: boolean;
     /** The current line's dots on the way to the bar's, or from them, and how far under the line's top (`dotsBetween`). */
     dots?: { size: number; gap: number; down: number } | null;
+    /** Where the lines' rows are on that way (`cutRows`); `null`, at rest. */
+    way?: RowsWay | null;
     /** The ends are drawn whole: who shows the lyrics melts them (`ends`). */
     bare?: boolean;
     /** How far above this parent's bottom the scroller ends, in px (the column's, `columnLyricsEnd`); 0, at it. */
@@ -222,7 +225,7 @@
   /**
    * Between two forms the rows go from the start of the text to its middle, or back, each by its own room, which
    * `text-align` cannot do: every line is drawn as the rows it wraps in, a box each, and `Playing` says how far along
-   * they are (`rowShare`) and how wide the text is there (`--measure`). `null`, at rest: plain text.
+   * they are and how wide the text is there (`way`). `null`, at rest: plain text.
    * By the text they were cut from, so another song's line never wears them.
    */
   let rows = $state.raw<ReadonlyMap<string, readonly number[]> | null>(null);
@@ -230,6 +233,10 @@
   let fromRight = $state.raw<ReadonlySet<string>>(new Set());
   const keyOf = (id: string, text: string) => `${id} ${text.trimEnd()}`;
   const breaksIn = (id: string, text: string): readonly number[] | null => rows?.get(keyOf(id, text)) ?? null;
+  const shiftOf = (line: LyricLine) => (way === null || rows === null ? undefined : rowShift(way, fromRight.has(line.id)));
+  /** To the bar the current line becomes the bar's, which is one row and has the next line under it: the other rows go as
+   *  that one comes, or both would be read at once. */
+  const restOf = (first: boolean) => (first || rows === null ? undefined : way?.rest);
   /** The lines as rows, from how they wrap now; those far out of sight stay as they are. */
   export function cutRows() {
     if (scroller === null) return;
@@ -649,7 +656,7 @@
   }
 </script>
 
-{#snippet inRows(text: string, breaks: readonly number[] | null, seekable: boolean)}{#if breaks === null}{text}{:else}{#each cutAt(text, breaks) as row, index (index)}<span class="row" data-tauri-drag-region={dragRegion(seekable)}>{row}</span>{/each}{/if}{/snippet}
+{#snippet inRows(text: string, breaks: readonly number[] | null, seekable: boolean, line: LyricLine, current: boolean)}{#if breaks === null}{text}{:else}{#each cutAt(text, breaks) as row, index (index)}<span class="row" style:transform={shiftOf(line)} style:opacity={restOf(current && index === 0)} data-tauri-drag-region={dragRegion(seekable)}>{row}</span>{/each}{/if}{/snippet}
 
 <div class="ll">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions: the wheel, the touch and the keys only note a hand scroll, which quiets the follow -->
@@ -725,7 +732,6 @@
           style:opacity={line.isInstrumental ? look.opacity : undefined}
           style:--down={line.isInstrumental ? `${own.down}px` : undefined}
           style:--under={line.isInstrumental ? `${INSTRUMENTAL_LYRIC_DOTS.size - own.size - own.down}px` : undefined}
-          data-from-right={rows !== null && fromRight.has(line.id) ? "" : undefined}
           style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
           data-tauri-drag-region={dragRegion(seekable)}
           role={seekable ? "button" : undefined}
@@ -745,6 +751,7 @@
               gap={own.gap}
               track={INSTRUMENTAL_LYRIC_DOTS.track}
               drag={drag && !seekable}
+              shift={shiftOf(line)}
             />
           {:else if words.length > 0}
             <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line), its
@@ -759,11 +766,11 @@
                 data-contrast={wordMark(look.role, piece.tone)}
                 data-tauri-drag-region={dragRegion(seekable)}>{text}</span
               >{/snippet}
-            {#if breaks === null}{#each pieces as piece, wordIndex (wordIndex)}{@render word(piece, piece.text)}{/each}{:else}{#each piecesAt(pieces, breaks) as row, rowIndex (rowIndex)}<span class="row" data-tauri-drag-region={dragRegion(seekable)}
+            {#if breaks === null}{#each pieces as piece, wordIndex (wordIndex)}{@render word(piece, piece.text)}{/each}{:else}{#each piecesAt(pieces, breaks) as row, rowIndex (rowIndex)}<span class="row" style:transform={shiftOf(line)} style:opacity={restOf(look.role === "current" && rowIndex === 0)} data-tauri-drag-region={dragRegion(seekable)}
                   >{#each row as part (part.index)}{@render word(part.piece, part.text)}{/each}</span
                 >{/each}{/if}
           {:else}
-            {@render inRows(line.text, breaksIn(line.id, line.text), seekable)}
+            {@render inRows(line.text, breaksIn(line.id, line.text), seekable, line, look.role === "current")}
           {/if}
           {#each auxLines as text, auxIndex (auxIndex)}
             <!-- Inside the line, whose alpha (`--dim`) it takes: its own is the ratio, so it shows at `auxLook`'s. On the
@@ -776,7 +783,7 @@
               style:font-size="{auxShown.sizeRatio}em"
               style:font-weight={auxShown.weight}
               style:--aux={auxShown.opacity / look.opacity}
-              data-tauri-drag-region={dragRegion(seekable)}><bdi data-tauri-drag-region={dragRegion(seekable)}>{@render inRows(text, breaksIn(`${line.id}/${auxIndex}`, text), seekable)}</bdi></span
+              data-tauri-drag-region={dragRegion(seekable)}><bdi data-tauri-drag-region={dragRegion(seekable)}>{@render inRows(text, breaksIn(`${line.id}/${auxIndex}`, text), seekable, line, false)}</bdi></span
             >
           {/each}
         </div>
@@ -884,26 +891,15 @@
     outline: 2px solid rgba(255, 255, 255, 0.85);
     outline-offset: -2px;
   }
-  /* A row between two forms, laid out at its start: the room beside it that is on its left (`rowShare`, from `Playing`), less
-     what its start already leaves there. */
+  /* A row between two forms, laid out at its start: what it is moved by is its own (`shiftOf`). */
   .row,
   .ll [data-rows] .line :global(.instr) {
     width: max-content;
     margin-inline: 0;
-    transform: translateX(calc(var(--from-left, 0) * (var(--measure, 100%) - 100%)));
-  }
-  .line[data-from-right] .row {
-    transform: translateX(calc((var(--from-right, 1) - 1) * (var(--measure, 100%) - 100%)));
   }
   .row {
     display: block;
     white-space: nowrap;
-    /* To the bar the current line becomes the bar's, which is one row and has the next line under it: the other rows go
-       as that one comes, or both would be read at once. */
-    opacity: var(--rest, 1);
-  }
-  .line[data-active="true"] > .row:first-child {
-    opacity: 1;
   }
   .line__aux {
     display: block;
