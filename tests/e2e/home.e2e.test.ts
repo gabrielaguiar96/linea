@@ -118,14 +118,14 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   test("home_and_back_is_one_way_with_nothing_cut_and_no_form_lit", async () => {
     await preferMotion(evaluate, "full");
     const lit = () => evaluate("[...new Set([...document.querySelectorAll('[data-regular-chrome] .btn.lit, .playing > .chrome .btn.lit')].map((b) => b.dataset.action))].join()");
-    type Frame = { size: [number, number]; cover: number[]; lyrics: number; shelves: number; home: number[] };
+    type Frame = { size: [number, number]; cover: number[]; lyrics: [list: number, clip: number]; shelves: number; home: number[] };
     /** Every frame of the way `click` starts, and the cover of Home's bar where it rests. */
     const way = async (click: string, over: () => Promise<boolean>) => {
       await evaluate(`(() => { const seen = window.__way = []; window.__recording = true;
         const box = (at) => { const r = document.querySelector(at)?.getBoundingClientRect(); return r ? [r.left, r.top, r.right, r.bottom] : []; };
         const seenOf = (at) => { const e = document.querySelector(at); return e ? Number(getComputedStyle(e).opacity) : 0; };
         const step = () => { if (!window.__recording) return;
-          if (document.querySelector("[data-form-moving]")) { const [, , w, h] = box(".playing"); seen.push({ size: [w, h], cover: box(".playing > .cover"), lyrics: Math.max(seenOf(".lyrics"), seenOf(".caption-place")), shelves: 1 - seenOf(".playing__behind"), home: box("[data-home]") }); }
+          if (document.querySelector("[data-form-moving]")) { const [, , w, h] = box(".playing"); seen.push({ size: [w, h], cover: box(".playing > .cover"), lyrics: [seenOf(".lyrics"), seenOf(".caption-place")], shelves: 1 - seenOf(".playing__behind"), home: box("[data-home]") }); }
           requestAnimationFrame(step); };
         requestAnimationFrame(step); return ""; })()`);
       await ctlOk("click", click);
@@ -135,9 +135,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const near = (a: number[], b: number[]) => a.length === 4 && b.length === 4 && a.every((side, i) => Math.abs(side - b[i]) <= 1.5);
     const oneWay = (name: string, frames: Frame[]) => {
       const widths = frames.map(({ cover }) => cover[2] - cover[0]);
-      const both = Math.max(...frames.map(({ lyrics, shelves }) => Math.min(lyrics, shelves)));
+      const both = Math.max(...frames.map(({ lyrics, shelves }) => Math.min(Math.max(...lyrics), shelves)));
       const cut = Math.max(...frames.filter(({ shelves }) => shelves > 0.01).map(({ size, home }) => Math.max(-home[0], home[2] - size[0], home[3] - size[1])));
-      console.log(`MEASURE ${name} ${process.platform}: ${frames.length} frames, the cover from ${widths[0].toFixed(0)} to ${widths.at(-1)!.toFixed(0)} px, the lyrics and the shelves seen together at ${both.toFixed(2)}, ${cut.toFixed(1)} px of the shelves out`);
+      console.log(`MEASURE ${name} ${process.platform}: ${frames.length} frames, the cover from ${widths[0].toFixed(0)} to ${widths.at(-1)!.toFixed(0)} px, the lyrics and the shelves seen together at ${both.toFixed(2)}, ${cut.toFixed(1)} px of the shelves out${both < 0.02 ? "" : `; the list, the lines on the clip and the shelves: ${frames.map(({ lyrics, shelves }) => [...lyrics, shelves].map((by) => by.toFixed(2)).join("/")).join(" ")}`}`);
       expect(widths.filter((width) => width > 60 && width < 580).length).toBeGreaterThan(5);
       expect(both).toBeLessThan(0.02);
       expect(cut).toBeLessThan(1);

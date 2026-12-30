@@ -5,7 +5,7 @@
 // to and come from: the song's bar at its foot, which Home draws by itself once they are there.
 import { HOME, SONG, WORDS, adBox, songBar } from "../home/home";
 import { CAPTION } from "../player/caption";
-import { columnClip } from "../player/columnClip";
+import { CLIP_COLUMN, columnClip } from "../player/columnClip";
 import { type AdRoom, IMMERSIVE, immersiveClip } from "../player/immersive";
 import { type PlayerLayout, type Rect, VIDEO_MIN, VIDEO_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
 import { DOCK, dockBarHeight, dockProgressRect } from "./dock";
@@ -713,6 +713,13 @@ export const linesByClip = (home: number) => Math.min(1, Math.max(0, 1 - home / 
 export function shadesOf(at: Measures): Rect & { scale: number } {
   const height = Math.max(0, at.coverH + at.shadeT + at.shadeB);
   return { x: at.coverX - at.shadeL, y: at.coverY - at.shadeT, width: Math.max(0, at.coverW + at.shadeL + at.shadeR), height, scale: Math.min(1, height / VIDEO_MIN.height) };
+}
+/** From where to where the clip's foot melts into the background, in px of that picture, which is laid out `height` high and
+ *  stretched to the window as it goes. */
+export function meltOf(at: Measures, height: number): [from: number, to: number] {
+  const stretched = at.h / Math.max(1, height);
+  const foot = at.coverY + at.coverH;
+  return [(foot - CLIP_COLUMN.melt * shadesOf(at).scale) / stretched, foot / stretched];
 }
 export const homeAlpha = (home: number) => Math.min(1, Math.max(0, 2 * home - 1));
 export const barOnlyAlpha = (bar: number) => Math.min(1, Math.max(0, 2 * bar - 1));

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { SEEN, inksOf, leapersOf, leapsOf, met } from "./crossing";
 import { META_LINE } from "./look";
 import { FLIGHT_S, type Flight, type Measures, away, during, speeds } from "./morph";
-import { type Asked, type PlayingSurface, linesByClip, placesOf, shadesOf } from "./places";
+import { type Asked, type PlayingSurface, linesByClip, meltOf, placesOf, shadesOf } from "./places";
 
 /** Each form as small as it goes, at its own size and big. */
 const SIZES: Record<PlayingSurface, [number, number][]> = {
@@ -159,6 +159,20 @@ describe("no piece goes over another between two forms", () => {
       expect([x, y, Math.round(width), Math.round(height), scale]).toEqual([0, 0, 800, 450, 1]);
     }
     expect(shadesOf(placed({ surface: "clipColumn", size: [600, 716] }))).toEqual({ x: 0, y: 0, width: 600, height: 338, scale: 1 });
+  });
+
+  test("the_clips_foot_melts_on_the_way_as_at_rest_and_never_all_of_it", () => {
+    for (const { from, to, name } of WAYS) {
+      if (from.surface !== "clipColumn" && to.surface !== "clipColumn") continue;
+      const there = placed(to);
+      const flight = flown(placed(from), there);
+      for (let ms = 0; ms <= FLIGHT_S * 1000; ms += 1000 / 60) {
+        const at = during(flight, there, ms);
+        // On the screen: the picture is laid out for the form it goes to, and stretched.
+        const [starts, ends] = meltOf(at, there.h).map((y) => (y * at.h) / there.h - at.coverY);
+        expect([name, Math.abs(ends - at.coverH) < 0.01, starts > 0.6 * at.coverH]).toEqual([name, true, true]);
+      }
+    }
   });
 
   test("the_rule_is_what_keeps_them_apart", () => {

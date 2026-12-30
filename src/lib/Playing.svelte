@@ -8,7 +8,6 @@
   import type { Panels } from "../player/panels.svelte";
   import Caption from "../player/Caption.svelte";
   import { CAPTION } from "../player/caption";
-  import { CLIP_COLUMN } from "../player/columnClip";
   import { type AdRoom, FOOT_SHADE, IMMERSIVE, TOP_SHADE } from "../player/immersive";
   import { FRONT, cornersAt, holeAt, isOver } from "../player/layers";
   import PlayerChrome from "../player/PlayerChrome.svelte";
@@ -39,7 +38,7 @@
   import { lineLanguage } from "./lyricLanguage";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import { type Flight, type Measures, SIZE_STEP, WEIGHT_STEP, away, during, inSteps, landed, speeds } from "./morph";
-  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, expandAlpha, homeAlpha, linesByClip, listAlpha, lyricsBesideHome, placesOf, shadesOf } from "./places";
+  import { BAR_LINE, type LyricsLay, type PlayingSurface, barLineAlpha, barOnlyAlpha, barTextWidth, chromeAlpha, expandAlpha, homeAlpha, linesByClip, listAlpha, lyricsBesideHome, meltOf, placesOf, shadesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
   import { type RowsWay, breaksOf, cutAt, piecesAt, rowShare } from "./rows";
   import { pictureAt } from "../player/thumb";
@@ -657,14 +656,17 @@
   const captionRow = $derived(!leftList && at.caption > 0);
   const captionEm = $derived(captionWhole ? captionW / CAPTION.sizes[0] : 0);
   /** How much wider than laid out the list's row and the bar's line are drawn as they turn into each other: WebKitGTK rounds the
-   *  width of each letter by the size of the type, and the same line laid out at the two sizes ended up to 6 px apart. */
+   *  width of each letter by the size of the type, and the same line laid out at the two sizes ended up to 6 px apart. The line on
+   *  the clip and the list's too: that one is drawn as wide as this one for as long as both are seen. */
   const stretch = $derived.by(() => {
+    if (flight !== null && at.bar === 0 && listShown && captionEm > 0 && firstRow?.whole && firstRowEm > 0)
+      return { list: 1, bar: 1, clip: 1 + (firstRowEm / captionEm - 1) * Math.min(1, Math.max(0, (1 - at.caption) / 0.1)) };
     const own = captionRow ? captionEm : firstRow?.whole ? firstRowEm : 0;
-    if (flight === null || own === 0 || !cut?.em) return { list: 1, bar: 1 };
+    if (flight === null || own === 0 || !cut?.em) return { list: 1, bar: 1, clip: 1 };
     const em = own + (cut.em - own) * (at.bar ?? 0);
-    return { list: em / own, bar: em / cut.em };
+    return { list: em / own, bar: em / cut.em, clip: em / own };
   });
-  const firstRowW = $derived(captionRow ? captionW * captionScale * stretch.list : currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRowEm * at.textPx);
+  const firstRowW = $derived(captionRow ? captionW * captionScale * stretch.clip : currentLine?.isInstrumental ? instrumentalRowWidth(dots.size, dots.gap) : firstRowEm * at.textPx);
   const barTextX = $derived(at.textX + (flight === null ? 0 : rowShare(at.centre, at.bar ?? 0, firstRow?.fromRight ?? false) * (at.textW - firstRowW)));
   const rowsWay: RowsWay = $derived({
     left: rowShare(at.centre, at.bar ?? 0, false),
@@ -782,8 +784,8 @@
   {#if at.melt > 0.001}
     <!-- The window's background again, a still picture, over the clip's foot. -->
     {@const [sx, sy] = [at.w / Math.max(1, size.width), at.h / Math.max(1, size.height)]}
-    {@const foot = (at.coverY + at.coverH) / sy}
-    {@const melts = `linear-gradient(to bottom, ${MELT.map(([share, alpha]) => `rgba(0,0,0,${alpha}) ${foot - CLIP_COLUMN.melt * (1 - share)}px`).join(",")})`}
+    {@const [from, to] = meltOf(at, size.height)}
+    {@const melts = `linear-gradient(to bottom, ${MELT.map(([share, alpha]) => `rgba(0,0,0,${alpha}) ${from + (to - from) * share}px`).join(",")})`}
     <div class="playing__behind" style="width:{size.width}px;height:{size.height}px;transform:scale({sx}, {sy})" style:opacity={Math.min(1, at.melt) * (1 - homeSeen)} style:mask-image={melts} style:-webkit-mask-image={melts} data-clip-melt>
       <Backdrop src={behind} aspect={cover !== null ? "square" : "16:9"} look="blurred" />
     </div>
@@ -805,12 +807,12 @@
         {wordIndex}
         positionMs={positionMs - offsetMs}
         endsAtMs={lineEndsAtMs}
-        x={at.textX + (at.textW - captionRoom * captionScale * stretch.list) / 2}
+        x={at.textX + (at.textW - captionRoom * captionScale * stretch.clip) / 2}
         width={captionRoom}
         bottom={barLineY + captionH * captionScale}
         scale={captionScale}
-        stretch={stretch.list}
-        shift={(rowShare(at.centre, at.bar ?? 0, false) - 0.5) * (at.textW - captionW * captionScale * stretch.list)}
+        stretch={stretch.clip}
+        shift={(rowShare(at.centre, at.bar ?? 0, false) - 0.5) * (at.textW - captionW * captionScale * stretch.clip)}
         nextAlpha={Math.max(0, 4 * at.caption - 3)}
         onTheWay={flight !== null}
         bind:height={captionH}
