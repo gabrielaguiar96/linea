@@ -125,6 +125,10 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Resized(_)) {
                 control::seen::note(window);
             }
+            #[cfg(feature = "control")]
+            if matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_)) {
+                control::seen::note_frame(window);
+            }
             window::hide_on_close(window, event);
             player::window::note_focus(window, event);
         })

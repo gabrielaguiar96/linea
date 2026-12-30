@@ -2238,6 +2238,7 @@ dependencies = [
  "block2",
  "directories",
  "dispatch2",
+ "gdkx11",
  "gtk",
  "libc",
  "linea-core",
@@ -2266,6 +2267,7 @@ dependencies = [
  "webview2-com",
  "windows-core",
  "windows-sys 0.61.2",
+ "x11",
 ]
 
 [[package]]

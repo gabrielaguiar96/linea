@@ -352,11 +352,18 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
         unsafe {
             windows_sys::Win32::Graphics::Dwm::DwmFlush();
         }
+        #[cfg(target_os = "linux")]
+        drawn_stays(&main, true)?;
         crate::ytmusic::stays_as(&main, ((before.x - after.x) / unit, (before.y - after.y) / unit), || put_whole(&main, before, after))
     })?;
     let asked = Instant::now();
     while !inner(window)?.near(to) && asked.elapsed() < LANDS_WITHIN {
         tokio::time::sleep(LOOK_EVERY).await;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let main = window.clone();
+        crate::ytmusic::on_main(window, move || drawn_stays(&main, false))?;
     }
     Ok((before.y - window_frame(window)?.y) / unit)
 }
@@ -402,11 +409,33 @@ fn put_whole(window: &Window, _before: Frame, after: Frame) -> tauri::Result<()>
     if put == 0 { Err(std::io::Error::last_os_error().into()) } else { Ok(()) }
 }
 
-/// GTK tells the window manager of both at once.
+/// GTK's own two calls are two to the X server: `gtk_window_move` moves the window at once, and `gtk_window_resize` waits for the next
+/// layout, with the window drawn meanwhile as it was, off by all that it moved (measured: the clip 48 px lower for a frame).
 #[cfg(target_os = "linux")]
 fn put_whole(window: &Window, _before: Frame, after: Frame) -> tauri::Result<()> {
-    window.set_position(desktop_position(after.x, after.y))?;
-    window.set_size(LogicalSize::new(after.width, after.height))
+    use gtk::prelude::WidgetExt;
+    let size = LogicalSize::new(after.width, after.height);
+    let Some(surface) = window.gtk_window()?.window().filter(|_| places()) else { return window.set_size(size) };
+    let whole = |side: f64| side.round() as i32;
+    surface.move_resize(whole(after.x), whole(after.y), whole(after.width), whole(after.height));
+    Ok(())
+}
+
+/// What is drawn of the window stays where it is on the screen as it takes another place and size (`still`), until GTK draws it anew:
+/// the X server keeps it by the window's top left corner, by GTK's own word, and that is what moves here.
+#[cfg(target_os = "linux")]
+fn drawn_stays(window: &Window, still: bool) -> tauri::Result<()> {
+    use gtk::prelude::{Cast, WidgetExt};
+    use x11::xlib::{CWBitGravity, NorthWestGravity, StaticGravity, XChangeWindowAttributes, XSetWindowAttributes};
+    let Some(surface) = window.gtk_window()?.window() else { return Ok(()) };
+    let (Ok(display), Ok(surface)) = (surface.display().downcast::<gdkx11::X11Display>(), surface.downcast::<gdkx11::X11Window>()) else { return Ok(()) };
+    // SAFETY: the display and the window are GTK's own, alive on its thread, where this runs; of the attributes only the one named is read.
+    unsafe {
+        let mut asked: XSetWindowAttributes = std::mem::zeroed();
+        asked.bit_gravity = if still { StaticGravity } else { NorthWestGravity };
+        XChangeWindowAttributes(display.xdisplay(), surface.xid(), CWBitGravity, &mut asked);
+    }
+    Ok(())
 }
 
 /// Whether the desktop frames the window by itself (`Desktop::frames`): Linux's alone.

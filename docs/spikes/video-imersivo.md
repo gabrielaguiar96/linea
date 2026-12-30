@@ -120,7 +120,28 @@ o tempo até o app saber do anúncio (ele lê a página a cada 250 ms, e a cada 
 - **Windows:** `SetWindowPos(HWND_TOP)` na janela da webview e, depois, na `TAURI_DRAG_RESIZE_BORDERS`.
 - **Linux:** `gdk_window_raise` só muda os cliques: o GTK 3 desenha os filhos na ordem em que foram postos. O contêiner tem de desenhar na
   ordem das janelas (`draws_in_order` em `spikes/over-video/src/os.rs`). `draw_apart`, que já existe, serve sem mudança.
-- Nos três: a página do Linea só fica transparente depois de estar por cima, e volta a ter fundo antes de sair de lá.
+- Nos três: a página do Linea só fica transparente onde o clipe está, e volta a ter fundo antes de sair de cima dele. No fim de um anúncio
+  ela fica transparente primeiro, ainda por baixo do vídeo, e só depois vai para cima. Na ordem contrária o fundo dela cobria o vídeo por
+  um quadro ou mais: em 31 de 140 saídas no Windows e 60 de 120 no Linux; assim, em nenhuma de 180 e de 160 (30/12/2026).
+- **Linux:** o lugar e o tamanho da janela vão num pedido só (`gdk_window_move_resize`), com o que já está desenhado preso à tela
+  (`StaticGravity`). O GTK faz deles dois pedidos, e o vídeo aparecia 48 px fora do lugar por um quadro, no começo e no fim do anúncio.
+  Medido no Xvfb, em X11 (30/12/2026), quantas vezes:
+
+  | | Fim, dois pedidos | Fim, um só | Começo, dois pedidos | Começo, um só |
+  |---|---|---|---|---|
+  | Sem gerenciador (`picom`) | 86 de 120 | 0 de 160 | 44 de 60 | 0 de 60 |
+  | mutter 46 (GNOME) | 3 de 10 (1) | 0 de 20 | 4 de 10 (1) | 0 de 20 |
+  | KWin 5.27 | 7 de 10 (1) | 12 de 20 | 4 de 10 (1) | 15 de 20 |
+  | xfwm4 4.18 | 9 de 20 | 14 de 20 | 7 de 20 | 8 de 20 |
+  | openbox | 48 de 60 | 25 de 60 | 36 de 40 | 22 de 40 |
+
+  (1) Só com a letra sobre o clipe. Com a letra embaixo, os dois pedidos deixavam a janela 24 px fora do lugar em todas as 20 idas de
+  cada um; com um só, em nenhuma.
+
+  Nos três últimos o que sobra é do gerenciador: ele põe a janela dentro de outra, dele, e atende o pedido único em dois passos, move
+  a dele e depois muda o tamanho da nossa (`frame.c` do openbox, `X11Window::updateServerGeometry` do KWin, `client.c` do xfwm4). Um passo que só move leva o
+  desenho junto, e nenhum atributo da janela muda isso. O mutter não faz isso com janela sem moldura, mas em 5 das 20 saídas mostrou por
+  um quadro a janela esticada na altura antiga.
 - `backdrop-filter` não alcança outra webview: sobre o clipe, vidro vira uma cor escura translúcida.
 
 ## Linux com placa de vídeo
