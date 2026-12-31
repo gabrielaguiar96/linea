@@ -330,7 +330,7 @@ pub struct Driver {
     silent: u32,
     /// Reads in a row that a page coming up answered with nothing of ours.
     strange: u32,
-    /// Its silence is no news: nothing was due of it ([`due`]) as it last spoke, or nobody has listened to it since.
+    /// Its silence is no news: nothing was due of it ([`due`]) as it last spoke, or nobody has listened to it since, or its song failed.
     may_sleep: bool,
     ticked_ms: Option<u64>,
     last: Option<Snapshot>,
@@ -919,6 +919,8 @@ impl Driver {
             }
             self.forgive();
             self.restart(self.page);
+            // With its song stopped, the system may leave it for last at once: it is not one that hangs, to be closed, and the song with it.
+            self.may_sleep = true;
         }
         if told {
             fx.push(Effect::Fail(load, reason));
@@ -1955,6 +1957,18 @@ mod tests {
             }
             assert_eq!(rig.on(Event::Answer { turn, page: Some(idle()) }), [Effect::GoOn]);
         }
+    }
+
+    /// The player still wants the song as the page says that there is no network, and nothing more comes of the page for a while: with its
+    /// song stopped it is an App Nap's, and on a busy Mac it was silent for the 20 s in which one that hangs is closed.
+    #[test]
+    fn a_page_that_sleeps_right_as_its_song_fails_with_no_network_goes_on_too() {
+        let mut rig = Rig::playing();
+        assert!((0..20).any(|_| rig.reads(with(|page, song| (page.online, song.state) = (false, 3))).iter().any(|e| matches!(e, Effect::Fail(..)))));
+        rig.now.wants.plays = false; // to the player it failed
+        let turn = rig.turn();
+        assert_eq!((0..10 * UNANSWERED).flat_map(|_| rig.tick()).collect::<Vec<_>>(), [], "asleep, and no page is closed");
+        assert_eq!(rig.on(Event::Answer { turn, page: Some(idle()) }), [Effect::GoOn]);
     }
 
     #[test]
