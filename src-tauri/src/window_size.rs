@@ -313,7 +313,7 @@ async fn stretch(window: &Window, content: Size, to: Size, stays: Stays) -> taur
 /// The window at `to` in one step, its top `up` px higher (lower, under 0), with the page that plays where it was on the
 /// screen: the room for an ad over and under the clip, or that room given back. As much of `up` as its screen has; on one
 /// with no room for all of the window under it, higher. Where no window goes where it asks to be, none. Answers with how
-/// far up its top really went, in the page's pixels. A border in the person's hand is an error, and nothing changes.
+/// far up its top really went, in the page's pixels. A border in the person's hand is an error, as is a minimized window, and nothing changes.
 #[tauri::command]
 pub async fn ad_room(window: Window, to: Size, up: f64) -> Result<f64, String> {
     room_for_ad(&window, to, up).await.map_err(|error| error.to_string())
@@ -364,6 +364,11 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
             crate::foot::lets_go();
             return Err(std::io::Error::other("the border is in the person's hand").into());
         }
+        // Minimized since the page asked: `give` has a size for it once it is back, and its stub is not to be moved.
+        if sizeless(&main) {
+            crate::foot::lets_go();
+            return Err(std::io::Error::other("the window is minimized").into());
+        }
         crate::pointer::program_asks(inner_now(&main)?, to);
         if (before.y - after.y).abs() > 0.5 {
             crate::foot::stays(&main, &before, &after, unit);
@@ -398,7 +403,9 @@ async fn room_for_ad(window: &Window, to: Size, up: f64) -> tauri::Result<f64> {
             drawn_stays(&main, false)
         })?;
     }
-    Ok((before.y - window_frame(window)?.y) / unit)
+    // Minimized meanwhile, it says where its stub is.
+    let y = if sizeless(window) { after.y } else { window_frame(window)?.y };
+    Ok((before.y - y) / unit)
 }
 
 /// [`inner`], from the main thread itself.

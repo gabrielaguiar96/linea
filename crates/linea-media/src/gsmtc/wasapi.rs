@@ -173,28 +173,33 @@ pub(super) struct Ears {
 }
 
 impl Ears {
-    fn of(app: &App, notice: &Notice) -> Result<Self> {
+    /// And whether all of it is heard: a device or a session that refuses, as one going away does, leaves the others to be.
+    fn of(app: &App, notice: &Notice) -> Result<(Self, bool)> {
         let com = Some(Com::here());
         let devices = enumerator()?;
         let client: IMMNotificationClient = Told(notice.clone()).into();
         // SAFETY: as above; each is taken back as this drops.
         unsafe { devices.RegisterEndpointNotificationCallback(&client) }?;
+        let mut all = true;
         let mut ears = Self { sessions: Vec::new(), managers: Vec::new(), devices: Some((devices.clone(), client)), _com: com };
         for manager in managers(&devices)? {
             let created: IAudioSessionNotification = Told(notice.clone()).into();
             // Before the sessions are listed: Windows tells of another one only to who listed them since.
             if unsafe { manager.RegisterSessionNotification(&created) }.is_err() {
+                all = false;
                 continue;
             }
             for control in of_app(&manager, app) {
                 let events: IAudioSessionEvents = Told(notice.clone()).into();
                 if unsafe { control.RegisterAudioSessionNotification(&events) }.is_ok() {
                     ears.sessions.push((control, events));
+                } else {
+                    all = false;
                 }
             }
             ears.managers.push((manager, created));
         }
-        Ok(ears)
+        Ok((ears, all))
     }
 }
 
@@ -250,9 +255,9 @@ impl Mixer for WindowsMixer {
 
     fn listen(&self, app: &App, notice: &Notice, ears: &mut Ears) -> bool {
         let heard = Ears::of(app, notice).map_err(|error| tracing::debug!(%error, "the mixer is not heard"));
-        let hears = heard.is_ok();
-        *ears = heard.unwrap_or_default();
-        hears
+        let (heard, all) = heard.unwrap_or_default();
+        *ears = heard;
+        all
     }
 
     /// The mixer tells of each.

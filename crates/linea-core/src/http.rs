@@ -42,7 +42,11 @@ fn tls() -> &'static rustls::ClientConfig {
     static TLS: OnceLock<rustls::ClientConfig> = OnceLock::new();
     TLS.get_or_init(|| {
         let mut roots = rustls::RootCertStore::empty();
-        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        let read = rustls_native_certs::load_native_certs();
+        let (kept, _) = roots.add_parsable_certificates(read.certs);
+        if !read.errors.is_empty() || kept == 0 {
+            tracing::warn!(kept, errors = ?read.errors, "not all of the system's certificates were read");
+        }
         let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()
             .expect("ring has the default versions")

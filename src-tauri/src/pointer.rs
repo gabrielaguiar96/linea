@@ -191,7 +191,7 @@ pub mod border {
     use windows_sys::core::w;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_SHOWWINDOW, WM_SIZING};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, SetWindowPos, HWND_TOP, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_SHOWWINDOW, WM_SIZE, WM_SIZING};
 
     static SIZING: AtomicBool = AtomicBool::new(false);
 
@@ -263,6 +263,7 @@ pub mod border {
             WM_EXITSIZEMOVE => SIZING.store(false, Ordering::SeqCst),
             // In the person's hand, or out of sight: nothing of it stays behind on the screen.
             WM_ENTERSIZEMOVE | WM_SHOWWINDOW => crate::foot::lets_go(),
+            WM_SIZE if w == SIZE_MINIMIZED as WPARAM => crate::foot::lets_go(),
             _ => {}
         }
         // SAFETY: the message as it came, to the next procedure.
