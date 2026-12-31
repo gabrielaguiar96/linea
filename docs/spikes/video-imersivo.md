@@ -170,9 +170,13 @@ o tempo até o app saber do anúncio (ele lê a página a cada 250 ms, e a cada 
   | | 20 px | 5/40 → 0/40 | 5/40 → 0/40 |
 
   "Antes" já tem a correção do começo no Linux e no Windows com 60 px, que era 40 de 40 em cada um. Sem espaço nenhum a janela só cresce
-  para baixo, e nada disso acontece; com a letra sobre o clipe, também não. O que resta, com menos de 48 px e a máquina ocupada: o
-  vídeo e o texto descem juntos, mas um pode se atrasar alguns quadros em relação ao outro (até 30 px no macOS), com o fundo do Linea entre os
-  dois, nunca a área de trabalho. Já era assim antes.
+  para baixo, e nada disso acontece; com a letra sobre o clipe, também não. O que resta, com menos de 48 px: o
+  vídeo e o texto descem juntos, mas um pode se atrasar alguns quadros em relação ao outro, com o fundo do Linea entre os dois, nunca a
+  área de trabalho. No macOS, com 20 px, passou de 10 px em 6 de 360 idas (até 25 px), e em nenhuma de 120 antes (até 8 px); com a janela
+  no topo, onde nada do que está aqui roda, em 5 de 200 (até 30 px), e em 4 de 40 antes (até 21 px). Isso aponta para a máquina ocupada, mas
+  não está provado.
+
+  O preço no macOS: o vídeo do anúncio espera cerca de 0,1 s a mais até a janela abrir espaço, sem nada por cima dele.
 - `backdrop-filter` não alcança outra webview: sobre o clipe, vidro vira uma cor escura translúcida.
 
 ## Linux com placa de vídeo
