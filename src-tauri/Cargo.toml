@@ -49,6 +49,9 @@ tiny_http = "0.12"
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "3.1"
 gtk = "0.19"
+# What GTK has no call for: what is drawn of a window stays where it is on the screen as the window moves (window_size::drawn_stays).
+gdkx11 = "0.19"
+x11 = { version = "2.21", features = ["xlib"] }
 # Whether what the page plays comes out (ytmusic::output): PulseAudio's protocol, with nothing of the system to link to.
 pulseaudio = "0.3.2"
 
@@ -56,10 +59,10 @@ pulseaudio = "0.3.2"
 # WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses. The drag
 # of the window's border (pointer): NSWindow and NSEvent (macOS), the window's own messages (Windows).
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder", "NSWindow", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder", "NSWindow", "block2", "objc2-core-foundation"] }
 # Signing out of YouTube Music (ytmusic::forget): what the sites keep, one by one.
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSSet", "NSString"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKNavigationDelegate", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
 block2 = "0.6"
 objc2 = "0.6"
 # Control builds only: Cmd-Q's way out, for a test (app_exit::terminate).
@@ -68,7 +71,7 @@ dispatch2 = { version = "0.3", optional = true }
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Whether the app can be replaced where it is (update::rules).
 [target.'cfg(unix)'.dependencies]

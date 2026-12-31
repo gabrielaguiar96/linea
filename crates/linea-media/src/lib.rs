@@ -1,7 +1,7 @@
 //! What the operating system says is playing, and control of that player (spec 4.2):
 //! MPRIS on Linux, GSMTC on Windows, MediaRemote (through mediaremote-adapter) on the Mac.
-//! Parsers are pure and build everywhere; each platform reader runs on its own thread and
-//! keeps the latest track in a [`Latest`], so `current()` never talks to the player.
+//! Parsers are pure and build everywhere; each platform reader runs on its own thread, woken by what the system
+//! says (`wake.rs`), and keeps the latest track in a [`Latest`], so `current()` never talks to the player.
 
 mod choose;
 mod latest;
@@ -15,9 +15,10 @@ mod tray;
 #[cfg(test)]
 mod tests;
 mod volume;
+mod wake;
 
 pub use choose::choose;
-pub use latest::{spawn_poller, Latest, PollerHandle, EMPTY_GRACE_MS};
+pub use latest::{Latest, EMPTY_GRACE_MS};
 pub use mediaremote::AdapterPaths;
 pub use presence::QUIET_LIMIT_MS;
 #[cfg(target_os = "linux")]

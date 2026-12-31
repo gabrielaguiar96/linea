@@ -151,6 +151,13 @@ pub(super) struct MacMixer {
 impl Mixer for MacMixer {
     /// Its process.
     type App = i32;
+    type Ears = ();
+
+    /// Spotify's and Apple Music's own level is a property that their scripting answers when asked: no notice of the system's,
+    /// CoreAudio's included, tells of it. Few would turn elsewhere one that is paused.
+    fn every_ms(plays: bool) -> Option<u64> {
+        Some(if plays { 1_000 } else { 5_000 })
+    }
 
     fn read(&self, pid: &i32) -> Reading {
         reading(match permission(*pid, false) {

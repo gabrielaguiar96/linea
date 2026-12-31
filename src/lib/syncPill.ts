@@ -2,6 +2,7 @@
 
 import { type Locale, locale, t } from "./i18n";
 import { APPROXIMATE_CUE_MS } from "./playhead";
+import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { SyncStatus } from "./state";
 
 /**
@@ -107,4 +108,46 @@ export function syncPillKind(synced: boolean, sync: SyncStatus | null): "working
   if (sync === null || sync.status === "unavailable") return "plain";
   if (sync.status === "corrected") return synced ? "done" : "plain";
   return "working";
+}
+
+/** What the pill is given: the lyrics there are and their sync; and, with the lyrics on the clip, which has no panel to say how
+ *  they are, that too. */
+export interface PillInput {
+  /** The shown lines: a new array per track and per change of their times (`applyState` keeps it
+   *  otherwise), so a cue starts again for each track even when its text is the same. */
+  lines: readonly unknown[];
+  synced: boolean;
+  sync: SyncStatus | null;
+  onClip: { phase: LyricsPhase; cause: NoLyricsCause; retrying: boolean } | null;
+}
+
+/** The pill as drawn. `cue`: it goes after `SYNC_CUE_MS`; `retry`: it has "Try again". */
+export interface PillFace {
+  text: string;
+  kind: "working" | "done" | "plain";
+  label: string | null;
+  percent: number | null;
+  cue: boolean;
+  retry: boolean;
+}
+
+/**
+ * The one pill of the window. Over a list it is the sync's (`syncPill`). With the lyrics on the clip it also says what the
+ * list's own screen would: that they are looked for, that there are none or that they have no timing, which is told once and
+ * leaves the clip alone, and that they did not load, which stays with its "Try again" until that is pressed.
+ */
+export function pillFace({ lines, synced, sync, onClip }: PillInput, loc: Locale = locale()): PillFace | null {
+  const plain = { label: null, percent: null, cue: false, retry: false } as const;
+  if (onClip !== null && lines.length === 0) {
+    if (onClip.phase === "resolving") return { ...plain, text: t("loadingLyrics", loc), kind: "working" };
+    if (onClip.phase !== "none") return null;
+    if (onClip.cause === "stalled") {
+      return onClip.retrying ? { ...plain, text: t("tryingAgain", loc), kind: "working" } : { ...plain, text: t("stalledTitle", loc), kind: "plain", retry: true };
+    }
+    return { ...plain, text: t("noLyricsShort", loc), kind: "plain", cue: true };
+  }
+  const text = syncPill(lines.length > 0, synced, sync, loc);
+  if (text === null) return null;
+  const kind = syncPillKind(synced, sync);
+  return { text, kind, label: syncPillLabel(synced, sync, loc), percent: syncPillPercent(sync), cue: syncPillIsCue(synced, sync) || (onClip !== null && !synced && kind !== "working"), retry: false };
 }

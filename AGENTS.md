@@ -209,14 +209,50 @@ person wrote for the video, only correct their timing.
 ## YouTube Music
 
 - **The window has three forms for any player**: one column, two and the bar, each with its button (`src/lib/forms.ts`),
-  and one tree draws them all while something plays (`src/lib/Playing.svelte`, `places.ts`, `morph.ts`). A form's button
-  never plays, pauses nor loads. The YouTube Music page plays out of sight and is only seen where the screen keeps a
-  place for it (`src/player/pagePlace.svelte.ts`): the clip's, in two columns with "Video", or an ad's, in every form but
-  the bar, which says there is one. Plan: `docs/plans/2026-12-24-modos-da-janela.md`.
-- **With the clip**, every size the app itself gives the window has room for a 480 × 270 video, and nothing (glass,
-  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). It hugs its content: once
+  and one tree draws them all while something plays (`src/lib/Playing.svelte`, `places.ts`, `morph.ts`). Home is no form, and lights
+  no button, but the way there and back is the same: for that way alone the tree goes to the song's bar at its foot, over the shelves
+  (`passing` in `App.svelte`). A form's button never plays, pauses nor loads, and Music | Video never changes the form. The YouTube
+  Music page plays out of sight and is only seen where the screen keeps a place for it (`src/player/pagePlace.svelte.ts`): the clip's,
+  in one column and in two with "Video", or an ad's, in every form but the bar, which says there is one. Plan:
+  `docs/plans/2026-12-24-modos-da-janela.md`.
+- **The clip in one column has the lyrics on it, or under it**, by the button beside the queue's (`lyricsOnVideo`, kept; on it at
+  first), which is there only then. The form is `formOf`'s to say (`src/lib/forms.ts`): with the lyrics on the clip the width says
+  nothing of it, and only a button leaves one column.
+  - **On it** (`immersive`), the clip is the window, 16:9 from edge to edge: 800 × 450 at first, never under 640 × 360. The line that is
+    sung and the next one (`src/player/Caption.svelte`), and all of the cover's column where that one has it, are over it, and only the
+    top and the foot are darker. A clip of another shape is whole, in the middle, with the background around it.
+    `src/player/immersive.ts` alone says all of it. What the lyrics' own screen would say (none, no timing, not loaded) the
+    sync's pill does (`pillFace`), and how a line reads (below, "Under each line of the lyrics") is not said there.
+    On the way to another form no line is seen twice (`captionSeen`, `listSeen` in `places.ts`): one that wraps alike in both is one all the way, and
+    one that does not leaves before the other comes, and the bar's then, as the list in two columns, only with the clip past its place.
+  - **Under it** (`clipColumn`), the clip is at the window's top, from side to side, and melts into the lyrics: 600 × 716 at first, never
+    under 480 wide; on a screen that does not hold it, narrower, and then the type gives way (`src/player/columnClip.ts`).
+  - Each has its size (`lastImmersiveSize`, `lastColumnClipSize`), apart from the cover's, so "Music" gives that one back.
+- **Who is over whom, by one rule** (`is_under` in `src-tauri/src/ytmusic/place.rs`; `Driver::goes_to` has the order of each step): Linea's
+  page and the one that plays are two webviews side by side, and over is whoever takes the presses there. Linea's, transparent in the clip's
+  place, where it has controls over the clip (one column, on it or under it); the video's in all the rest, before every `load`, and in an ad
+  always. `docs/spikes/video-imersivo.md` has why, and `ytmusic/order.rs` how, by system; GTK draws by it because of `draws_in_order`.
+  - Linea's background opens in the clip's place alone (`linea://video-through`, `src/player/through.svelte.ts`), and the page never
+    leaves or moves from under it before the background is painted back (`Effect::Cover`, 250 ms at most): between the two the desktop
+    would show. For an ad the page goes over first, at the size it has. Once the ad has ended the background opens first, still under the
+    video (`Effect::Through`, waited for as much), and only then does Linea go over it: the other way round its background hides the video.
+  - `backdrop-filter` does not reach another webview: over the clip, glass is a dark translucent color (`solid` in `Volume.svelte`).
+  - `linea-ctl window --under X,Y` says whose a point is, and the keyboard, as the system has it.
+- **During an ad nothing is over the video**: no control, caption, shade, panel nor drag area, at any frame, and it takes the clicks.
+  With the clip in one column the window makes room for them and the video stays still on the screen: 48 px over it and what the
+  title's block needs under it (800 × 647; 600 × 764 with the lyrics under it), all of it down where the screen has no room above
+  (`ad_room` in `src-tauri/src/window_size.rs`). With the queue or the search open the video is smaller, beside them (800 × 467). The
+  room goes with the ad, and no size with it is remembered. The page asks the window which way it will grow (`ad_lift`) and paints that
+  before it does, so that nothing jumps (on Linux the window's place and size are one request to the X server, `put_whole`: GTK's own two
+  show the video 48 px off for a frame, as window managers that put it inside a window of their own still do). As the room
+  comes and as it goes, what is under the clip stays where it is on the screen (`src-tauri/src/foot.rs`, one way per system): the
+  window and the page's picture of the new size are seen one before the other, and all of it was that much off, with the desktop at the
+  foot. The page says when it is painted (`ad_drawn`); on Windows and on a Mac that is still not on the screen, and whatever goes
+  over or away by the page's word waits for that too (`on_the_screen`). A panel that opens or closes meanwhile takes one step, with the ad never out of sight
+  (`adSteps` in `App.svelte`). Without an ad only the clip in one column has anything over it; in two columns nothing ever is.
+- **With the clip**, every size the app itself gives the window has room for a 480 × 270 video. In two columns (`src/player/layout.ts`) it hugs its content: once
   the border a person drags is released, it takes the height its width gives, or the width its height gives, never under
-  480 × 423 nor more than its screen holds (`src/player/fit.ts`). None of that is the window's own least size: a drag
+  640 × 423 nor more than its screen holds (`src/player/fit.ts`; one column's are its own two files'). None of that is the window's own least size: a drag
   goes on past it to one column or to the bar, and at every height on the way there (or on Wayland, which never says when
   the border is released, so the window is never fitted) the video, and an ad, are as big as they fit, never gone.
 - **Only a border drag that the person did and finished chooses a size**: it is what each form
@@ -227,7 +263,8 @@ person wrote for the video, only correct their timing.
   work it out from the size the window is at.
 - **Every size the page gives the window goes through `resize_window`** (`src-tauri/src/window_size.rs`), which also
   pulls back a window that grew past its screen's work area; the page has no leave to size or move the window
-  by itself (`capabilities/default.json`: only its least and most sizes).
+  by itself (`capabilities/default.json`: only its least and most sizes). As the song and its clip change places, and the lyrics go
+  onto the clip or under it, the window's right end stays where it is (`Stays`), and with it the button that was pressed.
 - **The window on Linux** (`src-tauri/src/desktop.rs`, the one owner of what the session lets it do): it is an X11 client wherever
   there is a `DISPLAY`, a Wayland desktop's XWayland too, unless `GDK_BACKEND` leaves X11 out (`wayland` alone). COSMIC tells every
   Wayland window that floats that it is tiled, and GTK 3 then never changes its size. COSMIC also frames every window (round
@@ -442,6 +479,13 @@ person wrote for the video, only correct their timing.
   `stage-windows.ps1`), and one that looks at the result (`verify-macos.sh`, `verify-linux.sh`, `verify-windows.ps1`).
   The Linux ones also open and play in a clean container (`verify-linux-clean.sh`, needs docker). The least Linux is Ubuntu
   24.04 or Debian 13.
+- **What the AppImage plays with** is `scripts/release/gstreamer-plugins.txt`, the one list of its GStreamer plugins, each with
+  who asks for it. Tauri's bundler takes the folder `GSTREAMER_PLUGINS_DIR` names, which `stage-linux.sh` fills from the list,
+  so every build of an AppImage gives both; without them it takes every plugin of the machine. H.264 is decoded by an FFmpeg with
+  that alone, which `build-h264.sh` makes from the source of Ubuntu's package. `verify-appimage.sh` fails one
+  with a plugin more or less than the list, and `verify-linux.sh` a release over its most bytes. In the clean container the
+  page plays each format of YouTube Music, and the test hears it (a sound server in a container beside it) or looks at its
+  picture. A plugin that a new WebKitGTK asks for shows there, as an element that is not found.
 - **Icons**: the mark is one line that turns into a written L. Its three drawings are in `src-tauri/icons`: `app-icon.svg` (the
   Mac's), `tile.svg` (with no margins: the other systems' and the browsers' small ones) and `menu-bar.svg` (the shape alone).
   `sh scripts/release/make-icons.sh` writes all the others from them, the extension's too.
@@ -480,6 +524,21 @@ person wrote for the video, only correct their timing.
 - **The `.dmg`'s window** is `scripts/release/dmg/`: `background.html` drawn by `draw.sh`, and written into the image by
   `make-dmg.sh`, with no Finder.
 
+## What the window is told, and when the players are read
+
+- **The window hears only what changed, and nothing while nothing does** (`Told`, `crates/linea-core/src/playback/told.rs`): the ticker still
+  looks 4 times a second, and `linea://state` has the parts of the state that are not as they were last told. A new field of
+  `AppState` that the window needs goes in one of its parts. The control CLI's `state` is the whole state, as ever.
+- **The clock is an anchor**: where the song was, when, and how fast it goes. It is told again only when a reading is more than 30 ms from
+  what the last one says (`DRIFT_MS`): a pause, a jump, another speed, a computer that slept.
+- **Every message has the next number** (`src/lib/stateFeed.ts`): a page that has just come, lost one or is on the screen again asks for the
+  whole (`state_now`). So nothing in the page may count on a message coming by itself: what waits for a player to do as
+  it was asked looks again by a timer of its own.
+- **A player is read as the system tells of a change** (`crates/linea-media/src/wake.rs`), and at a pace of its own only for what the system does not
+  tell, by one function of each system, only while the window is on the screen: on Linux the position of what plays (250 ms); on
+  Windows the event that a manager may miss (2 s, `RENEW_MS`); on the Mac the volume of Spotify and Apple Music, which no notice tells
+  (1 s, 5 s while paused). Windows' mixer tells of its own.
+
 ## What is kept on the disk
 
 - **What the person chose or left** (the settings, the queue, what goes under the lyrics, the extension's preference) is in the
@@ -490,12 +549,31 @@ person wrote for the video, only correct their timing.
   to who replaces it: that is waited for, 300 ms at most, and never answered by writing in the file itself. `tempfile`'s `persist` is
   not for this: there, any program reading the file makes it fail.
 
+## What is kept in the memory
+
+- **An animation that script makes is let go** (`src/lib/animations.ts`): WebKit keeps each one for as long as the page is
+  there, ended or cancelled, with its element and what its `onfinish` reaches, which was a whole list of lyrics for every song. Svelte's
+  own too: an element with an `out:` transition has `{@attach letGoOnLeaving}`. A transition of the CSS's is never taken in script
+  (`getAnimations`): held by it, it stays; without its effect, WebKit ends the page. `transition: none` ends it.
+- **No font, nor custom property that others inherit, is of a single frame**: the engine keeps a font, and a style of all that is
+  under, for every value. On the way between two forms the fonts go in steps (`inSteps`) and each row wears its own `transform`.
+- `ytmusic.e2e.test.ts` holds both by what the page does on every system, and by the memory itself on Linux (`tests/e2e/kept-in-memory.ts`).
+
+## Drawing the window
+
+- **The window is drawn again only when something seen changes.** `nextChange` (`src/lib/nextChange.ts`) says when that is while a song
+  plays (a pixel of the bar, a second, a line, a word, the interlude's dots), and the page sleeps until then: no loop of frames for the
+  clock. What newly moves with the song goes in there; what moves by itself for a while has a loop of its own, that ends.
+- **The blurred cover is a picture**, made once for a cover and a size (`src/lib/blurred.ts`), never a live `filter`: without a graphics
+  card, the page works a filter out again at each drawing of anything over it. It rests as an `<img>`, never a canvas, which Windows
+  stretches anew at each frame (`Backdrop.svelte`). The two tests are in `tests/e2e/ui.e2e.test.ts`.
+
 ## Under each line of the lyrics
 
 - **How a line in Japanese, Chinese or Korean reads** (`crates/linea-core/src/lang/romanize/`): rules and dictionaries in the
   app, with nothing downloaded. The script of each stretch says who reads it, and the language of the whole lyrics only decides
   the Han (`lang::language_of`, the one owner of the language, the audio sync's too). It comes in the same state as the lyrics
-  (`LyricsState.romanization`), in every form but the bar and the strip on a video, which are one line.
+  (`LyricsState.romanization`), in every form but the bar, the strip on a video and the lyrics on the clip, which are a line or two.
 - The dictionaries are files of the repository, made by `scripts/dictionaries/` (`make-ipadic.sh`, `make-pinyin.ts`): never edit
   them by hand. A reading that is wrong is put right in the tables of those scripts, or in `ja.rs`. To read some lines:
   `cargo run -p linea-core --release --example romanize -- FILE`. The letters of pinyin that the interface's font does not have
@@ -515,9 +593,11 @@ One model and one runtime, everywhere (decided 2026-12-07):
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
 - **Vulkan is for a card that proved it works**, never one that is only listed: the Vulkan build loads the model and transcribes a
-  second of audio (`crisp::prove`), and by that alone `choose_backend` decides, in `models/backend.json`. The choice stands until the
-  card, its driver or the engine change (`machine`). A card that failed for something that passes, such as another program holding its memory, stays
-  out until then.
+  second of audio (`crisp::prove`), and by that alone `choose_backend` decides, in `models/backend.json`. A card that passed stands until the
+  card, its driver or the engine change (`machine`). One that failed is out for a day, and for twice as long at each failure in a row after it, 32 days at
+  most (`BackendChoice::is_due`): what it failed for may pass, such as another program holding its memory. Then it is proved again, once a run, in the background,
+  while no session needs the machine (`OnDemandServer::rest`). It is written down as out before its proof begins, so a card that takes the machine down with
+  it waits as long as any other.
 - **The sync tries again by itself** while the track plays, never paused, when what failed may pass (`playback/sync.rs`, `Tries`): the
   search, the download or the model's download after 15, 60 and 180 s, and YouTube's anti-bot answer once, after 30 minutes, each with its
   own count. Nothing asks the person to.

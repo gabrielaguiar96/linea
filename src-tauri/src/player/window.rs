@@ -302,7 +302,8 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(target_os = "linux")]
     {
         // Its first size is no change: until another comes, or a webview over it, it is drawn as WebKit draws it.
-        crate::ytmusic::native::draw_apart(main.as_ref(), 0.0)?;
+        crate::ytmusic::native::draw_apart(main.as_ref(), Default::default())?;
+        crate::ytmusic::native::draws_in_order(main.as_ref())?;
         crate::outline::watch(&main);
     }
     app.state::<Links>().watch(main.as_ref());

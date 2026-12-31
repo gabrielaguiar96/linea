@@ -1,8 +1,9 @@
 use super::*;
 use linea_core::playback::NowPlaying;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::wake::{spawn_reader, Found, Look, ReaderHandle, Wake};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn np(source: &str, title: &str, playing: bool, at_ms: u64) -> NowPlaying {
     NowPlaying {
@@ -104,23 +105,75 @@ fn latest_keeps_the_owner_between_reads() {
     assert_eq!(latest.current().unwrap().source, "mpris:chrome");
 }
 
-#[test]
-fn poller_stops_when_the_handle_drops() {
+/// A reader of one song, and how many times it read.
+fn reader(wake: &Wake, pace: fn(Look) -> Option<Duration>, latest: &Latest, changed: Option<Wake>, playing: Arc<AtomicBool>) -> (ReaderHandle, Arc<AtomicUsize>) {
     let reads = Arc::new(AtomicUsize::new(0));
     let counter = reads.clone();
-    let latest = anyones();
-    let handle = spawn_poller("test", Duration::from_millis(5), latest.clone(), move || {
+    let read = move || {
         counter.fetch_add(1, Ordering::SeqCst);
-        Ok(vec![np("mpris:spotify", "the cure", true, 0)])
-    });
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(reads.load(Ordering::SeqCst) > 2);
+        Found { sessions: Ok(vec![np("mpris:spotify", "the cure", playing.load(Ordering::SeqCst), 0)]), quiet: false }
+    };
+    (spawn_reader("test", wake.clone(), latest.clone(), changed, pace, read), reads)
+}
+
+#[test]
+fn a_reader_reads_at_once_then_as_it_is_woken_and_ends_with_its_handle() {
+    let (wake, changed, latest, playing) = (Wake::default(), Wake::default(), anyones(), Arc::new(AtomicBool::new(false)));
+    let (handle, reads) = reader(&wake, |_| None, &latest, Some(changed.clone()), playing.clone());
+    let read = |times: usize| {
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(reads.load(Ordering::SeqCst), times);
+    };
+    read(1);
     assert_eq!(latest.current().unwrap().title, "the cure");
+    let rung = |wake: &Wake| {
+        let from = Instant::now();
+        wake.wait(from - Duration::from_secs(1), Some(Duration::from_millis(1_100)));
+        from.elapsed() < Duration::from_millis(80)
+    };
+    assert!(rung(&changed), "there is a track");
+    wake.ring();
+    read(2);
+    assert!(!rung(&changed), "the same one, as it was");
+    playing.store(true, Ordering::SeqCst);
+    wake.ring();
+    read(3);
+    assert!(rung(&changed), "it plays");
     drop(handle);
-    std::thread::sleep(Duration::from_millis(50));
-    let after_drop = reads.load(Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(reads.load(Ordering::SeqCst), after_drop);
+    wake.ring();
+    read(3);
+}
+
+#[test]
+fn a_reader_goes_at_the_pace_of_what_it_found() {
+    let (wake, latest, playing) = (Wake::default(), anyones(), Arc::new(AtomicBool::new(true)));
+    let pace = |look: Look| (look.plays && look.seen).then_some(Duration::from_millis(250));
+    let (_handle, reads) = reader(&wake, pace, &latest, None, playing);
+    let in_a_second = || {
+        let before = reads.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(1_050));
+        reads.load(Ordering::SeqCst) - before
+    };
+    assert!((3..=5).contains(&in_a_second()));
+    wake.watched(false);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(in_a_second(), 0, "nobody sees it");
+    wake.watched(true);
+    assert!((3..=5).contains(&in_a_second()));
+}
+
+#[test]
+fn a_held_track_is_no_last_word() {
+    let latest = anyones();
+    assert!(!latest.unsettled());
+    latest.update(Ok(vec![np("mpris:spotify", "the cure", true, 0)]), 0);
+    assert!(!latest.unsettled());
+    latest.update(Ok(vec![]), 100);
+    assert!(latest.unsettled(), "blank for a moment");
+    latest.update(Ok(vec![np("mpris:spotify", "vampire", true, 200)]), 200);
+    assert!(!latest.unsettled());
+    latest.update(Err("no manager".into()), 300);
+    assert!(latest.unsettled());
 }
 
 #[test]

@@ -9,6 +9,7 @@
   import type { PlayingSurface } from "../../../src/lib/places";
   import Playing from "../../../src/lib/Playing.svelte";
   import { currentWordIndex } from "../../../src/lib/wordHighlight";
+  import { PANEL_RADIUS } from "../../../src/player/layers";
   import { Panels } from "../../../src/player/panels.svelte";
   import { createSearchSession } from "../../../src/player/search";
 
@@ -33,7 +34,7 @@
 </script>
 
 <!-- As the window has it on the way: room for every form. -->
-<div style="position:fixed;inset:0 auto auto 0;width:{still ? size.width : 1200}px;height:{still ? size.height : 700}px">
+<div style="position:fixed;inset:0 auto auto 0;width:{still ? size.width : 1200}px;height:{still ? size.height : 760}px">
   <Playing
     bind:this={screen}
     {surface}
@@ -53,8 +54,12 @@
     currentIndex={index}
     nextLine={nextLyricLine(lines, index)}
     lineEndsAtMs={instrumentalEndsAtMs(lines, index)}
-    wordIndex={surface === "bar" ? currentWordIndex(lines, fixture.currentLineId, fixture.positionMs) : null}
+    wordIndex={surface === "bar" || surface === "immersive" ? currentWordIndex(lines, fixture.currentLineId, fixture.positionMs) : null}
     pill={null}
+    adRoom={null}
+    ratio={16 / 9}
+    lyricsOnVideo={surface !== "clipColumn"}
+    panelRadius={PANEL_RADIUS}
     aux={fixture.aux ?? null}
     phase="found"
     cause="track"
@@ -77,5 +82,6 @@
     onExpand={noop}
     onHide={noop}
     onMinimize={noop}
+    onLyricsOnVideo={noop}
   />
 </div>

@@ -1,5 +1,8 @@
 // Where a window is on its screen, in the desktop's own units: what tao calls "physical" of a window and of a
 // screen are two spaces when their scales differ (`desktop_unit`, src-tauri/src/window_size.rs).
+import { columnClipSize, fitColumnClip } from "../../src/player/columnClip";
+import type { Size } from "../../src/player/fit";
+import { type AdRoom, IMMERSIVE, immersiveSize } from "../../src/player/immersive";
 
 export interface Placed {
   x: number;
@@ -55,3 +58,21 @@ export async function placedOnScreen(evaluate: Evaluate): Promise<{ window: Plac
   const monitor = await invoked<{ scaleFactor: number; workArea: { position: { x: number; y: number }; size: { width: number; height: number } } }>(evaluate, "plugin:window|current_monitor", label);
   return { window: { ...at, ...size, scale }, area: { ...monitor.workArea.position, ...monitor.workArea.size, scale: monitor.scaleFactor } };
 }
+
+/** The biggest window the screen holds, in whole pixels of the page. */
+export async function screenRoom(evaluate: Evaluate): Promise<Size> {
+  const { window, area } = await placedOnScreen(evaluate);
+  // Windows lays its screens out in real pixels, over the window's own scale in the page.
+  const scale = process.platform === "win32" ? window.scale : area.scale;
+  return { width: Math.floor(area.width / scale), height: Math.floor(area.height / scale) };
+}
+
+/** The size one column has with the clip and the lyrics on it, from the one it was left at: 800 × 450 at first, or less on a
+ *  screen that does not hold it, as those of some of GitHub's machines. `ad`: with the room of one. */
+export const immersiveSizeOn = async (evaluate: Evaluate, ad: AdRoom | null = null, asked: Size = { width: IMMERSIVE.width, height: 0 }): Promise<Size> => immersiveSize(asked, await screenRoom(evaluate), ad);
+
+/** And with the lyrics under it, from the one it is asked for (at first, a cover's): 600 × 716, or less. */
+export const clipColumnSize = async (evaluate: Evaluate, asked: Size = { width: 600, height: 600 }, ad = false): Promise<Size> => {
+  const room = await screenRoom(evaluate);
+  return ad ? columnClipSize(asked, room, true) : fitColumnClip(asked, room);
+};

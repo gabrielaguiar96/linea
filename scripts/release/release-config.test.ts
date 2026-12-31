@@ -43,6 +43,27 @@ describe("bundle config", () => {
     expect(json("src-tauri/tauri.linux.conf.json").bundle.linux.appimage.bundleMediaFramework).toBe(true);
   });
 
+  // With no list the bundler takes every plugin of the machine, and the AppImage was 176 MB.
+  test("every_appimage_is_made_with_the_listed_plugins", () => {
+    const lines = read("scripts/release/gstreamer-plugins.txt").split(/\r?\n/).filter((line) => line && !line.startsWith("#"));
+    expect(lines.filter((line) => !/^[a-z0-9]+ +\S/.test(line))).toEqual([]);
+    const plugins = lines.map((line) => line.split(" ")[0]);
+    expect(new Set(plugins).size).toBe(plugins.length);
+    // One that decodes each format of a song or a clip, and what sounds it.
+    expect(plugins).toEqual(expect.arrayContaining(["opus", "faad", "vpx", "aom", "libav", "pulseaudio"]));
+    const makes = under(".github/workflows").flatMap((file) =>
+      Object.values((Bun.YAML.parse(read(file)) as { jobs: Record<string, { "runs-on"?: string; steps?: { run?: string }[] }> }).jobs)
+        .filter((job) => job["runs-on"]?.startsWith("ubuntu"))
+        .flatMap((job) => job.steps ?? [])
+        .filter(({ run }) => /--bundles \S*appimage|build-update-fixture\.sh/.test(run ?? "")),
+    );
+    expect(makes).toHaveLength(3);
+    for (const { run } of makes) {
+      expect(run).toContain('config="$(sh scripts/release/stage-linux.sh "$RUNNER_TEMP/stage")"');
+      expect(run).toContain('GSTREAMER_PLUGINS_DIR="$RUNNER_TEMP/stage/gstreamer-1.0"');
+    }
+  });
+
   test("one_owner_for_linux_bundle_keys", () => {
     expect(conf.bundle).not.toHaveProperty("linux");
     const others = under("scripts").filter((file) => file.endsWith(".test.ts") && file !== "scripts/release/release-config.test.ts");

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { CLIP_COLUMN } from "../../src/player/columnClip";
 import {
   emptyBandFailures,
   type Box,
@@ -620,6 +621,29 @@ describe("nenhuma faixa vazia grande", () => {
     // A video off the bar, and a panel that ends before the window does.
     expect(emptyBandFailures({ ...whole, top: { ...whole.top, y: 60, height: 419 } }, 15)).toEqual(["empty band: the video starts at 60 (want the bar's foot, 48)"]);
     expect(emptyBandFailures({ ...whole, panel: { ...whole.panel, height: 100 } }, 15)).toEqual(["empty band: the panel ends at 651 (want the window's foot, 697)"]);
+  });
+
+  test("in_one_column_nothing_is_empty_between_the_video_the_lyrics_and_the_title", () => {
+    const column = {
+      ...hugging,
+      layout: "column" as const,
+      width: 600,
+      height: 716,
+      top: { x: 0, y: 0, width: 600, height: 338 },
+      foot: { x: 0, y: 581, width: 600, height: 135 },
+      panel: { x: 0, y: 338, width: 600, height: 243 },
+      scroller: null,
+      pill: null,
+    };
+    expect(emptyBandFailures(column, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, panel: { ...column.panel, height: column.panel.height - CLIP_COLUMN.end } }, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, panel: { ...column.panel, height: column.panel.height - 30 } }, 15)).toEqual(["empty band: 30 px between the lyrics and the block (at most 12)"]);
+    expect(emptyBandFailures({ ...column, height: 800 }, 15)).toEqual(["empty band: 84 px between the block and the window's foot (want 0)"]);
+    expect(emptyBandFailures({ ...column, top: { x: 60, y: 0, width: 480, height: 270 } }, 15)).toEqual(["empty band: 60 px at the video's left (at most 0)", "empty band: 60 px at the video's right (at most 0)", "empty band: 68 px between the video and the lyrics (want 0)"]);
+    // In an ad the bar has its own place over the video.
+    const down = (box: { x: number; y: number; width: number; height: number }) => ({ ...box, y: box.y + 48 });
+    expect(emptyBandFailures({ ...column, height: 764, top: down(column.top), foot: down(column.foot), panel: down(column.panel) }, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...column, layout: "over", panel: null }, 15)).toEqual([]);
   });
 
   test("beside_the_video_its_sides_are_the_drawn_margin_too", () => {

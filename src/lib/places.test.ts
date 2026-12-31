@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { HOME } from "../home/home";
 import { DOCK_DEFAULT_HEIGHT } from "./dock";
 import { LYRICS, VOLUME_PILL } from "./look";
-import { type Asked, type PlayingSurface, barLineAlpha, barTextWidth, listAlpha, pillOver, placesOf } from "./places";
+import { type Asked, type PlayingSurface, barLineAlpha, barTextWidth, chromeAlpha, homeAlpha, listAlpha, lyricsBesideHome, pillOver, placesOf } from "./places";
 
 const asked = (surface: PlayingSurface, width: number, height: number, more: Partial<Asked> = {}): Asked => ({
   surface,
@@ -15,17 +16,27 @@ const asked = (surface: PlayingSurface, width: number, height: number, more: Par
   next: true,
   panel: false,
   ad: false,
+  adRoom: null,
+  ratio: 16 / 9,
   volume: true,
   rate: false,
   queue: true,
   ...more,
 });
+/** With an ad, and the room the window makes for it where it does. */
+const inAd = (form: Asked, panel = false): Asked => {
+  const adRoom = form.surface === "immersive" || form.surface === "clipColumn" ? { panel } : null;
+  return { ...form, ad: true, panel, adRoom };
+};
 /** Each form at its own size. */
 const FORMS = {
   column: asked("column", 600, 600),
   wide: asked("wide", 820, 560),
+  immersive: asked("immersive", 800, 450),
+  clipColumn: asked("clipColumn", 600, 716),
   youtube: asked("youtube", 960, 530),
   bar: asked("bar", 600, DOCK_DEFAULT_HEIGHT),
+  home: asked("home", 712, 470),
 };
 
 describe("where the pieces are", () => {
@@ -38,8 +49,39 @@ describe("where the pieces are", () => {
     }
   });
 
+  test("at Home the song is the bar at its foot, and with none there the pieces go", () => {
+    for (const width of [360, 712, 1280]) {
+      const { at, lyrics, ad } = placesOf(asked("home", width, 470));
+      expect([lyrics, ad]).toEqual([null, null]);
+      const top = 470 - HOME.bar;
+      expect([at.progressX, at.progressY, at.progressW]).toEqual([0, top, width]);
+      for (const [y, h] of [["coverY", "coverH"], ["titleY", "titlePx"], ["artistY", "artistPx"]]) {
+        expect(at[y]).toBeGreaterThan(top);
+        expect(at[y] + at[h]).toBeLessThan(470);
+      }
+      expect(at.coverX + at.coverW).toBeLessThan(at.titleX);
+      expect(at.titleX + at.titleW).toBeLessThan(at.speakerX);
+      expect(at.titleW).toBeGreaterThan(60);
+    }
+    const none = placesOf(asked("home", 712, 470, { homeSong: false })).at;
+    for (const piece of ["coverA", "title", "artist", "progress", "transport", "speaker", "queue"]) expect(none[piece]).toBe(0);
+  });
+
+  test("neither the lyrics nor the bar's line are seen with Home's shelves", () => {
+    for (let home = 0; home <= 1; home += 0.05) {
+      for (const [lyrics, line] of [
+        [lyricsBesideHome(0, home), 0],
+        [lyricsBesideHome(1 - home, home) * listAlpha(1 - home), barLineAlpha(1 - home) * chromeAlpha(home)],
+      ]) {
+        expect(Math.min(lyrics + line, homeAlpha(home))).toBe(0);
+      }
+    }
+    // And the bar's line is whole as it lands there.
+    expect(barLineAlpha(0.99) * chromeAlpha(0.01)).toBeGreaterThan(0.95);
+  });
+
   test("the lyrics are as wide in em in every form at its own size: no line wraps again on the way", () => {
-    for (const form of [FORMS.column, FORMS.wide, FORMS.youtube]) {
+    for (const form of [FORMS.column, FORMS.wide, FORMS.clipColumn, FORMS.youtube]) {
       const { lyrics } = placesOf(form);
       const text = lyrics!.width - lyrics!.padX - lyrics!.right;
       expect(text / lyrics!.fontPx).toBeCloseTo(LYRICS.em, 9);
@@ -85,6 +127,65 @@ describe("where the pieces are", () => {
     expect(clip.transportX).toBe(16 + 582 / 2);
   });
 
+  test("with the lyrics under it the clip changes only the picture and the lyrics: the rest goes down with the border", () => {
+    const [cover, clip] = [placesOf(FORMS.column), placesOf(FORMS.clipColumn)];
+    const lower = 716 - 600;
+    for (const [name, value] of Object.entries(cover.at)) {
+      if (/^(cover|shadow|sheet|clip$|ad|lyrics|text|line|pill|h$|topShade|shade|melt|captionButton)/.test(name)) continue;
+      expect([name, clip.at[name]]).toEqual([name, value + (/Y$/.test(name) ? lower : 0)]);
+    }
+    expect(clip.pill).toEqual(cover.pill);
+    // The video on top, from edge to edge, the lyrics right under it, in the middle as in the cover's column, and the ad in the video's place.
+    expect([clip.at.coverX, clip.at.coverY, clip.at.coverW, clip.at.coverH, clip.at.coverR]).toEqual([0, 0, 600, 338, 0]);
+    expect([clip.at.lyricsX, clip.at.lyricsY, clip.at.lyricsW, clip.at.lyricsH, clip.at.textPx, clip.at.centre]).toEqual([0, 338, 600, 243, 32, 1]);
+    expect([clip.at.topShade, clip.at.footShade, clip.at.melt, clip.at.caption, clip.at.captionButton]).toEqual([1, 0, 1, 0, 1]);
+    expect(clip.ad).toEqual({ x: 0, y: 0, width: 600, height: 338 });
+    expect(clip.room).toEqual({ x: 0, y: 338, width: 600, height: 231 });
+    expect(clip.player).toMatchObject({ mode: "column", strip: { x: 0, y: 581, width: 600, height: 135 }, bands: [] });
+  });
+
+  test("with the lyrics on it the clip is the window, and each piece is where the cover's column has it", () => {
+    const [cover, clip] = [placesOf({ ...FORMS.column, width: 800, height: 450 }), placesOf(FORMS.immersive)];
+    for (const [name, value] of Object.entries(cover.at)) {
+      if (/^(cover|shadow|sheet|clip$|ad|text|artist$|times$|topShade|footShade|shade|caption)/.test(name)) continue;
+      expect([name, clip.at[name]]).toEqual([name, value]);
+    }
+    expect([clip.at.coverX, clip.at.coverY, clip.at.coverW, clip.at.coverH]).toEqual([0, 0, 800, 450]);
+    expect([clip.at.topShade, clip.at.footShade, clip.at.melt, clip.at.caption, clip.at.captionButton]).toEqual([1, 1, 0, 1, 1]);
+    // Two lines at the foot of the video, over the title: 28 px and, 14 px over it, 17 px.
+    expect([clip.at.textX, clip.at.textW, clip.at.textPx, clip.lyrics]).toEqual([60, 680, 28, null]);
+    expect(clip.caption!.base + 4 + 17 * 1.25 + 14).toBeCloseTo(450 - 135, 9);
+    // The queue and the search are over the clip where the cover's column has them.
+    expect(placesOf({ ...FORMS.immersive, panel: true }).room).toEqual(cover.room);
+  });
+
+  test("in an ad nothing is over the video, with the lyrics on it and under it, and it stays where it was", () => {
+    for (const [surface, width, height, plain, panel] of [
+      ["immersive", 800, 647, FORMS.immersive, false],
+      ["immersive", 800, 467, FORMS.immersive, true],
+      ["clipColumn", 600, 764, FORMS.clipColumn, false],
+      ["clipColumn", 600, 764, FORMS.clipColumn, true],
+    ] as const) {
+      const { at, ad, room, pill } = placesOf(inAd(asked(surface, width, height), panel));
+      const [was] = [placesOf(plain).at];
+      expect([at.up, at.topShade, at.footShade, at.melt, at.caption]).toEqual([48, 0, 0, 0, 0]);
+      if (!(surface === "immersive" && panel)) expect([at.coverX, at.coverY - at.up, at.coverW, at.coverH]).toEqual([was.coverX, 0, was.coverW, was.coverH]);
+      const foot = ad!.y + ad!.height;
+      expect(ad!.y).toBeGreaterThanOrEqual(48);
+      for (const top of [at.titleY, at.progressY, at.transportY - 18]) expect(top).toBeGreaterThanOrEqual(foot);
+      expect(ad!.x + ad!.width <= room.x || foot <= room.y || !panel).toBe(true);
+      expect(at.transportY - VOLUME_PILL.height / 2).toBeGreaterThan(foot);
+      expect(pill.width).toBeGreaterThan(0);
+    }
+    // Until the window has made room everything is where it was: what is over whom is the page's (`layers.ts`).
+    expect(placesOf({ ...FORMS.immersive, ad: true }).at).toEqual(placesOf(FORMS.immersive).at);
+  });
+
+  test("a clip of another shape is whole in the middle of the window", () => {
+    const { at } = placesOf({ ...FORMS.immersive, ratio: 4 / 3 });
+    expect([at.coverX, at.coverY, at.coverW, at.coverH]).toEqual([100, 0, 600, 450]);
+  });
+
   test("a wide window with no room for its cover is a column", () => {
     expect(placesOf(asked("wide", 900, 300)).shown).toBe("column");
     // So low, the type gives way until a line on two rows fits under the pill's band; from there up it is the widest one.
@@ -98,7 +199,8 @@ describe("where the pieces are", () => {
   test("an ad is whole in every tall form, in the clip's place, the cover's or the lyrics', and the bar only says it", () => {
     for (const panel of [false, true]) {
       for (const [name, form] of Object.entries(FORMS)) {
-        const { ad, at, room } = placesOf({ ...form, ad: true, panel });
+        const { ad, at, room } = placesOf(inAd(name === "immersive" ? { ...form, height: panel ? 467 : 647 } : form, panel));
+        if (name === "home") continue; // Home has its own (`adBox`)
         if (name === "bar") {
           expect([ad, at.h]).toEqual([null, DOCK_DEFAULT_HEIGHT]);
           continue;
@@ -140,8 +242,8 @@ describe("where the pieces are", () => {
   test("an ad is there at every height above the bar's, over a list too", () => {
     for (const panel of [false, true]) {
       for (let height = 221; height <= 700; height += 1) {
-        for (const form of [asked("column", 320, height), asked("column", 600, height), asked("wide", 900, height), asked("youtube", 960, height)]) {
-          const { ad, at } = placesOf({ ...form, ad: true, panel });
+        for (const form of [asked("column", 320, height), asked("column", 600, height), asked("clipColumn", 600, height), asked("clipColumn", 320, height), asked("immersive", 800, height), asked("immersive", 320, height), asked("wide", 900, height), asked("youtube", 960, height)]) {
+          const { ad, at } = placesOf(inAd(form, panel));
           expect(ad!.height).toBeGreaterThanOrEqual(35);
           expect(ad!.y + ad!.height).toBeLessThanOrEqual(at.titleY);
         }
@@ -183,13 +285,15 @@ describe("the queue and the volume, at the ends of the transport's row", () => {
   const SIZES = {
     column: [320, 348, 400, 480, 639].flatMap((width) => [300, 360, 700].map((height) => [width, height])),
     wide: Array.from({ length: 60 }, (_, i) => 640 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 340 + 60 * i])),
-    youtube: Array.from({ length: 60 }, (_, i) => 480 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 423 + 50 * i])),
+    clipColumn: [320, 400, 480, 519, 520, 600, 639].flatMap((width) => Array.from({ length: 14 }, (_, i) => [width, 300 + 50 * i])),
+    immersive: [320, 500, 640, 800, 1200, 1900].flatMap((width) => [230, 360, 450, 647, 1000].map((height) => [width, height])),
+    youtube: Array.from({ length: 60 }, (_, i) => 640 + 20 * i).flatMap((width) => Array.from({ length: 12 }, (_, i) => [width, 423 + 50 * i])),
     bar: [320, 360, 420, 600, 712, 1200].flatMap((width) => [54, 70, 90].map((height) => [width, height])),
   };
   test("an ad is under no pill, with the clip's place or none", () => {
     for (const [surface, sizes] of Object.entries(SIZES) as [PlayingSurface, number[][]][]) {
       for (const [width, height] of sizes) {
-        const placed = placesOf({ ...asked(surface, width, height), ad: true });
+        const placed = placesOf(inAd(asked(surface, width, height)));
         if (!placed.ad) continue;
         const pill = pillOf(placed);
         const clear = pill.top >= placed.ad.y + placed.ad.height || pill.left >= placed.ad.x + placed.ad.width;
@@ -206,15 +310,17 @@ describe("the queue and the volume, at the ends of the transport's row", () => {
           expect([surface, width < 356]).toEqual(["bar", true]);
           continue;
         }
-        const pieces = [...(placed.at.queue ? [queue] : []), transport, speaker].sort((a, b) => a[0] - b[0]);
+        const caption = [placed.at.captionX + placed.at.queueSize / 12, placed.at.captionX + (placed.at.queueSize * 11) / 12];
+        const pieces = [...(placed.at.queue ? [queue] : []), ...(placed.at.captionButton ? [caption] : []), transport, speaker].sort((a, b) => a[0] - b[0]);
         const pill = pillOf(placed);
         const clear = {
           apart: pieces.every((piece, i) => i === 0 || piece[0] - pieces[i - 1][1] >= 10 - 1e-9),
           inside: pieces[0][0] >= 0 && pieces.at(-1)![1] <= width && pill.right <= width && pill.bottom <= height,
-          title: placed.shown === "column" || placed.at.titleY + 20 < pill.top || placed.at.titleX + placed.at.titleW <= pieces[0][0],
+          title: placed.shown === "column" || surface === "clipColumn" || surface === "immersive" || placed.at.titleY + 20 < pill.top || placed.at.titleX + placed.at.titleW <= pieces[0][0],
           pause: pill.right <= pause[0] || pill.left - pause[1] >= 14 - 1e-9 || (placed.pill.covers === "play" && placed.at.progressW < 236 && pill.left > transport[0] + placed.at.skip),
           wideEnough: placed.pill.width >= 104 - 1e-9,
-          video: placed.player === null || pill.top >= placed.player.video.y + placed.player.video.height || pill.left >= placed.player.video.x + placed.player.video.width,
+          // With the lyrics on the clip all of it is over the video, but in an ad.
+          video: surface === "immersive" || placed.player === null || pill.top >= placed.player.video.y + placed.player.video.height || pill.left >= placed.player.video.x + placed.player.video.width,
           // The text it goes over shows enough to be read, or leaves.
           text: placed.pill.covers === "queue" || placed.shown === "bar" ? placed.pill.text === pill.left - placed.at.titleX < 48 && pill.left >= placed.at.titleX - 1e-9 : !placed.pill.text,
           // What it goes over leaves; what stays is not touched.
@@ -252,6 +358,9 @@ describe("like and dislike", () => {
   test("as in the approved drawing, in every form", () => {
     // Where the text ends, and the middle of the two: measured in the drawing (2026-12-29).
     close([...inks(rated("column", 600, 600)).slice(3), rated("column", 600, 600).at.titleW], [580, 485, 491.5]);
+    // The clip in one column has them where the cover's has: at the end of the title's row, over the clip or under it.
+    close([...inks(rated("immersive", 800, 450)).slice(3), rated("immersive", 800, 450).at.titleW], [780, 335, 691.5]);
+    close([...inks(rated("clipColumn", 600, 716)).slice(3), rated("clipColumn", 600, 716).at.titleW], [580, 601, 491.5]);
     close([...inks(rated("wide", 820, 560)).slice(3), rated("wide", 820, 560).at.titleW], [348, 406, 231.5]);
     close([...inks(rated("youtube", 960, 530)).slice(3), rated("youtube", 960, 530).at.titleW], [598, 412, 513.5]);
     close([...inks(rated("youtube", 799, 423)).slice(3), rated("youtube", 799, 423).at.titleW], [251.1, 353, 169.8]);
@@ -259,7 +368,9 @@ describe("like and dislike", () => {
   });
 
   test("with none, the text goes where it always did, and nothing else moves", () => {
-    for (const form of Object.values(FORMS)) {
+    // Home's bar has none.
+    expect(placesOf({ ...FORMS.home, rate: true }).at).toEqual(placesOf(FORMS.home).at);
+    for (const form of Object.values(FORMS).filter(({ surface }) => surface !== "home")) {
       const [has, none] = [placesOf({ ...form, rate: true }).at, placesOf(form).at];
       expect([has.rate, none.rate]).toEqual([1, 0]);
       expect(has.titleW).toBeLessThan(none.titleW);

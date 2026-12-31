@@ -2238,6 +2238,7 @@ dependencies = [
  "block2",
  "directories",
  "dispatch2",
+ "gdkx11",
  "gtk",
  "libc",
  "linea-core",
@@ -2266,6 +2267,7 @@ dependencies = [
  "webview2-com",
  "windows-core",
  "windows-sys 0.61.2",
+ "x11",
 ]
 
 [[package]]
@@ -2280,6 +2282,8 @@ dependencies = [
  "lindera-segmenter",
  "pinyin",
  "reqwest 0.12.28",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2305,6 +2309,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

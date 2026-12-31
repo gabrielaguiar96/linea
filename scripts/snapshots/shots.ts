@@ -37,6 +37,12 @@ export type Shot = {
   first?: FirstLine;
   /** The volume's pill, open, as under the pointer. */
   volume?: "open";
+  /** The clip in one column, with the lyrics on it or under it; without it, two columns. */
+  form?: "immersive" | "clipColumn";
+  /** An ad is on, and the window has room for it: the fixture's picture stands for it. */
+  ad?: true;
+  /** The clip's own shape, where it is not 16:9. */
+  ratio?: number;
   /** Like and dislike are there: what the account thinks of the song, or that it is on its way out, or under an ad. */
   rating?: "none" | "liked" | "disliked" | "leaving" | "ad";
 };
@@ -107,6 +113,16 @@ const UNTITLED_ROW: DomFact[] = [
 ];
 /** Every button the app's top bar has while a song with a clip plays. */
 const ALL_BUTTONS: DomFact[] = [{ selector: "[data-optic=top-bar] button", count: 9 }];
+/** What the shots of the clip in one column share. */
+const UNDER = { form: "clipColumn", group: "clip-column", check: true, optics: BAR_AND_BLOCK } as const satisfies Partial<Shot>;
+const ON_IT = { form: "immersive", group: "immersive", check: true, optics: BAR_AND_BLOCK } as const satisfies Partial<Shot>;
+/** The two lines on the clip, and no list under them; or neither, with a panel, an ad or nothing to sing. */
+const CAPTIONS: DomFact[] = [
+  { selector: "[data-caption=current]", count: 1 },
+  { selector: "[data-caption=next]", count: 1 },
+  { selector: "[data-lyrics-scroller]", count: 0 },
+];
+const NO_CAPTIONS: DomFact[] = [{ selector: "[data-caption], [data-lyrics-scroller]", count: 0 }];
 const VOLUME_AT: (Omit<Shot, "tones" | "group" | "check" | "volume">)[] = [
   { fixture: "playing-volume", width: 348, height: 360, name: "volume-column", optics: BAR_AND_BLOCK },
   { fixture: "playing-volume", width: 320, height: 420, name: "volume-column-320", optics: BAR_AND_BLOCK },
@@ -118,8 +134,11 @@ const VOLUME_AT: (Omit<Shot, "tones" | "group" | "check" | "volume">)[] = [
   { fixture: "dock", width: 360, height: 70, name: "volume-bar-360", optics: NONE },
   { fixture: "youtube-beside-lyrics", width: 960, height: 530, name: "volume-clip", optics: BAR },
   { fixture: "youtube-beside-lyrics", width: 799, height: 423, name: "volume-clip-row", optics: BAR },
-  { fixture: "youtube-below-lyrics", width: 520, height: 700, name: "volume-clip-below", optics: BAR },
-  { fixture: "youtube-below-lyrics", width: 480, height: 536, name: "volume-clip-below-480", optics: BAR },
+  { fixture: "youtube-below-lyrics", width: 700, height: 650, name: "volume-clip-below", optics: BAR },
+  { fixture: "youtube-below-lyrics", width: 640, height: 616, name: "volume-clip-below-640", optics: BAR },
+  { fixture: "youtube-below-lyrics", width: 600, height: 716, name: "volume-clip-column", form: "clipColumn", optics: BAR_AND_BLOCK },
+  { fixture: "youtube-below-lyrics", width: 480, height: 648, name: "volume-clip-column-480", form: "clipColumn", optics: BAR_AND_BLOCK },
+  { fixture: "youtube-below-lyrics", width: 800, height: 450, name: "volume-immersive", form: "immersive", optics: BAR_AND_BLOCK },
   { fixture: "nolyrics", width: 320, height: 488, name: "volume-nolyrics", optics: BAR_AND_BLOCK },
   { fixture: "home-song", width: 820, height: 560, name: "volume-home", optics: BAR },
   { fixture: "home-song", width: 360, height: 560, name: "volume-home-360", optics: BAR },
@@ -157,6 +176,17 @@ const RATES: Shot[] = [
     // In one column the ad has the lyrics' place, whose checks then find none.
     { ...shot, group: "rating", tones: ["dark"], check: shot.name !== "rate-column", name: `${shot.name}-ad`, rating: "ad", dom: [{ selector: "[data-rate]:disabled", count: 2 }] },
   ]),
+  // The clip in one column: over it, where the cover's column has them, and under it; in an ad, in the room the window has for them.
+  ...(["immersive", "clipColumn"] as const).flatMap((form): Shot[] => {
+    const [width, height, tall] = form === "immersive" ? [800, 450, 647] : [600, 716, 764];
+    const shot = { fixture: "youtube-below-lyrics", width, form, group: "rating", check: true, optics: BAR_AND_BLOCK } as const;
+    return [
+      { ...shot, height, tones: BOTH, name: `rate-${form}-liked`, rating: "liked", dom: pressed(true, false) },
+      { ...shot, height, tones: ["dark"], name: `rate-${form}-leaving`, rating: "leaving", dom: pressed(false, true) },
+      { ...shot, height, tones: ["dark"], name: `rate-${form}-volume`, rating: "liked", volume: "open", dom: [{ selector: ".rates[inert]", count: 0 }] },
+      { ...shot, height: tall, tones: ["dark"], ad: true, name: `rate-${form}-ad`, rating: "ad", dom: [{ selector: "[data-rate]:disabled", count: 2 }] },
+    ];
+  }),
   { fixture: "playing-rated", width: 320, height: 420, group: "rating", tones: ["dark"], check: true, name: "rate-column-320", rating: "liked", optics: BAR_AND_BLOCK, dom: pressed(true, false) },
   { fixture: "playing-wide-rated", width: 700, height: 390, group: "rating", tones: ["dark"], check: true, name: "rate-wide-small", rating: "liked", optics: BAR, dom: pressed(true, false) },
   { fixture: "nolyrics-clip-choice", width: 320, height: 488, group: "rating", tones: BOTH, check: true, name: "rate-nolyrics", rating: "liked", optics: BAR_AND_BLOCK, dom: pressed(true, false) },
@@ -282,7 +312,7 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-above-three", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 3 },
   { fixture: "youtube-above-two", width: 810, height: 423, group: "youtube", tones: BOTH, check: true, name: "youtube-above-two-810", optics: BAR, above: 2 },
   { fixture: "youtube-above-three", width: 810, height: 423, group: "youtube", tones: BOTH, check: true, name: "youtube-above-three-810", optics: BAR, above: 3 },
-  { fixture: "youtube-below-lyrics", width: 520, height: 700, group: "youtube", tones: VIDEO, check: true, optics: BAR },
+  { fixture: "youtube-below-lyrics", width: 700, height: 650, group: "youtube", tones: VIDEO, check: true, optics: BAR },
   // The widest window below the video, at its least height: the video 16 px from each side, the type
   // from the panel's height (`BELOW_TYPE`): the line before and the next show with the current one.
   { fixture: "youtube-below-lyrics", width: 759, height: 683, group: "youtube", tones: BOTH, check: true, name: "youtube-below-lyrics-759", optics: BAR, above: 1 },
@@ -295,17 +325,41 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-consent", width: 960, height: 480, group: "youtube", tones: ["dark"], check: true, optics: BAR },
   { fixture: "youtube-failed", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-blocked", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-min", width: 480, height: 536, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 1 },
+  { fixture: "youtube-min", width: 640, height: 616, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 1 },
   // A current line on four rows fills the area: whole to its foot, never melting there.
-  { fixture: "youtube-min-tall", width: 480, height: 536, group: "youtube", tones: ["dark"], check: true, optics: BAR, dom: [{ selector: ".yt__panel [data-lyrics-scroller]", count: 1, attrs: { "data-fade-bottom": "0" } }] },
+  { fixture: "youtube-min-tall", width: 640, height: 616, group: "youtube", tones: ["dark"], check: true, optics: BAR, dom: [{ selector: ".yt__panel [data-lyrics-scroller]", count: 1, attrs: { "data-fade-bottom": "0" } }] },
   { fixture: "youtube-lyrics-resolving", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   // No lyrics: the sentence and what comes next, beside the video and below it, and the sentence alone.
   { fixture: "youtube-nolyrics", width: 960, height: 480, group: "youtube", tones: VIDEO, check: true, optics: BAR, dom: UP_NEXT_IN_PLACE },
-  { fixture: "youtube-nolyrics", width: 520, height: 700, group: "youtube", tones: BOTH, check: true, name: "youtube-nolyrics-below", optics: BAR, dom: UP_NEXT_IN_PLACE },
+  { fixture: "youtube-nolyrics", width: 700, height: 650, group: "youtube", tones: BOTH, check: true, name: "youtube-nolyrics-below", optics: BAR, dom: UP_NEXT_IN_PLACE },
   { fixture: "youtube-nolyrics-alone", width: 960, height: 480, group: "youtube", tones: ["dark"], check: true, optics: BAR, dom: [{ selector: "[data-queue-index]", count: 0 }] },
   { fixture: "youtube-lyrics-stalled", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-lyrics-retrying", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-long", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  // The clip in one column with the lyrics under it (approved on 2026-12-29), at its first size, at the narrowest and widest
+  // ones, and with what may take the lyrics' place or be said of the song.
+  { ...UNDER, fixture: "youtube-below-lyrics", width: 600, height: 716, tones: ALL_VIDEO, name: "clip-column-lyrics", above: 1 },
+  { ...UNDER, fixture: "youtube-below-lyrics", width: 480, height: 648, tones: BOTH, name: "clip-column-lyrics-480", above: 1 },
+  { ...UNDER, fixture: "youtube-below-lyrics", width: 639, height: 737, tones: BOTH, name: "clip-column-lyrics-639", above: 1 },
+  { ...UNDER, fixture: "youtube-below-lyrics", width: 600, height: 900, tones: ["dark"], name: "clip-column-lyrics-900" },
+  { ...UNDER, fixture: "youtube-below-lyrics", width: 480, height: 624, tones: ["dark"], name: "clip-column-lyrics-624" },
+  { ...UNDER, fixture: "youtube-min-tall", width: 600, height: 716, tones: ["dark"], name: "clip-column-five-rows" },
+  { ...UNDER, fixture: "youtube-below-lyrics", width: 600, height: 764, tones: BOTH, name: "clip-column-ad", ad: true },
+  ...([["lyrics-syncing", VIDEO], ["loading", BOTH], ["failed", BOTH], ["blocked", BOTH], ["lyrics-resolving", BOTH], ["nolyrics", BOTH], ["nolyrics-alone", ["dark"]], ["lyrics-stalled", BOTH], ["long", BOTH], ["below-queue", BOTH], ["below-search", BOTH]] as [string, Shot["tones"]][]).map(
+    ([state, tones]): Shot => ({ ...UNDER, fixture: `youtube-${state}`, width: 600, height: 716, tones, name: `clip-column-${state.replace("below-", "")}` }),
+  ),
+  // And with the lyrics on it, the same: at its first size, its least and a big one; a line on two rows, word by word and
+  // the dots; what the pill says there; a clip of another shape; and the room for an ad, with the queue beside it too.
+  { ...ON_IT, fixture: "youtube-below-lyrics", width: 800, height: 450, tones: ALL_VIDEO, name: "immersive-lyrics", dom: CAPTIONS },
+  { ...ON_IT, fixture: "youtube-below-lyrics", width: 640, height: 360, tones: BOTH, name: "immersive-lyrics-640", dom: CAPTIONS },
+  { ...ON_IT, fixture: "youtube-below-lyrics", width: 1280, height: 720, tones: BOTH, name: "immersive-lyrics-1280", dom: CAPTIONS },
+  { ...ON_IT, fixture: "youtube-below-lyrics", width: 800, height: 450, tones: BOTH, name: "immersive-4x3", ratio: 4 / 3, dom: CAPTIONS },
+  { ...ON_IT, fixture: "youtube-below-lyrics", width: 800, height: 450, tones: BOTH, name: "immersive-9x16", ratio: 9 / 16, dom: CAPTIONS },
+  { ...ON_IT, fixture: "youtube-below-lyrics", width: 800, height: 647, tones: BOTH, name: "immersive-ad", ad: true, dom: NO_CAPTIONS },
+  { ...ON_IT, fixture: "youtube-below-queue", width: 800, height: 467, tones: BOTH, name: "immersive-ad-queue", ad: true, dom: NO_CAPTIONS },
+  ...([["min-tall", BOTH, CAPTIONS], ["words", BOTH, CAPTIONS], ["instrumental", BOTH, undefined], ["beside-deep", BOTH, CAPTIONS], ["lyrics-syncing", VIDEO, NO_CAPTIONS], ["beside-deep-pill", BOTH, CAPTIONS], ["loading", BOTH, undefined], ["failed", BOTH, NO_CAPTIONS], ["blocked", BOTH, undefined], ["lyrics-resolving", BOTH, NO_CAPTIONS], ["nolyrics", BOTH, NO_CAPTIONS], ["lyrics-unsynced", BOTH, NO_CAPTIONS], ["lyrics-stalled", BOTH, NO_CAPTIONS], ["lyrics-retrying", ["dark"], NO_CAPTIONS], ["long", BOTH, undefined], ["below-queue", BOTH, NO_CAPTIONS], ["below-search", BOTH, NO_CAPTIONS]] as [string, Shot["tones"], DomFact[] | undefined][]).map(
+    ([state, tones, dom]): Shot => ({ ...ON_IT, fixture: `youtube-${state}`, width: 800, height: 450, tones, name: `immersive-${state.replace("below-", "")}`, dom }),
+  ),
   // The queue and the search (screens 9 and 10), in the YouTube mode at the mode's sizes and over the
   // column and side by side: loose rows, measured, the gate of Task 8. The lists scroll and fade at their
   // ends: what the scroll hides, or the fade leaves clear, is not measured (`measuredPart`).
@@ -318,9 +372,9 @@ export const SHOTS: Shot[] = [
   // The default window (960 x 480) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
   // panel's top, over the thumbnail's white area.
   { fixture: "youtube-beside-queue", width: 960, height: 480, group: "lists", tones: VIDEO, check: true, name: "youtube-beside-queue-960", optics: BAR },
-  { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: VIDEO, check: true, optics: BAR, dom: CURRENT_ROW },
-  { fixture: "youtube-below-search", width: 480, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-below-search-min", optics: BAR },
+  { fixture: "youtube-below-search", width: 700, height: 650, group: "lists", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-below-queue", width: 700, height: 650, group: "lists", tones: VIDEO, check: true, optics: BAR, dom: CURRENT_ROW },
+  { fixture: "youtube-below-search", width: 640, height: 616, group: "lists", tones: BOTH, check: true, name: "youtube-below-search-min", optics: BAR },
   { fixture: "youtube-search-searching", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-search-nothing", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-search-offline", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },

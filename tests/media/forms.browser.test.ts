@@ -15,9 +15,10 @@ const ROOT = join(import.meta.dir, "../..");
 /** Pictures of every flight, for a person to look at. */
 const SHOTS = process.env.LINEA_FORMS_SHOTS;
 const FRAME_MS = 1000 / 60;
-setDefaultTimeout(120_000);
+// Every frame of some twenty ways, with the lines' blur drawn by the processor.
+setDefaultTimeout(400_000);
 
-const FORMS = { column: [600, 600], wide: [960, 600], youtube: [960, 530], bar: [600, 80] } as const;
+const FORMS = { column: [600, 600], wide: [960, 600], clipColumn: [600, 716], immersive: [800, 450], youtube: [960, 530], bar: [600, 80] } as const;
 type Form = keyof typeof FORMS;
 
 /** The page's clock is the test's: `__step(ms)` is one frame, for the code's frames and for the CSS's transitions. */
@@ -40,6 +41,8 @@ const CLOCK = `(() => {
       if (animation.__at >= animation.effect.getComputedTiming().endTime) animation.finish(); else animation.currentTime = animation.__at;
     }
     await window.__painted();
+    // One that began as this frame was laid out (a ResizeObserver) ran by the browser's own clock since.
+    for (const animation of document.getAnimations()) if (animation.__at === undefined) { animation.pause(); animation.currentTime = animation.__at = 0; }
     return window.__read();
   };
   const seen = (el) => { let all = 1; for (let e = el; e instanceof Element; e = e.parentElement) all *= Number(getComputedStyle(e).opacity); return getComputedStyle(el).visibility === "hidden" ? 0 : all; };
@@ -68,10 +71,11 @@ const CLOCK = `(() => {
       dots: [...line.querySelectorAll(".instr")].map((e) => box(e.getBoundingClientRect())),
       aux: [...line.querySelectorAll("[data-aux]")].map((e) => ({ seen: seen(e), cut: e.querySelectorAll(".row").length, rows: rows(e) })),
     }));
+    const caption = [...document.querySelectorAll(".caption > .line, .caption > .after > .next")].map((e) => ({ next: e.matches(".next"), seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
     const bar = [...document.querySelectorAll(".bar-line")].map((e) => ({ seen: seen(e), rows: rows(e), dots: [...e.querySelectorAll(".instr")].map((d) => box(d.getBoundingClientRect())) }));
     const hands = [...document.querySelectorAll("[data-rate]")].map((e) => ({ name: e.dataset.rate, seen: seen(e), box: box(e.querySelector("g").getBoundingClientRect()) }));
     const words = [...document.querySelectorAll(".text")].map((e) => ({ seen: seen(e), box: box(e.getBoundingClientRect()) }));
-    return { hands, words, moving: document.querySelector("[data-form-moving]") !== null, size: [playing.width, playing.height], lines, bar };
+    return { hands, words, moving: document.querySelector("[data-form-moving]") !== null, size: [playing.width, playing.height], lines, bar, caption };
   };
 })()`;
 
@@ -95,6 +99,8 @@ interface Frame {
   hands: { name: string; seen: number; box: Rect }[];
   words: { seen: number; box: Rect }[];
   bar: { seen: number; rows: Row[]; dots: Rect[] }[];
+  /** The two lines on the clip. */
+  caption: { next: boolean; seen: number; rows: Row[]; dots: Rect[] }[];
 }
 
 describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", () => {
@@ -154,6 +160,24 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
     ["column", "bar", { after: 12, then: "wide" }],
     ["wide", "column", { after: 12, then: "wide" }],
     ["wide", "column"],
+    // The clip in one column: from its cover and back, from two columns and back, and from the bar.
+    ["column", "clipColumn"],
+    ["clipColumn", "youtube"],
+    ["youtube", "clipColumn"],
+    ["clipColumn", "bar"],
+    ["bar", "clipColumn"],
+    ["clipColumn", "column", { after: 12, then: "clipColumn" }],
+    ["clipColumn", "column"],
+    // And with the lyrics on it, two lines of their own: the same, and from one to the other.
+    ["column", "immersive"],
+    ["immersive", "clipColumn"],
+    ["clipColumn", "immersive"],
+    ["immersive", "youtube"],
+    ["youtube", "immersive"],
+    ["immersive", "bar"],
+    ["bar", "immersive"],
+    ["immersive", "column", { after: 12, then: "immersive" }],
+    ["immersive", "column"],
   ];
 
   test.concurrent.each(["playing-words", "playing-instrumental", "playing-aux"])("%s", async (fixture) => {
@@ -161,8 +185,10 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
     const wrong: string[] = [];
     try {
       for (const [from, to, turn] of WAYS) {
+        const began = Date.now();
         const frames = await fly(from, to, turn);
-        wrong.push(...faults(frames, turn !== undefined).map((fault) => `${from} ${to}${turn ? ` ${turn.then}` : ""}: ${fault}`));
+        console.log(`MEASURE ${fixture} ${from} to ${to}${turn ? `, then ${turn.then}` : ""}: ${frames.length} frames in ${Date.now() - began} ms`);
+        wrong.push(...faults(frames, turn !== undefined, [from, to, turn?.then].includes("bar")).map((fault) => `${from} ${to}${turn ? ` ${turn.then}` : ""}: ${fault}`));
       }
     } finally {
       await close();
@@ -173,8 +199,8 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
 
 /** Some of it in the window. */
 const inside = ({ size }: Frame, [x, y, width, height]: Rect | Row) => x + width > 0 && y + height > 0 && x < size[0] && y < size[1];
-/** What a person would see wrong in a flight. */
-function faults(frames: Frame[], turned: boolean): string[] {
+/** What a person would see wrong in a flight: `turned` midway, or `withBar` at an end of it. */
+function faults(frames: Frame[], turned: boolean, withBar: boolean): string[] {
   const wrong = new Map<string, string>();
   const say = (what: string, detail: string) => wrong.has(what) || wrong.set(what, `${what}: ${detail}`);
   const middle = ([x, y, width, height]: Rect | Row) => [x + width / 2, y + height / 2] as const;
@@ -189,13 +215,17 @@ function faults(frames: Frame[], turned: boolean): string[] {
     }
     for (const hand of frame.hands) put(hand.name, hand.box, hand.seen);
     frame.bar.forEach((line, k) => [...line.rows, ...line.dots].forEach((box) => put(line.dots.length > 0 ? "bar dots" : `bar ${frame.bar.length - k}`, box, line.seen)));
+    for (const line of frame.caption) [...line.rows, ...line.dots].forEach((box, n) => put(`caption ${line.next ? "next" : "current"} row ${n}`, box, line.seen));
     return all;
   };
   const before = frames.map(places);
   // How far each one goes: the spring gathers speed by it, under two hundredths of it more in each frame than in the last.
-  // Turned back, by more than it covered.
+  // Turned back, by more than it covered. The two lines on the clip are gone long before they get there: all of their way counts.
   const gathers = (name: string) => {
-    const at = before.flatMap((here) => (here.get(name)?.seen ?? 0) > 0.05 ? [here.get(name)!.at] : []);
+    const at = before.flatMap((frame) => {
+      const here = frame.get(name);
+      return here && (name.startsWith("caption") || here.seen > 0.05) ? [here.at] : [];
+    });
     const wide = (axis: 0 | 1) => Math.max(...at.map((one) => one[axis])) - Math.min(...at.map((one) => one[axis]));
     return 1.5 + (turned ? 0.06 : 0.03) * Math.hypot(wide(0), wide(1));
   };
@@ -219,8 +249,10 @@ function faults(frames: Frame[], turned: boolean): string[] {
         if (jump > gathers(name)) say(`${name} jumps`, `frame ${n}: ${jump.toFixed(1)}, ${JSON.stringify([two.at, one.at, here.get(name)!.at])}`);
       }
     }
-    // Like and dislike are there all the way, and no text is under them.
-    if (frame.hands.length !== 2 || frame.hands.some((hand) => hand.seen < 0.99)) say("like and dislike go", `frame ${n}: ${JSON.stringify(frame.hands)}`);
+    // Like and dislike are there all the way, but to the bar and from it, where the transport would go over them
+    // (`crossing.ts`): there, whole at both ends. And no text is under them.
+    const whole = !withBar || n === 0 || n === frames.length - 1;
+    if (whole && (frame.hands.length !== 2 || frame.hands.some((hand) => hand.seen < 0.99))) say("like and dislike go", `frame ${n}: ${JSON.stringify(frame.hands)}`);
     for (const { name, box: [x, y, width, height] } of frame.hands)
       for (const word of [...frame.words, ...frame.bar.flatMap((line) => line.rows.map((row) => ({ seen: line.seen, box: row })))])
         if (word.seen > 0.05 && word.box[0] < x + width && word.box[0] + word.box[2] > x && word.box[1] < y + height && word.box[1] + word.box[3] > y) say(`${name} is over a text`, `frame ${n}: ${JSON.stringify([[x, y, width, height], word])}`);

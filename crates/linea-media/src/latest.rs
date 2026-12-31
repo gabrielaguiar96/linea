@@ -1,6 +1,5 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use linea_core::playback::NowPlaying;
 
@@ -212,6 +211,13 @@ impl Latest {
         takes
     }
 
+    /// The last read failed, or a track is held through a blank: another read settles it.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn unsettled(&self) -> bool {
+        let state = self.lock();
+        state.failing || state.blank_since.is_some()
+    }
+
     /// The system said what plays, or that nothing does, at least once.
     pub fn answered(&self) -> bool {
         self.lock().answered
@@ -237,37 +243,4 @@ impl Latest {
 
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
-/// Stops its poller thread when dropped.
-pub struct PollerHandle {
-    stop: Arc<AtomicBool>,
-}
-
-impl Drop for PollerHandle {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-    }
-}
-
-/// Run `read` every `interval` on a thread named `linea-media-<name>`, feeding `latest`.
-pub fn spawn_poller(
-    name: &'static str,
-    interval: Duration,
-    latest: Latest,
-    mut read: impl FnMut() -> Result<Vec<NowPlaying>, String> + Send + 'static,
-) -> PollerHandle {
-    let stop = Arc::new(AtomicBool::new(false));
-    let stopped = stop.clone();
-    let spawned = std::thread::Builder::new().name(format!("linea-media-{name}")).spawn(move || {
-        while !stopped.load(Ordering::SeqCst) {
-            let sessions = read();
-            latest.update(sessions, now_ms());
-            std::thread::sleep(interval);
-        }
-    });
-    if let Err(error) = spawned {
-        tracing::warn!(%error, source = name, "cannot start the media reader");
-    }
-    PollerHandle { stop }
 }

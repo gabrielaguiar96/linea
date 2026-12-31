@@ -152,6 +152,8 @@ pub trait NowPlayingSource: Send + Sync {
     fn set_volume(&self, _percent: u8) -> bool {
         false
     }
+    /// Whether the window is on the screen: what only it shows, and the system does not tell of by itself, is read only then.
+    fn watched(&self, _seen: bool) {}
     /// Ask the player to act at `now_ms`. `false` when nothing is playing or the player can't.
     fn act(&self, _action: PlaybackAction, _now_ms: u64) -> bool {
         false

@@ -1,5 +1,7 @@
-//! Reading what a server sends without trusting how much of it there is.
+//! Every HTTP client of the app starts here ([`client_builder`]), and what a server sends is read without trusting how much of it
+//! there is.
 use std::net::ToSocketAddrs;
+use std::sync::{Arc, OnceLock};
 
 use serde::de::DeserializeOwned;
 
@@ -25,8 +27,39 @@ impl From<reqwest::Error> for ReadError {
     }
 }
 
-/// What the first question to `base_url` would wait for: its client made (180 ms on a Mac, which reads the system's certificates;
-/// 2026-12-29) and its address, which the system then knows for some minutes (NetEase's took 1.7 s). Nothing is asked of the server.
+/// The one way to a client (`clippy.toml` refuses reqwest's own): they all share one TLS configuration, since each of
+/// reqwest's own reads the system's certificates again. The first client made waits for that read, so none is made while the
+/// app opens, but by [`get_ready`].
+#[allow(clippy::disallowed_methods)] // the owner
+pub fn client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().use_preconfigured_tls(tls().clone())
+}
+
+/// What reqwest makes for itself, with the certificates read once: 80 to 115 ms each time on a Mac, one read at a time
+/// (2026-12-30). With none that can be read, every `https` question fails as with no network.
+#[allow(deprecated)] // ring, the one that reqwest 0.12 has
+fn tls() -> &'static rustls::ClientConfig {
+    static TLS: OnceLock<rustls::ClientConfig> = OnceLock::new();
+    TLS.get_or_init(|| {
+        let mut roots = rustls::RootCertStore::empty();
+        let read = rustls_native_certs::load_native_certs();
+        let (kept, _) = roots.add_parsable_certificates(read.certs);
+        if !read.errors.is_empty() || kept == 0 {
+            tracing::warn!(kept, errors = ?read.errors, "not all of the system's certificates were read");
+        }
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("ring has the default versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        // The one version of HTTP that reqwest is built with here.
+        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tls
+    })
+}
+
+/// What the first question to `base_url` would wait for: its client made, the certificates read with the first one, and
+/// its address, which the system then knows for some minutes (NetEase's took 1.7 s). Nothing is asked of the server.
 pub(crate) async fn get_ready(base_url: &str, client: fn() -> &'static reqwest::Client) {
     let url = reqwest::Url::parse(base_url).ok();
     let address = move || Some((url.as_ref()?.host_str()?, url.as_ref()?.port_or_known_default()?).to_socket_addrs().ok()?.count());
@@ -71,7 +104,7 @@ mod tests {
                 }
             }
         });
-        reqwest::Client::builder().no_proxy().build().unwrap().get(url).send().await.unwrap()
+        client_builder().no_proxy().build().unwrap().get(url).send().await.unwrap()
     }
 
     #[tokio::test]
@@ -89,5 +122,11 @@ mod tests {
         let error = read_json::<serde_json::Value>(cut).await.unwrap_err();
         assert!(matches!(error, ReadError::Http(_)), "{error:?}");
         assert!(!format!("{error} {error:?}").contains("secret"), "{error:?}");
+    }
+
+    /// reqwest takes a configuration of its own rustls alone, and only says so as the client is made.
+    #[test]
+    fn reqwest_takes_the_shared_configuration() {
+        client_builder().build().unwrap();
     }
 }

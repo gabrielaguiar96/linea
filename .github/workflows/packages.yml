@@ -226,11 +226,11 @@ jobs:
           shared-key: release-linux
           save-if: false
       - uses: oven-sh/setup-bun@v2
-      # The AppImage takes every GStreamer plugin this machine has: these, and no other.
+      # Where the GStreamer plugins of the AppImage come from: scripts/release/gstreamer-plugins.txt says which.
       - run: >-
           bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
           patchelf file desktop-file-utils xdg-utils
-          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-alsa gstreamer1.0-libav nasm
         timeout-minutes: 15
       - run: bun install --frozen-lockfile
       - name: The .deb and the AppImage
@@ -239,6 +239,7 @@ jobs:
           PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           config="$(sh scripts/release/stage-linux.sh "$RUNNER_TEMP/stage")"
+          export GSTREAMER_PLUGINS_DIR="$RUNNER_TEMP/stage/gstreamer-1.0"
           bash scripts/release/signed.sh "${{ inputs.release }}" "$RUNNER_TEMP/updater" bunx tauri build --bundles deb,appimage --config "$config"
       - name: What the packages must be
         run: sh scripts/release/verify-linux.sh target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage
@@ -271,10 +272,13 @@ jobs:
       - run: >-
           bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
           patchelf file desktop-file-utils xdg-utils
-          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-alsa gstreamer1.0-libav nasm
         timeout-minutes: 15
       - run: bun install --frozen-lockfile
-      - run: bunx tauri build --debug --features control --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - run: |
+          config="$(sh scripts/release/stage-linux.sh "$RUNNER_TEMP/stage")"
+          export GSTREAMER_PLUGINS_DIR="$RUNNER_TEMP/stage/gstreamer-1.0"
+          bunx tauri build --debug --features control --bundles appimage --config "$config" --config '{"bundle":{"createUpdaterArtifacts":false}}'
       # (tar keeps what may run as such, which the artifact's zip does not.)
       - run: tar -czf control.tgz target/debug/bundle/appimage/*.AppImage target/debug/linea
       - uses: actions/upload-artifact@v6

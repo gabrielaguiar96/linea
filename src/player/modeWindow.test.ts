@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FIRST_SETTINGS, sizeOf } from "../lib/forms";
+import { FIRST_SETTINGS, fitClip, sizeOf } from "../lib/forms";
 import { playerSizeToKeep } from "../lib/surface";
 import { type Size, fitPlayer, near } from "./fit";
 import { besideHeight, playerMinSize } from "./layout";
@@ -78,7 +78,7 @@ describe("each window with each thing that can be read of it", () => {
   for (const [window, { at, asks }] of Object.entries(TABLE)) {
     test(window, () => {
       const seen = Object.entries(READINGS).map(([reading, of]) => {
-        const asked = looked(window as "free" | "bar" | "mode", of(at));
+        const asked = looked(window === "mode" ? fitPlayer : (window as "free" | "bar"), of(at));
         return [reading, asked === null ? "nothing" : typeof asked === "string" ? asked : asked.fit ? `fit ${said(asked.fit)}, remember` : "remember"];
       });
       expect(Object.fromEntries(seen)).toEqual(asks);
@@ -129,7 +129,7 @@ function linea({ at = COLUMN, locked = false, remembered = null as [number, numb
       resize(to);
     },
     look() {
-      const asked = looked(back !== null ? "mode" : rig.settings.dockLocked ? "bar" : "free", now());
+      const asked = looked(back !== null ? fitPlayer : rig.settings.dockLocked ? "bar" : "free", now());
       if (asked === "unlock") rig.settings.dockLocked = false;
       else if (asked !== null && asked !== "again") {
         rig.settings.lastPlayerSize = playerSizeToKeep(asked.fit ? resize(asked.fit) : size, playerMinSize(follows));
@@ -139,6 +139,17 @@ function linea({ at = COLUMN, locked = false, remembered = null as [number, numb
   };
   return rig;
 }
+
+test("a_drag_of_the_clip_from_one_form_to_the_other_is_fitted_in_the_one_it_ends_in", () => {
+  const dragged = (from: Size, to: Size, lyricsOnVideo = false, twoColumns = false) =>
+    looked((from, to, room) => fitClip(from, to, room, { ...FIRST_SETTINGS, lyricsOnVideo, twoColumns }, null), read(to, { drag: { from, over: true } }));
+  expect(dragged(OPEN, size(560, 530), false, true)).toEqual({ fit: size(560, 693) });
+  expect(dragged(size(600, 716), size(1000, 716))).toEqual({ fit: size(1000, besideHeight(1000)) });
+  expect(dragged(size(600, 716), size(400, 716))).toEqual({ fit: size(480, 716) });
+  expect(dragged(size(600, 716), size(600, 800))).toEqual({ fit: null });
+  expect(dragged(size(800, 450), size(1000, 450), true)).toEqual({ fit: size(1000, 563) });
+  expect(dragged(OPEN, size(560, 530), true, true)).toEqual({ fit: size(640, 360) });
+});
 
 describe("one step after another", () => {
   test("a_drag_is_fitted_once_after_the_release_and_that_size_is_remembered", () => {

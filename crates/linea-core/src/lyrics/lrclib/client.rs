@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::super::LyricsTrackRequest;
-use crate::http::read_json;
+use crate::http::{client_builder, read_json};
 use super::types::{LrcLibAttemptDiagnostic, LrcLibError, LrcLibLyricsResponse};
 
 // Shared HTTP client for all LRCLIB lookups. Building a reqwest::Client
@@ -23,7 +23,7 @@ const LRCLIB_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(in crate::lyrics) fn lrclib_client() -> &'static reqwest::Client {
     LRCLIB_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        client_builder()
             .timeout(LRCLIB_REQUEST_TIMEOUT)
             // The searches go on the connections the first questions opened (a new one costs 110 to 170 ms, 2026-12-25). Only
             // within a song: one left from before a sleep or a change of network hangs, and the lyrics' whole budget with it.

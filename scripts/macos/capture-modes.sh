@@ -216,8 +216,8 @@ ctl wait --state not-found --timeout 10000 >/dev/null
 waitSize 320 488
 shoot nolyrics 3
 
-# Linea's own player in its forms, reached by the window's buttons: the song's cover in one column, the clip in two
-# (the search and the queue beside it), and the bar. The runner's screen is 1024 × 768 with the window's left edge at
+# Linea's own player in its forms, reached by the window's buttons: the song's cover and the clip in one column, the clip in
+# two (the search and the queue under it or beside it), and the bar. The runner's screen is 1024 × 768 with the window's left edge at
 # 212 and its top at 46, under the Dock from about 712: no shot is wider than 812 (the clip's own first size would put
 # the right of the panel off the screen) nor taller than 660. 760 × 423 is the narrowest with the clip beside, where the
 # video is at its 480 × 270 minimum. The items carry the fake's pictures (its `i.ytimg.com`-shaped frames).
@@ -255,7 +255,28 @@ waitSurface column
 ctl window --size 380x600 >/dev/null; shoot player-column
 ctl window --size 348x360 >/dev/null; shootVolume player-volume-column
 ctl click "[data-view=video]" >/dev/null
+waitSurface immersive # at the size the app gives it there: 800 x 450, or what the screen holds
+shoot player-video-immersive 3
+shootVolume player-volume-video-immersive
+ctl click "[data-player-tab=queue]" >/dev/null; shoot player-video-immersive-queue
+ctl click "[data-player-tab=search]" >/dev/null
+typeSearch
+shoot player-video-immersive-search
+ctl click "[data-player-tab=search]" >/dev/null
+ctl window --size 640x360 >/dev/null; shoot player-video-immersive-640 1
+ctl click "[data-action=lyricsOnVideo]" >/dev/null
+waitSurface clipColumn # 600 x 716, or what the screen holds
+shoot player-video-column 3
+shootVolume player-volume-video-column
+ctl click "[data-player-tab=queue]" >/dev/null; shoot player-video-column-queue
+ctl click "[data-player-tab=search]" >/dev/null
+typeSearch
+shoot player-video-column-search
+ctl click "[data-player-tab=search]" >/dev/null
+ctl window --size 480x648 >/dev/null; shoot player-video-column-480 1
+ctl click "[data-action=twoColumns]" >/dev/null
 waitSurface youtube
+playFirst
 ctl window --size 760x423 >/dev/null; shoot player-video-760 3
 ctl window --size 810x423 >/dev/null; shoot player-video
 shootVolume player-volume-video

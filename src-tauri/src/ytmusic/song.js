@@ -102,6 +102,7 @@ const look = (was, event, see, now) => {
     Object.assign(song, { title: title ?? song.title, author: author ?? song.author, durationS: see.durationS || song.durationS, rate });
   }
   if (see.about === song.id) song.clip = see.clip;
+  if (see.id === song.id && !see.ad) song.picture = see.picture ?? song.picture;
 
   const broken = !see.ad && (see.code !== null || song.raised) && isIdle(see.state);
   if (broken && see.code !== REFUSED && see.status !== null && see.status !== "OK") {
@@ -147,7 +148,7 @@ const due = (song, at) => (song.wrong && at - song.askedAt >= patience(song) && 
 /** Linea's own commands, on the song as the player has it. All that loads or plays is here, and nowhere else. */
 const COMMANDS = {
   load: (_, { id, play, atS, loadId }, now) =>
-    askFor({ id, loadId, play, atS, ends: 0, failures: 0, tries: 0, title: null, author: null, durationS: null, clip: null, rate: 1 }, now),
+    askFor({ id, loadId, play, atS, ends: 0, failures: 0, tries: 0, title: null, author: null, durationS: null, clip: null, picture: null, rate: 1 }, now),
   again: (song, { loadId }, now) => (song.loadId === loadId && due(song, now.at) ? askFor({ ...song, tries: song.tries + 1 }, now) : [song, []]),
   /** What it had is gone, and nobody's fault (output.rs): the same song from where it was. One on its way comes by itself. */
   renew: (song, _, now) => (song.phase === "on" ? askFor(song, now) : [song, []]),
@@ -164,7 +165,9 @@ const COMMANDS = {
   seek: (song, { atS }, now) => {
     if (song.ad) return [song, []]; // an ad is never skipped
     if (song.phase === "failed") return [{ ...song, atS }, []]; // only a play, or a load, tries it again
-    return song.phase === "on" ? [{ ...song, atS }, [["seek", atS]]] : askFor({ ...song, atS }, now);
+    // The player's own seek plays a song that only waits there: it is put to wait at the new place.
+    const waits = !song.play && isIdle(song.state);
+    return song.phase === "on" && !waits ? [{ ...song, atS }, [["seek", atS]]] : askFor({ ...song, atS }, now);
   },
   stop: () => [null, [["stop"]]],
 };
@@ -172,7 +175,7 @@ const COMMANDS = {
 /**
  * `event` is a command (`{ load: {…} }`, `{ play: {} }`…), the player's own word (`{ state }`, `{ error: true }`) or a
  * reading (`{}`). `see` is what the player shows: `{ id, state, timeS, durationS, rate, title, author, code, status,
- * about, clip, frames, cut, ad: null | { playing, ready, timeS }, opening }`. `cut`: its media ended in an error of its own.
+ * about, clip, picture, frames, cut, ad: null | { playing, ready, timeS }, opening }`. `cut`: its media ended in an error of its own.
  */
 const step = (was, event, see, at) => {
   const has = (see.ad ? see.about : see.id) || was.has;
@@ -186,10 +189,10 @@ const step = (was, event, see, at) => {
 
 const tell = (song, at) => {
   if (!song) return { song: null, again: null, gaveUp: null };
-  const { loadId, id, state, atS, durationS, rate, ends, failures, status, title, author, clip, frame } = song;
+  const { loadId, id, state, atS, durationS, rate, ends, failures, status, title, author, clip, picture, frame } = song;
   const why = due(song, at);
   return {
-    song: { loadId, videoId: id, state, ad: song.ad !== null, timeS: atS, durationS, rate, ends, failures, status, title, author, clip, frame },
+    song: { loadId, videoId: id, state, ad: song.ad !== null, timeS: atS, durationS, rate, ends, failures, status, title, author, clip, picture, frame },
     again: song.tries < TRIES ? why : null,
     gaveUp: song.tries >= TRIES ? why : null,
   };

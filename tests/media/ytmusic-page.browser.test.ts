@@ -52,7 +52,7 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
     before = (await browser.evaluate<string[]>(DRAWN))!;
     expect(before).toContain("chrome");
     await loads("lineaplay01", 1);
-    await linea("only(true, 10, true)");
+    await linea("only(true, [10, 10, 10, 10], true)");
     await until("a frame", (s) => s.song?.frame === true);
     expect(await browser.evaluate<string[]>(DRAWN)).toEqual(["html5-video-container", "video"]);
     // Down to the corners, whatever the ancestor's transform.
@@ -161,7 +161,7 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
   }, 20_000);
 
   test("off_the_page_is_back_as_it_was", async () => {
-    await linea("only(false, 0)");
+    await linea("only(false, [0, 0, 0, 0])");
     // Its player too: a popover that is not open would not be drawn at all.
     expect(before).toEqual(expect.arrayContaining(["html5-video-player", "video"]));
     const shelf = "ytmusic-carousel-shelf-renderer"; // more of them than before

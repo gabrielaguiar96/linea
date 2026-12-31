@@ -103,14 +103,6 @@ export function instrumentalRowWidth(size: number, gap: number): number {
   return 3 * size + 2 * gap;
 }
 
-/**
- * `InstrumentalDotsView.smoothing` (0.5s). Ponte LINEAR entre os tiques do
- * relógio: a posição não chega a 60 Hz (o Swift publica a ≤10 Hz; na web o
- * piso é um intervalo de 500ms quando a janela está oculta, porque rAF não
- * roda ali). Sem a ponte a varredura anda aos degraus.
- */
-export const INSTRUMENTAL_SMOOTHING_MS = 500;
-
 type DisplayLinesOptions = {
   synced: boolean;
   approximateTiming: boolean;

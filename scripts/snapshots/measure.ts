@@ -37,7 +37,8 @@ export const ROW_TEXTS = `Array.from(document.querySelectorAll(".row__title, .ro
  * overflow is not `visible`, each with `scrollsX` / `scrollsY` when that axis's overflow is `auto` or
  * `scroll`: what they cut is not drawn (`measuredPart`). `rows` are the element's rows of text, whole (not cut
  * to any scroller): its text rects, each trimmed to its line box, merged where they share a row (`hardCuts`). An element whose computed
- * `visibility` is not `visible` is not drawn, and is left out.
+ * `visibility` is not `visible` is not drawn, and is left out. `stained` (`data-stained`): what is behind it has the letters'
+ * own shape, as the dark around the lines on the clip.
  */
 export const MARKED_BOXES = `(() => {
   const textRows = ${textRows};
@@ -139,6 +140,7 @@ export const MARKED_BOXES = `(() => {
       })),
       inList: !!el.closest("[data-list], [data-home]"),
       clips: clipsOf(el),
+      stained: el.hasAttribute("data-stained"),
     });
   });
   return out;
@@ -267,30 +269,55 @@ export const OPTIC_GROUPS = `Array.from(document.querySelectorAll("[data-optic]"
   return { name: el.getAttribute("data-optic"), x: r.x, y: r.y, width: r.width, height: r.height };
 })`;
 
+/** How far from a stroke its background still counts, in CSS pixels. */
+const NEXT_TO_INK = 1;
+
 /**
  * Runs in a second target (`about:blank`) of the same Chrome: decodes the PNG into a canvas and, for each
- * box (CSS pixels, scaled by `dpr`), returns the lightest and the darkest pixel inside it.
+ * box (CSS pixels, scaled by `dpr`), returns the lightest and the darkest pixel inside it. Of a `stained` one, only of the
+ * pixels behind its strokes and up to `NEXT_TO_INK` px from them, which `inkedBase64`, the same shot with the ink, tells: what is
+ * between two words, or over a short letter, is not what a letter is read against.
  */
 export function WORST_PIXELS(
   pngBase64: string,
-  boxes: { x: number; y: number; width: number; height: number }[],
+  inkedBase64: string,
+  boxes: { x: number; y: number; width: number; height: number; stained?: boolean }[],
   dpr: number,
 ): string {
   return `(async () => {
-  const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64,${pngBase64}")).blob());
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(bitmap, 0, 0);
+  const drawn = async (png) => {
+    const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + png)).blob());
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0);
+    return { bitmap, ctx };
+  };
+  const { bitmap, ctx } = await drawn("${pngBase64}");
+  const boxes = ${JSON.stringify(boxes)};
+  const inked = boxes.some((box) => box.stained) ? (await drawn("${inkedBase64}")).ctx : null;
+  const reach = Math.round(${NEXT_TO_INK} * ${dpr});
   const lin = Array.from({ length: 256 }, (_, v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
-  return ${JSON.stringify(boxes)}.map((box) => {
+  return boxes.map((box) => {
     const x0 = Math.max(0, Math.floor(box.x * ${dpr}));
     const y0 = Math.max(0, Math.floor(box.y * ${dpr}));
     const x1 = Math.min(bitmap.width, Math.ceil((box.x + box.width) * ${dpr}));
     const y1 = Math.min(bitmap.height, Math.ceil((box.y + box.height) * ${dpr}));
     if (x1 <= x0 || y1 <= y0) return null;
     const { data } = ctx.getImageData(x0, y0, x1 - x0, y1 - y0);
+    let near = null;
+    if (box.stained) {
+      const ink = inked.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      const [wide, high] = [x1 - x0, y1 - y0];
+      near = new Uint8Array(wide * high);
+      for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) {
+        const i = (y * wide + x) * 4;
+        if (Math.abs(ink[i] - data[i]) + Math.abs(ink[i + 1] - data[i + 1]) + Math.abs(ink[i + 2] - data[i + 2]) < 96) continue;
+        for (let v = Math.max(0, y - reach); v <= Math.min(high - 1, y + reach); v++) near.fill(1, v * wide + Math.max(0, x - reach), v * wide + Math.min(wide - 1, x + reach) + 1);
+      }
+      if (!near.includes(1)) return null;
+    }
     let light = null, dark = null, lightL = -1, darkL = 2;
     for (let i = 0; i < data.length; i += 4) {
+      if (near !== null && near[i / 4] === 0) continue;
       const l = 0.2126 * lin[data[i]] + 0.7152 * lin[data[i + 1]] + 0.0722 * lin[data[i + 2]];
       if (l > lightL) { lightL = l; light = { r: data[i], g: data[i + 1], b: data[i + 2] }; }
       if (l < darkL) { darkL = l; dark = { r: data[i], g: data[i + 1], b: data[i + 2] }; }

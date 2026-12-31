@@ -42,6 +42,12 @@ export function positionFraction(positionMs: number, durationMs: number): number
   return clamp01(positionMs / durationMs);
 }
 
+/** The share `fraction` of something `pixels` wide, to the nearest whole pixel; as it is while the width is not known. */
+export function wholePixels(fraction: number, pixels: number): number {
+  const whole = Math.round(pixels);
+  return whole > 0 ? Math.round(fraction * whole) / whole : fraction;
+}
+
 /**
  * O alvo do seek em ms. `Int((frac * dur).rounded())` — arredonda, não trunca
  * (`linea_control_drag`, slot 0).

@@ -5,6 +5,7 @@
 // of a cover's cells.
 
 import { artworkDataUrl } from "./artwork";
+import type { CoverPicture } from "./blurred";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
 import { waitUntilReadable } from "./coverTint";
 import {
@@ -34,11 +35,13 @@ export function crop16x9(width: number, height: number): { x: number; y: number;
   return { x: (width - cropW) / 2, y: (height - cropH) / 2, width: cropW, height: cropH };
 }
 
+type Rect = { x: number; y: number; width: number; height: number };
+
 /**
- * The cells of `source` (a rectangle of the image, in its own pixels) on a `cols` × `rows` grid, 0..1,
- * row by row. `null` when any canvas step fails. The image must be readable (`waitUntilReadable`).
+ * `source` (a rectangle of the image, in its own pixels) on a `cols` × `rows` grid, RGBA, row by row.
+ * `null` when any canvas step fails. The image must be readable (`waitUntilReadable`).
  */
-function readGrid(image: HTMLImageElement, source: { x: number; y: number; width: number; height: number }, cols: number, rows: number): RGB[] | null {
+function readPixels(image: HTMLImageElement, source: Rect, cols: number, rows: number): Uint8ClampedArray | null {
   try {
     const grid = document.createElement("canvas");
     grid.width = cols;
@@ -47,13 +50,19 @@ function readGrid(image: HTMLImageElement, source: { x: number; y: number; width
     if (context === null) return null;
     context.imageSmoothingQuality = "high";
     context.drawImage(image, source.x, source.y, source.width, source.height, 0, 0, cols, rows);
-    const { data } = context.getImageData(0, 0, cols, rows);
-    const cells: RGB[] = [];
-    for (let i = 0; i < data.length; i += 4) cells.push({ r: data[i] / 255, g: data[i + 1] / 255, b: data[i + 2] / 255 });
-    return cells;
+    return context.getImageData(0, 0, cols, rows).data;
   } catch {
     return null;
   }
+}
+
+/** The same cells (`readPixels`) as colours, 0..1. */
+function readGrid(image: HTMLImageElement, source: Rect, cols: number, rows: number): RGB[] | null {
+  const data = readPixels(image, source, cols, rows);
+  if (data === null) return null;
+  const cells: RGB[] = [];
+  for (let i = 0; i < data.length; i += 4) cells.push({ r: data[i] / 255, g: data[i + 1] / 255, b: data[i + 2] / 255 });
+  return cells;
 }
 
 /**
@@ -255,7 +264,7 @@ export function veilFor(cells: RGB[], sigma = 0, look: BackdropLook = BACKDROP, 
  *  (a cover's `src` is its whole `data:` URL), and a read that failed is forgotten, so the next ask tries
  *  again, as `artworkDataUrl` does. */
 const reads = new Map<string, Promise<unknown>>();
-const KEPT_READS = 8;
+const KEPT_READS = 12;
 
 function remembered<T>(key: string, read: () => Promise<T | null>): Promise<T | null> {
   let pending = reads.get(key) as Promise<T | null> | undefined;
@@ -273,8 +282,16 @@ function remembered<T>(key: string, read: () => Promise<T | null>): Promise<T | 
   return pending;
 }
 
+/** The covers being loaded: the reads of one cover asked for together are of one image. */
+const loading = new Map<string, Promise<HTMLImageElement | null>>();
+function loadReadable(src: string): Promise<HTMLImageElement | null> {
+  let pending = loading.get(src);
+  if (pending === undefined) loading.set(src, (pending = loadAnew(src).finally(() => loading.delete(src))));
+  return pending;
+}
+
 /** The cover at `src`, loaded as the covers are loaded and readable by a canvas; `null` when it cannot be. */
-async function loadReadable(src: string): Promise<HTMLImageElement | null> {
+async function loadAnew(src: string): Promise<HTMLImageElement | null> {
   const dataUrl = await artworkDataUrl(src);
   if (dataUrl === null) return null;
   const image = new Image();
@@ -299,6 +316,23 @@ export function coverCells(src: string, aspect: "square" | "16:9", cols: number 
     const image = await loadReadable(src);
     const cells = image && readCells(image, aspect, cols);
     return image && cells ? { key: src, value: { cells, picture: { width: image.naturalWidth, height: image.naturalHeight } } } : null;
+  });
+}
+
+/** The cells along the longer side of a cover read to be blurred (`blurredCover`): under the blur of a window 2000 px wide
+ *  each is a third of its radius. */
+const PICTURE_CELLS = 96;
+
+/** The whole cover at `src` on a grid of its own shape, to be blurred (`blurredCover`); `null` when it cannot be read. */
+export function coverPicture(src: string): Promise<CoverPicture | null> {
+  return remembered(`picture|${src}`, async () => {
+    const image = await loadReadable(src);
+    if (image === null || image.naturalWidth < 1 || image.naturalHeight < 1) return null;
+    const { naturalWidth: width, naturalHeight: height } = image;
+    const cells = (side: number) => Math.max(1, Math.round((PICTURE_CELLS * side) / Math.max(width, height)));
+    const [cols, rows] = [cells(width), cells(height)];
+    const data = readPixels(image, { x: 0, y: 0, width, height }, cols, rows);
+    return data && { cols, rows, data, width, height };
   });
 }
 

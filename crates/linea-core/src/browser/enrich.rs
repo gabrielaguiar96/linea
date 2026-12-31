@@ -87,7 +87,8 @@ const JUMP_MS: u64 = 1_000;
 
 /// The system may tell of a change before the tab does. An ad, or the next video, would then be a track of nobody's, and the
 /// lyrics would go and come back; a seek would be undone by the tab's last word, and done again. So until the tab's next
-/// word, a track with other names stays as it was, and one with the same names goes by the system's clock.
+/// word, a track with other names stays as it was, and one with the same names goes by the system's clock. But one that stops
+/// and is elsewhere at once is an ad that comes, told with the video's names still: the song waits where it was.
 #[derive(Default)]
 pub(super) struct Ahead {
     /// The last track a tab said more of, and the system's own names for it.
@@ -133,7 +134,12 @@ impl Ahead {
         if tab.ad {
             return self.agree(now);
         }
-        let on_its_clock = before.now_playing.map(|track| NowPlaying { playing: np.playing, position_ms: np.position_ms, position_at_ms: np.position_at_ms, ..track });
+        let on_its_clock = before.now_playing.map(|track| {
+            let was_at = track.position_now(since);
+            let is_the_ads = track.playing && !np.playing && np.position_ms.abs_diff(was_at) > JUMP_MS;
+            let (position_ms, position_at_ms) = if is_the_ads { (was_at, since) } else { (np.position_ms, np.position_at_ms) };
+            NowPlaying { playing: np.playing, position_ms, position_at_ms, ..track }
+        });
         Enriched { now_playing: on_its_clock, matched: before.matched }
     }
 

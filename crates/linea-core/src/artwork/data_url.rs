@@ -159,7 +159,7 @@ pub(crate) fn same_origin(url: &str, origin: &str) -> bool {
 fn pictures_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        crate::http::client_builder()
             .timeout(Duration::from_secs(8))
             .user_agent("Linea/0.1.0")
             // No redirects: a hop would land on a host `allowed` never saw.

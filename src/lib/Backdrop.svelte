@@ -1,7 +1,13 @@
+<script module lang="ts">
+  /** The image of each blurred picture, once decoded: while it is kept, an element given its `src` has it in that same turn. */
+  const images = new WeakMap<Blurred, HTMLImageElement>();
+</script>
+
 <script lang="ts">
+  import { type Blurred, type CoverPicture, blurredOnce } from "./blurred";
   import { BACKDROP, BACKDROP_LOOKS, type BackdropLookName, backdropFilter, veilGradient } from "./look";
   import { type Stamp, stamped } from "./stamp";
-  import { type LookCells, blurInCells, lookCells, lookTone, lookVeil } from "./veil";
+  import { type LookCells, blurInCells, coverPicture, lookCells, lookTone, lookVeil } from "./veil";
 
   /**
    * The window's one background, edge to edge: the cover (on YouTube, the video's thumbnail) drawn by its
@@ -21,6 +27,13 @@
    * is read, the flat fallback with the gradient shows instead, never a black slab and never the previous
    * cover. A cover that cannot be read is shown with the darkest veil, which passes on any cover.
    *
+   * The blur is a picture made once for the cover and the window's size (`blurredOnce`), never the page's own filter, which
+   * it would work out again at every change of anything over it (without a graphics card, most of what the window cost). A
+   * canvas shows it in the turn that makes it, and an image of the same pixels takes its place once decoded, some
+   * milliseconds later: Windows, with no graphics card, stretches a canvas anew at each frame of a change of form, and lost
+   * a frame in five for it. The
+   * page's filter draws the sharp look, whose blur is next to nothing, and a cover no canvas can read.
+   *
    * A change of look is direct: on the way between two forms the cover itself is over it (`Playing`), and a border dragged
    * past the limit changes form at once. The root says the look (`data-backdrop-look`) and its veil (`data-backdrop-veil`).
    *
@@ -28,18 +41,23 @@
    * above it (`data-tauri-drag-region` on the window's empty areas) are what drag the window.
    *
    * `cellsRead` (bindable, for the YouTube mode's `data-player-backdrop`): this very `src` was read, on a grid at least; a read that failed is not.
+   * `covered`: the cover itself is over all of this, sharp: what is under it is the blurred look's picture, there already
+   * for the change to it, and never a second sharp one, which nobody sees.
    * `settled` (bindable, for the Home's passage from one cover to the next): this very `src` is shown, read or not.
    */
   let {
     src,
     aspect,
     look = "blurred",
+    covered = false,
     cellsRead = $bindable(false),
     settled = $bindable(false),
-  }: { src: string | null; aspect: "square" | "16:9"; look?: BackdropLookName; cellsRead?: boolean; settled?: boolean } = $props();
+  }: { src: string | null; aspect: "square" | "16:9"; look?: BackdropLookName; covered?: boolean; cellsRead?: boolean; settled?: boolean } = $props();
 
   /** The cells read for a cover; a grid's cells `null` when it could not be read. The look is not read here: a change of look reads nothing. */
-  let read = $state<Stamp<LookCells>>(null);
+  let read = $state.raw<Stamp<LookCells>>(null);
+  /** The same cover, to be blurred; `null` when it could not be read. It comes with the cells, never before nor after. */
+  let picture = $state.raw<CoverPicture | null>(null);
   let width = $state(0);
   let height = $state(0);
   // The read depends on the cover and its aspect only (`Backdrop.test.ts` holds it to that).
@@ -47,8 +65,8 @@
     const cover = src;
     if (cover === null) return;
     let cancelled = false;
-    void lookCells(cover, aspect).then((cells) => {
-      if (!cancelled) read = cells;
+    void Promise.all([lookCells(cover, aspect), coverPicture(cover)]).then(([cells, whole]) => {
+      if (!cancelled) [read, picture] = [cells, whole];
     });
     return () => {
       cancelled = true;
@@ -69,6 +87,24 @@
   const toneCss = $derived(tone && `rgb(${[tone.r, tone.g, tone.b].map((channel) => Math.round(channel * 255)).join(" ")})`);
 
   const drawn = $derived(BACKDROP_LOOKS[look]);
+  const blurred = $derived(ready && (look === "blurred" || covered) && picture !== null && width > 0 && height > 0 ? blurredOnce(picture, width, height, BACKDROP) : null);
+  /** The last one whose image came while it was shown (`images` tells the page nothing by itself). */
+  let decoded = $state.raw<Blurred | null>(null);
+  const image = $derived(blurred && (blurred === decoded || images.has(blurred)) ? images.get(blurred)!.src : null);
+  /** Drawn in the turn that gives it, before the page is; and its image asked for. One that does not come leaves the canvas. */
+  const put = (picture: Blurred) => (canvas: HTMLCanvasElement) => {
+    [canvas.width, canvas.height] = [picture.cols, picture.rows];
+    canvas.getContext("2d", { willReadFrequently: true })?.putImageData(new ImageData(picture.data, picture.cols, picture.rows), 0, 0);
+    const own = new Image();
+    own.src = canvas.toDataURL();
+    own.decode().then(
+      () => {
+        images.set(picture, own);
+        decoded = picture;
+      },
+      () => {},
+    );
+  };
 </script>
 
 <div
@@ -82,7 +118,13 @@
 >
   <div class="backdrop__look">
     {#if ready && src}
-      <img class="backdrop__art" {src} alt="" style:filter={backdropFilter(drawn)} style:transform="scale({drawn.scale})" />
+      {#if image}
+        <img class="backdrop__art" src={image} alt="" decoding="sync" style:transform="scale({BACKDROP.scale})" />
+      {:else if blurred}
+        <canvas class="backdrop__art" style:transform="scale({BACKDROP.scale})" {@attach put(blurred)}></canvas>
+      {:else}
+        <img class="backdrop__art" {src} alt="" style:filter={backdropFilter(drawn)} style:transform="scale({drawn.scale})" />
+      {/if}
       {#if toneCss && drawn.tone > 0}
         <div class="backdrop__layer backdrop__tone" data-backdrop-tone style:background={toneCss} style:opacity={drawn.tone}></div>
       {/if}

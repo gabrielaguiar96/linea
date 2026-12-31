@@ -22,7 +22,7 @@ import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
 import { startYtmusicFake } from "../media/ytmusic-fake";
 import { SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
 import { preferMotion } from "./line-step";
-import { cornerAt, insets, placedOnScreen } from "./screen-place";
+import { clipColumnSize, cornerAt, immersiveSizeOn, insets, placedOnScreen } from "./screen-place";
 
 const chosen = process.env.LINEA_E2E === "1" && process.env.LINEA_E2E_OPENING === "1";
 /** Away from the runner's own app, and one for each app: a port just let go may not be taken again at once. */
@@ -301,7 +301,9 @@ describe.skipIf(!chosen)("the opening", () => {
     // What is in no other Home plays as ever; and by the house, the new one.
     expect((await app.ctl("click", "[data-home] [aria-label*='Kept, two']")).code).toBe(0);
     expect(await until(async () => ((await app.ctl("state")).output as { nowPlaying: { videoId?: string } | null } | null)?.nowPlaying?.videoId === "lineasyncfx")).toBe(true);
-    expect(await until(async () => (await surface(app)) === "column")).toBe(true);
+    // Gone, and not on its way: asked for again before that, it would be the same one. The song has no lyrics: its screen is
+    // a column only while they are looked for.
+    expect(await until(async () => (await surface(app)) !== "home" && ((await app.ctl("eval", "String(document.querySelector('[data-home]') === null)")).output as { value: string }).value === "true")).toBe(true);
     expect((await app.ctl("click", "[data-action=home]")).code).toBe(0);
     expect(await until(async () => (await surface(app)) === "home" && (await titlesOf(app))[0] === "Vídeos em alta")).toBe(true);
     expect(await titlesOf(app)).not.toContain("Kept");
@@ -642,6 +644,30 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await surface(app)).toBe("youtube");
   }, 2 * HANG);
 
+  test("one_column_with_the_clip_opens_at_the_size_it_was_left_with", async () => {
+    const { title, artist, durationMs } = THE_CURE;
+    const item = { videoId: "lineaplay01", title, channel: artist, durationMs, from: "innertube", artists: [artist] };
+    // The size is the screen's to hold, so an app of its own says how big that is.
+    const looked = start();
+    expect(await looked.answers()).toBe(true);
+    const evaluate = async (expression: string) => ((await looked.ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
+    const [first, left] = [await clipColumnSize(evaluate), await clipColumnSize(evaluate, { width: 520, height: 600 })];
+    const [onIt, dragged] = [await immersiveSizeOn(evaluate), await immersiveSizeOn(evaluate, null, { width: 720, height: 405 })];
+    const under = { lyricsOnVideo: false };
+    for (const [name, saved, size, screen] of [
+      ["never dragged", {}, onIt, "immersive"],
+      ["as it was left", { lastImmersiveSize: [dragged.width, dragged.height], lastColumnSize: [420, 640] }, dragged, "immersive"],
+      ["the lyrics under it", under, first, "clipColumn"],
+      ["the lyrics under it, as it was left", { ...under, lastColumnClipSize: [left.width, left.height], lastColumnSize: [420, 640] }, left, "clipColumn"],
+    ] as const) {
+      const app = start({ queue: { items: [item], current: 0, positionMs: 15_000 }, settings: { playerView: "video", ...saved } });
+      expect(await app.answers()).toBe(true);
+      expect((await app.ctl("player", "open")).code).toBe(0);
+      await opensAt(app, `one column with the clip, ${name}`, size);
+      expect(await surface(app)).toBe(screen);
+    }
+  }, 5 * HANG);
+
   test("linea_s_player_opened_the_first_time_is_all_of_the_first_opening", async () => {
     const { title, artist, durationMs } = THE_CURE;
     const item = { videoId: "lineaplay01", title, channel: artist, durationMs, from: "innertube", artists: [artist] };
@@ -673,10 +699,10 @@ describe.skipIf(!chosen)("the opening", () => {
       expect((await app.ctl("hold", "--before")).code).toBe(0);
       expect(await until(async () => ((await app.ctl("hold")).output as { resizeHeld: boolean } | null)?.resizeHeld === true)).toBe(true);
       await change(app);
-      // The page has it, though it draws nothing yet: the app tells it before anyone who listens since.
-      const told = `(() => { const t = window.__TAURI_INTERNALS__; window.__told = 0; t.invoke("plugin:event|listen", { event: "linea://state", target: { kind: "Any" }, handler: t.transformCallback(({ payload }) => { if (payload.nowPlaying) window.__told++; }) }); return "on"; })()`;
+      // The page has it, though it draws nothing yet: the app tells it before anyone who asks since.
+      const told = `(() => { window.__told = false; const look = async () => { const all = await window.__TAURI_INTERNALS__.invoke("state_now"); if (all?.nowPlaying) window.__told = true; else setTimeout(look, 50); }; look(); return "on"; })()`;
       expect((await app.ctl("eval", told)).code).toBe(0);
-      expect(await until(async () => Number(((await app.ctl("eval", "String(window.__told)")).output as { value: string }).value) > 0)).toBe(true);
+      expect(await until(async () => ((await app.ctl("eval", "String(window.__told)")).output as { value: string }).value === "true")).toBe(true);
       expect((await app.ctl("hold", "--end")).code).toBe(0);
       return app;
     };

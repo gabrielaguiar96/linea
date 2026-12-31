@@ -10,10 +10,11 @@
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl volume N               (how loud what plays is from now on, 0 to 100, as the window's control asks for it)
 //   linea-ctl dom
-//   linea-ctl window [--size WxH | --drag WxH | --at X,Y | --hide | --show | --minimize]
+//   linea-ctl window [--size WxH | --drag WxH | --at X,Y | --under X,Y | --hide | --show | --minimize]
 //     (--drag: resized as by the person dragging the border, the border held until the window has the
 //     size and then let go: the YouTube mode fits and remembers it; --size: a size the program gave)
-//     (--at: the window's top left corner there, as the person moving it does)
+//     (--at: the window's top left corner there, as the person moving it does; --under: whose that point of the window is, `linea`
+//     or the YouTube Music `page`, and whose the keyboard is, as the system says)
 //     (--hide: the close button's path; --show: the tray's; --minimize: as the person's minimize, which the app only sees
 //     by watching the window)
 //   linea-ctl hold [--before | --after | --refuse | --end]
@@ -219,10 +220,11 @@ export function buildRequest(argv: string[]): ControlRequest {
       if (f.hide === true || f.show === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: f.hide === true } };
       if (f.minimize === true) return { method: "POST", path: `${PREFIX}window`, body: { minimize: true } };
       if (f.drag !== undefined) return { method: "POST", path: `${PREFIX}window`, body: { drag: windowSize(f, "drag") } };
-      if (f.at !== undefined) {
-        const at = /^(-?\d+),(-?\d+)$/.exec(required(f, "at"));
-        if (!at) throw new Error("--at takes X,Y, like 700,300");
-        return { method: "POST", path: `${PREFIX}window`, body: { at: { x: Number(at[1]), y: Number(at[2]) } } };
+      for (const point of ["at", "under"] as const) {
+        if (f[point] === undefined) continue;
+        const at = /^(-?\d+),(-?\d+)$/.exec(required(f, point));
+        if (!at) throw new Error(`--${point} takes X,Y, like 700,300`);
+        return { method: "POST", path: `${PREFIX}window`, body: { [point]: { x: Number(at[1]), y: Number(at[2]) } } };
       }
       if (f.size === undefined) return { method: "GET", path: `${PREFIX}window` };
       return { method: "POST", path: `${PREFIX}window`, body: windowSize(f, "size") };

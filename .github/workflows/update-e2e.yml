@@ -33,10 +33,13 @@ jobs:
       - run: >-
           bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
           patchelf file desktop-file-utils xdg-utils xvfb dbus-x11
-          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+          gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-alsa gstreamer1.0-libav nasm
         timeout-minutes: 15
       - run: bun install --frozen-lockfile
-      - run: bash scripts/release/build-update-fixture.sh "$RUNNER_TEMP/fixture"
+      - name: The two versions, with the plugins the AppImage carries
+        run: |
+          config="$(sh scripts/release/stage-linux.sh "$RUNNER_TEMP/stage")"
+          GSTREAMER_PLUGINS_DIR="$RUNNER_TEMP/stage/gstreamer-1.0" bash scripts/release/build-update-fixture.sh "$RUNNER_TEMP/fixture" "$config"
       - run: LINEA_HEADLESS_ONLY=1 LINEA_UPDATE_FIXTURE="$RUNNER_TEMP/fixture" sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"
 
   update-e2e-windows:

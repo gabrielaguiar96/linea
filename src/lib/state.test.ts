@@ -5,7 +5,6 @@ import { toControl } from "./surfaceAction";
 
 const wire = (over: Partial<WireState> = {}): WireState => ({
   nowPlaying: { source: "mpris:spotify", title: "the cure", artist: "Olivia Rodrigo" },
-  positionMs: 15_000,
   lyrics: {
     status: "found",
     origin: "lrclib",
@@ -17,38 +16,29 @@ const wire = (over: Partial<WireState> = {}): WireState => ({
       ],
     },
   },
-  activeLine: 1,
   ...over,
 });
 
 describe("applyState", () => {
-  test("found state exposes the lines and the active index", () => {
+  test("found state exposes the lines", () => {
     const view = applyState(initialView, wire());
     expect(view.status).toBe("found");
     expect(view.lines.map((l) => l.text)).toEqual(["all the pretty girls", "my head is full of poison"]);
-    expect(view.activeIndex).toBe(1);
     expect(view.title).toBe("the cure");
   });
 
   test("not-found clears the lines", () => {
     const found = applyState(initialView, wire());
-    const view = applyState(found, wire({ lyrics: { status: "not-found", origin: "not-found", document: null }, activeLine: null }));
+    const view = applyState(found, wire({ lyrics: { status: "not-found", origin: "not-found", document: null } }));
     expect(view.status).toBe("not-found");
     expect(view.lines).toEqual([]);
-    expect(view.activeIndex).toBeNull();
   });
 
   test("retrying clears the lines", () => {
     const found = applyState(initialView, wire());
-    const view = applyState(found, wire({ lyrics: { status: "retrying", origin: "not-found", document: null }, activeLine: null }));
+    const view = applyState(found, wire({ lyrics: { status: "retrying", origin: "not-found", document: null } }));
     expect(view.status).toBe("retrying");
     expect(view.lines).toEqual([]);
-    expect(view.activeIndex).toBeNull();
-  });
-
-  test("an active line out of range marks no line", () => {
-    const view = applyState(initialView, wire({ activeLine: 7 }));
-    expect(view.activeIndex).toBeNull();
   });
 
   test("how the lines read comes with them, keeps its object, and goes with them", () => {
@@ -62,25 +52,22 @@ describe("applyState", () => {
 
   test("the same document keeps the same lines array between ticks", () => {
     const first = applyState(initialView, wire());
-    const second = applyState(first, wire({ activeLine: 0 }));
+    const second = applyState(first, structuredClone(wire()));
     expect(second.lines).toBe(first.lines);
-    expect(second.activeIndex).toBe(0);
   });
 
   test("nothing playing is idle", () => {
-    const view = applyState(initialView, wire({ nowPlaying: null, positionMs: null, lyrics: { status: "idle", origin: null, document: null }, activeLine: null }));
+    const view = applyState(initialView, wire({ nowPlaying: null, lyrics: { status: "idle", origin: null, document: null } }));
     expect(view.status).toBe("idle");
     expect(view.title).toBeNull();
   });
 
-  test("unsynced_lyrics_show_all_lines_without_active", () => {
+  test("unsynced_lyrics_show_all_lines", () => {
     const view = applyState(initialView, wire({
       lyrics: { status: "found", origin: "lrclib", document: { synced: false, lines: [{ id: "l0", text: "one" }, { id: "l1", text: "two" }] } },
-      activeLine: null,
     }));
     expect(view.synced).toBe(false);
     expect(view.lines.map((l) => l.text)).toEqual(["one", "two"]);
-    expect(view.activeIndex).toBeNull();
   });
 
   test("the clock and the track come from the source", () => {
@@ -108,7 +95,6 @@ describe("applyState", () => {
     const words = [{ text: "all", startMs: 10_000, endMs: 10_300 }];
     const view = applyState(initialView, wire({
       lyrics: { status: "found", origin: "lrclib", document: { synced: true, calibrationOffsetMs: -250, lines: [{ id: "l0", text: "all", timestampMs: 10_000, words }] } },
-      activeLine: 0,
     }));
     expect(view.lines[0]).toEqual({ id: "l0", text: "all", timestampMs: 10_000, words });
     expect(view.calibrationOffsetMs).toBe(-250);

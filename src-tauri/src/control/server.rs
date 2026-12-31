@@ -75,6 +75,8 @@ pub enum ControlRequest {
     WindowDrag { width: u32, height: u32 },
     /// Puts the window's top left corner there, in logical pixels, as the person moving it does.
     WindowMove { x: i32, y: i32 },
+    /// Whose a point of the window is, by the system itself, and the keyboard.
+    WindowUnder { x: i32, y: i32 },
     /// Hides the window through `hide_main`, the tray's path, and the close button's where there is a tray.
     WindowHide,
     /// Shows it through `show_main`, the tray's path.
@@ -153,6 +155,7 @@ enum WindowBody {
     Resize { width: u32, height: u32 },
     Drag { drag: DragBody },
     Move { at: MoveBody },
+    Under { under: MoveBody },
     Hide { hide: bool },
     Minimize { minimize: bool },
 }
@@ -261,6 +264,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             WindowBody::Resize { width, height } => Ok(ControlRequest::WindowSet { width, height }),
             WindowBody::Drag { drag } => Ok(ControlRequest::WindowDrag { width: drag.width, height: drag.height }),
             WindowBody::Move { at } => Ok(ControlRequest::WindowMove { x: at.x, y: at.y }),
+            WindowBody::Under { under } => Ok(ControlRequest::WindowUnder { x: under.x, y: under.y }),
             WindowBody::Hide { hide: true } => Ok(ControlRequest::WindowHide),
             WindowBody::Hide { hide: false } => Ok(ControlRequest::WindowShow),
             WindowBody::Minimize { minimize: true } => Ok(ControlRequest::WindowMinimize),
@@ -398,7 +402,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             // Whether it is visible first: a window shown between the two readings is never told at a size it had hidden.
             match app.get_window("main").and_then(|w| Some((w.is_visible().ok()?, w.is_minimized().ok()?, window_size(&w)?))) {
                 Some((visible, minimized, size)) => {
-                    let mut body = serde_json::json!({ "width": size.width.round(), "height": size.height.round(), "visible": visible, "minimized": minimized, "seenSizes": super::seen::list() });
+                    let mut body = serde_json::json!({ "width": size.width.round(), "height": size.height.round(), "visible": visible, "minimized": minimized, "seenSizes": super::seen::list(), "seenFrames": super::seen::frames(), "seenFeet": super::seen::feet() });
                     if let Some(main) = app.get_window("main") {
                         place(&main, &mut body);
                     }
@@ -444,7 +448,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Ok(ControlRequest::PlayerPage(expression)) => {
             let asked = async { tokio::time::timeout(DOM_TIMEOUT, context.engine.as_ref()?.ask(&expression)).await.ok()? };
             match tauri::async_runtime::block_on(asked) {
-                Some(value) => (200, serde_json::json!({ "value": value, "at": crate::ytmusic::page(app).and_then(|page| bounds_of(app, &page)), "kept": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::storage::kept(&page)), "audible": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::process::audible(&page)) }).to_string()),
+                Some(value) => (200, serde_json::json!({ "value": value, "at": crate::ytmusic::page(app).and_then(|page| bounds_of(app, &page)), "movedAtMs": crate::ytmusic::MOVED_AT_MS.load(std::sync::atomic::Ordering::SeqCst), "kept": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::storage::kept(&page)), "audible": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::process::audible(&page)) }).to_string()),
                 None => (504, r#"{"error":"the page did not answer"}"#.into()),
             }
         }
@@ -501,6 +505,10 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             } else {
                 (500, r#"{"error":"the window took no other size (is it at this one already?)"}"#.into())
             }
+        }
+        Ok(ControlRequest::WindowUnder { x, y }) => {
+            let under = crate::ytmusic::order::asked::under(app, (x.into(), y.into()));
+            (200, serde_json::json!({ "under": under, "keyboard": crate::ytmusic::order::asked::keyboard(app) }).to_string())
         }
         Ok(ControlRequest::WindowMove { x, y }) => {
             if app.get_window("main").is_some_and(|w| w.set_position(tauri::LogicalPosition::new(x, y)).is_ok()) {

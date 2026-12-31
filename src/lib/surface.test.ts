@@ -5,12 +5,17 @@ import {
   isWindowSize,
   lyricsPhaseFor,
   playerSizeToKeep,
-  surfaceFor,
+  type SurfaceInput,
+  surfaceFor as surfaceOf,
 } from "./surface";
 import { PLAYER_MIN_SIZE, playerLayout, playerMinSize } from "../player/layout";
+import { type Picture, formOf } from "./forms";
 import { toControl } from "./surfaceAction";
 
-const found = { phase: "found" as const, hasTrack: true, dockLocked: false, clip: false, home: false };
+const found = { phase: "found" as const, hasTrack: true, dockLocked: false, clip: false, mini: false, home: false, lyricsOnVideo: false, twoColumns: false };
+/** The surface of a window of this size, by its form. */
+const surfaceFor = ({ width, height, ...now }: Omit<SurfaceInput, "form"> & { width: number; height: number; twoColumns: boolean }) =>
+  surfaceOf({ ...now, form: formOf({ width, height }, now, now.clip ? "clip" : ("cover" satisfies Picture)) });
 
 describe("surface", () => {
   test("surface_for covers every surface", () => {
@@ -46,20 +51,36 @@ describe("surface", () => {
     expect(surfaceFor({ ...found, width: 640, height: 600 })).toBe("wide");
   });
 
-  test("the_clip_shows_in_two_columns_only", () => {
+  test("the_clip_shows_in_both_tall_forms_and_never_in_the_mini_player", () => {
     const clip = { ...found, clip: true };
     expect(surfaceFor({ ...clip, width: 960, height: 480 })).toBe("youtube");
     expect(surfaceFor({ ...clip, phase: "none", width: 960, height: 480 })).toBe("youtube");
-    expect(surfaceFor({ ...clip, width: 600, height: 600 })).toBe("column");
+    expect(surfaceFor({ ...clip, width: 640, height: 741 })).toBe("youtube");
+    // At any width under it: a drag goes through the narrowest ones.
+    for (const width of [639, 600, 480, 320]) for (const phase of ["found", "none", "resolving"] as const) expect(surfaceFor({ ...clip, phase, width, height: 741 })).toBe("clipColumn");
     expect(surfaceFor({ ...clip, width: 960, height: 70 })).toBe("bar");
     expect(surfaceFor({ ...clip, dockLocked: true, width: 960, height: 480 })).toBe("bar");
-    expect(surfaceFor({ ...clip, phase: "none", width: 320, height: 528 })).toBe("nolyrics");
+    // Until the window has the clip's size, the mini-player's stays, with its own screen.
+    expect(surfaceFor({ ...clip, phase: "none", mini: true, width: 320, height: 528 })).toBe("nolyrics");
+    expect(surfaceFor({ ...clip, mini: true, width: 320, height: 528 })).toBe("column");
     expect(surfaceFor({ ...clip, hasTrack: false, width: 960, height: 480 })).toBe("idle");
+  });
+
+  test("with_the_lyrics_on_it_the_clip_is_one_column_at_any_width_until_two_are_asked_for", () => {
+    const clip = { ...found, clip: true, lyricsOnVideo: true };
+    for (const width of [320, 639, 640, 800, 1920]) for (const phase of ["found", "none", "resolving"] as const) expect(surfaceFor({ ...clip, phase, width, height: 450 })).toBe("immersive");
+    expect(surfaceFor({ ...clip, twoColumns: true, width: 960, height: 530 })).toBe("youtube");
+    // Two columns dragged that narrow are one, as ever.
+    expect(surfaceFor({ ...clip, twoColumns: true, width: 639, height: 530 })).toBe("immersive");
+    expect(surfaceFor({ ...clip, width: 800, height: 70 })).toBe("bar");
+    expect(surfaceFor({ ...clip, clip: false, width: 800, height: 450 })).toBe("wide");
+    expect(surfaceFor({ ...clip, phase: "none", mini: true, width: 320, height: 528 })).toBe("nolyrics");
   });
 
   test("the_mini_player_rule_leaves_the_clip_alone", () => {
     expect(compactFor("youtube", "none", true)).toBeNull();
     expect(compactFor("youtube", "found", true)).toBeNull();
+    for (const phase of ["none", "found"]) for (const surface of ["clipColumn", "immersive"] as const) expect(compactFor(surface, phase, true)).toBeNull();
     expect(compactFor("attached", "none", true)).toBeNull();
     expect(compactFor("column", "none", true)).toBe(true);
     expect(compactFor("column", "found", true)).toBe(false);
