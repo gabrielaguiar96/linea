@@ -74,7 +74,7 @@ pub fn painted(window: &Window) -> tauri::Result<()> {
 
 /// What Linea's page has just said that it painted is on the screen as this ends, some of the screen's frames after the page's own two. Until
 /// then the clip under it was seen gone for one of them on Windows (measured, 3 of 120 ends of an ad), or the desktop in its place (19 of
-/// 240 songs that took the clip's; with the wait, 0 of 180 of each), and on a Mac too, for two (1 of 240).
+/// 240 songs that took the clip's; with the wait, 0 of 180 of each), and on a Mac too, for two (1 of 400).
 pub fn on_the_screen() {
     #[cfg(windows)]
     for _ in 0..FRAMES {

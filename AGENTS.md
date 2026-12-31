@@ -247,8 +247,8 @@ person wrote for the video, only correct their timing.
   show the video 48 px off for a frame, as window managers that put it inside a window of their own still do). As the room
   comes and as it goes, what is under the clip stays where it is on the screen (`src-tauri/src/foot.rs`, one way per system): the
   window and the page's picture of the new size are seen one before the other, and all of it was that much off, with the desktop at the
-  foot. The page says when it is painted (`ad_drawn`); on Windows that is still not on the screen, and whatever goes over or away by
-  the page's word waits for that too (`on_the_screen`). A panel that opens or closes meanwhile takes one step, with the ad never out of sight
+  foot. The page says when it is painted (`ad_drawn`); on Windows and on a Mac that is still not on the screen, and whatever goes
+  over or away by the page's word waits for that too (`on_the_screen`). A panel that opens or closes meanwhile takes one step, with the ad never out of sight
   (`adSteps` in `App.svelte`). Without an ad only the clip in one column has anything over it; in two columns nothing ever is.
 - **With the clip**, every size the app itself gives the window has room for a 480 × 270 video. In two columns (`src/player/layout.ts`) it hugs its content: once
   the border a person drags is released, it takes the height its width gives, or the width its height gives, never under

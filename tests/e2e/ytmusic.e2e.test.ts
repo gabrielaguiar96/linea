@@ -1719,7 +1719,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await lyricsGo("under");
     await clipColumnIs();
     expect(await until(async () => saved("lyricsOnVideo") === false)).toBe(true);
-    expect([await caption(), await until(inPlace)]).toEqual(["", true]);
+    expect([await until(async () => (await caption()) === ""), await until(inPlace)]).toEqual([true, true]);
     expect(Math.abs((await right()) - before)).toBeLessThanOrEqual(1);
     await lyricsGo("on");
     await immersiveIs(null, left);

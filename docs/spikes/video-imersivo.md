@@ -142,14 +142,37 @@ o tempo até o app saber do anúncio (ele lê a página a cada 250 ms, e a cada 
   a dele e depois muda o tamanho da nossa (`frame.c` do openbox, `X11Window::updateServerGeometry` do KWin, `client.c` do xfwm4). Um passo que só move leva o
   desenho junto, e nenhum atributo da janela muda isso. O mutter não faz isso com janela sem moldura, mas em 5 das 20 saídas mostrou por
   um quadro a janela esticada na altura antiga.
-- **O que está embaixo do clipe, no começo do anúncio:** a janela sobe 48 px de uma vez, e a webview do Linea, até ter um desenho do
-  tamanho novo, mostra o último preso ao seu canto de cima, que subiu junto. Com a letra embaixo, o texto subia 48 px e a área de
-  trabalho aparecia nos 48 px do pé, em 40 de 40 idas de cada sistema: de 1 a 3 quadros no Linux e de 1 a 5 no Windows (30/12/2026). No
-  Linux o app desenha a página, e desenha o último 48 px mais baixo até o pé dela vir pintado (`native::lowers`). No Windows quem
-  desenha é o navegador: a parte da tela sob o clipe fica parada numa janela própria, que não recebe clique, até a página dizer que
-  pintou e passarem 2 quadros da tela (`foot.rs`). Assim, em nenhuma de 120 idas no Linux (Xvfb, sem gerenciador) e de 40 no Windows. No
-  macOS não foi medido. **No fim do anúncio resta o avesso disso:** a página desenha a altura antiga numa janela que já desceu, e o texto
-  aparece 48 px mais baixo por um instante, em 119 de 120 saídas no Linux e 39 de 40 no Windows, sem a área de trabalho aparecer.
+- **O que está embaixo do clipe, no começo e no fim do anúncio:** a janela sobe até 48 px de uma vez, e desce no fim, mas ela e o desenho
+  da página do Linea chegam à tela em quadros diferentes. Com a letra embaixo, o texto aparecia fora do lugar por esse tanto, e no começo
+  a área de trabalho aparecia no pé (30 e 31/12/2026). Cada sistema tem a sua causa e a sua saída (`foot.rs`):
+  - Linux: o desenho antigo, preso ao canto de cima da janela, aparece na janela nova, de 1 a 6 quadros. O app desenha a página, e
+    desenha o antigo onde ele estava até o pé dela vir pintado (`native::lowers`).
+  - Windows: o mesmo, mas quem desenha é o navegador. A parte da tela sob o clipe fica parada numa janela própria, que não recebe clique.
+  - macOS: o avesso. O desenho novo aparece na janela antiga, por 1 a 3 quadros. Uma imagem dessa parte, que o próprio WebKit dá em 50 a
+    90 ms, fica por cima numa camada da página, e só se vê o que a janela ocupa antes e depois: sem esse recorte, no fim, uma faixa do
+    fundo aparecia acima do clipe, e os cantos do pé ficavam retos. Congelar a tela (`CGSDisableUpdate`) também resolvia, mas é privado.
+
+  A página avisa que pintou antes de o desenho estar na tela. No Windows, sem esperar mais 2 quadros, o vídeo sumia por um no fim do
+  anúncio (3 de 120), ou a área de trabalho aparecia no lugar do clipe ao trocar de música (19 de 240). No macOS isso foi visto uma vez em
+  400 começos, e o app espera 50 ms: raro assim, não há medida de que a espera o resolve, só de que não voltou.
+
+  Idas com defeito, letra embaixo, antes e depois. "Espaço" é o que há acima da janela; com menos de 48 px, o resto desce:
+
+  | Sistema | Espaço | Começo | Fim |
+  | --- | --- | --- | --- |
+  | Linux (Xvfb, sem gerenciador) | 60 px | 0/40 → 0/40 | 39/40 → 0/40 |
+  | | 20 px | 40/40 → 0/40 | 40/40 → 0/40 |
+  | Windows | 60 px | 0/40 → 0/60 | 34/40 → 0/60 |
+  | | 20 px | 0/40 → 0/60 | 37/40 → 0/60 |
+  | macOS 26 | 60 px | 79/80 → 0/40 | 69/80 → 0/40 |
+  | | 20 px | 76/80 → 0/40 | 55/80 → 0/40 |
+  | macOS 15 | 60 px | 4/40 → 0/40 | 2/40 → 0/40 |
+  | | 20 px | 5/40 → 0/40 | 5/40 → 0/40 |
+
+  "Antes" já tem a correção do começo no Linux e no Windows com 60 px, que era 40 de 40 em cada um. Sem espaço nenhum a janela só cresce
+  para baixo, e nada disso acontece; com a letra sobre o clipe, também não. O que resta, com menos de 48 px e a máquina ocupada: o
+  vídeo e o texto descem juntos, mas um pode se atrasar alguns quadros em relação ao outro (até 30 px no macOS), com o fundo do Linea entre os
+  dois, nunca a área de trabalho. Já era assim antes.
 - `backdrop-filter` não alcança outra webview: sobre o clipe, vidro vira uma cor escura translúcida.
 
 ## Linux com placa de vídeo
