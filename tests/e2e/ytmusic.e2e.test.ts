@@ -25,7 +25,7 @@ import { okWith } from "./ctl-ok";
 import { type Kept, keptApart } from "./kept-apart";
 import { GIVEN, LEFT_BEHIND, NOTE_ANIMATIONS, NOTE_VALUES, screenMemory } from "./kept-in-memory";
 import { preferMotion } from "./line-step";
-import { ROWS_SONG, lineaE2ELyrics } from "./lyrics-fake";
+import { INTERLUDE_SONG, ROWS_SONG, lineaE2ELyrics } from "./lyrics-fake";
 import { partedTest } from "./parts";
 import type { AdRoom } from "../../src/player/immersive";
 import { clipColumnSize, cornerAt, immersiveSizeOn, insets, placedOnScreen, screenRoom } from "./screen-place";
@@ -253,7 +253,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
     if (!innertubeUrl || !ytmusicUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_YTMUSIC_URL must name the local fakes (AGENTS.md)");
     const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one", "Linea player long", "Linea long ad"];
-    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG, LONG_SONG, WRAPPED_SONG, lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long"), [1, 2, 3].map((n) => lineaE2ELyrics(`Linea many lines ${n}`, 960))));
+    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(INTERLUDE_SONG, ROWS_SONG, LONG_SONG, WRAPPED_SONG, lineaE2ELyrics("Linea long song after an ad", 20, "Linea Long"), [1, 2, 3].map((n) => lineaE2ELyrics(`Linea many lines ${n}`, 960))));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
     // Every test of the forms goes with the motion whole, whatever the machine asks for; less of it is a test's own.
@@ -1508,6 +1508,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         expect(during.video).toEqual(before.video);
         expect(before.top - during.top).toBe(48);
       } else if (gapTop === 0) expect(during.top).toBe(before.top);
+      // The room that its foot has not, its top takes too.
+      else expect(before.top - during.top).toBeGreaterThanOrEqual(48);
       // The caption goes in its own time, under the ad.
       expect(await until(async () => (await over()) === "[]") || (await over())).toBe(true);
       expect(await away()).toBeLessThanOrEqual(1);
@@ -1522,8 +1524,47 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await inOneStep(left, small, big);
       expect(await away()).toBeLessThanOrEqual(1);
     }
-    // As the other tests find it.
     await preferMotion(evaluate, "full");
+    // Out of sight midway, as a window that is minimized, there are no frames to go by: it is over all the same, and nothing of the
+    // window's waits for it. Said by the page itself: only Windows has a window to minimize in every run, and closed, the song ends.
+    for (const after of [0, 20, 60]) {
+      await evaluate(`(() => { const frame = window.requestAnimationFrame, tall = innerHeight;
+        const says = () => document.dispatchEvent(new Event("visibilitychange"));
+        window.__hides = "waits";
+        const hides = () => { window.__hides = "hidden"; Object.defineProperty(document, "hidden", { get: () => true, configurable: true }); window.requestAnimationFrame = () => 0; says(); };
+        const grows = () => { if (innerHeight <= tall + 1) return; removeEventListener("resize", grows); ${after === 0 ? "hides()" : `setTimeout(hides, ${after})`}; };
+        addEventListener("resize", grows);
+        window.__shows = () => { delete document.hidden; window.requestAnimationFrame = frame; delete window.__shows; says(); return ""; };
+        return "on"; })()`);
+      await ctlOk("player", "play", "1");
+      expect([after, await until(async () => (await evaluate("window.__hides")) === "hidden")]).toEqual([after, true]);
+      await Bun.sleep(1_500);
+      expect([after, await settled()]).toEqual([after, true]);
+      await evaluate("window.__shows()");
+      await immersiveIs({ panel: false }, chosen);
+      await ctlOk("player", "play", "0");
+      expect(await playerIs("playing", "lineaplong1")).toBe(true);
+      await immersiveIs(null, chosen);
+      expect(await until(inPlace)).toBe(true);
+    }
+    // Made a bar by its border while it is on, and tall again once it is over: where the person left it is where it stays.
+    await ctlOk("player", "play", "1");
+    await immersiveIs({ panel: false }, chosen);
+    await ctlOk("window", "--drag", "720x90");
+    expect(await until(async () => (await surface()) === "bar" && (await settled()))).toBe(true);
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    const top = async () => ((await ctl("window")).output as { y: number }).y;
+    // Until the drag is known to be over, and a moment more.
+    await Bun.sleep(1_000);
+    expect(await surface()).toBe("bar");
+    const bar = await top();
+    await ctlOk("click", "[data-action=expand]");
+    await immersiveIs(null, chosen);
+    expect(await until(inPlace)).toBe(true);
+    await Bun.sleep(1_000);
+    expect(await top()).toBe(bar);
+    // As the other tests find it.
     await ctlOk("window", "--drag", `${first.width}x${first.height}`);
     await immersiveIs(null, first);
     expect(await keeps("lastImmersiveSize", first)).toBe(true);
@@ -2898,6 +2939,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await elsewhere("Linea player long", 120);
     await tallForm();
     await evaluate(NOTE_VALUES);
+    await lapOfForms();
+    await lapOfForms();
+    // And with nobody singing, the dots, which are as small as the bar's on the way there.
+    await ctlOk("fake", "--title", INTERLUDE_SONG.title, "--artist", INTERLUDE_SONG.artist, "--duration", String(INTERLUDE_SONG.durationMs), "--position", "17000");
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true] .instr'))")) === "true")).toBe(true);
     await lapOfForms();
     await lapOfForms();
     const given = JSON.parse(await evaluate(GIVEN)) as [string, number][];

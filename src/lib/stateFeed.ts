@@ -52,12 +52,31 @@ export class StateFeed {
   #latest = 0;
   #state = NOTHING;
   #asking = false;
+  /** The last one, while nobody takes them (`hold`). */
+  #held: WireState | null = null;
+  #holds = false;
 
   constructor(
     /** `null`: nothing was told yet. */
     private readonly whole: () => Promise<StateNews | null>,
     private readonly hears: (state: WireState) => void,
   ) {}
+
+  /** From now on the states wait: `take` gives the last one that came, and with `flow` each goes straight again. */
+  hold(): void {
+    this.#holds = true;
+  }
+
+  take(): void {
+    const last = this.#held;
+    this.#held = null;
+    if (last !== null) this.hears(last);
+  }
+
+  flow(): void {
+    this.#holds = false;
+    this.take();
+  }
 
   /** A message. */
   news(news: StateNews): void {
@@ -88,6 +107,7 @@ export class StateFeed {
   #takes(news: StateNews): void {
     this.#seq = news.seq;
     this.#state = merged(this.#state, news);
-    this.hears(this.#state);
+    if (this.#holds) this.#held = this.#state;
+    else this.hears(this.#state);
   }
 }

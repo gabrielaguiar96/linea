@@ -77,6 +77,7 @@ export class PagePlace {
 
   destroy(): void {
     this.keep(null);
+    clearTimeout(this.#heldFor);
     for (const stop of this.#stops) void stop.then((stops) => stops());
   }
 }

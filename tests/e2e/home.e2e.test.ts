@@ -65,7 +65,10 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   beforeAll(() => {
     const port = (name: string) => Number(new URL(process.env[name]!).port);
     const texts = ["Linea player one", "Linea song one", "Linea song two", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20));
-    lyrics = startLrclibFake(port("LINEA_LRCLIB_URL"), [...texts, lineaE2ELyrics("Linea duet", 20, "Linea Duo")]);
+    const long = lineaE2ELyrics("Linea player long", 120);
+    // Every other line on two rows.
+    long.lrc = long.lrc.replace(/(line \d*[13579])$/gm, "$1 has more words than a row of the clip holds, whatever its size");
+    lyrics = startLrclibFake(port("LINEA_LRCLIB_URL"), [...texts, long, lineaE2ELyrics("Linea duet", 20, "Linea Duo")]);
     fakes.push(lyrics);
     youtube = startYouTubeFake(port("LINEA_INNERTUBE_URL"));
     ytmusic = startYtmusicFake(port("LINEA_YTMUSIC_URL"), {}, process.env.LINEA_INNERTUBE_URL);
@@ -113,6 +116,37 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("paused", async () => (await state()).player?.status.status === "paused");
     await ctlOk("click", "[data-action=backToSong]");
     await until("the clip's screen", async () => (await leftHome()) && (await surface()) === "immersive");
+  }, 120_000);
+
+  test("the_lines_on_the_clip_come_back_from_home_where_they_stay", async () => {
+    await preferMotion(evaluate, "full");
+    await ctlOk("player", "choose", "--id", "lineaplong1", "--title", "Linea player long", "--channel", "Linea E2E", "--duration", "120000");
+    await plays("lineaplong1");
+    await until("the clip's screen", async () => (await leftHome()) && (await surface()) === "immersive");
+    const rows = async () => Number(await evaluate("(() => { const line = [...document.querySelectorAll('[data-caption=current]')].at(-1); return String(line ? Math.round(line.getBoundingClientRect().height / parseFloat(getComputedStyle(line).lineHeight)) : 0); })()"));
+    await ctlOk("click", "[data-action=playPause]");
+    await until("paused", async () => (await state()).player?.status.status === "paused");
+    await ctlOk("action", "seek", "10000");
+    await until("a line on two rows", async () => (await rows()) === 2);
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", atHome);
+    // One on a single row by then: they come where that one goes, and stay as far from the clip's foot all the way.
+    await ctlOk("action", "seek", "12000");
+    await until("the other line", async () => ((await state()).positionMs ?? 0) >= 12_000);
+    await Bun.sleep(500);
+    await evaluate(`(() => { const seen = window.__lines = []; window.__recording = true;
+      const step = () => { if (!window.__recording) return;
+        const [place, line] = [document.querySelector(".caption-place"), document.querySelector("[data-caption=current]")];
+        if (place && line && Number(getComputedStyle(place).opacity) > 0.01) seen.push(document.querySelector(".playing").getBoundingClientRect().bottom - line.getBoundingClientRect().top);
+        requestAnimationFrame(step); };
+      requestAnimationFrame(step); return ""; })()`);
+    await ctlOk("click", "[data-action=backToSong]");
+    await until("the clip's screen, again", async () => (await leftHome()) && (await surface()) === "immersive");
+    expect(await rows()).toBe(1);
+    const lines = JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__lines))")) as number[];
+    console.log(`MEASURE the lines on the clip, as Home goes ${process.platform}: ${lines.length} frames, from ${Math.min(...lines).toFixed(1)} to ${Math.max(...lines).toFixed(1)} px from its foot`);
+    expect(lines.length).toBeGreaterThan(5);
+    expect(Math.max(...lines) - Math.min(...lines)).toBeLessThanOrEqual(1.5);
   }, 120_000);
 
   test("home_and_back_is_one_way_with_nothing_cut_and_no_form_lit", async () => {

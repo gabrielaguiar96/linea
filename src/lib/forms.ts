@@ -165,8 +165,11 @@ export function sizeOf(form: TallForm, picture: Picture, settings: WindowSetting
   return fitPlayer(size, size, room);
 }
 
-/** The size the clip's window takes after a drag of its border from `from` to `to`: that of the form it was let go in. */
+/** The size the clip's window takes after a drag of its border from `from` to `to`: that of the form it was let go in, and a bar
+ *  has nothing to hug. */
 export function fitClip(from: Size, to: Size, room: Size, settings: WindowSettings, ad: AdRoom | null): Size {
-  if (formOf(to, settings, "clip") === "two") return fitPlayer(from, to, room);
+  const form = formOf(to, settings, "clip");
+  if (form === "bar") return to;
+  if (form === "two") return fitPlayer(from, to, room);
   return settings.lyricsOnVideo ? fitImmersive(from, to, room, ad) : fitColumnClip(to, room, ad !== null);
 }

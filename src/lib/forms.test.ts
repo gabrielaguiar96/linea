@@ -132,6 +132,8 @@ describe("the window's forms", () => {
     expect(fit(1100, 480, { twoColumns: true })).toEqual({ width: 1100, height: 595 });
     expect(fit(1100, 480, {})).toEqual({ width: 1100, height: 619 });
     expect(fit(1100, 480, { lyricsOnVideo: false })).toEqual({ width: 1100, height: 595 });
+    // Made a bar, it stays one.
+    for (const settings of [{}, { twoColumns: true }, { lyricsOnVideo: false }]) expect(fit(800, 90, settings)).toEqual({ width: 800, height: 90 });
   });
 
   const [asSong, asClip]: QueueItem[] = [{ ...song, videoId: "a", pair: { videoId: "b", kind: "video" } }, { ...clipItem, videoId: "b", pair: { videoId: "a", kind: "song" } }];

@@ -222,8 +222,10 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
   const found = next.lyrics.status === "found";
   const document = found ? next.lyrics.document : null;
   const incoming = document?.lines ?? [];
-  // Keep the array identity when the document did not change, so the list does not re-render at each state.
-  const lines = sameLines(prev.lines, incoming) ? prev.lines : incoming;
+  // Keep the array identity when the document did not change, so the list does not re-render at each state. None is each track's
+  // own: two with no lyrics, one after the other, are both said to have none (`cuedSyncPill`).
+  const another = prev.title !== (next.nowPlaying?.title ?? null) || prev.artist !== (next.nowPlaying?.artist ?? null);
+  const lines = sameLines(prev.lines, incoming) && !(another && incoming.length === 0) ? prev.lines : incoming;
   const artwork = next.artwork ?? initialView.artwork;
   return {
     status: next.lyrics.status,

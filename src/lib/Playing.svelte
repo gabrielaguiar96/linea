@@ -484,6 +484,7 @@
       };
       beyond = { above: 0, below: 0 };
       await settle();
+      if (lyricLines === null) rest(); // the list went meanwhile: there is no way without it
       if (flight === null || lyricLines === null) return onLanded();
       const from = flight.from;
       const scale = from.textPx / lay.fontPx;
@@ -542,6 +543,7 @@
     lyricLines?.wholeRows();
     lyricLines?.slideAlone();
     beyond = { above: 0, below: 0 };
+    clearTimeout(resting);
     resting = setTimeout(() => (moving = false), 400);
     awaited?.();
     awaited = null;
@@ -580,8 +582,8 @@
     const now = hides;
     const back = wasHidden && !now && !front && isOver(surface);
     wasHidden = now;
+    returns = back;
     if (!back) return;
-    returns = true;
     const timer = setTimeout(() => (returns = false), RETURNS_MS);
     return () => clearTimeout(timer);
   });
@@ -641,7 +643,8 @@
 
   /** The lines on the clip, as drawn: none where the page says that it failed, with its "Try again"; of the size the way gives them, coming as the list's own goes. */
   const captionScale = $derived((at.textPx / CAPTION.sizes[0]) * captionFit(at));
-  const captionShown = $derived(at.caption > 0.001 && !page.ad && !panelOpen && pageFailure === null && lines.length > 0 && synced);
+  /** In its form from the first step of the way there, unseen: where it goes is by its height (`to`). */
+  const captionShown = $derived((placed.caption !== null || at.caption > 0.001) && !page.ad && !panelOpen && pageFailure === null && lines.length > 0 && synced);
 
   /** How far from its place the current line is drawn on the way: as far as it is in the list (`slide`), and the less of the
    *  list there is the less, since the bar's line and the clip's rest in their place. The list and those two all go by it: each

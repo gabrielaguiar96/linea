@@ -127,15 +127,10 @@
   /** What Rust tells of the state, put together. */
   const feed = new StateFeed(
     () => invoke<StateNews | null>("state_now"),
-    (state) => {
-      // Before the first one worth deciding from (`first_state`, `settingsLoaded`), "no track" may only mean that it is
-      // not known yet.
-      if (opened) onState(state);
-      else if (settingsLoaded) held = state;
-    },
+    (state) => onState(state),
   );
-  /** The last state that came while it opens: `openFirst` takes it when it can still size the window for it. */
-  let held: WireState | null = null;
+  // Until the window is on screen: `openFirst` takes the last one when it can still size the window for it.
+  feed.hold();
   /** Nobody can see the window. */
   let hidden = $state(document.hidden);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
@@ -835,7 +830,7 @@
   /** The room for the ad there is, for the panel that opened or closed meanwhile, or none (`windowForAd`). */
   async function settleAd() {
     if (!isOver(surface)) return;
-    await look();
+    await borderRests();
     if (!isOver(surface)) return;
     const ad = adFor("one", "clip");
     if (ad?.panel === adRoom?.panel) return;
@@ -899,7 +894,8 @@
       await drawnAt(to);
     }
     stretched = ad === null ? { ...size } : to;
-    const goes = !framed && !calm();
+    // Hidden meanwhile, there are no frames to go by.
+    const goes = !framed && !calm() && !hidden;
     if (goes) from.depart();
     [size, adRoom] = [to, ad];
     flushSync();
@@ -1252,7 +1248,6 @@
       framed = document.documentElement.toggleAttribute("data-framed", now.framed);
       settings = { ...FIRST_SETTINGS, ...saved };
       size = tall;
-      held = first;
       const silent = first === null || (!first.player?.shown && !begins(false, applyState(initialView, first)));
       // The first time of all: a song that plays is what Linea is for, and with none there is its own. Linea's player,
       // opened by the tray, has something to show already.
@@ -1269,7 +1264,9 @@
       if (home) await enterHome(form, last, now.room);
       else if (!near(last, tall, 1)) await resize(last);
       for (let sized = ""; ; ) {
-        takeHeld();
+        // Only from here on, with the first one worth deciding from in it (`first_state`): before that "no track" may only mean
+        // that it is not known yet.
+        feed.take();
         const compact = compactNow() === true;
         const asked = [picture, atHome, going !== null, compact, compact && compactHeight].join();
         if (asked === sized) break;
@@ -1284,15 +1281,9 @@
       settingsLoaded = true;
       await invoke("window_ready").finally(() => {
         opened = true;
-        takeHeld();
+        feed.flow();
       });
     }
-  }
-
-  function takeHeld() {
-    const last = held;
-    held = null;
-    if (last !== null) onState(last);
   }
 
   /** The border is in nobody's hand, and what they did with it is known: no size of the window's own comes over it. */
@@ -1316,6 +1307,8 @@
       await look(); // the same drag gave the form it came to its size
     }
     else if (asked !== null && !clip) {
+      // The room for an ad went with the clip.
+      [adRoom, lifted] = [null, 0];
       const form = formOf(now.size, settings, pictureShown);
       saveSettings(kept(settings, now.size, form, pictureShown));
       // The form the person gave it by the border is theirs, as one picked: no verse takes it away.
@@ -1325,7 +1318,7 @@
       // The form is the one it was let go in: fitted, one column with the lyrics on the clip is as wide as two.
       const form = formOf(now.size, settings, "clip");
       if (form !== "bar") settings = { ...settings, twoColumns: form === "two" };
-      if (form === "two") [adRoom, lifted] = [null, 0];
+      if (form !== "one") [adRoom, lifted] = [null, 0];
       // The size to remember is the one it really has.
       const size = asked.fit !== null ? await resize(asked.fit).catch(() => now.size) : now.size;
       const [width, height] = form === "two" ? playerSizeToKeep(size, playerMinSize(now.follows)) : [size.width, size.height];

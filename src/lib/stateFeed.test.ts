@@ -56,6 +56,24 @@ describe("the state, from what changed of it", () => {
     expect(now().nowPlaying).toBe(first.nowPlaying);
   });
 
+  // The first screen is decided from an answer, and what comes until it is drawn may be the last word for minutes: a song left paused.
+  test("a_state_that_comes_while_the_window_opens_is_the_one_it_has", () => {
+    const { feed: it, heard, now } = feed();
+    it.hold();
+    const first = it.all({ ...all(1), lyrics: { status: "loading", origin: null, sync: null }, text: { document: null, romanization: null, language: null } });
+    it.news({ ...all(2), volume: 10 });
+    expect(heard).toEqual([]);
+    it.take();
+    expect([first.lyrics.status, now().lyrics.status, now().volume]).toEqual(["loading", "found", 10]);
+    it.take();
+    expect(heard.length).toBe(1);
+    it.news({ seq: 3, volume: 20 });
+    expect(heard.length).toBe(1);
+    it.flow();
+    it.news({ seq: 4, volume: 30 });
+    expect(heard.map(({ volume }) => volume)).toEqual([10, 20, 30]);
+  });
+
   test("who_misses_one_asks_for_the_whole", async () => {
     const { feed: it, heard, asked, now } = feed([{ ...all(3), volume: 10 }]);
     it.news(all(1));

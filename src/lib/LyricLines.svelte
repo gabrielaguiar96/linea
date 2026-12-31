@@ -747,8 +747,6 @@
           style:--dim={line.isInstrumental ? 1 : look.opacity}
           style:opacity={line.isInstrumental || joined ? look.opacity : undefined}
           style:text-shadow={shade}
-          style:--down={line.isInstrumental ? `${own.down}px` : undefined}
-          style:--under={line.isInstrumental ? `${INSTRUMENTAL_LYRIC_DOTS.size - own.size - own.down}px` : undefined}
           style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
           data-tauri-drag-region={dragRegion(seekable)}
           role={seekable ? "button" : undefined}
@@ -766,6 +764,8 @@
               positionMs={lyricTimeMs}
               size={own.size}
               gap={own.gap}
+              above={own.down}
+              below={INSTRUMENTAL_LYRIC_DOTS.size - own.size - own.down}
               track={INSTRUMENTAL_LYRIC_DOTS.track}
               drag={drag && !seekable}
               shift={shiftOf(line)}
@@ -910,9 +910,7 @@
   .ll__scroller[data-centred] {
     text-align: center;
   }
-  /* The dots are where the line's text would be, and the line is as tall whatever their size on the way to the bar's. */
   .ll .line :global(.instr) {
-    margin-block: var(--down) var(--under);
     margin-inline: 0 auto;
   }
   .ll [data-centred] .line :global(.instr) {

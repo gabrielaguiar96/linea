@@ -64,6 +64,9 @@
     drag = true,
     /** Onde a fileira está a caminho de outra forma da janela (`rowShift`): um `transform`; ausente, parada. */
     shift = undefined,
+    /** Quanto a fileira desce na linha e quanto sobra embaixo (px): a linha tem a mesma altura com bolinhas de qualquer tamanho a caminho da barra. */
+    above = 0,
+    below = 0,
   }: {
     startMs: number;
     endsAtMs?: number | null;
@@ -74,6 +77,8 @@
     track?: number | null;
     drag?: boolean;
     shift?: string;
+    above?: number;
+    below?: number;
   } = $props();
 
   /** A fileira inteira: derivada, para a máscara nunca desencontrar das bolinhas. */
@@ -113,6 +118,11 @@
   const progress = $derived(wholePixels(instrumentalFillProgress(positionMs, startMs, endsAtMs), rowWidth * devicePixelRatio));
 </script>
 
+<!-- As medidas vão em cada elemento, e nunca numa variável CSS: a caminho da barra são outras a cada quadro (AGENTS.md). -->
+{#snippet dots()}
+  {#each { length: 3 }}<span class="instr__dot" style:width="{size}px" style:height="{size}px"></span>{/each}
+{/snippet}
+
 <!-- O arrasto da janela: a fileira não rola, não arrasta e não clica — e as
      linhas de letra em volta levam o mesmo atributo. -->
 <div
@@ -123,15 +133,11 @@
   style:width="{rowWidth}px"
   style:height="{size}px"
   style:transform={shift}
-  style:--dot="{size}px"
-  style:--gap="{gap}px"
-  style:--row="{rowWidth}px"
+  style:margin-block="{above}px {below}px"
 >
   {#if still}
-    <div class="instr__row instr__row--still" aria-hidden="true">
-      <span class="instr__dot"></span><span class="instr__dot"></span><span
-        class="instr__dot"
-      ></span>
+    <div class="instr__row instr__row--still" style:gap="{gap}px" style:width="{rowWidth}px" aria-hidden="true">
+      {@render dots()}
     </div>
   {:else}
     <div
@@ -139,11 +145,11 @@
       class:instr__row--ring={track === null}
       class:instr__row--disc={track !== null}
       style:--track={track ?? undefined}
+      style:gap="{gap}px"
+      style:width="{rowWidth}px"
       aria-hidden="true"
     >
-      <span class="instr__dot"></span><span class="instr__dot"></span><span
-        class="instr__dot"
-      ></span>
+      {@render dots()}
     </div>
     <!-- A máscara cobre a FILEIRA INTEIRA (40pt na barra), não uma bolinha por vez: em
          50% ela para no meio da segunda bolinha, e é isso que faz a varredura
@@ -154,10 +160,8 @@
       aria-hidden="true"
       style:width="{rowWidth * progress}px"
     >
-      <div class="instr__row instr__row--solid">
-        <span class="instr__dot"></span><span class="instr__dot"></span><span
-          class="instr__dot"
-        ></span>
+      <div class="instr__row instr__row--solid" style:gap="{gap}px" style:width="{rowWidth}px">
+        {@render dots()}
       </div>
     </div>
   {/if}
@@ -180,16 +184,12 @@
     inset: 0 auto 0 0;
     display: flex;
     align-items: center;
-    gap: var(--gap);
-    /* Largura FIXA: sem isto o flex encolheria as bolinhas dentro da máscara
+    /* Largura FIXA (no próprio elemento, como o vão): sem isto o flex encolheria as bolinhas dentro da máscara
        em vez de deixá-las serem cortadas por ela. */
-    width: var(--row);
     flex: none;
   }
 
   .instr__dot {
-    width: var(--dot);
-    height: var(--dot);
     flex: none;
     border-radius: 50%;
     /* `strokeBorder` do SwiftUI desenha PARA DENTRO do quadro: com
